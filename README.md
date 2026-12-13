@@ -32,9 +32,13 @@ Per pose: Enter keeps it, `r` redoes it, `s` skips it, `q` quits (keeping what w
 ## Live scoring on the headset (no images, a few KB)
 
 ```
-python3 record_poses.py --live --tag baseline          # then change a setting and run again with --tag tuned
+python3 record_poses.py --live --hands-free --tag baseline   # then change a setting and run again with --tag tuned
 python3 record_poses.py --compare baseline tuned       # side by side (session dirs, or tags under ~/hand-poses)
 ```
+
+`--hands-free` needs no key presses: each pose is announced (spoken if `spd-say`/`espeak` is installed, printed
+always), counted down with beeps through PipeWire, recorded, and followed by the next one. Use it in the headset,
+where your hands are busy and SteamVR shows no tracked hands during a live run.
 
 `--live` scores the tracker's own output instead of recording camera frames. It backs up `handtracking.conf`, sets
 `pc_host = 127.0.0.1`, `pc_driver_port = 27880` and `local_driver = 0` (so every packet arrives once), restarts

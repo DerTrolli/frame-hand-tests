@@ -521,5 +521,19 @@ class LiveEndToEnd(unittest.TestCase):
             self.assertIn("100% / 0 ms / 80% /", row)            # tuned: middle finger wrong
 
 
+
+class HandsFree(unittest.TestCase):
+    def test_keeps_pose_without_input(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        args = SimpleNamespace(auto=False, hands_free=True)
+        with mock.patch("builtins.input", side_effect=AssertionError("asked for a key")), \
+                mock.patch.object(record_poses.time, "sleep"), redirect_stdout(io.StringIO()):
+            self.assertEqual(record_poses.after_pose(args), "")
+
+    def test_flag_parses(self):
+        self.assertIn("--hands-free", subprocess.run([sys.executable, record_poses.__file__, "--help"],
+                                                      capture_output=True, text=True).stdout)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

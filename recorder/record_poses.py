@@ -340,12 +340,55 @@ def systemctl(action):
         print(f"warning: systemctl {action} fht-trackerd failed: {e}", file=sys.stderr)
 
 
+def after_pose(args):
+    """What to do after a pose: keep it ("" ), redo ("r"), skip ("s") or quit ("q")."""
+    if args.auto:
+        return ""
+    if args.hands_free:
+        tone(990, 100), time.sleep(0.15), tone(990, 100)
+        speak("Done. Next pose.")
+        print("   kept (hands-free); next pose in 3 s. Ctrl-C stops and keeps what was recorded.", flush=True)
+        time.sleep(3)
+        return ""
+    return input("   Enter=keep  r=redo  s=skip  q=quit > ").strip().lower()
+
+
+_TONES = {}
+
+
+def tone(freq=880, ms=150):
+    """A short beep through PipeWire/PulseAudio (heard in the headset), if a player is there."""
+    player = shutil.which("pw-play") or shutil.which("paplay")
+    if not player or os.environ.get("FHT_NO_SYSTEMCTL"):
+        print("\a", end="", flush=True)
+        return
+    key = (freq, ms)
+    if key not in _TONES:
+        import math, tempfile, wave
+        path = os.path.join(tempfile.gettempdir(), f"fht_tone_{freq}_{ms}.wav")
+        rate, n = 48000, int(48000 * ms / 1000)
+        frames = bytearray()
+        for i in range(n):
+            env = min(1.0, i / 480, (n - i) / 480)  # 10 ms fade in/out, no clicks
+            frames += struct.pack("<h", int(12000 * env * math.sin(2 * math.pi * freq * i / rate)))
+        with wave.open(path, "wb") as w:
+            w.setnchannels(1), w.setsampwidth(2), w.setframerate(rate), w.writeframes(bytes(frames))
+        _TONES[key] = path
+    try:
+        subprocess.Popen([player, _TONES[key]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
 def speak(text):
-    if shutil.which("spd-say"):
-        try:
-            subprocess.Popen(["spd-say", text], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except OSError:
-            pass
+    """Spoken prompt if a speech tool is installed (spd-say, espeak-ng, espeak); otherwise the printed text only."""
+    for cmd in ("spd-say", "espeak-ng", "espeak"):
+        if shutil.which(cmd) and not os.environ.get("FHT_NO_SYSTEMCTL"):
+            try:
+                subprocess.Popen([cmd, text], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+            except OSError:
+                pass
 
 
 def write_manifest(sdir, manifest):
@@ -660,9 +703,11 @@ def run_live(args, poses, sdir):
                 if not args.auto:
                     speak(pose["text"])
                     for n in (3, 2, 1):
-                        print(f"   {n} ...\a", flush=True)
+                        print(f"   {n} ...", flush=True)
+                        tone(660, 120)
                         time.sleep(1)
-                    print("   RECORDING\a", flush=True)
+                    print("   RECORDING", flush=True)
+                    tone(990, 300)
                 recv.start_recording()
                 t0 = time.time()
                 try:
@@ -673,7 +718,7 @@ def run_live(args, poses, sdir):
                 print(f"   {len(pk)} packets. " + (pose_summary(pose, pk) if pk else ""))
                 if not pk:
                     print("   warning: no packets received!", file=sys.stderr)
-                ans = "" if args.auto else input("   Enter=keep  r=redo  s=skip  q=quit > ").strip().lower()
+                ans = after_pose(args)
                 if ans == "r":
                     continue
                 break
@@ -733,6 +778,8 @@ def main(argv=None):
     ap.add_argument("--seconds", type=float, default=5)
     ap.add_argument("--only", help="comma separated pose ids")
     ap.add_argument("--auto", action="store_true", help="no prompts/countdown, keep every pose (tests)")
+    ap.add_argument("--hands-free", action="store_true",
+                    help="spoken prompts and countdown, no key presses: every pose is kept and the next one follows")
     ap.add_argument("--min-free-gb", type=float, default=3.0)
     ap.add_argument("--connect-timeout", type=float, default=None,
                     help="seconds to wait for the camtap connection (5) or, with --live, the first packet (45)")
@@ -822,9 +869,11 @@ def main(argv=None):
                 if not args.auto:
                     speak(pose["text"])
                     for n in (3, 2, 1):
-                        print(f"   {n} ...\a", flush=True)
+                        print(f"   {n} ...", flush=True)
+                        tone(660, 120)
                         time.sleep(1)
-                    print("   RECORDING\a", flush=True)
+                    print("   RECORDING", flush=True)
+                    tone(990, 300)
                 recv.start_recording(pdir)
                 t0 = time.time()
                 try:
@@ -836,10 +885,7 @@ def main(argv=None):
                 print(f"   recorded {total} frames {res['counts']}")
                 if total == 0:
                     print("   warning: no frames received!", file=sys.stderr)
-                if args.auto:
-                    ans = ""
-                else:
-                    ans = input("   Enter=keep  r=redo  s=skip  q=quit > ").strip().lower()
+                ans = after_pose(args)
                 if ans == "r":
                     shutil.rmtree(pdir, ignore_errors=True)
                     continue
