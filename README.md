@@ -29,6 +29,25 @@ python3 record_poses.py --seconds 3 --only r_point_forward,r_toward_only_middle
 Per pose: Enter keeps it, `r` redoes it, `s` skips it, `q` quits (keeping what was recorded). Sessions go to
 `~/hand-poses/<date_time>/`. The pose list is the `POSES` table at the top of the script.
 
+## Live scoring on the headset (no images, a few KB)
+
+```
+python3 record_poses.py --live --tag baseline          # then change a setting and run again with --tag tuned
+python3 record_poses.py --compare baseline tuned       # side by side (session dirs, or tags under ~/hand-poses)
+```
+
+`--live` scores the tracker's own output instead of recording camera frames. It backs up `handtracking.conf`, sets
+`pc_host = 127.0.0.1`, `pc_driver_port = 27880` and `local_driver = 0` (so every packet arrives once), restarts
+`fht-trackerd`, and reads the hand packets on UDP 127.0.0.1:27880 (raw v2 and compact v3, decoded by `fht_wire.py`).
+On exit, Ctrl-C or SIGTERM the original conf is put back byte for byte and the tracker restarted; if that fails the
+exact `cp ... && systemctl --user restart fht-trackerd` command is printed. (SteamVR's Frame driver gets no hands
+while a live run is going, since the port moved.) Scoring is the same code as `bench/score.py` (`scoring.py`).
+The session folder gets `report.md` (also printed), `live_results.csv.gz` (per hand and packet: timestamp,
+tracked, confidence, pinch/grip/button/gesture bits, 26 joints in 0.01 mm), `conf_used.conf` (your conf without
+`pc_host`) and `live_meta.json`. The header of the report lists backend, `umetrack_model`, `umetrack_backbone`,
+the `fast_hands` file and the smoothing keys of `driver.txt` (the driver applies those after these packets, so they
+do not change the numbers). Copy `record_poses.py`, `scoring.py` and `fht_wire.py` together; stock Python 3 is enough.
+
 ## Score (on a Linux PC)
 
 ```
@@ -47,9 +66,12 @@ Sessions hold your headset's factory calibration, which includes its serial numb
 ## Tests
 
 ```
-python3 recorder/test_record_poses.py          # fake XRService feeding the recorder through memfd buffers
+python3 recorder/test_record_poses.py          # fake XRService (memfd buffers) and fake tracker (UDP packets, --live)
 python3 bench/tests/test_bench.py              # after setup_bench.sh; needs numpy
 ```
+
+The decoder is checked against packets made by UmeFrame's own encoder: `recorder/tests/fixtures.bin`, rebuilt with
+`g++ -std=c++17 -I$UME/src -I$UME/include recorder/tests/gen_fixtures.cpp $UME/src/output/packet.cpp -o gen_fixtures`.
 
 ## Credits
 

@@ -20,50 +20,12 @@ that over the pose, in mm ('jitter_mm'). Also reported separately for the wrist 
 import argparse, csv, json, math, os, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CURL_UP_MAX_DEG = 100.0
-THUMB_UP_MIN_RATIO = 0.6
-FINGERS = ("thumb", "index", "middle", "ring", "pinky")
-# joint indices (XR_EXT_hand_tracking order)
-WRIST, PALM = 1, 0
-CHAINS = {"index": (6, 7, 8, 9, 10), "middle": (11, 12, 13, 14, 15), "ring": (16, 17, 18, 19, 20),
-          "pinky": (21, 22, 23, 24, 25)}
-TIPS = (5, 10, 15, 20, 25)
-THUMB_TIP, INDEX_PROX, MIDDLE_PROX = 5, 7, 12
-
-
-def _sub(a, b): return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
-def _norm(a): return math.sqrt(a[0] ** 2 + a[1] ** 2 + a[2] ** 2)
-def _dot(a, b): return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-
-
-def _angle_deg(u, v):
-    nu, nv = _norm(u), _norm(v)
-    if nu < 1e-9 or nv < 1e-9:
-        return 0.0
-    c = max(-1.0, min(1.0, _dot(u, v) / (nu * nv)))
-    return math.degrees(math.acos(c))
-
-
-def finger_flexion_deg(joints, finger):
-    """Sum of the 3 bend angles of a non-thumb finger. joints: list of 26 (x, y, z)."""
-    c = CHAINS[finger]
-    bones = [_sub(joints[c[i + 1]], joints[c[i]]) for i in range(4)]
-    return sum(_angle_deg(bones[i], bones[i + 1]) for i in range(3))
-
-
-def thumb_ratio(joints):
-    hand_len = _norm(_sub(joints[MIDDLE_PROX], joints[WRIST]))
-    if hand_len < 1e-9:
-        return 0.0
-    return _norm(_sub(joints[THUMB_TIP], joints[INDEX_PROX])) / hand_len
-
-
-def classify_fingers(joints):
-    """-> {finger: 'up'|'down'} for one tracked hand."""
-    out = {"thumb": "up" if thumb_ratio(joints) > THUMB_UP_MIN_RATIO else "down"}
-    for f in CHAINS:
-        out[f] = "up" if finger_flexion_deg(joints, f) < CURL_UP_MAX_DEG else "down"
-    return out
+sys.path.insert(0, os.path.join(HERE, "..", "recorder"))
+# The scoring logic itself (curl classifier, thresholds, tracked %, time to first track, jitter, confusion note) lives
+# in recorder/scoring.py so the recorder's --live mode scores exactly the same way.
+from scoring import (CURL_UP_MAX_DEG, THUMB_UP_MIN_RATIO, FINGERS, WRIST, PALM, CHAINS, TIPS, THUMB_TIP,  # noqa: E402,F401
+                     INDEX_PROX, MIDDLE_PROX, _sub, _norm, _dot, _angle_deg, finger_flexion_deg, thumb_ratio,
+                     classify_fingers, median, score_side, score_session)
 
 
 # --------------------------------------------------------------------------
@@ -80,77 +42,6 @@ def read_results(path):
             res.setdefault(row[0], {}).setdefault(row[2], []).append(
                 dict(ts=int(row[1]), tracked=row[3] == "1", conf=float(row[4]), joints=joints))
     return res
-
-
-def median(v):
-    v = sorted(v)
-    n = len(v)
-    if not n:
-        return None
-    return v[n // 2] if n % 2 else 0.5 * (v[n // 2 - 1] + v[n // 2])
-
-
-def score_side(frames, labels):
-    """frames: list of dict(ts, tracked, joints); labels: {finger: up/down} or None (unlabelled side)."""
-    n = len(frames)
-    tr = [f for f in frames if f["tracked"]]
-    r = dict(sets=n, tracked=len(tr), tracked_pct=100.0 * len(tr) / n if n else 0.0)
-    t0 = frames[0]["ts"] if frames else 0
-    r["time_to_first_track_s"] = (tr[0]["ts"] - t0) * 1e-9 if tr else None
-    # jitter
-    disp, wr = [], []
-    prev = None
-    for f in frames:
-        if f["tracked"] and prev is not None and 0 < f["ts"] - prev["ts"] <= 100_000_000:
-            pts = [WRIST] + list(TIPS)
-            d = [_norm(_sub(f["joints"][j], prev["joints"][j])) * 1000.0 for j in pts]
-            disp.append(sum(d) / len(d))
-            wr.append(d[0])
-        prev = f if f["tracked"] else None
-    r["jitter_mm"] = median(disp)
-    r["jitter_wrist_mm"] = median(wr)
-    if labels is None:
-        return r
-    preds = [classify_fingers(f["joints"]) for f in tr]
-    acc = {}
-    for fg in FINGERS:
-        ok = sum(1 for p in preds if p[fg] == labels[fg])
-        acc[fg] = 100.0 * ok / len(preds) if preds else None
-    r["finger_acc_pct"] = acc
-    vals = [v for v in acc.values() if v is not None]
-    r["finger_acc_mean_pct"] = sum(vals) / len(vals) if vals else None
-    r["all_fingers_ok_pct"] = (100.0 * sum(1 for p in preds if all(p[g] == labels[g] for g in FINGERS)) / len(preds)
-                               if preds else None)
-    # confusion note: only middle up (index/ring/pinky down) read as index up
-    note = None
-    up = {g for g in FINGERS if labels[g] == "up"}
-    if preds and up - {"thumb"} == {"middle"}:
-        idx_up = sum(1 for p in preds if p["index"] == "up")
-        swapped = sum(1 for p in preds if p["index"] == "up" and p["middle"] == "down")
-        r["only_middle_index_up_pct"] = 100.0 * idx_up / len(preds)
-        r["only_middle_read_as_index_pct"] = 100.0 * swapped / len(preds)
-        if idx_up / len(preds) > 0.5:
-            note = (f"CONFUSION: label only-middle-up but index read UP in {100.0 * idx_up / len(preds):.0f}% of tracked "
-                    f"frames (middle down and index up: {100.0 * swapped / len(preds):.0f}%)")
-    r["note"] = note
-    return r
-
-
-def score_session(manifest, results):
-    """-> {pose_id: {'hand','palm','sides': {side: metrics}}}"""
-    out = {}
-    for p in manifest["poses"]:
-        pid = p["id"]
-        if pid not in results:
-            continue
-        sides = ("left", "right") if p["hand"] == "both" else (p["hand"],)
-        entry = dict(hand=p["hand"], palm=p.get("palm"), labels=p["fingers"], sides={})
-        for side in ("left", "right"):
-            frames = results[pid].get(side, [])
-            entry["sides"][side] = score_side(frames, p["fingers"] if side in sides else None)
-            entry["sides"][side]["labelled"] = side in sides
-        out[pid] = entry
-    return out
 
 
 # --------------------------------------------------------------------------

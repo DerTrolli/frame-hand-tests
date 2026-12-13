@@ -2,14 +2,22 @@
 """Record labelled raw camera (luma) clips of hand poses from the camtap socket.
 
 Usage: python3 record_poses.py [--out DIR] [--seconds 5] [--only id,id] [--auto]
+       python3 record_poses.py --live [--tag NAME] [--seconds 5] [--only id,id]   score tracking on the headset, no images
+       python3 record_poses.py --compare RUN1 RUN2                               two live runs side by side
 Env:   FHT_CAMTAP_SOCK   override socket path
-       FHT_NO_SYSTEMCTL=1  do not stop/start fht-trackerd
+       FHT_NO_SYSTEMCTL=1  do not stop/start/restart fht-trackerd
+       FHT_CONF_DIR      settings folder (default ~/.config/frame-hand-tracking), --live only
+
+--live: temporarily points the tracker's UDP output at 127.0.0.1:<--live-port> (handtracking.conf: pc_host,
+pc_driver_port, local_driver; the original file is restored byte for byte and the tracker restarted on exit), decodes
+the hand packets and scores them like bench/score.py. Needs scoring.py and fht_wire.py next to this file.
 """
-import argparse, csv, json, mmap, os, queue, shutil, signal, socket, struct
+import argparse, csv, gzip, json, mmap, os, queue, re, shutil, signal, socket, struct
 import subprocess, sys, threading, time, zlib
 from datetime import datetime
 
-VERSION = "1.0"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+VERSION = "1.1"
 MAGIC = 0x50415443
 K_BUFFER, K_FRAME = 1, 2
 BUF_FMT = struct.Struct("=8I4I4I4I")      # BufferMsg, 80 bytes
@@ -347,6 +355,378 @@ def write_manifest(sdir, manifest):
     os.replace(tmp, os.path.join(sdir, "manifest.json"))
 
 
+# --------------------------------------------------------------------------
+# --live: score the tracker's own output (hand packets) on the headset, no camera images saved
+# --------------------------------------------------------------------------
+LIVE_PORT = 27880
+LIVE_KEYS = ("pc_host", "pc_driver_port", "local_driver")   # what live mode takes over in handtracking.conf
+SMOOTH_RE = re.compile(r"^(smooth|smoothing|meta_|aim_|interp_|max_hand_speed)")
+
+
+def conf_dir():
+    return os.environ.get("FHT_CONF_DIR") or os.path.join(os.path.expanduser("~"), ".config/frame-hand-tracking")
+
+
+def conf_key(line):
+    """Key of a 'key = value' line, parsed like UmeFrame's Config (inline ' #' comments), else None."""
+    m = re.search(r"(^|\s)#", line)
+    if m:
+        line = line[:m.start()]
+    if "=" not in line:
+        return None
+    return line.split("=", 1)[0].strip() or None
+
+
+def parse_conf(text):
+    """key -> value; later lines win, like UmeFrame's Config."""
+    out = {}
+    for line in text.splitlines():
+        k = conf_key(line)
+        if k:
+            m = re.search(r"(^|\s)#", line)
+            out[k] = (line[:m.start()] if m else line).split("=", 1)[1].strip()
+    return out
+
+
+def strip_keys(text, keys):
+    return "".join(ln for ln in text.splitlines(keepends=True) if conf_key(ln) not in keys)
+
+
+def live_settings(cdir, conf_text):
+    c = parse_conf(conf_text or "")
+    st = dict(backend=c.get("backend", "auto (default)"), umetrack_model=c.get("umetrack_model", "(default)"),
+              umetrack_backbone=c.get("umetrack_backbone", "(default)"), fast_hands=None, driver_smoothing={})
+    try:
+        with open(os.path.join(cdir, "fast_hands")) as f:
+            st["fast_hands"] = f.read().strip()
+    except OSError:
+        pass
+    try:
+        with open(os.path.join(cdir, "driver.txt")) as f:
+            st["driver_smoothing"] = {k: v for k, v in parse_conf(f.read()).items() if SMOOTH_RE.match(k)}
+    except OSError:
+        pass
+    return st
+
+
+class LiveConf:
+    """Points the tracker's output at us for the run and puts handtracking.conf back byte for byte afterwards."""
+
+    def __init__(self, cdir, port):
+        self.path = os.path.realpath(os.path.join(cdir, "handtracking.conf"))
+        self.backup = self.path + ".live-backup"
+        self.port = port
+        self.original = None      # bytes, or None when there was no conf
+        self.mode = None
+        self.applied = False
+        self.restored = False
+
+    def restore_command(self):
+        if self.original is None:
+            return f"rm -f '{self.path}' '{self.backup}' && systemctl --user restart fht-trackerd"
+        return f"cp -p '{self.backup}' '{self.path}' && systemctl --user restart fht-trackerd"
+
+    def _write(self, data):
+        d = os.path.dirname(self.path)
+        os.makedirs(d, exist_ok=True)
+        tmp = os.path.join(d, ".handtracking.conf.live-tmp")
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if self.mode is not None:
+            os.chmod(tmp, self.mode)
+        os.replace(tmp, self.path)
+
+    def apply(self):
+        if os.path.exists(self.backup):
+            raise RuntimeError(f"{self.backup} exists: an earlier --live run did not restore your settings. Put them "
+                               f"back first:\n    {self.restore_command()}")
+        try:
+            with open(self.path, "rb") as f:
+                self.original = f.read()
+            self.mode = os.stat(self.path).st_mode & 0o7777
+        except FileNotFoundError:
+            self.original = None
+        if self.original is not None:   # the backup is on disk before anything is changed
+            with open(self.backup, "wb") as f:
+                f.write(self.original)
+                f.flush()
+                os.fsync(f.fileno())
+        text = strip_keys((self.original or b"").decode("utf-8", "replace"), LIVE_KEYS)
+        if text and not text.endswith("\n"):
+            text += "\n"
+        text += (f"# --- record_poses.py --live (temporary; the original is in {os.path.basename(self.backup)}) ---\n"
+                 f"pc_host = 127.0.0.1\npc_driver_port = {self.port}\nlocal_driver = 0\n")
+        self.applied = True     # from here on restore() must run
+        self._write(text.encode())
+
+    def restore(self):
+        """Idempotent. True when the conf is back exactly as it was."""
+        if not self.applied or self.restored:
+            return True
+        try:
+            if self.original is None:
+                try:
+                    os.unlink(self.path)
+                except FileNotFoundError:
+                    pass
+                ok = not os.path.exists(self.path)
+            else:
+                self._write(self.original)
+                with open(self.path, "rb") as f:
+                    ok = f.read() == self.original
+        except OSError as e:
+            print(f"ERROR restoring {self.path}: {e}", file=sys.stderr)
+            ok = False
+        if ok:
+            self.restored = True
+            try:
+                os.unlink(self.backup)
+            except OSError:
+                pass
+            print(f"Restored {self.path} (byte for byte).")
+        else:
+            print(f"\n!!! COULD NOT RESTORE {self.path}. Run this to fix it:\n    {self.restore_command()}\n",
+                  file=sys.stderr)
+        return ok
+
+
+class LiveReceiver(threading.Thread):
+    """Reads the tracker's hand packets from UDP; while a pose is being recorded keeps the decoded hands."""
+
+    def __init__(self, port):
+        super().__init__(daemon=True)
+        import fht_wire
+        self.wire = fht_wire
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+        except OSError:
+            pass
+        self.sock.bind(("127.0.0.1", port))
+        self.sock.settimeout(0.2)
+        self.lock = threading.Lock()
+        self.rec = None
+        self.stop_flag = False
+        self.first = threading.Event()
+        self.ok = self.ahead = self.dup = self.bad = 0
+
+    def run(self):
+        while not self.stop_flag:
+            try:
+                data = self.sock.recv(4096)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            pk = self.wire.decode(data, quats=False)
+            with self.lock:
+                if pk is None:
+                    self.bad += 1
+                    continue
+                self.first.set()
+                if pk["flags"] & self.wire.FLAG_AHEAD:     # look-ahead prediction of the next frame, not a measurement
+                    self.ahead += 1
+                    continue
+                rec = self.rec
+                if rec is None:
+                    continue
+                if pk["sequence"] in rec["seen"]:          # same packet twice (e.g. local + PC output both on)
+                    self.dup += 1
+                    continue
+                rec["seen"].add(pk["sequence"])
+                rec["packets"].append(pk)
+                self.ok += 1
+
+    def start_recording(self):
+        with self.lock:
+            self.rec = dict(seen=set(), packets=[])
+
+    def stop_recording(self):
+        with self.lock:
+            r, self.rec = self.rec, None
+        return r["packets"] if r else []
+
+    def close(self):
+        self.stop_flag = True
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def frames_of(packets, k):
+    return [dict(ts=p["timestamp_ns"], tracked=p["hands"][k]["tracked"], conf=p["hands"][k]["confidence"],
+                 joints=p["hands"][k]["joints"] if p["hands"][k]["tracked"] else None) for p in packets]
+
+
+def pose_summary(pose, packets):
+    import scoring
+    parts = []
+    for k, side in enumerate(("left", "right")):
+        if pose["hand"] in ("both", side):
+            m = scoring.score_side(frames_of(packets, k), pose["fingers"])
+            ttf = m["time_to_first_track_s"]
+            parts.append(f"{side}: tracked {m['tracked_pct']:.0f}%, first {scoring.fmt(None if ttf is None else ttf * 1000)} ms, "
+                         f"fingers {scoring.fmt(m.get('finger_acc_mean_pct'))}%")
+    return "; ".join(parts)
+
+
+def resolve_run(name):
+    if os.path.isfile(os.path.join(name, "live_meta.json")):
+        return name
+    root = os.path.expanduser("~/hand-poses")
+    hits = []
+    for d in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        try:
+            with open(os.path.join(root, d, "live_meta.json")) as f:
+                if json.load(f).get("tag") == name:
+                    hits.append(os.path.join(root, d))
+        except (OSError, ValueError):
+            pass
+    if not hits:
+        raise SystemExit(f"no live run '{name}': not a session dir with live_meta.json, and no run with that tag in {root}")
+    return hits[-1]     # newest with that tag
+
+
+def load_run(name):
+    import scoring
+    d = resolve_run(name)
+    with open(os.path.join(d, "live_meta.json")) as f:
+        meta = json.load(f)
+    res = scoring.read_live_csv(os.path.join(d, "live_results.csv.gz"))
+    scored = scoring.score_session(dict(poses=meta["poses"]), res)
+    return d, meta, scored
+
+
+def compare_runs(a, b):
+    import scoring
+    runs = []
+    for n in (a, b):
+        d, meta, scored = load_run(n)
+        label = meta.get("tag") or os.path.basename(os.path.normpath(d))
+        if any(label == r[0] for r in runs):
+            label += " (" + os.path.basename(os.path.normpath(d)) + ")"
+        runs.append((label, meta, scored))
+    print(scoring.compare_report(runs))
+    return 0
+
+
+def run_live(args, poses, sdir):
+    import scoring
+    port = args.live_port
+    wait = args.connect_timeout if args.connect_timeout is not None else 45.0
+    cdir = conf_dir()
+    os.makedirs(sdir, exist_ok=True)
+    try:
+        recv = LiveReceiver(port)           # bind first: nothing is touched if the port is taken
+    except OSError as e:
+        print(f"ERROR: cannot listen on 127.0.0.1:{port}: {e}", file=sys.stderr)
+        return 1
+    lc = LiveConf(cdir, port)
+    meta = dict(tool="record_poses.py --live", version=VERSION, tag=args.tag, port=port, seconds=args.seconds,
+                started=datetime.now().isoformat(timespec="seconds"), settings={}, poses=[])
+    gz = None
+    rc = 0
+    restarted = False
+    old_term = signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(143)))
+    old_hup = signal.signal(signal.SIGHUP, lambda *_: (_ for _ in ()).throw(SystemExit(129)))
+    signal.signal(signal.SIGINT, signal.default_int_handler)   # also when started with SIGINT ignored (nohup, &)
+    try:
+        lc.apply()
+        orig_text = (lc.original or b"").decode("utf-8", "replace")
+        meta["settings"] = live_settings(cdir, orig_text)
+        with open(os.path.join(sdir, "conf_used.conf"), "w") as f:   # no pc_host: that is the user's PC address
+            f.write(strip_keys(orig_text, ("pc_host",)))
+        print(f"{len(poses)} poses x {args.seconds:g}s. handtracking.conf now sends the tracker's hands to "
+              f"127.0.0.1:{port} (original saved as {lc.backup}; restored when this ends).")
+        restarted = True
+        systemctl("restart")
+        gz = gzip.open(os.path.join(sdir, "live_results.csv.gz"), "wt", newline="")
+        wr = csv.writer(gz)
+        wr.writerow(scoring.LIVE_HEAD)
+        recv.start()
+        print(f"Waiting for the tracker's first packet (up to {wait:g} s) ...")
+        if not recv.first.wait(wait):
+            print("ERROR: no hand packets from the tracker. Is SteamVR / XRService running (the tracker only sends "
+                  "while camera frames arrive)? Check: journalctl --user -u fht-trackerd -n 30", file=sys.stderr)
+            return 1
+        print("Receiving.")
+        for i, pose in enumerate(poses):
+            while True:
+                print("\n" + "=" * 70 + f"\n  [{i + 1}/{len(poses)}]  {pose['text'].upper()}\n" + "=" * 70)
+                print(f"  labels: hand={pose['hand']} palm={pose['palm']} fingers={pose['fingers']}")
+                if not args.auto:
+                    speak(pose["text"])
+                    for n in (3, 2, 1):
+                        print(f"   {n} ...\a", flush=True)
+                        time.sleep(1)
+                    print("   RECORDING\a", flush=True)
+                recv.start_recording()
+                t0 = time.time()
+                try:
+                    while time.time() - t0 < args.seconds:
+                        time.sleep(0.02)
+                finally:
+                    pk = recv.stop_recording()
+                print(f"   {len(pk)} packets. " + (pose_summary(pose, pk) if pk else ""))
+                if not pk:
+                    print("   warning: no packets received!", file=sys.stderr)
+                ans = "" if args.auto else input("   Enter=keep  r=redo  s=skip  q=quit > ").strip().lower()
+                if ans == "r":
+                    continue
+                break
+            if ans == "s":
+                continue
+            for p in pk:
+                for k, side in enumerate(("left", "right")):
+                    wr.writerow(scoring.live_row(pose["id"], p["timestamp_ns"], side, p["hands"][k], p["sequence"], p["flags"]))
+            meta["poses"].append(dict(
+                id=pose["id"], instruction=pose["text"], hand=pose["hand"], palm=pose["palm"], fingers=pose["fingers"],
+                extra={k: v for k, v in pose.items() if k not in ("id", "text", "hand", "palm", "fingers")},
+                packets=len(pk)))
+            if ans == "q":
+                break
+    except KeyboardInterrupt:
+        print("\nInterrupted.")
+        rc = 130
+    except SystemExit as e:
+        rc = e.code if isinstance(e.code, int) else 1
+    except (RuntimeError, OSError) as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        rc = 1
+    finally:
+        old_int = signal.signal(signal.SIGINT, signal.SIG_IGN)   # nothing may interrupt the restore
+        recv.close()
+        ok = lc.restore()
+        if restarted and ok:
+            systemctl("restart")        # back to the user's own settings
+        elif restarted:
+            print("The tracker was NOT restarted with your settings; run the command above.", file=sys.stderr)
+            rc = rc or 5
+        if gz is not None:
+            gz.close()
+        signal.signal(signal.SIGTERM, old_term)
+        signal.signal(signal.SIGHUP, old_hup)
+        signal.signal(signal.SIGINT, old_int)
+    meta.update(finished=datetime.now().isoformat(timespec="seconds"), packets_ok=recv.ok, packets_ahead=recv.ahead,
+                packets_dup=recv.dup, packets_bad=recv.bad)
+    if meta["poses"]:
+        res = scoring.read_live_csv(os.path.join(sdir, "live_results.csv.gz"))
+        scored = scoring.score_session(dict(poses=meta["poses"]), res)
+        report = scoring.live_report(meta, scored)
+        with open(os.path.join(sdir, "report.md"), "w") as f:
+            f.write(report)
+        print("\n" + report)
+        kb = os.path.getsize(os.path.join(sdir, "live_results.csv.gz")) / 1024
+        print(f"Session saved in {sdir} (live_results.csv.gz {kb:.0f} KB, report.md, conf_used.conf, live_meta.json); "
+              "no camera images.")
+    with open(os.path.join(sdir, "live_meta.json"), "w") as f:
+        json.dump(meta, f, indent=2)
+    return rc
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", help="session dir (default ~/hand-poses/<timestamp>)")
@@ -354,8 +734,16 @@ def main(argv=None):
     ap.add_argument("--only", help="comma separated pose ids")
     ap.add_argument("--auto", action="store_true", help="no prompts/countdown, keep every pose (tests)")
     ap.add_argument("--min-free-gb", type=float, default=3.0)
-    ap.add_argument("--connect-timeout", type=float, default=5.0)
+    ap.add_argument("--connect-timeout", type=float, default=None,
+                    help="seconds to wait for the camtap connection (5) or, with --live, the first packet (45)")
+    ap.add_argument("--live", action="store_true", help="score the tracker's own output on the headset; saves no images")
+    ap.add_argument("--tag", help="name for this run (--live), e.g. the setting you are testing")
+    ap.add_argument("--live-port", type=int, default=LIVE_PORT, help="UDP port the tracker is pointed at (--live)")
+    ap.add_argument("--compare", nargs=2, metavar=("RUN1", "RUN2"),
+                    help="print two live runs side by side: session dirs, or tags found under ~/hand-poses")
     args = ap.parse_args(argv)
+    if args.compare:
+        return compare_runs(*args.compare)
 
     poses = POSES
     if args.only:
@@ -367,7 +755,12 @@ def main(argv=None):
             return 2
         poses = [p for p in POSES if p["id"] in want]
 
-    sdir = args.out or os.path.join(os.path.expanduser("~/hand-poses"), datetime.now().strftime("%Y%m%d_%H%M%S"))
+    sdir = args.out or os.path.join(os.path.expanduser("~/hand-poses"), datetime.now().strftime("%Y%m%d_%H%M%S") +
+                                    ("_" + re.sub(r"[^A-Za-z0-9._-]+", "_", args.tag) if args.tag else ""))
+    if args.live:
+        return run_live(args, poses, sdir)
+    if args.connect_timeout is None:
+        args.connect_timeout = 5.0
     os.makedirs(sdir, exist_ok=True)
     est = len(poses) * args.seconds * EST_FPS_PER_NODE * EST_NODES * EST_BYTES_PER_FRAME
     free = shutil.disk_usage(sdir).free
