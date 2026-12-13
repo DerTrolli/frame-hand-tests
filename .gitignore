@@ -1,0 +1,13 @@
+# Never commit recordings, headset calibration (holds the serial number) or model files (UmeTrack is CC BY-NC).
+sessions/
+hand-poses/
+*.raw
+*.raw.z
+xrservice*.json
+!bench/tests/**
+device/
+scores/
+.cache/
+bench/build/
+__pycache__/
+venv/
