@@ -25,4 +25,30 @@ side already followed elsewhere (> 15 cm away) while the other side is free goes
   frames are finds of both hands in one search, which the test doesn't cover).
 - Cost: one extra hand through the network for 2 frames per new hand.
 
+On the Frame (2026-12-14) the patched tracker ran from 12:40; its left/right tests fired and chose with clear
+margins (e.g. unc 0.0254 vs 0.0324).
+
+## 0002: a second hand isn't a duplicate of the first
+
+**Problem.** UmeFrame skips a find as "a hand already followed" when it lines up within 10 degrees of a followed
+hand as seen from *any one* of the 4 cameras (Meta's detector guesses depth, so a re-find of the same hand can land
+far from it along a camera ray). Two hands held still side by side often line up from one side camera. On the Frame
+(2026-12-14, 13:06-13:07) the right hand touched a panel while the left was found about 8 times and skipped every
+time as "already followed", so the left hand was gone for 90 s.
+
+**Fix.** A find counts as the same hand only if it lines up from at least 2 cameras
+(`umetrack_duplicate_min_cameras`, 1 = old rule). A find over 15 cm from the followed hand that is still skipped 3
+times in a row (at most 3 s apart) while the other side is free is tried as the other hand
+(`umetrack_duplicate_retry_after`, 0 = never); UmeTrack's own score drops it if it isn't a hand. The log says
+"trying it as a new hand" or "lined up with it from N camera(s) only: kept", and the 2 s summary counts "kept as
+new hands".
+
+**Evidence (offline).**
+- Geometry simulation with a 4-camera layout (`/tmp`-only script, results here): true re-finds of the same hand with
+  depth off by x0.6-1.4 line up from 2+ cameras 100% of the time (99% for x0.4-2.0). Two real hands 15-45 cm apart
+  are wrongly skipped 5.7% of the time with the old rule and 3.7% with 2 cameras; the retry rule covers hands that
+  stay lined up.
+- Replay of UmeTrack's sample (one hand): within run-to-run noise (all 67.5-70.1% vs 68.8% before); the new rules
+  never fired. UmeFrame's tests pass.
+
 Not yet run on a Frame.
