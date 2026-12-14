@@ -484,3 +484,21 @@ def test_gazed_off_publishes_no_valid_ray(tmp_path):
         p.wait(5)
         stop.set()
         th.join()
+
+
+def test_fixation_lock_holds_still_and_breaks_the_chase():
+    st = gazed.Steady(2.0)
+    first = [st(10.0, 0.0), st(10.4, 0.2), st(9.8, -0.2)]  # land and settle
+    v = first[-1]
+    assert abs(v[0] - 10.07) < 0.01
+    # The eye chases the cursor: each look at it reads 1.5 deg further right; inside the lock nothing moves.
+    for _ in range(10):
+        assert st(v[0] - 1.5, v[1]) == v
+    # A real look elsewhere jumps at once.
+    assert st(0.0, 0.0) == (0.0, 0.0)
+
+
+def test_fixation_lock_off():
+    st = gazed.Steady(0.0)
+    st(1.0, 1.0)
+    assert st(1.2, 1.0) == (1.2, 1.0)

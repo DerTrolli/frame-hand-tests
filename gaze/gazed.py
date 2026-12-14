@@ -38,8 +38,6 @@ MAGIC = 0x31505A47
 SIZE = 32
 CALIB_PATH = os.environ.get("GAZEPINCH_CONFIG", os.path.expanduser("~/.config/gazepinch")) + "/calibration.json"
 
-FIX_DEG = 1.5  # within this of the steadied ray it's the same fixation: smooth it
-FIX_ALPHA = 0.35  # smoothing weight of a new sample inside a fixation (15 Hz samples)
 HOLD_S = 0.4  # keep the last good ray this long through a blink or a lost eye
 STATE_PATH = os.path.join(os.path.dirname(CALIB_PATH), "state.json")
 
@@ -124,21 +122,33 @@ def beep(on: bool):
 
 
 class Steady:
-    """Fixation filter: smooth small moves, follow saccades at once."""
+    """Fixation lock: the ray holds still while the eyes stay within LOCK_DEG of where it settled, and
+    jumps on as soon as they look clearly elsewhere.
 
-    def __init__(self):
+    User, 2026-12-14 (v3 test): a cursor that drifts near the target "automatically attracts my eye", and
+    looking at it makes it "drift even further". Tracker error is ~1-2 deg, so a looked-at cursor reads
+    ~1-2 deg off itself: inside the lock it doesn't move, which breaks that chase. The landing spot is the
+    average of the first SETTLE samples of a new fixation (one sample alone is ~1 deg noisy).
+    """
+    LOCK_DEG = 2.0
+    SETTLE = 3
+
+    def __init__(self, lock_deg: float = LOCK_DEG):
+        self.lock_deg = lock_deg
         self.v = None
+        self.settling: list = []
 
     def __call__(self, yaw, pitch):
-        if self.v is None:
-            self.v = (yaw, pitch)
-            return self.v
-        d = math.hypot((yaw - self.v[0]) * math.cos(math.radians(pitch)), pitch - self.v[1])
-        if d > FIX_DEG:
-            self.v = (yaw, pitch)
-        else:
-            a = FIX_ALPHA
-            self.v = (self.v[0] + a * (yaw - self.v[0]), self.v[1] + a * (pitch - self.v[1]))
+        if self.v is not None:
+            d = math.hypot((yaw - self.v[0]) * math.cos(math.radians(pitch)), pitch - self.v[1])
+            if d <= self.lock_deg:
+                if self.settling and len(self.settling) < self.SETTLE:
+                    self.settling.append((yaw, pitch))
+                    n = len(self.settling)
+                    self.v = (sum(p[0] for p in self.settling) / n, sum(p[1] for p in self.settling) / n)
+                return self.v
+        self.v = (yaw, pitch)  # a new fixation: jump there, then settle on its first few samples
+        self.settling = [(yaw, pitch)]
         return self.v
 
 
@@ -196,6 +206,8 @@ def gaze_of(s, corr: dict, source: str):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--print", action="store_true")
+    ap.add_argument("--lock-deg", type=float, default=Steady.LOCK_DEG,
+                    help="fixation lock radius: the ray holds still while the eyes stay this close (0 = off)")
     ap.add_argument("--on", action="store_true", help="start with gaze aim on (default: as last left)")
     ap.add_argument("--no-blink-toggle", action="store_true", help="ignore double blinks")
     ap.add_argument("--source", choices=("avg", "comb", "left", "right"), default="avg",
@@ -213,7 +225,7 @@ def main() -> int:
     calib_mtime = os.path.getmtime(CALIB_PATH) if calibrated else 0
     print(f"gazed: {'calibrated' if calibrated else 'NOT calibrated (run gazecal.py)'}; writing {a.ray_file}", flush=True)
     ef = eyemmap.EyeFile(a.eye_file)
-    steady = Steady()
+    steady = Steady(a.lock_deg)
     enabled = True if a.on else load_enabled()
     toggle = DoubleBlink()
     print(f"gazed: gaze aim {'ON' if enabled else 'off'} (double blink toggles)", flush=True)
