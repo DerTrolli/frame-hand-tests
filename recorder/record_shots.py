@@ -20,9 +20,10 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import record_poses as rp  # noqa: E402
 
-VERSION = "0.3"
+VERSION = "0.4"
 IR_LED = "/sys/class/leds/mp3317-scene-illum-ir/brightness"
 GX, GY = 16, 12
+MIN_HAND = 0.04
 
 # --------------------------------------------------------------------------
 # The shot sheet: edit here. Rows = lighting, columns = positions; every cell is recorded once per session.
@@ -215,7 +216,11 @@ def check_shot(shot, counts, grids, ref, templates, ir, light, expect_cameras=2)
     tfrac = [mean(t) for t in templates.values()]
     need = max(0.01, 0.3 * min(tfrac)) if tfrac else 0.01
     if shot["hands"]:
-        res.append(("hand seen", frac >= need, f"{frac * 100:.1f}% of the picture differs from no hands (needs {need * 100:.1f}%)"))
+        # A hand held up in view changes at least 4% of the cameras' pictures (first Frame sessions: 6-35%; 2.6% was a
+        # hand still on its way up, and as the side template it then failed every right-hand shot after it).
+        need = max(need, MIN_HAND)
+        res.append(("hand seen", frac >= need, f"{frac * 100:.1f}% of the picture differs from no hands (needs {need * 100:.1f}%)"
+                    + ("" if frac >= need else ": hold the hand higher, in front of your chest, before the beep")))
     else:
         res.append(("no hands", frac < need, f"{frac * 100:.1f}% of the picture differs from no hands"))
     if shot["side_check"] and len(shot["hands"]) == 1 and len(templates) == 2:

@@ -58,6 +58,11 @@ class Checks(unittest.TestCase):
         r = result(rs.check_shot(shot("l_palm"), COUNTS, grids({"0": [], "1": []}), REF, TPL, 0, "C"))
         self.assertIs(r["hand seen"], False)
 
+    def test_small_hand_is_flagged(self):
+        tiny = [(200, 80, 215, 100, 200)]
+        r = result(rs.check_shot(shot("r_palm"), COUNTS, grids({"0": tiny, "1": tiny}), REF, {}, 0, "C"))
+        self.assertIs(r["hand seen"], False)
+
     def test_hand_in_no_hands_shot(self):
         r = result(rs.check_shot(dict(rs.REF, id="none2"), COUNTS, grids({"0": RIGHT, "1": RIGHT}), REF, TPL, 0, "C"))
         self.assertIs(r["no hands"], False)
