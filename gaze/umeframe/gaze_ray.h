@@ -119,4 +119,74 @@ private:
     time_t last_try_ = -1;
 };
 
+// Head-relative yaw (+left) and pitch (+up), degrees, of a world orientation's forward (-Z) axis.
+template <class Q>
+inline void head_relative(const Q& head, const Q& look, float& yaw, float& pitch) {
+    // rel = conj(head) * look
+    const float hw = head.w, hx = -head.x, hy = -head.y, hz = -head.z;
+    const float w = hw * look.w - hx * look.x - hy * look.y - hz * look.z;
+    const float x = hw * look.x + hx * look.w + hy * look.z - hz * look.y;
+    const float y = hw * look.y - hx * look.z + hy * look.w + hz * look.x;
+    const float z = hw * look.z + hx * look.y - hy * look.x + hz * look.w;
+    // forward = rel * (0,0,-1): the negated third column of its rotation matrix
+    const float fx = -(2 * (x * z + w * y)), fy = -(2 * (y * z - w * x)), fz = -(1 - 2 * (x * x + y * y));
+    yaw = std::atan2(-fx, -fz) * 180.0f / float(M_PI);
+    pitch = std::atan2(fy, std::sqrt(fx * fx + fz * fz)) * 180.0f / float(M_PI);
+}
+
+// Writes nudge lessons for gazed: where the cursor was (the gaze) and where the user moved it to (what they
+// looked at). /dev/shm/gazepinch-lesson, 32 bytes, little-endian, seqlocked like the ray:
+//   0 u32 magic 'GZL1'  4 u32 seq  8 f32 raw yaw  12 f32 raw pitch  16 f32 target yaw  20 f32 target pitch
+//   24 f64 t (CLOCK_MONOTONIC_RAW s)
+class LessonWriter {
+public:
+    static constexpr const char* kPath = "/dev/shm/gazepinch-lesson";
+    static constexpr uint32_t kMagic = 0x314C5A47;  // "GZL1"
+
+    ~LessonWriter() {
+        if (map_) ::munmap(map_, 32);
+    }
+
+    template <class Q>
+    bool send(const Q& head, const Q& raw, const Q& target) {
+        if (!map_ && !open_map()) return false;
+        float v[4];
+        head_relative(head, raw, v[0], v[1]);
+        head_relative(head, target, v[2], v[3]);
+        timespec now{};
+        clock_gettime(CLOCK_MONOTONIC_RAW, &now);
+        const double t = double(now.tv_sec) + now.tv_nsec * 1e-9;
+        ++seq_;  // odd: writing
+        std::memcpy(map_ + 4, &seq_, 4);
+        std::atomic_thread_fence(std::memory_order_release);
+        std::memcpy(map_ + 8, v, 16);
+        std::memcpy(map_ + 24, &t, 8);
+        std::atomic_thread_fence(std::memory_order_release);
+        ++seq_;
+        std::memcpy(map_ + 4, &seq_, 4);
+        return true;
+    }
+
+private:
+    bool open_map() {
+        const int fd = ::open(kPath, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+        if (fd < 0) return false;
+        if (::ftruncate(fd, 32) != 0) {
+            ::close(fd);
+            return false;
+        }
+        void* m = ::mmap(nullptr, 32, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        ::close(fd);
+        if (m == MAP_FAILED) return false;
+        map_ = static_cast<unsigned char*>(m);
+        std::memcpy(&seq_, map_ + 4, 4);  // carry on from an earlier driver run
+        seq_ &= ~1u;
+        const uint32_t magic = kMagic;
+        std::memcpy(map_, &magic, 4);
+        return true;
+    }
+    unsigned char* map_ = nullptr;
+    uint32_t seq_ = 0;
+};
+
 }  // namespace gazepinch

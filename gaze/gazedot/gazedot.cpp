@@ -55,6 +55,24 @@ vr::HmdMatrix34_t DotPose(float yaw_deg, float pitch_deg) {
 }  // namespace
 
 int main(int argc, char **argv) {
+    // gazedot --laser-width <scale>: set SteamVR's dashboard laser beam width (0 hides the beam, the hit dot
+    // stays; 1 is the default) and quit. SteamVR applies it at its next start (Frametop found the compositor
+    // ignores live changes). Prints the old value so it can be put back.
+    if (argc == 3 && std::strcmp(argv[1], "--laser-width") == 0) {
+        vr::EVRInitError e = vr::VRInitError_None;
+        if (!vr::VR_Init(&e, vr::VRApplication_Utility)) {
+            std::fprintf(stderr, "gazedot: VR_Init failed: %s\n", vr::VR_GetVRInitErrorAsEnglishDescription(e));
+            return 2;
+        }
+        vr::EVRSettingsError se = vr::VRSettingsError_None;
+        const float old = vr::VRSettings()->GetFloat("dashboard", "laserRayWidthScale", &se);
+        std::printf("laserRayWidthScale was %g%s\n", old, se == vr::VRSettingsError_None ? "" : " (unset: default 1)");
+        vr::VRSettings()->SetFloat("dashboard", "laserRayWidthScale", float(std::atof(argv[2])), &se);
+        std::printf("laserRayWidthScale = %s (%s); restart SteamVR to see it\n", argv[2],
+                    se == vr::VRSettingsError_None ? "saved" : "FAILED");
+        vr::VR_Shutdown();
+        return se == vr::VRSettingsError_None ? 0 : 5;
+    }
     if (argc < 2) {
         std::fprintf(stderr, "usage: gazedot <dot.png>\n");
         return 1;

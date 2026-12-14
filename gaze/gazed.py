@@ -40,6 +40,94 @@ CALIB_PATH = os.environ.get("GAZEPINCH_CONFIG", os.path.expanduser("~/.config/ga
 
 HOLD_S = 0.4  # keep the last good ray this long through a blink or a lost eye
 STATE_PATH = os.path.join(os.path.dirname(CALIB_PATH), "state.json")
+LESSONS_PATH = os.path.join(os.path.dirname(CALIB_PATH), "lessons.jsonl")
+LESSON_SHM = "/dev/shm/gazepinch-lesson"
+
+
+class Lessons:
+    """Learning from nudges: a correction field over the view, added on top of the dot calibration.
+
+    The UmeFrame driver reports each middle-pinch nudge (where the cursor was, where the user moved it).
+    Near a lesson the gaze moves by part of its correction: sum(w*d) / (1 + sum(w)), with w falling off
+    over SIGMA_DEG and halving every HALF_LIFE_S. One lesson moves its spot halfway, two by 2/3, and so
+    on, so a single bad nudge can't throw everything off. Recency matters because SteamVR restarts its
+    eye model on every restart (2026-12-14: the error moved between runs), so new lessons outweigh old.
+    """
+    SIGMA_DEG = 12.0
+    HALF_LIFE_S = 3600.0
+    MAX = 60
+    MAX_DELTA_DEG = 10.0  # a bigger "correction" was a drag or a different target, not a miss
+
+    def __init__(self, path: str | None = None):
+        self.path = path
+        self.items: list = []  # (wall time, yaw, pitch, dyaw, dpitch)
+        if path and os.path.exists(path):
+            try:
+                with open(path) as f:
+                    for line in f:
+                        d = json.loads(line)
+                        self.items.append((d["t"], d["yaw"], d["pitch"], d["dyaw"], d["dpitch"]))
+            except (OSError, ValueError, KeyError):
+                self.items = []
+            self.items = self.items[-self.MAX:]
+
+    def add(self, raw, target, now: float | None = None) -> bool:
+        dy, dp = target[0] - raw[0], target[1] - raw[1]
+        if math.hypot(dy, dp) > self.MAX_DELTA_DEG or math.hypot(dy, dp) < 0.2:
+            return False
+        item = (now if now is not None else time.time(), raw[0], raw[1], dy, dp)
+        self.items = (self.items + [item])[-self.MAX:]
+        if self.path:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            with open(self.path, "a") as f:
+                f.write(json.dumps(dict(zip(("t", "yaw", "pitch", "dyaw", "dpitch"), item))) + "\n")
+        return True
+
+    def correction(self, yaw, pitch, now: float | None = None):
+        if not self.items:
+            return 0.0, 0.0
+        now = now if now is not None else time.time()
+        sw = sy = sp = 0.0
+        for t, ly, lp, dy, dp in self.items:
+            d2 = ((yaw - ly) * math.cos(math.radians(pitch))) ** 2 + (pitch - lp) ** 2
+            w = math.exp(-d2 / (2 * self.SIGMA_DEG ** 2)) * 0.5 ** (max(0.0, now - t) / self.HALF_LIFE_S)
+            sw += w
+            sy += w * dy
+            sp += w * dp
+        return sy / (1 + sw), sp / (1 + sw)
+
+    def forget(self):
+        self.items = []
+        if self.path and os.path.exists(self.path):
+            os.replace(self.path, self.path + ".old")
+
+
+class LessonReader:
+    """Reads the driver's lesson file (seqlocked, see gaze_ray.h)."""
+
+    def __init__(self, path: str = LESSON_SHM):
+        self.path = path
+        self.seq = None
+
+    def poll(self):
+        try:
+            with open(self.path, "rb") as f:
+                b = f.read(32)
+        except OSError:
+            return None
+        if len(b) < 32 or struct.unpack_from("<I", b, 0)[0] != 0x314C5A47:
+            return None
+        seq = struct.unpack_from("<I", b, 4)[0]
+        if seq & 1:
+            return None
+        if self.seq is None:  # what was there before we started is old news
+            self.seq = seq
+            return None
+        if seq == self.seq:
+            return None
+        self.seq = seq
+        ry, rp, ty, tp = struct.unpack_from("<4f", b, 8)
+        return (ry, rp), (ty, tp)
 
 
 class DoubleBlink:
@@ -228,6 +316,9 @@ def main() -> int:
     steady = Steady(a.lock_deg)
     enabled = True if a.on else load_enabled()
     toggle = DoubleBlink()
+    lessons = Lessons(LESSONS_PATH)
+    lesson_in = LessonReader()
+    print(f"gazed: {len(lessons.items)} nudge lessons loaded", flush=True)
     print(f"gazed: gaze aim {'ON' if enabled else 'off'} (double blink toggles)", flush=True)
     last_good = None  # (t, yaw, pitch)
     last_t = None
@@ -260,7 +351,14 @@ def main() -> int:
             ray.publish(s.t, 0.0, 0.0, flags)
             continue
         if ok:
-            yaw, pitch = steady(*gaze_of(s, corr, a.source))
+            got = lesson_in.poll()
+            if got and lessons.add(*got):
+                print(f"gazed: lesson {got[0][0]:.1f},{got[0][1]:.1f} -> {got[1][0]:.1f},{got[1][1]:.1f} "
+                      f"({len(lessons.items)} kept)", flush=True)
+                steady.v = None  # take the new correction at once
+            gy, gp = gaze_of(s, corr, a.source)
+            cy, cp = lessons.correction(gy, gp)
+            yaw, pitch = steady(gy + cy, gp + cp)
             last_good = (s.t, yaw, pitch)
             ray.publish(s.t, yaw, pitch, flags | 1)
             n_pub += 1

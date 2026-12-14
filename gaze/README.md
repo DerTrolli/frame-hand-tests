@@ -63,3 +63,15 @@ Never run this during a hand test-kit `--live` run (`local_driver=0` leaves Stea
   -DOPENVR_INCLUDE_DIR=<dir with openvr_driver.h v2.15.6> -DFHT_BUILD_SETTINGS=OFF -DFHT_BUILD_TESTS=OFF
   "-DCMAKE_SHARED_LINKER_FLAGS=-static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL"`
   and `cmake --build build-arm --target driver_fht`.
+
+## Learning from use (v4)
+
+- A **middle pinch** (thumb to middle finger) locks the cursor where you looked and lets the hand nudge it,
+  without clicking. On release the driver writes a lesson (`/dev/shm/gazepinch-lesson`: where the cursor
+  was and where you moved it, head-relative). The nudged spot is held 1.5 s so an index pinch clicks there.
+- `gazed.py` keeps the lessons (`~/.config/gazepinch/lessons.jsonl`) as a correction field over the view:
+  near a lesson the gaze moves by sum(w·d)/(1+sum(w)), with w falling off over 12° and halving every hour.
+  Newer lessons win, since SteamVR restarts its eye model on every restart. Moves over 10° don't count.
+- **No beam:** `gazedot --laser-width 0` sets SteamVR's `dashboard.laserRayWidthScale` (applied at the next
+  SteamVR start; Frametop found live changes are ignored). Only the hit dot stays. It applies to every
+  laser, including the hand's. `gazedot --laser-width 1` puts the default back.
