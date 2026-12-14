@@ -4,7 +4,7 @@
 find_driver() {  # prints the one UmeFrame driver_fht.so, or fails
   local dirs=() d f found=()
   if [ -n "${FHT_SEARCH_DIRS+x}" ]; then IFS=: read -r -a dirs <<<"$FHT_SEARCH_DIRS"
-  else dirs=("$HOME/.local/share/Steam" "$HOME/.steam"); fi
+  else dirs=("$HOME/.local/share/frame-hand-tracking" "$HOME/.local/share/Steam" "$HOME/.steam"); fi
   for d in "${dirs[@]}"; do
     [ -d "$d" ] || continue
     while IFS= read -r -d '' f; do found+=("$(realpath "$f")"); done \

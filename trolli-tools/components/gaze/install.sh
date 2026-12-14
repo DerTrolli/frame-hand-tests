@@ -23,4 +23,7 @@ mkdir -p "$UNITS"
 cp "$DEST/systemd/gazed.service" "$DEST/systemd/gazehit.service" "$UNITS/"
 "$S" --user daemon-reload || echo "warning: systemctl --user daemon-reload failed" >&2
 [ ${#running[@]} -eq 0 ] || "$S" --user start "${running[@]}" || true
+# A hand-started gazed from the ~/gazepinch beta would fight this one over the gaze ray.
+if pkill -f "$HOME/gazepinch/gazed.py" 2>/dev/null; then echo "stopped the old gazed from ~/gazepinch"; fi
+[ ! -f "$HOME/gazepinch/gazed.py" ] || echo "the old beta files in ~/gazepinch are left in place (they hold driver backups); they are no longer used"
 echo "gaze $(cat "$DEST/VERSION") installed in $DEST"

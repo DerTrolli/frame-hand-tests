@@ -4,4 +4,7 @@
 # driver.txt is not changed (touch stays off).
 set -euo pipefail
 [ -f "$TT_PAYLOAD/install.sh" ] || { echo "payload has no install.sh" >&2; exit 1; }
-bash "$TT_PAYLOAD/install.sh" --pkg "$TT_PAYLOAD"
+# shellcheck source=components/hand-driver/lib.sh
+. "$(dirname "$0")/../hand-driver/lib.sh"
+drv="$(find_driver)" || { echo "UmeFrame's driver_fht.so not found" >&2; exit 1; }
+bash "$TT_PAYLOAD/install.sh" --pkg "$TT_PAYLOAD" --driver "$drv"

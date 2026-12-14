@@ -92,6 +92,13 @@ installed_version() {
   fi
   [ -s "$STATE/$id/version" ] && head -n1 "$STATE/$id/version"
 }
+# An older install made by hand, which installing takes over ("found <note>" from status.sh).
+found_note() {
+  local s="$TT_ROOT/components/$1/status.sh" out
+  [ -f "$s" ] || return 1
+  out="$(TT_STATE="$STATE/$1" bash "$s" 2>/dev/null </dev/null | head -n1)"
+  case "$out" in "found "*) printf '%s' "${out#found }" ;; *) return 1 ;; esac
+}
 # Newest version: latest.sh if the tool has one (asks GitHub), else component.conf.
 latest_version() {
   local id="$1" l="$TT_ROOT/components/$1/latest.sh"
@@ -104,11 +111,12 @@ installed_ids() {
 }
 
 status_line() {  # status_line ID -> human status
-  local id="$1" cur new
+  local id="$1" cur new found
   if ! available "$id"; then printf '%scoming soon%s' "$D" "$N"; return; fi
   cur="$(installed_version "$id")" || cur=""
   new="$(latest_version "$id")"
-  if [ -z "$cur" ]; then printf 'not installed%s' "${new:+ ${D}($new available)$N}"
+  if [ -z "$cur" ] && found="$(found_note "$id")"; then printf '%s%s, install %s to take it over%s' "$Y" "$found" "$new" "$N"
+  elif [ -z "$cur" ]; then printf 'not installed%s' "${new:+ ${D}($new available)$N}"
   elif [ -n "$new" ] && [ "$new" != "$cur" ]; then printf '%sinstalled %s, update %s available%s' "$Y" "$cur" "$new" "$N"
   else printf '%sinstalled %s%s' "$G" "$cur" "$N"; fi
 }

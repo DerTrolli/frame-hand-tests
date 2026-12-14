@@ -51,7 +51,7 @@ ORIG_PATH="$PATH"
 setup
 tt list
 check "list shows every tool" '[ "$RC" = 0 ] && [ "$(echo "$OUT" | wc -l)" = 5 ]'
-check "list order and status" 'echo "$OUT" | head -1 | grep -q "^frame-cord .*not installed (1.0.0 available)" && echo "$OUT" | grep -q "^gaze .*not installed (0.5.0 available)" && echo "$OUT" | grep -q "^hand-tracking .*coming soon"'
+check "list order and status" 'echo "$OUT" | head -1 | grep -q "^frame-cord .*not installed (1.0.0 available)" && echo "$OUT" | grep -q "^gaze .*not installed (0.5.1 available)" && echo "$OUT" | grep -q "^hand-tracking .*coming soon"'
 tt install hand-tracking
 check "coming-soon tool refuses install" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "not ready yet"'
 tt install nope
@@ -194,6 +194,28 @@ tt uninstall touch gaze hand-driver
 check "real payloads: full removal restores UmeFrame" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/driver_fht.so")" = "umeframe original" ]'
 teardown
 
+# 6d. the real Frame layout: UmeFrame's own folder, the gaze/touch betas
+setup
+unset FHT_SEARCH_DIRS
+rm -rf "$HOME/.local/share/Steam"
+DRV_DIR="$HOME/.local/share/frame-hand-tracking/driver/fht/bin/linuxarm64"
+mkdir -p "$DRV_DIR" "$HOME/gazepinch" "$HOME/handtouch/backup"
+echo "umeframe original" >"$HOME/gazepinch/driver_fht.so.orig"; touch -d '2026-12-13 20:00' "$HOME/gazepinch/driver_fht.so.orig"
+echo "touch beta1" >"$HOME/handtouch/backup/driver_fht.so.abc123"; touch -d '2026-12-14 01:00' "$HOME/handtouch/backup/driver_fht.so.abc123"
+echo "touch beta2" >"$DRV_DIR/driver_fht.so"
+echo "# old" >"$HOME/gazepinch/gazed.py"
+tt list
+check "hand-installed gaze beta is detected" 'echo "$OUT" | grep -q "^gaze .*hand-installed beta in ~/gazepinch, install 0.5.1 to take it over"'
+tt install gaze touch
+check "driver found in UmeFrame's own folder" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/driver_fht.so")" = "combined driver v1" ]'
+check "oldest beta backup is taken as the original" '[ "$(cat "$TT_HOME/state/hand-driver/backup/driver_fht.so")" = "umeframe original" ]'
+check "touch install gets the driver path" '[ -x "$HOME/.local/bin/touchd" ]'
+tt list
+check "gaze now shows installed" 'echo "$OUT" | grep -q "^gaze .*installed 0.5.1$"'
+tt uninstall touch gaze hand-driver
+check "removal puts UmeFrame's original back" '[ "$(cat "$DRV_DIR/driver_fht.so")" = "umeframe original" ]'
+teardown
+
 # 7. gaze select: install (off), timed trial, stop, remove
 setup
 tt install gaze
@@ -202,7 +224,7 @@ check "gaze installs with the hand driver, from the bundled payload" '[ "$RC" = 
 check "gaze units installed but not enabled" '[ -f "$HOME/.config/systemd/user/gazed.service" ] && ! grep -q "enable" "$FAKE_NET/systemctl.log"'
 check "gaze leaves gaze_aim alone on install" '! grep -qs gaze_aim "$HOME/.config/frame-hand-tracking/driver.txt"'
 tt list
-check "gaze shows installed 0.5.0" 'echo "$OUT" | grep -q "^gaze .*installed 0.5.0$"'
+check "gaze shows installed 0.5.1" 'echo "$OUT" | grep -q "^gaze .*installed 0.5.1$"'
 tt try gaze 5
 check "trial: gaze_aim on, three timed units, reset timer" '[ "$RC" = 0 ] && grep -q "^gaze_aim = both" "$HOME/.config/frame-hand-tracking/driver.txt" && [ "$(grep -c "RuntimeMaxSec=" "$FAKE_NET/systemd-run.log")" = 3 ] && grep -q -- "--on-active=300s .*stop.sh" "$FAKE_NET/systemd-run.log" && grep -q -- "trolli-tools --minutes 5" "$FAKE_NET/systemd-run.log"'
 tt try gaze 500
@@ -213,8 +235,8 @@ tt try touch
 check "try on a tool without trial mode fails" '[ "$RC" != 0 ]'
 tt uninstall gaze
 check "gaze removed with its units" '[ "$RC" = 0 ] && [ ! -e "$G" ] && [ ! -f "$HOME/.config/systemd/user/gazed.service" ]'
-mkdir -p "$TT_ROOT/payloads.bak"; mv "$TT_ROOT/payloads/gaze-0.5.0.tar.gz" "$TT_ROOT/payloads.bak/"
-echo junk >"$TT_ROOT/payloads/gaze-0.5.0.tar.gz"
+mkdir -p "$TT_ROOT/payloads.bak"; mv "$TT_ROOT/payloads/gaze-0.5.1.tar.gz" "$TT_ROOT/payloads.bak/"
+echo junk >"$TT_ROOT/payloads/gaze-0.5.1.tar.gz"
 tt install gaze
 check "damaged bundled payload refused" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "checksum mismatch" && [ ! -e "$G" ]'
 teardown
