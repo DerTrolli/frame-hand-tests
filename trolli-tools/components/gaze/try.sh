@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Time-boxed trial: runs gazed, gazehit and the Trolli Tools tab for N minutes
+# (default 10), with gaze_aim = both. Afterwards everything stops on its own and
+# gaze_aim goes back to off. Nothing is enabled at login.
+set -euo pipefail
+# shellcheck source=components/hand-driver/lib.sh
+. "$(dirname "$0")/../hand-driver/lib.sh"
+min="${1:-10}"
+case "$min" in ''|*[!0-9]*) echo "minutes must be a number" >&2; exit 1 ;; esac
+[ "$min" -ge 1 ] && [ "$min" -le 60 ] || { echo "pick 1 to 60 minutes" >&2; exit 1; }
+DEST="$HOME/.local/share/trolli-tools/gaze"
+[ -x "$DEST/tab/trolli-tools" ] || { echo "Gaze select is not installed" >&2; exit 1; }
+R=${SYSTEMD_RUN:-systemd-run}
+sec=$((min * 60))
+for u in tt-try-gazed tt-try-gazehit tt-try-tab tt-try-reset; do "${SYSTEMCTL:-systemctl}" --user stop "$u.service" "$u.timer" >/dev/null 2>&1 || true; done
+set_key gaze_aim both
+"$R" --user --quiet --collect --unit=tt-try-gazed -p RuntimeMaxSec="$sec" /usr/bin/python3 "$DEST/lib/gazed.py"
+"$R" --user --quiet --collect --unit=tt-try-gazehit -p RuntimeMaxSec="$sec" "$DEST/bin/gazehit" --minutes "$min"
+"$R" --user --quiet --collect --unit=tt-try-tab -p RuntimeMaxSec="$((sec + 30))" "$DEST/tab/trolli-tools" --minutes "$min"
+"$R" --user --quiet --collect --unit=tt-try-reset --on-active="${sec}s" /bin/bash "$(cd "$(dirname "$0")" && pwd)/stop.sh"
+echo "Gaze select is on for $min minutes. Open the SteamVR dashboard: the Trolli Tools tab switches modes."
+echo "It all stops by itself after that. Stop it early with: trolli-tools stop gaze"

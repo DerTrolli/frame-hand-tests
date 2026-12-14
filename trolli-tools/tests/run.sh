@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2034  # checks are eval'd strings on purpose
+# Offline tests for Trolli Tools: fake HOME, fake network (curl), fake systemctl.
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(dirname "$HERE")"
+PASS=0; FAIL=0
+ok()   { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
+bad()  { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '%s\n' "$2" | sed 's/^/     /'; }
+check() { if eval "$2"; then ok "$1"; else bad "$1" "${OUT:-}"; fi; }
+
+setup() {
+  T="$(mktemp -d)"
+  export HOME="$T/home" FAKE_NET="$T/net" TT_HOME="$T/home/.local/share/trolli-tools"
+  export TT_ALLOW_ROOT=1 TT_NO_SELF_UPDATE=1 TT_STDIN=1 SYSTEMCTL="$FAKE_NET/systemctl" NO_COLOR=1
+  mkdir -p "$HOME" "$FAKE_NET/bin"
+  cp "$HERE/fixtures/fake-curl" "$FAKE_NET/bin/curl"
+  cp "$HERE/fixtures/fake-systemctl" "$FAKE_NET/systemctl"
+  printf '#!/bin/sh\necho "systemd-run $*" >>"$FAKE_NET/systemd-run.log"\n' >"$FAKE_NET/systemd-run"; chmod +x "$FAKE_NET/systemd-run"
+  export SYSTEMD_RUN="$FAKE_NET/systemd-run"
+  cp "$HERE/fixtures/frame-cord-install.sh" "$FAKE_NET/"
+  echo 1.0.0 >"$FAKE_NET/fc-version"
+  echo '{"tag_name": "app-v1.0.0"}' >"$FAKE_NET/frame-cord-latest.json"
+  export PATH="$FAKE_NET/bin:$ORIG_PATH"
+  # A copy of the repo with the hand components switched on and local payloads.
+  export TT_ROOT="$T/root"; cp -a "$REPO" "$TT_ROOT"
+  DRV_DIR="$HOME/.local/share/Steam/steamapps/common/SteamVR/drivers/fht/bin/linuxarm64"
+  mkdir -p "$DRV_DIR"; echo "umeframe original" >"$DRV_DIR/driver_fht.so"
+  export FHT_SEARCH_DIRS="$HOME/.local/share/Steam"
+  mkdir -p "$T/p/hd" "$T/p/touch"
+  echo "combined driver v1" >"$T/p/hd/driver_fht.so"
+  cp "$T/p/hd/driver_fht.so" "$T/p/touch/"
+  echo '#!/bin/sh' >"$T/p/touch/touchd"; chmod +x "$T/p/touch/touchd"
+  printf '[Service]\nExecStart=%%h/.local/bin/touchd\n' >"$T/p/touch/touchd.service"
+  cp "$HERE/fixtures/touch-install.sh" "$T/p/touch/install.sh"
+  (cd "$T/p/touch" && sha256sum driver_fht.so touchd touchd.service >SHA256SUMS)
+  mkpayload hand-driver hd 1; mkpayload touch touch b1
+}
+mkpayload() {  # mkpayload ID DIR VERSION
+  tar -czf "$T/p/$1.tar.gz" -C "$T/p/$2" .
+  local c="$TT_ROOT/components/$1/component.conf" s
+  s="$(sha256sum "$T/p/$1.tar.gz" | cut -d' ' -f1)"
+  sed -i -e "s|^available=.*|available=yes|" -e "s|^version=.*|version=$3|" \
+         -e "s|^payload=.*|payload=file://$T/p/$1.tar.gz|" -e "s|^sha256=.*|sha256=$s|" "$c"
+}
+tt() { OUT="$(bash "$TT_ROOT/trolli-tools" "$@" 2>&1)"; RC=$?; }
+teardown() { rm -rf "$T"; }
+ORIG_PATH="$PATH"
+
+# 1. list
+setup
+tt list
+check "list shows every tool" '[ "$RC" = 0 ] && [ "$(echo "$OUT" | wc -l)" = 5 ]'
+check "list order and status" 'echo "$OUT" | head -1 | grep -q "^frame-cord .*not installed (1.0.0 available)" && echo "$OUT" | grep -q "^gaze .*not installed (0.5.0 available)" && echo "$OUT" | grep -q "^hand-tracking .*coming soon"'
+tt install hand-tracking
+check "coming-soon tool refuses install" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "not ready yet"'
+tt install nope
+check "unknown id fails" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "unknown tool"'
+tt install '../x'
+check "path-like id rejected" '[ "$RC" != 0 ]'
+teardown
+
+# 2. frame cord install, up to date, update
+setup
+tt install frame-cord
+check "frame cord installs via its own installer" '[ "$RC" = 0 ] && [ "$(readlink "$HOME/.local/share/frame-cord/app/current")" = "$HOME/.local/share/frame-cord/app/1.0.0" ]'
+tt list
+check "frame cord shows installed" 'echo "$OUT" | grep -q "^frame-cord .*installed 1.0.0$"'
+tt update
+check "update skips when current" 'echo "$OUT" | grep -q "up to date (1.0.0)" && [ "$(grep -c frame-cord/main/tools/install.sh "$FAKE_NET/requests.log")" = 1 ]'
+echo 1.1.0 >"$FAKE_NET/fc-version"; echo '{"tag_name": "app-v1.1.0"}' >"$FAKE_NET/frame-cord-latest.json"
+tt list
+check "update shown in list" 'echo "$OUT" | grep -q "installed 1.0.0, update 1.1.0 available"'
+tt update
+check "update installs new version" '[ "$RC" = 0 ] && echo "$OUT" | grep -q "fake frame-cord 1.1.0 installed"'
+tt uninstall frame-cord
+check "frame cord removes via its own installer" '[ "$RC" = 0 ] && [ ! -e "$HOME/.local/share/frame-cord/app" ] && echo "$OUT" | grep -q "fake frame-cord removed"'
+rm -f "$FAKE_NET/frame-cord-latest.json"
+tt list
+check "offline: list still works" '[ "$RC" = 0 ] && echo "$OUT" | grep -q "^frame-cord .*not installed$"'
+teardown
+
+# 3. touch pulls in the hand driver; dependency rules; uninstall order
+setup
+tt install touch
+check "touch installs hand driver first" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/driver_fht.so")" = "combined driver v1" ]'
+check "original driver backed up" '[ "$(cat "$TT_HOME/state/hand-driver/backup/driver_fht.so")" = "umeframe original" ]'
+check "touchd installed and enabled" '[ -x "$HOME/.local/bin/touchd" ] && grep -q "enable --now touchd.service" "$FAKE_NET/systemctl.log"'
+check "touch = right set" 'grep -q "^touch = right" "$HOME/.config/frame-hand-tracking/driver.txt"'
+tt list
+check "both show installed" 'echo "$OUT" | grep -q "^touch .*installed b1$" && echo "$OUT" | grep -q "^hand-driver .*installed 1$"'
+tt uninstall hand-driver
+check "driver removal refused while touch needs it" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "Touch needs Hand driver" && [ "$(cat "$DRV_DIR/driver_fht.so")" = "combined driver v1" ]'
+tt uninstall touch
+check "touch removed, driver kept" '[ "$RC" = 0 ] && [ ! -e "$HOME/.local/bin/touchd" ] && grep -q "^touch = off" "$HOME/.config/frame-hand-tracking/driver.txt" && [ "$(cat "$DRV_DIR/driver_fht.so")" = "combined driver v1" ]'
+tt uninstall hand-driver
+check "driver removal restores original" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/driver_fht.so")" = "umeframe original" ] && [ ! -d "$TT_HOME/state/hand-driver" ]'
+teardown
+
+# 4. safety
+setup
+sed -i "s|^sha256=.*|sha256=$(printf '0%.0s' {1..64})|" "$TT_ROOT/components/hand-driver/component.conf"
+tt install hand-driver
+check "bad checksum: refused, driver untouched" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "checksum mismatch" && [ "$(cat "$DRV_DIR/driver_fht.so")" = "umeframe original" ]'
+teardown
+setup
+rm -rf "$HOME/.local/share/Steam"
+tt install hand-driver
+check "no UmeFrame: clear error" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "UmeFrame hand tracking not found"'
+teardown
+setup
+mkdir -p "$HOME/gazepinch"; echo "umeframe original" >"$HOME/gazepinch/driver_fht.so.orig"
+echo "gaze beta build" >"$DRV_DIR/driver_fht.so"
+tt install hand-driver
+check "beta install: earlier original backup is reused" '[ "$(cat "$TT_HOME/state/hand-driver/backup/driver_fht.so")" = "umeframe original" ]'
+tt install hand-driver
+check "reinstall keeps the original backup" '[ "$(cat "$TT_HOME/state/hand-driver/backup/driver_fht.so")" = "umeframe original" ]'
+echo "umeframe 1.2" >"$DRV_DIR/driver_fht.so"
+tt list
+check "UmeFrame update over our driver shows not installed" 'echo "$OUT" | grep -q "^hand-driver .*not installed"'
+rm -rf "$HOME/gazepinch"
+tt install hand-driver
+check "after UmeFrame update, the new UmeFrame is the backup" '[ "$(cat "$TT_HOME/state/hand-driver/backup/driver_fht.so")" = "umeframe 1.2" ]'
+teardown
+
+# 5. menu (keys come on stdin in tests; /dev/tty on the Frame)
+setup
+OUT="$(printf '1\ni\ny\n\nb\nq\n' | bash "$TT_ROOT/trolli-tools" 2>&1)"; RC=$?
+check "menu installs frame cord" '[ "$RC" = 0 ] && [ -L "$HOME/.local/share/frame-cord/app/current" ] && echo "$OUT" | grep -q "Pick a tool by number"'
+OUT="$(printf '1\nr\nn\n\nb\nq\n' | bash "$TT_ROOT/trolli-tools" 2>&1)"
+check "menu: answering n keeps it" '[ -L "$HOME/.local/share/frame-cord/app/current" ]'
+OUT="$(printf '9\nx\n' | bash "$TT_ROOT/trolli-tools" 2>&1)"; RC=$?
+check "menu: bad input and end of input exit cleanly" '[ "$RC" = 0 ]'
+teardown
+
+# 6. bootstrap with a token + self-update (hub is the trolli-tools/ folder of the private repo)
+mkhub() {  # mkhub SHA: fake repo tarball at commit SHA
+  rm -rf "$T/repo"; mkdir -p "$T/repo/DerTrolli-frame-hand-tests-x"
+  cp -a "$T/root" "$T/repo/DerTrolli-frame-hand-tests-x/trolli-tools"
+  tar -czf "$FAKE_NET/hub.tar.gz" -C "$T/repo" DerTrolli-frame-hand-tests-x
+  printf '%s' "$1" >"$FAKE_NET/hub.sha"
+}
+setup
+echo goodtoken123 >"$FAKE_NET/token"
+mkhub "$(printf 'a%.0s' {1..40})"
+unset TT_ROOT
+OUT="$(TT_TOKEN=wrongtoken bash "$T/root/get.sh" list 2>&1)"; RC=$?
+check "get.sh: wrong token gives a clear error" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "did not accept the token" && [ ! -e "$TT_HOME/token" ]'
+OUT="$(TT_TOKEN='bad token;' bash "$T/root/get.sh" list 2>&1)"; RC=$?
+check "get.sh: junk token refused before any request" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "does not look like"'
+OUT="$(TT_TOKEN=goodtoken123 bash "$T/root/get.sh" list 2>&1)"; RC=$?
+check "get.sh installs hub, links command, runs it" '[ "$RC" = 0 ] && [ -L "$HOME/.local/bin/trolli-tools" ] && echo "$OUT" | grep -q "^frame-cord "'
+check "token saved with mode 600" '[ "$(cat "$TT_HOME/token")" = goodtoken123 ] && [ "$(stat -c %a "$TT_HOME/token")" = 600 ]'
+unset TT_NO_SELF_UPDATE
+OUT="$(bash "$HOME/.local/bin/trolli-tools" --version 2>&1)"
+check "installed command works" '[ "$OUT" = "$(cat "$REPO/VERSION")" ]'
+tt_inst() { OUT="$(bash "$HOME/.local/bin/trolli-tools" "$@" 2>&1)"; RC=$?; }
+: >"$FAKE_NET/requests.log"
+tt_inst list
+check "same commit upstream: no download" '! echo "$OUT" | grep -q "Trolli Tools updated" && ! grep -q tarball "$FAKE_NET/requests.log"'
+echo 9.9.9 >"$T/root/VERSION"; mkhub "$(printf 'b%.0s' {1..40})"
+tt_inst list
+check "self-update (saved token) picks up new hub" 'echo "$OUT" | grep -q "Trolli Tools updated to 9.9.9" && [ "$(cat "$TT_HOME/hub/VERSION")" = 9.9.9 ]'
+echo 'broken(' >"$T/root/trolli-tools"; mkhub "$(printf 'c%.0s' {1..40})"
+tt_inst list
+check "broken upstream hub is not installed" '[ "$RC" = 0 ] && [ "$(cat "$TT_HOME/hub/VERSION")" = 9.9.9 ] && bash -n "$TT_HOME/hub/trolli-tools"'
+echo other >"$FAKE_NET/token"; echo 8.8.8 >"$T/root/VERSION"; cp "$REPO/trolli-tools" "$T/root/"; mkhub "$(printf 'd%.0s' {1..40})"
+tt_inst list
+check "revoked token: keeps working offline-style" '[ "$RC" = 0 ] && [ "$(cat "$TT_HOME/hub/VERSION")" = 9.9.9 ]'
+teardown
+
+# 7. gaze select: install (off), timed trial, stop, remove
+setup
+tt install gaze
+G="$HOME/.local/share/trolli-tools/gaze"
+check "gaze installs with the hand driver, from the bundled payload" '[ "$RC" = 0 ] && [ -x "$G/tab/trolli-tools" ] && [ -f "$G/lib/gazed.py" ] && [ "$(cat "$DRV_DIR/driver_fht.so")" = "combined driver v1" ]'
+check "gaze units installed but not enabled" '[ -f "$HOME/.config/systemd/user/gazed.service" ] && ! grep -q "enable" "$FAKE_NET/systemctl.log"'
+check "gaze leaves gaze_aim alone on install" '! grep -qs gaze_aim "$HOME/.config/frame-hand-tracking/driver.txt"'
+tt list
+check "gaze shows installed 0.5.0" 'echo "$OUT" | grep -q "^gaze .*installed 0.5.0$"'
+tt try gaze 5
+check "trial: gaze_aim on, three timed units, reset timer" '[ "$RC" = 0 ] && grep -q "^gaze_aim = both" "$HOME/.config/frame-hand-tracking/driver.txt" && [ "$(grep -c "RuntimeMaxSec=" "$FAKE_NET/systemd-run.log")" = 3 ] && grep -q -- "--on-active=300s .*stop.sh" "$FAKE_NET/systemd-run.log" && grep -q -- "trolli-tools --minutes 5" "$FAKE_NET/systemd-run.log"'
+tt try gaze 500
+check "trial length is capped" '[ "$RC" != 0 ]'
+bash "$(grep -o -- "/bin/bash .*stop.sh" "$FAKE_NET/systemd-run.log" | head -1 | cut -d" " -f2)" >/dev/null
+check "trial timer turns gaze aim off" 'grep -q "^gaze_aim = off" "$HOME/.config/frame-hand-tracking/driver.txt"'
+tt try touch
+check "try on a tool without trial mode fails" '[ "$RC" != 0 ]'
+tt uninstall gaze
+check "gaze removed with its units" '[ "$RC" = 0 ] && [ ! -e "$G" ] && [ ! -f "$HOME/.config/systemd/user/gazed.service" ]'
+mkdir -p "$TT_ROOT/payloads.bak"; mv "$TT_ROOT/payloads/gaze-0.5.0.tar.gz" "$TT_ROOT/payloads.bak/"
+echo junk >"$TT_ROOT/payloads/gaze-0.5.0.tar.gz"
+tt install gaze
+check "damaged bundled payload refused" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "checksum mismatch" && [ ! -e "$G" ]'
+teardown
+
+echo "$PASS passed, $FAIL failed"
+[ "$FAIL" = 0 ]

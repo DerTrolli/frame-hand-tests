@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Test stand-in for curl: serves file:// URLs and canned GitHub answers from $FAKE_NET.
+# $FAKE_NET/token, when present, is the only token the fake GitHub API accepts.
+out=""; url=""; w=""; auth=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -w) w="$2"; shift 2 ;;
+    -H) case "$2" in "Authorization: Bearer "*) auth="${2#Authorization: Bearer }" ;; esac; shift 2 ;;
+    --retry|--connect-timeout) shift 2 ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+echo "$url" >>"$FAKE_NET/requests.log"
+code=200
+case "$url" in
+  file://*) src="${url#file://}" ;;
+  https://raw.githubusercontent.com/*/frame-cord/main/tools/install.sh) src="$FAKE_NET/frame-cord-install.sh" ;;
+  https://api.github.com/repos/*/frame-cord/releases/latest) src="$FAKE_NET/frame-cord-latest.json" ;;
+  https://api.github.com/repos/*/frame-hand-tests/*)
+    if [ -f "$FAKE_NET/token" ] && [ "$auth" != "$(cat "$FAKE_NET/token")" ]; then code=401; src=/dev/null
+    else
+      case "$url" in
+        */commits/main) src="$FAKE_NET/hub.sha" ;;
+        */tarball/*) src="$FAKE_NET/hub.tar.gz" ;;
+        *) code=404; src=/dev/null ;;
+      esac
+    fi ;;
+  *) code=404; src=/dev/null ;;
+esac
+[ -f "$src" ] || [ "$src" = /dev/null ] || code=404
+if [ -n "$out" ]; then cp "$src" "$out" 2>/dev/null; else cat "$src" 2>/dev/null; fi
+if [ -n "$w" ]; then printf '%s' "$code"; exit 0; fi
+[ "$code" = 200 ] || exit 22
