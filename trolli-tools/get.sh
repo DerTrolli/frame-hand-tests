@@ -34,8 +34,8 @@ trap 'rm -rf "$tmp"' EXIT
 probe() {
   local a=()
   [ -n "$token" ] && a=(-H "Authorization: Bearer $token")
-  curl -sS --retry 3 -o "$tmp/sha" -w '%{http_code}' "${a[@]}" -H "Accept: application/vnd.github.sha" \
-    "$API/repos/$REPO/commits/$REF" || echo 000
+  curl -sS --retry 3 -o "$tmp/sha" -w '%{http_code}' "${a[@]+"${a[@]}"}" -H "Accept: application/vnd.github.sha" \
+    -H "Cache-Control: no-cache" "$API/repos/$REPO/commits/$REF?t=$(date +%s)" || echo 000
 }
 check_token() {
   token="$(printf '%s' "$token" | tr -d '[:space:]')"

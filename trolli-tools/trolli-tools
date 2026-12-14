@@ -129,7 +129,7 @@ fetch() {  # fetch URL FILE
   esac
   case "$1" in
     */contents/*) h+=(-H "Accept: application/vnd.github.raw") ;;
-    */commits/*) h+=(-H "Accept: application/vnd.github.sha") ;;
+    */commits/*) h+=(-H "Accept: application/vnd.github.sha" -H "Cache-Control: no-cache") ;;
   esac
   case "$1" in https://*|file://*) ;; *) warn "refusing non-https URL: $1"; return 1 ;; esac
   curl -fsSL --retry 3 --connect-timeout 15 "${h[@]}" "$1" -o "$2"
@@ -250,7 +250,8 @@ self_update() {
   local sha old tmp new
   [ -f "$TT_HOME/hub/trolli-tools" ] && [ "$SELF" = "$(readlink -f "$TT_HOME/hub/trolli-tools")" ] || return 1
   tmp="$(mktemp -d)"
-  if ! fetch "$TT_API/repos/$TT_REPO/commits/$TT_REF" "$tmp/c.json" 2>/dev/null; then rm -rf "$tmp"; return 1; fi
+  # GitHub answers with max-age=60; the query string keeps a cached answer from hiding a new commit.
+  if ! fetch "$TT_API/repos/$TT_REPO/commits/$TT_REF?t=$(date +%s)" "$tmp/c.json" 2>/dev/null; then rm -rf "$tmp"; return 1; fi
   sha="$(head -c 40 "$tmp/c.json")"; case "$sha" in *[!0-9a-f]*) sha= ;; esac
   old="$(cat "$TT_HOME/hub-commit" 2>/dev/null)"
   if [ -z "$sha" ] || [ "$sha" = "$old" ]; then rm -rf "$tmp"; return 1; fi

@@ -23,7 +23,7 @@ case "$url" in
     elif [ -f "$FAKE_NET/token" ] && [ "$auth" != "$(cat "$FAKE_NET/token")" ]; then code=401; src=/dev/null
     else
       case "$url" in
-        */commits/main) src="$FAKE_NET/hub.sha" ;;
+        */commits/main|*/commits/main\?t=*) src="$FAKE_NET/hub.sha" ;;
         */tarball/*) src="$FAKE_NET/hub.tar.gz" ;;
         *) code=404; src=/dev/null ;;
       esac

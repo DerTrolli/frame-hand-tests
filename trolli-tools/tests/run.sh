@@ -166,6 +166,9 @@ check "same commit upstream: no download" '! echo "$OUT" | grep -q "Trolli Tools
 echo 9.9.9 >"$T/root/VERSION"; mkhub "$(printf 'b%.0s' {1..40})"
 tt_inst list
 check "self-update (saved token) picks up new hub" 'echo "$OUT" | grep -q "Trolli Tools updated to 9.9.9" && [ "$(cat "$TT_HOME/hub/VERSION")" = 9.9.9 ]'
+sed -i "s/^version=.*/version=0.9.9/" "$T/root/components/gaze/component.conf"; mkhub "$(printf '9%.0s' {1..40})"
+tt_inst list
+check "the same run already uses the updated hub (re-exec before acting)" 'echo "$OUT" | grep -q "^gaze .*0.9.9 available"'
 echo 'broken(' >"$T/root/trolli-tools"; mkhub "$(printf 'c%.0s' {1..40})"
 tt_inst list
 check "broken upstream hub is not installed" '[ "$RC" = 0 ] && [ "$(cat "$TT_HOME/hub/VERSION")" = 9.9.9 ] && bash -n "$TT_HOME/hub/trolli-tools"'
