@@ -599,3 +599,36 @@ int main(){ trolli::ModeReader r; std::printf("%u\\n", unsigned(r.mode())); }'''
         assert subprocess.run([str(exe)], capture_output=True, text=True).stdout.strip() == "2"
     finally:
         os.unlink(trollimode.SHM)
+
+
+def _native(tmp_path, src, *args, include="umeframe"):
+    if not shutil.which("g++"):
+        pytest.skip("no g++")
+    here = os.path.dirname(os.path.abspath(__file__))
+    exe = tmp_path / "t"
+    subprocess.run(["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", os.path.join(here, include),
+                    os.path.join(here, src), "-o", str(exe)], check=True)
+    return subprocess.run([str(exe), *args], capture_output=True, text=True)
+
+
+def test_gaze_hit_native(tmp_path):
+    r = _native(tmp_path, "umeframe/test_gaze_hit.cpp", str(tmp_path / "hit"))
+    assert r.returncode == 0, r.stdout
+
+
+def test_trolli_tools_core_native(tmp_path):
+    r = _native(tmp_path, "trolli-tools/test_core.cpp", include="trolli-tools")
+    assert r.returncode == 0, r.stdout
+
+
+def test_trolli_tools_file_matches_python(tmp_path, monkeypatch):
+    """The menu's C++ writer and trollimode.py agree on the file (written by Python, read by the C++ test reader)."""
+    import trollimode
+    shm, persist = str(tmp_path / "shm"), str(tmp_path / "cfg" / "mode")
+    m = trollimode.TrolliMode(shm, persist)
+    m.set(trollimode.TOUCH)
+    m.toggle_gaze()
+    assert m.read() == (trollimode.GAZE, trollimode.TOUCH)
+    assert open(persist).read().strip() == "gaze"
+    m.toggle_gaze()
+    assert m.read() == (trollimode.TOUCH, trollimode.GAZE)

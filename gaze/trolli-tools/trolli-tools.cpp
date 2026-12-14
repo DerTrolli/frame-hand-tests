@@ -8,6 +8,7 @@
 //   trolli-tools --install      register with SteamVR and start with it
 //   trolli-tools --uninstall    undo that
 //   trolli-tools --set hand|gaze|touch   set the mode from a shell and quit (no SteamVR needed)
+//   trolli-tools --minutes N    trial run: quit after N minutes and put the mode back to hand laser
 //
 // Pictures come from ui/ next to the binary and are loaded with SetOverlayFromFile only (raw uploads
 // crashed the Frame's compositor). It never changes a SteamVR setting.
@@ -16,6 +17,7 @@
 #include "trolli_tools_core.h"
 
 #include <climits>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -95,7 +97,7 @@ int install(bool on) {
     return rc;
 }
 
-int run() {
+int run(double minutes) {
     const std::string ui = exe_dir() + "/ui/";
     trolli::ModeFile file;
     if (!file.open(shm_path(), config_dir() + "/mode")) {
@@ -124,7 +126,14 @@ int run() {
 
     uint32_t shown = 99;
     bool quit = false;
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(minutes > 0 ? int64_t(minutes * 60000) : INT64_C(1) << 50);
     while (!quit) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            std::printf("trial time is up\n");
+            file.set(0);  // back to the normal hand laser
+            break;
+        }
         const uint32_t m = file.mode();
         if (m != shown && m <= 2) {
             ov->SetOverlayFromFile(main, (ui + "mode-" + trolli::kNames[m] + ".png").c_str());
@@ -175,9 +184,13 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "use hand, gaze or touch\n");
         return 2;
     }
+    if (argc >= 3 && !std::strcmp(argv[1], "--minutes")) {
+        const double m = std::atof(argv[2]);
+        if (m > 0) return run(m);
+    }
     if (argc >= 2) {
-        std::fprintf(stderr, "usage: trolli-tools [--install | --uninstall | --set hand|gaze|touch]\n");
+        std::fprintf(stderr, "usage: trolli-tools [--install | --uninstall | --set hand|gaze|touch | --minutes N]\n");
         return 2;
     }
-    return run();
+    return run(0);
 }

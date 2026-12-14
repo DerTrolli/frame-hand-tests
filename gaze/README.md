@@ -58,7 +58,12 @@ Never run this during a hand test-kit `--live` run (`local_driver=0` leaves Stea
   kept in `~/.config/trolli-tools/mode`. Gaze aim only runs in gaze select; a double blink switches into it and back.
 - `trolli-tools/`: the Trolli Tools tab in the SteamVR menu (three mode buttons). `build.sh` cross-builds it and runs
   its native test; `make_ui.py` draws the pictures. Install on the Frame with `trolli-tools --install`;
-  `trolli-tools --set gaze` switches from a shell.
+  `trolli-tools --set gaze` switches from a shell; `--minutes N` is a time-boxed trial that ends in hand mode.
+- `gazehit/` + `umeframe/gaze_hit.h`: in Gaze select only, measures how far the looked-at panel is (known overlay
+  keys, visible ones only, 30 Hz) into `/dev/shm/gazepinch-hit`; the driver then starts the gaze laser at
+  `gaze_hide_beam_frac` (0.9) of that distance so no beam shows. No overlay handle scanning (it starved
+  XRService in a touch test). `gaze_hide_beam_frac = 0` turns it off.
+- `device/package.sh` builds the installer payload (`VERSION`, bin/, lib/, tab/, systemd/, SHA256SUMS).
   `gaze_aim = right` (or `left`, `both`, `off`) in `~/.config/frame-hand-tracking/driver.txt` makes
   that hand's laser start at the head and follow the gaze. Its pinch still clicks. The setting is
   reloaded live. With no fresh gaze, the hand's own laser comes back.

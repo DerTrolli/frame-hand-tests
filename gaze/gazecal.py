@@ -224,7 +224,8 @@ def find_gazedot() -> str:
     if os.environ.get("GAZEPINCH_GAZEDOT"):
         return os.environ["GAZEPINCH_GAZEDOT"]
     here = os.path.dirname(os.path.abspath(__file__))
-    for c in (os.path.join(here, "gazedot", "build", "gazedot"), os.path.join(here, "gazedot")):
+    for c in (os.path.join(here, "gazedot", "build", "gazedot"), os.path.join(here, "gazedot"),
+              os.path.join(here, "..", "bin", "gazedot")):  # installed payload: lib/ + bin/
         if os.path.isfile(c) and os.access(c, os.X_OK):
             return c
     raise SystemExit("gazedot not found: build it with gaze/gazedot/build.sh, or copy it next to gazecal.py")
