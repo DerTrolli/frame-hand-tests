@@ -1,5 +1,5 @@
 --- a/drivers/steamvr/driver_fht.cpp	2026-12-13 23:43:04.281290480 +0000
-+++ b/drivers/steamvr/driver_fht.cpp	2026-12-14 00:55:21.163590039 +0000
++++ b/drivers/steamvr/driver_fht.cpp	2026-12-14 00:56:57.862497463 +0000
 @@ -33,6 +33,7 @@
  #include "common/pacing.h"
  #include "common/udp.h"
@@ -8,7 +8,7 @@
  #include "gestures/angular_velocity.h"
  #include "output/controller_handover.h"
  #include "output/packet.h"
-@@ -472,6 +473,65 @@
+@@ -472,6 +473,66 @@
              // around that moment, so it moves at an even pace every display frame. (The older prediction + glide,
              // motion = predict, was removed 2026-11-23: it left 3-5 visible copies of a moving hand.)
              interpolate(hs, aim, ts, use_ahead ? &next : nullptr);
@@ -34,7 +34,8 @@
 +                    while (gaze_hist_.size() > 2 && tnow - gaze_hist_.front().first > std::chrono::milliseconds(400))
 +                        gaze_hist_.pop_front();
 +                }
-+                if (pinch && !gaze_pinch_) {  // pinch start: lock the look from 75 ms ago
++                if (!ok) gaze_hist_.clear();  // gaze off (double blink) or lost: never lock onto an old look
++                if (pinch && !gaze_pinch_ && ok) {  // pinch start: lock the look from 75 ms ago
 +                    gaze_locked_ = false;
 +                    for (auto it = gaze_hist_.rbegin(); it != gaze_hist_.rend(); ++it) {
 +                        gaze_lock_ = it->second;
@@ -74,7 +75,7 @@
              // The device pose: where an Index controller held in this hand would be (games built for Index place their
              // hand from it; skeleton-driven games don't mind, since the skeleton is given relative to it). The
              // dashboard's laser is Meta's pointer ray (aim) on /pose/tip while the dashboard is open or no game runs
-@@ -533,6 +593,13 @@
+@@ -533,6 +594,13 @@
                  bool looking = last_look_ns_ != 0 && nn - last_look_ns_ < 150'000'000;
                  p.poseTimeOffset = looking ? 0.0 : -interp_predict_ms_ * 1e-3;
              }
@@ -88,7 +89,7 @@
              {   // Motion evenness (logged every 10 s): how fast the shown hand moves in each third of the time between
                  // camera frames, and how often a SteamVR frame's step jumps or stalls against the one before.
                  // Even motion = similar speeds and few jumps/stalls; bursty motion = fast early, slow late.
-@@ -786,6 +853,16 @@
+@@ -786,6 +854,16 @@
          index_turn_deg_ = turn_deg;
      }
      void set_game_laser(bool pointer) { game_laser_aim_ = pointer; }
@@ -105,7 +106,7 @@
      void set_grip(Vec3 offset_mm, Vec3 turn_deg) {
          grip_offset_mm_ = offset_mm;
          grip_turn_deg_ = turn_deg;
-@@ -1184,6 +1261,12 @@
+@@ -1184,6 +1262,12 @@
      std::string render_model_ = "{fht}fht_hand_invisible";
      bool last_system_ = false, system_button_ = true;
      vr::VRInputComponentHandle_t tip_ = vr::k_ulInvalidInputComponentHandle;  // /pose/tip: the laser
@@ -118,7 +119,7 @@
      bool game_laser_aim_ = true;  // game_laser: in a game /pose/tip = Meta's pointer ray (else the device pose)
      bool point_click_ = false;    // pointing_click: pointing also presses the thumbstick (else only touches it)
      bool tip_ok_ = false;
-@@ -1935,6 +2018,13 @@
+@@ -1935,6 +2019,13 @@
              hands_[s]->set_render_model(cfg_.get_string(std::string("render_model_") + (s ? "right" : "left"), model));
              std::string dp = cfg_.get_string("device_pose", "auto");
              hands_[s]->set_game_laser(cfg_.get_string("game_laser", "pointer") != "hand");

@@ -400,7 +400,7 @@ def test_gazed_publishes_a_ray_the_driver_reads(tmp_path):
     th.start()
     env = dict(os.environ, GAZEPINCH_CONFIG=str(cfg))
     p = subprocess.Popen([sys.executable, "-I", os.path.join(os.path.dirname(__file__), "gazed.py"),
-                          "--eye-file", str(eye)], env=env, stdout=subprocess.PIPE, text=True)
+                          "--eye-file", str(eye), "--on"], env=env, stdout=subprocess.PIPE, text=True)
     try:
         exe = tmp_path / "t"
         here = os.path.dirname(__file__)
@@ -425,3 +425,62 @@ def test_gazed_publishes_a_ray_the_driver_reads(tmp_path):
         th.join()
         if os.path.exists(ray):
             os.unlink(ray)
+
+
+# --- double blink toggle ---
+import gazed  # noqa: E402
+
+
+def _feed(seq, hz=15):
+    """seq: list of (closed, seconds). Returns the times a toggle fired."""
+    db, t, fired = gazed.DoubleBlink(), 0.0, []
+    for closed, dur in seq:
+        for _ in range(max(1, round(dur * hz))):
+            t += 1 / hz
+            if db.update(t, closed):
+                fired.append(round(t, 2))
+    return fired
+
+
+def test_double_blink_toggles():
+    assert len(_feed([(False, 1), (True, 0.2), (False, 0.25), (True, 0.2), (False, 1)])) == 1
+
+
+def test_single_and_slow_blinks_do_not_toggle():
+    assert _feed([(False, 1), (True, 0.2), (False, 2), (True, 0.2), (False, 1)]) == []  # two blinks 2 s apart
+    assert _feed([(False, 1), (True, 0.2), (False, 1)]) == []
+
+
+def test_closing_eyes_for_long_does_not_toggle():
+    assert _feed([(False, 1), (True, 2.0), (False, 0.2), (True, 0.2), (False, 1)]) == []
+
+
+def test_cooldown_after_a_toggle():
+    seq = [(False, 1)] + [(True, 0.2), (False, 0.25)] * 3 + [(False, 1)]
+    assert len(_feed(seq)) == 1  # a triple blink doesn't toggle twice
+
+
+def test_gazed_off_publishes_no_valid_ray(tmp_path):
+    eye = tmp_path / "eye.mmap"
+    eye.write_bytes(bytes(4096))
+    state = tmp_path / "dot.state"
+    state.write_text("0 0")
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    ray = tmp_path / "ray"
+    stop = threading.Event()
+    th = threading.Thread(target=_eye_follower, args=(str(eye), str(state), stop), daemon=True)
+    th.start()
+    p = subprocess.Popen([sys.executable, "-I", os.path.join(os.path.dirname(__file__), "gazed.py"),
+                          "--eye-file", str(eye), "--ray-file", str(ray)],
+                         env=dict(os.environ, GAZEPINCH_CONFIG=str(cfg)), stdout=subprocess.PIPE, text=True)
+    try:
+        time.sleep(2.0)
+        b = ray.read_bytes()
+        t, flags = struct.unpack_from("<d", b, 8)[0], struct.unpack_from("<I", b, 24)[0]
+        assert t > 0 and not flags & 1  # samples flow, but the ray isn't valid while gaze aim is off
+    finally:
+        p.terminate()
+        p.wait(5)
+        stop.set()
+        th.join()

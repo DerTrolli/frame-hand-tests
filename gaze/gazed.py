@@ -41,6 +41,86 @@ CALIB_PATH = os.environ.get("GAZEPINCH_CONFIG", os.path.expanduser("~/.config/ga
 FIX_DEG = 1.5  # within this of the steadied ray it's the same fixation: smooth it
 FIX_ALPHA = 0.35  # smoothing weight of a new sample inside a fixation (15 Hz samples)
 HOLD_S = 0.4  # keep the last good ray this long through a blink or a lost eye
+STATE_PATH = os.path.join(os.path.dirname(CALIB_PATH), "state.json")
+
+
+class DoubleBlink:
+    """Two deliberate blinks in quick succession toggle gaze aim (user, 2026-12-14: "a double blink to
+    activate the eye gaze, and another double blink to disable it").
+
+    A blink counts when both eyes are closed for CLOSE_MIN..CLOSE_MAX s; the second must start within
+    GAP_MAX s of the first one ending. Eye samples come at ~15 Hz, so a blink is 2-6 samples.
+    """
+    CLOSE_MIN, CLOSE_MAX, GAP_MAX, COOLDOWN = 0.12, 0.6, 0.6, 1.5
+
+    def __init__(self):
+        self.closed_since = None
+        self.last_blink_end = None
+        self.last_toggle = -1e9
+
+    def update(self, t: float, closed: bool) -> bool:
+        """Feed one sample; True when a double blink just completed."""
+        if closed:
+            if self.closed_since is None:
+                self.closed_since = t
+            return False
+        if self.closed_since is None:
+            return False
+        dur = t - self.closed_since
+        self.closed_since = None
+        if not (self.CLOSE_MIN <= dur <= self.CLOSE_MAX):
+            self.last_blink_end = None  # too quick (a twitch) or too long (eyes shut): start over
+            return False
+        start = t - dur
+        if self.last_blink_end is not None and start - self.last_blink_end <= self.GAP_MAX \
+                and t - self.last_toggle > self.COOLDOWN:
+            self.last_blink_end = None
+            self.last_toggle = t
+            return True
+        self.last_blink_end = t
+        return False
+
+
+def load_enabled() -> bool:
+    try:
+        with open(STATE_PATH) as f:
+            return bool(json.load(f).get("enabled", False))
+    except (OSError, ValueError):
+        return False
+
+
+def save_enabled(on: bool):
+    os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+    tmp = STATE_PATH + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"enabled": on}, f)
+    os.replace(tmp, STATE_PATH)
+
+
+def beep(on: bool):
+    """A rising two-tone for on, falling for off, through PipeWire/Pulse if available. Never blocks."""
+    import subprocess
+    import tempfile
+    import wave
+    rate = 24000
+    tones = (660, 990) if on else (990, 660)
+    frames = bytearray()
+    for f in tones:
+        for i in range(int(rate * 0.09)):
+            env = min(1.0, i / 200, (rate * 0.09 - i) / 200)
+            frames += struct.pack("<h", int(9000 * env * math.sin(2 * math.pi * f * i / rate)))
+    path = os.path.join(tempfile.gettempdir(), f"gazepinch-{'on' if on else 'off'}.wav")
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(bytes(frames))
+    for player in ("pw-play", "paplay", "aplay"):
+        try:
+            subprocess.Popen([player, path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        except OSError:
+            continue
 
 
 class Steady:
@@ -116,6 +196,8 @@ def gaze_of(s, corr: dict, source: str):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--print", action="store_true")
+    ap.add_argument("--on", action="store_true", help="start with gaze aim on (default: as last left)")
+    ap.add_argument("--no-blink-toggle", action="store_true", help="ignore double blinks")
     ap.add_argument("--source", choices=("avg", "comb", "left", "right"), default="avg",
                     help="which gaze to use (default: both eyes, each calibrated on its own)")
     ap.add_argument("--eye-file", default=os.environ.get("GAZEPINCH_EYE_FILE", eyemmap.EYE_SERVER))
@@ -132,6 +214,9 @@ def main() -> int:
     print(f"gazed: {'calibrated' if calibrated else 'NOT calibrated (run gazecal.py)'}; writing {a.ray_file}", flush=True)
     ef = eyemmap.EyeFile(a.eye_file)
     steady = Steady()
+    enabled = True if a.on else load_enabled()
+    toggle = DoubleBlink()
+    print(f"gazed: gaze aim {'ON' if enabled else 'off'} (double blink toggles)", flush=True)
     last_good = None  # (t, yaw, pitch)
     last_t = None
     stats_t, n_pub, n_held = time.monotonic(), 0, 0
@@ -151,9 +236,17 @@ def main() -> int:
                 stats_t = time.monotonic()
             continue
         last_t = s.t
-        ok = s.tracked("left") or s.tracked("right")
-        ok = ok and max(s.openness) > 0.25
+        closed = max(s.openness) < 0.3 or not (s.tracked("left") or s.tracked("right"))
+        if not a.no_blink_toggle and toggle.update(s.t, closed):
+            enabled = not enabled
+            save_enabled(enabled)
+            beep(enabled)
+            print(f"gazed: double blink: gaze aim {'ON' if enabled else 'off'}", flush=True)
+        ok = not closed
         flags = 4 if calibrated else 0
+        if not enabled:  # published as not valid: the driver keeps the hand's own laser
+            ray.publish(s.t, 0.0, 0.0, flags)
+            continue
         if ok:
             yaw, pitch = steady(*gaze_of(s, corr, a.source))
             last_good = (s.t, yaw, pitch)
