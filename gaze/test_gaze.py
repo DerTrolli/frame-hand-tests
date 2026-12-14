@@ -317,3 +317,13 @@ def test_gazecal_end_to_end_with_dwell(tmp_path):
     b = res["comb"]["correction"]["b"]
     assert abs(b[0] + 2.0) < 0.3 and abs(b[1] - 1.5) < 0.3
     assert res["babble"]["useful"] and res["babble"]["yaw_offset"] > 1.5
+
+
+# The first live run (2026-12-14, combined gaze): the centre dot was taken while looking 22 deg down.
+RUN1_COMB = [((1.468, -22.028), (0, 0)), ((-8.183, 10.575), (-9, 7)), ((9.629, -7.545), (9, -7)), ((0.472, 12.756), (0, 9)), ((-7.767, -7.425), (-9, -7)), ((1.575, -7.786), (0, -9)), ((13.895, 0.328), (12, 0)), ((9.456, 10.182), (9, 7)), ((-12.683, 0.671), (-12, 0))]
+
+
+def test_first_live_run_is_fixed_by_choose():
+    name, corr, rep = gazefit.choose(RUN1_COMB)
+    assert rep["dropped"] == 1
+    assert rep["expected_median_deg"] < rep["raw_median_deg"] - 0.5
