@@ -53,7 +53,12 @@ Never run this during a hand test-kit `--live` run (`local_driver=0` leaves Stea
 
 - `gazed.py` publishes the calibrated, steadied gaze ray in `/dev/shm/gazepinch-ray` (blinks are
   held for 0.4 s, and the calibration is reloaded when gazecal writes a new one).
-- `umeframe/gaze_aim-v1.1.4.patch` + `umeframe/gaze_ray.h`: UmeFrame v1.1.4 driver change.
+- `umeframe/gaze_aim-v1.1.4.patch` + `umeframe/gaze_ray.h` + `umeframe/trolli_mode.h`: UmeFrame v1.1.4 driver change.
+- `trollimode.py` / `umeframe/trolli_mode.h`: the one input mode (hand laser, gaze select, touch) in `/dev/shm/trolli-mode`,
+  kept in `~/.config/trolli-tools/mode`. Gaze aim only runs in gaze select; a double blink switches into it and back.
+- `trolli-tools/`: the Trolli Tools tab in the SteamVR menu (three mode buttons). `build.sh` cross-builds it and runs
+  its native test; `make_ui.py` draws the pictures. Install on the Frame with `trolli-tools --install`;
+  `trolli-tools --set gaze` switches from a shell.
   `gaze_aim = right` (or `left`, `both`, `off`) in `~/.config/frame-hand-tracking/driver.txt` makes
   that hand's laser start at the head and follow the gaze. Its pinch still clicks. The setting is
   reloaded live. With no fresh gaze, the hand's own laser comes back.
