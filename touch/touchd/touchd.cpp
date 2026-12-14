@@ -478,6 +478,7 @@ const char* mode_name(trolli::Mode m) {
         case trolli::Mode::Hand: return "hand";
         case trolli::Mode::Gaze: return "gaze";
         case trolli::Mode::Touch: return "touch";
+        case trolli::Mode::GazeTouch: return "gaze+touch";
         default: return "unknown";
     }
 }
@@ -527,7 +528,7 @@ SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::s
         const double now = touch::now_s();
         g_ipc.tick(now);
         const trolli::Mode mode = mode_reader.mode();
-        const bool idle = mode == trolli::Mode::Hand || mode == trolli::Mode::Gaze;
+        const bool idle = mode != trolli::Mode::Unknown && !trolli::touch_on(mode);  // runs in Touch and GazeTouch
         if (!idle) {
             if (now >= next_r2s) {  // raw -> Standing changes on a recenter / room setup
                 refresh_r2s(sys);
