@@ -86,6 +86,24 @@ class Checks(unittest.TestCase):
             self.assertEqual(int.from_bytes(d[20:24], "big"), H // 4)
 
 
+    def test_zoom_centres_on_the_hand(self):
+        with tempfile.TemporaryDirectory() as td:
+            big = lambda blobs: bytes(bytearray(b"".join(  # noqa: E731
+                bytes([200 if any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in blobs) else 60 for x in range(0, 960, 1)])
+                for y in range(720))))
+            blob = [(700, 100, 800, 220)]
+            fr = {"0": (960, 720, [big(blob)])}
+            ref = rs.clip_grids({"0": (960, 720, [big([])])})
+            p = os.path.join(td, "preview", "z.png")
+            self.assertTrue(rs.write_zoom(p, fr, rs.clip_grids(fr), ref))
+            with open(p, "rb") as f:
+                d = f.read()
+            self.assertEqual((int.from_bytes(d[16:20], "big"), int.from_bytes(d[20:24], "big")), (448, 448))
+            raw = zlib.decompress(d[d.index(b"IDAT") + 4:-16])
+            self.assertGreater(raw.count(bytes([200])), 100 * 120 * 0.95)   # the whole blob is inside the cut-out
+            self.assertFalse(rs.write_zoom(p + "2", fr, ref, ref))
+
+
 class EndToEnd(unittest.TestCase):
     def test_session_with_send(self):
         with tempfile.TemporaryDirectory() as td:
@@ -131,6 +149,9 @@ class EndToEnd(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(out, "r_palm", "cam0.raw.z")))
             self.assertFalse(os.path.exists(os.path.join(out, "l_palm")))
             self.assertEqual(json.load(open(os.path.join(out, "status.json")))["phase"], "ended")
+            r = subprocess.run([sys.executable, me, "previews", "--session", out], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("r_palm:", r.stdout)
 
 
 if __name__ == "__main__":

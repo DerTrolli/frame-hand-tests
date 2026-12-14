@@ -20,7 +20,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import record_poses as rp  # noqa: E402
 
-VERSION = "0.2"
+VERSION = "0.3"
 IR_LED = "/sys/class/leds/mp3317-scene-illum-ir/brightness"
 GX, GY = 16, 12
 
@@ -254,6 +254,47 @@ def write_preview(path, frames, scale=4):
     write_png(path, sum(t[0] for t in tiles), H, b"".join(rows))
 
 
+def write_zoom(path, frames, grids, ref, size=448):
+    """Full-size cut-outs around what differs from the no-hands shot, one per camera that shows a difference:
+    enough detail for a person to tell palm from back and count fingers."""
+    tiles = []
+    for node in sorted(frames):
+        w, h, imgs = frames[node]
+        if ref is None or node not in ref or node not in grids or w < size or h < size:
+            continue
+        cells = [(i % GX, i // GX) for i, (a, b) in enumerate(zip(grids[node], ref[node])) if abs(a - b) > max(10.0, 0.18 * b)]
+        if len(cells) < 2:
+            continue
+        cx = int((mean([c[0] for c in cells]) + 0.5) * w / GX)
+        cy = int((mean([c[1] for c in cells]) + 0.5) * h / GY)
+        x0, y0 = min(max(cx - size // 2, 0), w - size), min(max(cy - size // 2, 0), h - size)
+        img = imgs[len(imgs) // 2]
+        tiles.append([img[(y0 + y) * w + x0:(y0 + y) * w + x0 + size] for y in range(size)])
+    if not tiles:
+        return False
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    write_png(path, size * len(tiles), size, b"".join(b"".join(t[y] for t in tiles) for y in range(size)))
+    return True
+
+
+def previews(args):
+    """Writes preview/<shot>_zoom.png for every kept shot of a finished session (needs its ref shot)."""
+    sdir = args.session or os.path.expanduser("~/hand-shots/latest")
+    man = json.load(open(os.path.join(sdir, "manifest.json")))
+    ids = [p["id"] for p in man["poses"]]
+    if "ref" not in ids:
+        print("this session has no ref shot", file=sys.stderr)
+        return 1
+    ref = clip_grids(clip_frames(os.path.join(sdir, "ref")))
+    for i in ids:
+        if i == "ref":
+            continue
+        fr = clip_frames(os.path.join(sdir, i))
+        ok = write_zoom(os.path.join(sdir, "preview", i + "_zoom.png"), fr, clip_grids(fr), ref)
+        print(f"{i}: {'written' if ok else 'nothing differs from the no-hands shot'}")
+    return 0
+
+
 def read_ir():
     try:
         return int(open(os.environ.get("FHT_IR_LED", IR_LED)).read().strip())
@@ -323,6 +364,7 @@ class Session:
         checks = check_shot(s, res["counts"], grids, self.ref, self.templates, read_ir(), self.light,
                             expect_cameras=max(2, len(self.recv.nodes)))
         write_preview(os.path.join(self.sdir, "preview", s["id"] + ".png"), frames)
+        write_zoom(os.path.join(self.sdir, "preview", s["id"] + "_zoom.png"), frames, grids, self.ref)
         ok = all(c[1] is not False for c in checks)
         self.last = dict(res=res, grids=grids, checks=checks, ok=ok)
         self.phase = "recorded"
@@ -554,7 +596,11 @@ def main(argv=None):
     s.add_argument("cmd")
     s.add_argument("--session")
     s.add_argument("--wait", type=float, default=60.0, help="seconds to wait for the answer (quit: for the end of compression)")
+    pv = sub.add_parser("previews", help="zoomed pictures for a finished session")
+    pv.add_argument("--session")
     a = ap.parse_args(argv)
+    if a.what == "previews":
+        return previews(a)
     if a.what == "sheet":
         print(sheet_markdown())
         return 0
