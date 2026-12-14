@@ -33,6 +33,11 @@ Known limits:
     there; a tap on a handle does nothing); keyboards are tap-only too (a drag held a key down and it repeated); no new
     press within 0.25 s of a tap; the hover dot is 4-15 mm (was up to 4 cm); a lost panel stays tracked for 1 s so a
     pinch right after a loss can still grab.
+  - Beta 6c (round B: a touch resized a window to its smallest size, a touch on the grab handle pulled a window away):
+    built-in pinch-only boxes for the Steam bar's grab handle and a desktop window's resize corner and grab handle; past
+    a desktop window's or the bar's edge only a pinch works; after any click the laser stays at the click for 0.15 s
+    (SteamVR may see the laser move before the button-up; a parked laser then dragged the resize). A grab follows the
+    pinch in the panel's plane only, so Steam's push/pull acceleration is never triggered.
   - `pinch_only = key[@u0/v0/u1/v1]` in touchd.conf marks spots where a pinch may grab but a finger may not press.
   - More panels: Steam's gamepadui overlays (main, floatingfooter = the bar under a window, keyboard, ...), Full Keyboard
     (`org.framekeyboard.panel`), and Steam's menus (`valve.steam.gamepadui.barpopup.<N>0001`, `.frame.menu.<N>0005`),

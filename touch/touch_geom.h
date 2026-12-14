@@ -200,7 +200,18 @@ struct Config {
         bool whole = true;      // no uv box: the whole overlay
         float u0 = 0, v0 = 0, u1 = 1, v1 = 1;
     };
-    std::vector<PinchRule> pinch_only;
+    // Defaults (beta 6c) from the device rounds (uv: OpenVR's, v = 0 at the bottom): the Steam bar's grab handle (bottom
+    // centre: test 7 (0.49, 0.07), round A (0.46, 0.11), round B (0.50, 0.21) and (0.51, 0.01); its buttons were tapped at
+    // v >= 0.45), a desktop window's resize corner (round B (0.999, 0.03)) and its grab handle (bottom centre).
+    std::vector<PinchRule> pinch_only = {
+        {"valve.steam.gamepadui.bar", false, 0.35f, 0.0f, 0.65f, 0.30f},
+        {"gamescope.*", false, 0.93f, 0.0f, 1.0f, 0.12f},
+        {"gamescope.*", false, 0.40f, 0.0f, 0.60f, 0.06f},
+    };
+    // Past the edge of these panels a press does nothing (pinch only); elsewhere past an edge it may tap (beta 6c: a
+    // floating window's handles sit just outside it; the buttons under a docked window, valve.steam.gamepadui.main's,
+    // must stay tappable).
+    std::vector<std::string> margin_pinch_only = {"gamescope.*", "valve.steam.gamepadui.bar"};
     // (beta 6b) Keyboards: a press may only tap, never drag or hold (run K: a drag held a key down and it repeated).
     std::vector<std::string> tap_only = {"org.framekeyboard.*", "valve.steam.gamepadui.keyboard", "system.keyboard",
                                          "valve.steam.keyboard"};
@@ -314,6 +325,8 @@ inline Config parse_config(const std::string& text) {
             }
         }
         else if (k == "tap_only") { c.tap_only = split_commas(v); }
+        else if (k == "margin_pinch_only") { c.margin_pinch_only = split_commas(v); }
+        else if (k == "pinch_only_defaults") { if (parse_bool(v, b) && !b) c.pinch_only.clear(); }
         else if (k == "margin_m") { if (parse_double(v, d)) c.margin_m = float(std::clamp(d, 0.0, 0.3)); }
         else if (k == "hold_max_s") { if (parse_double(v, d)) c.hold_max_s = std::clamp(d, 1.0, 600.0); }
     }

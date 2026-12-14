@@ -404,7 +404,10 @@ static void test_tracking_lost() {
     auto r2 = s2.run(2.2, [](double t) { return Pose3{0, 0, t < 0.3 ? approach(t, 0.02f) : 0.02f}; });
     CHECK(r2.clicks() == 1);
     for (auto& x : r2.f)
-        if (x.t >= 1.4 && x.t < 1.6) CHECK(!x.o.click && !x.o.engaged && x.o.state == State::Idle);
+        if (x.t >= 1.4 && x.t < 1.6) {  // (beta 6c: the laser lingers at the released click for linger_s, then lets go)
+            CHECK(!x.o.click && x.o.state == State::Idle);
+            if (x.t >= 1.4 + s2.tc.p.linger_s + 0.02) CHECK(!x.o.engaged);
+        }
     // Lost during a tap's click: the click ends, no second one.
     Sim s0;
     auto r0 = s0.run(1.0, [](double t) { return Pose3{0, 0, tap_depth(t, 0.2, 0.02f)}; });
@@ -853,7 +856,8 @@ static void test_reentry_and_interrupts() {
         in.tip = {0, 0, 1};
         in.plane_valid = false;
         const Output o = s.tc.update(in);
-        CHECK(!o.click && !o.engaged);
+        CHECK(!o.click);  // (beta 6c: the laser lingers at the click for linger_s)
+        CHECK(!s.at(s.tc.p.linger_s + 0.05, 1.5f).click);
     }
     {   // enabled turned off mid-hold: released at once, no click, no stick
         Step s;
@@ -1203,7 +1207,10 @@ static void test_grab() {
         for (int i = 5; i < 15; ++i) s.step(i / 90.0, pt, true, pt);
         CHECK(s.out.back().state == State::Grab);
         s.step(15 / 90.0, pt, true, pt, false);
-        CHECK(!s.out.back().click && !s.out.back().engaged && s.out.back().state == State::Idle);
+        CHECK(!s.out.back().click && s.out.back().state == State::Idle);
+        CHECK(s.out.back().engaged);  // (beta 6c) lingers where the grab was ...
+        s.step(15 / 90.0 + s.tc.p.linger_s + 0.02, pt, true, pt, false);
+        CHECK(!s.out.back().engaged);  // ... then lets go
         for (int i = 16; i < 30; ++i) s.step(i / 90.0, pt, true, pt);
         for (size_t j = 15; j < s.out.size(); ++j) CHECK(!s.out[j].click && s.out[j].state != State::Grab);
         // after an opening and a new pinch it grabs again
@@ -1397,7 +1404,39 @@ static void test_retap_and_tap_only() {
     }
 }
 
+// (beta 6c) After any click goes up, the laser stays at the click's spot for linger_s, whatever the finger does.
+static void test_linger() {
+    std::puts("linger: the laser stays at a released click");
+    {   // a drag released by pulling back, then the finger moves 20 cm sideways at once
+        Step s;
+        s.tc.p.scroll_mode = ScrollMode::Drag;
+        s.press(0.5f);
+        for (int i = 1; i <= 10; ++i) s.at(0.01, 0.5f, 0.3f * i);  // a drag: 3 units right
+        Output last = s.at(0.01, 0.5f, 3.0f);
+        CHECK(last.click && last.state == State::Scroll);
+        const Vec3 spot = last.laser_origin;
+        Output o = s.at(0.01, 3.0f, 3.0f);  // pulled back: click up
+        CHECK(!o.click);
+        for (int i = 0; i < 10; ++i) {  // 0.1 s: the finger far away, the laser still at the spot
+            o = s.at(0.01, 3.0f, 10.0f + i);
+            CHECK(!o.click && o.engaged && length(o.laser_origin - spot) < 1e-4f);
+        }
+        o = s.at(0.1, 3.0f, 20.0f);  // after linger_s: follows the finger again
+        CHECK(!o.click && length(o.laser_origin - spot) > 1.0f);
+    }
+    {   // a new press during the linger takes over at once
+        Step s;
+        s.tc.p.retap_s = 0;
+        s.press(0.5f);
+        CHECK(s.at(0.1, 1.5f).click);
+        for (int i = 0; i < 7; ++i) s.at(0.01, 1.5f);  // click ends (click_s), linger starts
+        const Output o = s.press(0.5f, 2.0f);
+        CHECK(o.state == State::Contact && std::fabs(o.laser_origin.x - 2.0f) < 1e-4f);
+    }
+}
+
 int main() {
+    test_linger();
     test_retap_and_tap_only();
     test_pinch_only();
     test_tap();

@@ -65,6 +65,7 @@ struct Row {
     uint32_t plane_flags;  // (beta 6 records) the hit column holds the plane flags; older records: 1
     int overlay;
     Vec3 point, normal;
+    float u = NAN, v = NAN, pinch_point_dummy = 0;
 };
 static std::vector<std::string> split(const std::string& l) {
     std::vector<std::string> v;
@@ -94,6 +95,7 @@ static bool load_csv(const std::string& path, std::vector<Row>& out) {
     };
     const char* names[] = {"t", "R_flags", "R_tip_x", "R_tip_y", "R_tip_z", "R_hit", "R_overlay", "R_point_x", "R_point_y",
                            "R_point_z", "R_normal_x", "R_normal_y", "R_normal_z"};
+    const int cu = col("R_u"), cv = col("R_v");
     int c[13];
     for (int i = 0; i < 13; ++i)
         if ((c[i] = col(names[i])) < 0) { std::fclose(f); return false; }
@@ -112,6 +114,10 @@ static bool load_csv(const std::string& path, std::vector<Row>& out) {
         r.overlay = int(num(6));
         r.point = {float(num(7)), float(num(8)), float(num(9))};
         r.normal = {float(num(10)), float(num(11)), float(num(12))};
+        if (cu >= 0 && cv >= 0 && !v[cu].empty() && !v[cv].empty()) {
+            r.u = float(std::atof(v[cu].c_str()));
+            r.v = float(std::atof(v[cv].c_str()));
+        }
         out.push_back(r);
     }
     std::fclose(f);
@@ -127,6 +133,42 @@ struct CsvResult {
 };
 // hold = true replays touchd beta 6: while the state machine is in a press / scroll / hold / grab, the plane it started
 // on is fed again (geom::held_state), whatever the recorded hit was.
+// (beta 6c) touchd's flags for a recorded hit, from the overlay keys (FILE.keys) and the built-in config.
+static std::vector<std::string> load_keys(const std::string& path) {
+    std::vector<std::string> keys;
+    FILE* f = std::fopen(path.c_str(), "r");
+    if (!f) return keys;
+    char line[512];
+    while (std::fgets(line, sizeof line, f)) {
+        const auto v = split(line);
+        if (v.size() < 2 || v[0] == "index") continue;
+        const size_t i = size_t(std::atoi(v[0].c_str()));
+        if (keys.size() <= i) keys.resize(i + 1);
+        keys[i] = v[1];
+    }
+    std::fclose(f);
+    return keys;
+}
+static void apply_rules(std::vector<Row>& rows, const std::vector<std::string>& keys) {
+    const geom::Config cfg;
+    uint32_t last = 0;  // a held row (touchd held the plane once the driver pressed) keeps the flags of the plane before it:
+                        // live, the driver's press started on that plane
+    for (Row& r : rows) {
+        if (r.hit && (r.plane_flags & touch::kPlaneHeld)) {
+            r.plane_flags |= last;
+            continue;
+        }
+        if (!r.hit || r.overlay < 0 || size_t(r.overlay) >= keys.size()) continue;
+        const std::string& k = keys[size_t(r.overlay)];
+        const bool margin = (r.plane_flags & touch::kPlaneMargin) != 0;
+        const bool po = margin ? geom::is_tap_only(cfg.margin_pinch_only, k) : geom::is_pinch_only(cfg.pinch_only, k, r.u, r.v);
+        r.plane_flags = (r.plane_flags & ~uint32_t(touch::kPlanePinchOnly | touch::kPlaneTapOnly)) |
+                        (po ? uint32_t(touch::kPlanePinchOnly) : 0u) |
+                        (geom::is_tap_only(cfg.tap_only, k) ? uint32_t(touch::kPlaneTapOnly) : 0u);
+        last = r.plane_flags & uint32_t(touch::kPlanePinchOnly | touch::kPlaneTapOnly | touch::kPlaneMargin);
+    }
+}
+
 static CsvResult replay_csv(const std::vector<Row>& rows, Toucher& tc, bool hold = false, bool all_tap_only = false) {
     CsvResult r;
     bool held = false;
@@ -175,6 +217,7 @@ static CsvResult replay_csv(const std::vector<Row>& rows, Toucher& tc, bool hold
             in.tap_only = false;
         }
         const Output o = tc.update(in);
+        if (std::getenv("DBG") && o.state == State::Contact && prev != State::Contact) std::printf("  press %.2f ov %d uv %.3f %.3f po %d to %d hit %d\n", x.t - rows[0].t, x.overlay, x.u, x.v, int(in.pinch_only), int(in.tap_only), int(x.hit));
         if (geom::held_state(uint32_t(prev)) && !geom::held_state(uint32_t(o.state)) && !in.plane_valid && in.tracked &&
             !o.click)
             ++r.aborts;
@@ -374,6 +417,24 @@ int main(int argc, char** argv) {
             const CsvResult a = replay_csv(ra, t1, true);
             std::printf("run A (menus, window bar): taps %d, drags %d, aborted %d\n", a.taps, a.drags, a.aborts);
             CHECK(a.aborts == 0);
+        }
+    }
+    {   // (beta 6c) round B (beta 6): finger drags on the resize corner and the Steam bar's grab handle resized / moved
+        // things. With the built-in pinch-only boxes no press may start there.
+        std::vector<Row> rb;
+        CHECK(load_csv(dir + "/try-live-20261214-141032.csv", rb));
+        const auto keys = load_keys(dir + "/try-live-20261214-141032.csv.keys");
+        CHECK(keys.size() > 15 && keys[1] == "valve.steam.gamepadui.bar");
+        if (!rb.empty()) {
+            Toucher a;
+            const CsvResult r0 = replay_csv(rb, a, true);
+            apply_rules(rb, keys);
+            Toucher b;
+            const CsvResult r1 = replay_csv(rb, b, true);
+            std::printf("round B: as recorded taps %d, drags %d; with the handle boxes taps %d, drags %d\n", r0.taps, r0.drags,
+                        r1.taps, r1.drags);
+            // the presses that started on handles (5.57 s resize corner; 22.01 s and 24.92 s on the bar's handle) are gone
+            CHECK(r1.drags <= r0.drags - 3);
         }
     }
     std::printf("%d checks, %d failed\n", g_checks, g_fail);

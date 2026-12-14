@@ -1,0 +1,16 @@
+index,key,name,via,transform
+0,system.systemui,"systemui",candidate,0
+1,valve.steam.gamepadui.bar,"SteamVR - valve.steam.gamepadui.bar (26670000)",candidate,0
+2,valve.steam.gamepadui.floatingfooter,"SteamVR - valve.steam.gamepadui.floatingfooter (26670004)",candidate,0
+3,valve.steam.gamepadui.main,"SteamVR",candidate,5
+4,valve.steam.gamepadui.keyboard,"SteamVR - Keyboard",candidate,0
+5,org.framekeyboard.panel,"Full Keyboard",candidate,0
+6,org.framekeyboard.resizer.0,"Full Keyboard resizer",candidate,0
+7,org.framekeyboard.resizer.1,"Full Keyboard resizer",candidate,0
+8,valve.steam.gamepadui.notifications,"SteamVR - Notifications",candidate,0
+9,valve.steam.gamepadui.volumelevel,"SteamVR - valve.steam.gamepadui.volumelevel (26670003)",candidate,0
+10,system.vrwebhelper.controllerbinding,"controllerbinding",candidate,5
+11,gamescope.gamescope-0.window.8,"(28) Discord | Friends",candidate,5
+12,gamescope.gamescope-0.window.61,"Steam Frame projects - Claude Code — Mozilla Firefox",candidate,5
+13,valve.steam.gamepadui.barpopup.26670001,"SteamVR - valve.steam.gamepadui.barpopup.26670001 (26670001)",candidate,0
+14,valve.steam.gamepadui.frame.menu.26670005,"SteamVR - valve.steam.gamepadui.frame.menu.26670005 (26670005)",candidate,0

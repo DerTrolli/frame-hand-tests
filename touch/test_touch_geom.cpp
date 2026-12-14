@@ -498,8 +498,23 @@ TEST(record_plane_flags) {  // (beta 6) the hit column carries the plane flags
 
 TEST(config_beta6) {
     const Config d = parse_config("");
-    CHECK(d.pinch_only.empty() && std::fabs(d.margin_m - 0.12f) < 1e-6f && d.hold_max_s == 60);
+    CHECK(d.pinch_only.size() == 3 && std::fabs(d.margin_m - 0.12f) < 1e-6f && d.hold_max_s == 60);
+    // the built-in handle boxes: the Steam bar's grab handle, a window's resize corner and grab handle
+    CHECK(is_pinch_only(d.pinch_only, "valve.steam.gamepadui.bar", 0.49f, 0.07f));   // test 7
+    CHECK(is_pinch_only(d.pinch_only, "valve.steam.gamepadui.bar", 0.51f, 0.01f));   // round B
+    CHECK(!is_pinch_only(d.pinch_only, "valve.steam.gamepadui.bar", 0.15f, 0.68f));  // the Steam button
+    CHECK(!is_pinch_only(d.pinch_only, "valve.steam.gamepadui.bar", 0.43f, 0.79f));
+    CHECK(is_pinch_only(d.pinch_only, "gamescope.gamescope-0.window.61", 0.9987f, 0.0334f));  // round B resize corner
+    CHECK(is_pinch_only(d.pinch_only, "gamescope.gamescope-0.window.61", 0.5f, 0.02f));
+    CHECK(!is_pinch_only(d.pinch_only, "gamescope.gamescope-0.window.61", 0.5f, 0.3f));   // page content
+    CHECK(!is_pinch_only(d.pinch_only, "gamescope.gamescope-0.window.61", 0.2f, 0.02f));
+    CHECK(!is_pinch_only(d.pinch_only, "valve.steam.gamepadui.main", 0.99f, 0.01f));
+    CHECK(is_tap_only(d.margin_pinch_only, "gamescope.gamescope-0.window.8") && !is_tap_only(d.margin_pinch_only, "valve.steam.gamepadui.main"));
+    CHECK(is_tap_only(d.tap_only, "org.framekeyboard.panel") && is_tap_only(d.tap_only, "org.framekeyboard.resizer.0") &&
+          !is_tap_only(d.tap_only, "gamescope.gamescope-0.window.8"));
+    CHECK(parse_config("pinch_only_defaults = 0\n").pinch_only.empty());
     const Config c = parse_config(
+        "pinch_only_defaults = 0\n"
         "pinch_only = valve.steam.gamepadui.floatingfooter@0.9/0/1/0.3, system.systemui*, bad@1/2/3, @0/0/1/1, x@a/b/c/d\n"
         "margin_m = 0.5\nhold_max_s = 0.1\n");
     CHECK(c.pinch_only.size() == 2);

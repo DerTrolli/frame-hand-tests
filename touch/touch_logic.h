@@ -92,6 +92,7 @@ struct Params {
     float hold_depth_band_m = 0.015f;  // "still" for a hold: depth within +-this of where the stillness began
     float fling_tau_s = 0.35f;    // stick decay after a scroll release
     float plane_max_age_s = 0.2f; // older plane = invalid
+    float linger_s = 0.15f;       // (beta 6c) the laser stays at a released click this long
     float retap_s = 0.25f;        // (beta 6b) no new press this soon after a tap's click (run K: one "a" typed twice)
     float laser_back_m = 0.02f;   // laser origin this far in front of the target (beta 5: 2 cm, so the beam is short and
                                   // SteamVR's own cursor sits on the panel, the one pointer the user sees)
@@ -163,7 +164,44 @@ class Toucher {
 public:
     Params p;
 
+    // (beta 6c) After a click goes up, the laser stays where the click was for linger_s (unless a new press starts):
+    // SteamVR may see the laser's next pose before the button-up, and a laser that moves away (or is parked out of
+    // sight) in that gap drags whatever was held. Round B: a resize jumped the window to its smallest size on release.
     Output update(const Input& in) {
+        const bool clock_ok = std::isfinite(in.t) && !(have_t_ && in.t < last_t_);
+        if (std::isfinite(in.t)) { last_t_ = in.t; have_t_ = true; }
+        Output o = step(in);
+        if (!in.enabled || !clock_ok) {  // off, or a broken clock: nothing lingers
+            linger_ = false;
+            prev_out_click_ = false;
+            return o;
+        }
+        const bool pressing = o.click || o.state == State::Contact || o.state == State::Grab;
+        if (pressing) {
+            linger_ = false;
+        } else if (prev_out_click_) {
+            linger_ = true;
+            linger_until_ = in.t + p.linger_s;
+            linger_origin_ = prev_out_origin_;
+            linger_dir_ = prev_out_dir_;
+        }
+        if (linger_ && !pressing) {
+            if (std::isfinite(in.t) && in.t < linger_until_) {
+                o.engaged = true;
+                o.laser_origin = linger_origin_;
+                o.laser_dir = linger_dir_;
+            } else {
+                linger_ = false;
+            }
+        }
+        prev_out_click_ = o.click && o.engaged;
+        prev_out_origin_ = o.laser_origin;
+        prev_out_dir_ = o.laser_dir;
+        return o;
+    }
+
+private:
+    Output step(const Input& in) {
         Output o;
         const float nan = std::numeric_limits<float>::quiet_NaN();
         o.depth = nan;
@@ -491,9 +529,13 @@ public:
         return o;
     }
 
+public:
     State state() const { return state_; }
 
 private:
+    bool linger_ = false, prev_out_click_ = false, have_t_ = false;
+    double linger_until_ = 0, last_t_ = 0;
+    Vec3 linger_origin_, linger_dir_, prev_out_origin_, prev_out_dir_;
     static bool in_press(State s) { return s == State::Contact || s == State::Scroll || s == State::Hold; }
     bool hover_zone(const Input& in, float depth) const {
         return in.extended && depth >= -p.start_behind_m && depth < p.hover_m;

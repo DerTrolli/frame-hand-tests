@@ -26,6 +26,9 @@
 //                          handles); key may end in '*'; the uv box is OpenVR's (v from the bottom)
 //   margin_m = 0.12        (beta 6) the plane reaches this far past a panel's edge (tap or pinch there, no drag); 0 = off
 //   tap_only = key,...     (beta 6b) panels where a press may only tap (default: the keyboards; key may end in '*')
+//   margin_pinch_only = key,...  (beta 6c) past these panels' edges only a pinch works (default gamescope.*: handles)
+//   pinch_only_defaults = 0      (beta 6c) drop the built-in pinch-only boxes (Steam bar grab handle, window corners);
+//                          put it before any pinch_only line
 //   hold_max_s = 60        (beta 6) a press / scroll / hold / grab keeps its plane until it ends, at most this long
 //
 // Lifecycle (run mode): touchd never exits because SteamVR is missing. It retries VR_Init every 3 s (quietly,
@@ -747,8 +750,9 @@ SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::s
                         s.anchor = best.hit.point;
                         s.has_anchor = true;
                     }
-                    const bool pinch_only = !margin && geom::is_pinch_only(cfg.pinch_only, ovs.list[best.idx].key,
-                                                                          best.hit.u, best.hit.v);
+                    const std::string& bkey = ovs.list[best.idx].key;
+                    const bool pinch_only = margin ? geom::is_tap_only(cfg.margin_pinch_only, bkey)
+                                                   : geom::is_pinch_only(cfg.pinch_only, bkey, best.hit.u, best.hit.v);
                     const V3 n = best.hit.normal;
                     const bool refresh = !margin && (!s.up_computed || s.ov_idx != best.idx ||
                                          now - s.up_t > (s.has_up ? 0.25 : 1.0) || dot(n, s.up_n) < 0.9998f);
