@@ -28,7 +28,7 @@ SO=$(find "$BUILD" -name driver_fht.so -type f | head -1)
 [ -n "$SO" ] || die "no driver_fht.so under $BUILD"
 
 mkdir -p "$OUT"
-rm -f "$OUT/driver_fht.so" "$OUT/touchd" "$OUT/touchd.service" "$OUT/install.sh" "$OUT/uninstall.sh" \
+rm -f "$OUT/driver_fht.so" "$OUT/touchd" "$OUT/touchd.service" "$OUT/install.sh" "$OUT/uninstall.sh" "$OUT/try-touch.sh" \
       "$OUT/SHA256SUMS" "$OUT/BETA.md"
 
 # The stripped driver (aarch64 strip if it is there; plain strip only for a native build).
@@ -37,8 +37,8 @@ STRIP_CMD=$(command -v aarch64-linux-gnu-strip || command -v strip) || die "no s
 cp "$TOUCHD" "$OUT/touchd"
 chmod 755 "$OUT/touchd"
 cp "$TOUCH/touchd/touchd.service" "$OUT/touchd.service"
-cp "$HERE/install.sh" "$HERE/uninstall.sh" "$OUT/"
-chmod 755 "$OUT/install.sh" "$OUT/uninstall.sh"
+cp "$HERE/install.sh" "$HERE/uninstall.sh" "$HERE/try-touch.sh" "$OUT/"
+chmod 755 "$OUT/install.sh" "$OUT/uninstall.sh" "$OUT/try-touch.sh"
 
 cat > "$OUT/BETA.md" <<'MD'
 # Hand touch beta

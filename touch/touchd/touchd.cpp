@@ -102,13 +102,23 @@ geom::Config load_config() {
     return geom::parse_config(std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()));
 }
 
-// system.systemui is the Steam menu overlay on the Frame (confirmed); the rest are GUESSES, to be confirmed with
-// `touchd --list --watch 20` on the device: likely overlay keys of other apps.
+// Overlay keys seen on the user's Frame (device list 2026-12-14): system.systemui (Steam menu), valve.steam.gamepadui.bar
+// (the Steam bar: Room View, Steam button), and desktop windows from gamescope as gamescope.gamescope-0.window.<N>
+// (DashboardTab; their .layerK subviews are skipped). No handle scanning: it starved head tracking (beta 2).
 const char* const kCandidateKeys[] = {
-    "system.systemui", "valve.steam.bigpicture", "valve.steam.desktop", "valve.steam.gamescope", "system.vrdashboard",
-    "system.keyboard", "valve.steam.keyboard", "system.dashboard", "valve.steam.dashboard",
-    "framekeyboard", "fullkeyboard", "frame.keyboard", "framecord", "frame.cord", "valve.steam.vrmanager",
+    "system.systemui", "valve.steam.gamepadui.bar", "system.keyboard", "valve.steam.keyboard",
 };
+constexpr int kGamescopeWindows = 128;  // gamescope.gamescope-0.window.0 .. 127, looked up every 5th cycle (10 s)
+
+// Never touch targets: our own overlays and UmeFrame's hand view (it sits on the hand, so the finger always "hit" it:
+// beta 2's touches far from any panel), the laser cursor, and overlays that follow a device or another overlay.
+bool excluded_key(const std::string& k) {
+    return k.rfind("fht.", 0) == 0 || k == "system.pointer" || k.find(".layer") != std::string::npos;
+}
+bool excluded_type(vr::VROverlayTransformType t) {
+    return t == vr::VROverlayTransform_Cursor || t == vr::VROverlayTransform_TrackedDeviceRelative ||
+           t == vr::VROverlayTransform_TrackedComponent || t == vr::VROverlayTransform_Subview;
+}
 
 // The dot picture, written atomically (temp file + rename) to an ABSOLUTE path (SetOverlayFromFile needs one).
 std::string write_dot_png() {
@@ -174,7 +184,10 @@ struct Overlays {
         }
         const std::string key = key_of(h);
         if (key.empty()) return false;  // not an overlay (or gone): not remembered
-        if (cfg.exclude.count(key) || key.rfind("fht.touchd.", 0) == 0) {
+        vr::VROverlayTransformType tt = vr::VROverlayTransform_Invalid;
+        g_ipc.count();
+        ov->GetOverlayTransformType(h, &tt);
+        if (cfg.exclude.count(key) || excluded_key(key) || excluded_type(tt)) {
             skip.insert(h);
             return false;
         }
@@ -207,9 +220,13 @@ struct Overlays {
         return keys;
     }
     // Discovery: FindOverlay per key (one IPC each, skipped for keys known to be alive). Returns true when something new appeared.
+    int key_cycle = 0;
     bool by_key_lists() {
         bool found = false;
-        for (const auto& k : key_list()) {
+        std::vector<std::string> keys = key_list();
+        if (key_cycle++ % 5 == 0)  // desktop windows: every 5th cycle
+            for (int n = 0; n < kGamescopeWindows; ++n) keys.push_back("gamescope.gamescope-0.window." + std::to_string(n));
+        for (const auto& k : keys) {
             auto it = by_key.find(k);
             if (it != by_key.end() && list[it->second].alive) continue;  // known and alive: no IPC
             vr::VROverlayHandle_t h = 0;

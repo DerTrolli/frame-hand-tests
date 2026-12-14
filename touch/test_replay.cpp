@@ -1,0 +1,174 @@
+// Replay of recorded fingertip data through touch::Toucher. Build and run from the repo root:
+//   g++ -std=c++20 -Wall -Wextra -Werror -I touch touch/test_replay.cpp -o /tmp/test_replay && /tmp/test_replay [data_dir]
+// Data: touch/tests_data (raw-space right fingertip, 50 ms gest-*, 200 ms tiprec*), all on valve.steam.gamepadui.bar:
+// plane point (-0.655, 0.673-1.083, 0.962), normal normalize(0.118, 0.237, -0.257) facing the user, up = world up
+// projected onto the plane. gest-swipes was recorded on ANOTHER (unknown) panel: only used as a motion sanity check.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "touch_logic.h"
+
+using namespace touch;
+
+static int g_fail = 0, g_checks = 0;
+#define CHECK(cond)                                                                 \
+    do {                                                                            \
+        ++g_checks;                                                                 \
+        if (!(cond)) {                                                              \
+            ++g_fail;                                                               \
+            std::printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);           \
+        }                                                                           \
+    } while (0)
+
+struct Sample {
+    double t;
+    Vec3 tip;
+};
+
+static bool load(const std::string& path, std::vector<Sample>& out) {
+    FILE* f = std::fopen(path.c_str(), "r");
+    if (!f) return false;
+    char line[1024];
+    while (std::fgets(line, sizeof line, f)) {
+        // "  0.050 0x7 -0.3724,-0.3022,1.0069 0.199,..."  or  "  0.20 flags=0x7 tip=-0.724,-0.412,0.938 dir=..."
+        double t;
+        float x, y, z;
+        const char* tipc = std::strstr(line, "tip=");
+        if (std::sscanf(line, " %lf", &t) != 1) continue;
+        if (tipc) {
+            if (std::sscanf(tipc, "tip=%f,%f,%f", &x, &y, &z) != 3) continue;
+        } else {
+            const char* c = std::strstr(line, "0x");
+            if (!c || std::sscanf(c, "%*s %f,%f,%f", &x, &y, &z) != 3) continue;
+        }
+        out.push_back({t, {x, y, z}});
+    }
+    std::fclose(f);
+    return !out.empty();
+}
+
+static const Vec3 kPoint{-0.655f, 0.673f - 1.083f, 0.962f};
+
+struct Result {
+    int taps = 0, scrolls = 0, holds = 0, frames = 0;
+    std::vector<Vec3> clicks;     // in-plane (right, up, depth) of each tap's click target
+    std::vector<float> dmins;     // deepest depth of every press (tap, scroll or hold), metres
+    std::vector<double> tap_t;
+};
+
+static Result replay(const std::vector<Sample>& s, Toucher& tc) {
+    Result r;
+    const Vec3 n = normalized({0.118f, 0.237f, -0.257f});
+    Vec3 u = Vec3{0, 1, 0} - n * dot(Vec3{0, 1, 0}, n);
+    u = normalized(u);
+    const Vec3 right = cross(u, n);
+    State prev = State::Idle;
+    bool prev_click = false, in_press = false;
+    float dmin = 1;
+    for (const Sample& x : s) {
+        Input in;
+        in.t = x.t;
+        in.tracked = true;
+        in.extended = true;
+        in.tip = x.tip;
+        in.plane_valid = true;
+        in.plane_point = kPoint;
+        in.plane_normal = n;
+        in.plane_up = {0, 1, 0};
+        in.plane_t = x.t;
+        in.panel_id = 1;
+        const Output o = tc.update(in);
+        ++r.frames;
+        const bool press = o.state == State::Contact || o.state == State::Scroll || o.state == State::Hold;
+        if (press && !in_press) dmin = 1;
+        if (press || (in_press && o.click)) dmin = std::min(dmin, o.depth);
+        if (!press && in_press && !o.click) r.dmins.push_back(dmin);
+        in_press = press;
+        if (o.state == State::Scroll && prev != State::Scroll) ++r.scrolls;
+        if (o.state == State::Hold && prev != State::Hold) ++r.holds;
+        if (o.click && !prev_click && o.state == State::Contact) {
+            ++r.taps;
+            r.tap_t.push_back(x.t);
+            const Vec3 tgt = o.laser_origin + o.laser_dir * tc.p.laser_back_m - kPoint;
+            r.clicks.push_back({dot(tgt, right), dot(tgt, u), dot(tgt, n)});
+        }
+        prev = o.state;
+        prev_click = o.click;
+    }
+    if (in_press) r.dmins.push_back(dmin);  // the recording ended mid-press
+    return r;
+}
+
+static void summary(const char* name, const Result& r) {
+    std::printf("%s: %d frames, taps %d, scrolls %d, holds %d\n", name, r.frames, r.taps, r.scrolls, r.holds);
+    int bins[16] = {};  // d_min per cm: bin 0 = below 0 cm, bin k = [k-1, k) cm, bin 8+ = 7 cm and more
+    for (float d : r.dmins) bins[std::clamp(int(std::floor(d * 100.0f)) + 1, 0, 8)]++;
+    std::printf("  d_min histogram of %zu presses (cm): <0:%d", r.dmins.size(), bins[0]);
+    for (int k = 1; k < 8; ++k) std::printf("  %d-%d:%d", k - 1, k, bins[k]);
+    std::printf("  >=7:%d\n", bins[8]);
+}
+
+int main(int argc, char** argv) {
+    const std::string dir = argc > 1 ? argv[1] : "touch/tests_data";
+    std::vector<Sample> taps, t1, t2, sw;
+    CHECK(load(dir + "/gest-taps.txt", taps));
+    CHECK(load(dir + "/tiprec1.txt", t1));
+    CHECK(load(dir + "/tiprec2.txt", t2));
+    CHECK(load(dir + "/gest-swipes.txt", sw));
+    if (g_fail) {
+        std::printf("data not found in %s\n", dir.c_str());
+        return 1;
+    }
+
+    {   // 21 taps on the Steam button (the recording ends 50 ms after a 22nd approach, so 19-21 are expected)
+        Toucher tc;
+        const Result r = replay(taps, tc);
+        summary("gest-taps", r);
+        CHECK(r.taps >= 19 && r.taps <= 21);
+        CHECK(r.scrolls == 0 && r.holds == 0);
+        std::vector<float> xs, ys;
+        for (const Vec3& c : r.clicks) { xs.push_back(c.x); ys.push_back(c.y); }
+        auto med = [](std::vector<float> v) { std::sort(v.begin(), v.end()); return v.empty() ? 0.0f : v[v.size() / 2]; };
+        const float mx = med(xs), my = med(ys);
+        float worst = 0;
+        for (const Vec3& c : r.clicks) worst = std::max(worst, std::hypot(c.x - mx, c.y - my));
+        std::printf("  click point median (%.1f, %.1f) cm in the panel plane, worst deviation %.2f cm\n", mx * 100, my * 100, worst * 100);
+        CHECK(worst < 0.02f);
+        for (const Vec3& c : r.clicks) CHECK(std::fabs(c.z) < 1e-4f);  // the click target is on the plane
+        // Taps are about 1 s apart: no double clicks.
+        for (size_t i = 1; i < r.tap_t.size(); ++i) CHECK(r.tap_t[i] - r.tap_t[i - 1] > 0.7);
+    }
+    {   // finger resting ON the Room View button (depth about 0 cm), 36 s
+        Toucher tc;
+        const Result r = replay(t1, tc);
+        summary("tiprec1", r);
+        CHECK(r.taps == 0);
+        CHECK(r.holds <= 1);
+    }
+    {   // finger resting on the Steam button (depth about 3.3 cm), 18 s
+        Toucher tc;
+        const Result r = replay(t2, tc);
+        summary("tiprec2", r);
+        CHECK(r.taps == 0);
+        CHECK(r.holds <= 1);
+    }
+    {   // swipes: unknown panel, so only the motion statistics (and that nothing breaks)
+        std::vector<float> sp;
+        for (size_t i = 1; i < sw.size(); ++i)
+            sp.push_back(length(sw[i].tip - sw[i - 1].tip) / float(sw[i].t - sw[i - 1].t));
+        std::sort(sp.begin(), sp.end());
+        std::printf("gest-swipes: %zu samples, tip speed median %.2f m/s, p90 %.2f, max %.2f\n", sw.size(), sp[sp.size() / 2],
+                    sp[sp.size() * 9 / 10], sp.back());
+        CHECK(sp.back() < 10.0f && sp[sp.size() / 2] > 0.01f);
+        Toucher tc;
+        const Result r = replay(sw, tc);  // with the WRONG plane: just must not crash or report NaN
+        CHECK(r.frames == int(sw.size()));
+    }
+    std::printf("%d checks, %d failed\n", g_checks, g_fail);
+    return g_fail ? 1 : 0;
+}

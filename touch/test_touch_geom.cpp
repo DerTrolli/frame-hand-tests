@@ -249,7 +249,7 @@ TEST(dot_visibility) {
     CHECK(dot_visible(uint32_t(State::Hover), 0.03f));
     CHECK(dot_visible(uint32_t(State::Contact), -0.01f));
     CHECK(dot_visible(uint32_t(State::Scroll), 0.05f));
-    CHECK(!dot_visible(uint32_t(State::Hover), 0.08f));  // above the hover range
+    CHECK(!dot_visible(uint32_t(State::Hover), 0.20f));  // above the hover range
     CHECK(!dot_visible(uint32_t(State::Hover), NAN));
 }
 
