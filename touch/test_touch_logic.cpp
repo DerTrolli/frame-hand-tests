@@ -138,6 +138,13 @@ static void test_tap() {
     CHECK(r.clicks() == 3);
 }
 
+// No click that is a tap's: every click frame is a Scroll (drag) or Hold frame, never Contact.
+static bool no_tap_click(const Run& r) {
+    for (auto& x : r.f)
+        if (x.o.click && x.o.state != State::Scroll && x.o.state != State::Hold) return false;
+    return true;
+}
+
 static void test_tap_rejects() {
     std::puts("not a tap: too slow, wandering, never pulled back");
     {   // in the zone for 1.2 s, then pulled back: too slow for a tap, and 5 cm is too shallow for a hold. No click.
@@ -150,8 +157,14 @@ static void test_tap_rejects() {
         auto r = s.run(1.5, [](double t) {
             return Pose3{smooth(0.0f, 0.06f, t, 0.35, 0.55), 0.0f, t < 0.3 ? approach(t, 0.02f) : (t < 0.7 ? 0.02f : smooth(0.02f, 0.2f, t, 0.7, 0.85))};
         });
-        CHECK(r.clicks() == 0);
         CHECK(r.saw(State::Scroll));
+        CHECK(no_tap_click(r));  // drag mode: the drag's click is fine, a tap's is not
+        Sim st;
+        st.tc.p.scroll_mode = ScrollMode::Stick;
+        auto rs = st.run(1.5, [](double t) {
+            return Pose3{smooth(0.0f, 0.06f, t, 0.35, 0.55), 0.0f, t < 0.3 ? approach(t, 0.02f) : (t < 0.7 ? 0.02f : smooth(0.02f, 0.2f, t, 0.7, 0.85))};
+        });
+        CHECK(rs.clicks() == 0 && rs.saw(State::Scroll));
     }
     {   // arrives and stays at 5 cm (above hold_m): after tap_max_s the press is dropped, never a click
         Sim s;
@@ -200,7 +213,7 @@ static void test_no_false_taps() {
         auto r2 = s2.run(1.5, [](double t) {
             return Pose3{smooth(-0.2f, 0.2f, t, 0.3, 0.6), 0, t < 0.5 ? smooth(0.15f, 0.04f, t, 0.3, 0.5) : (t < 0.8 ? 0.04f : smooth(0.04f, 0.2f, t, 0.8, 0.95))};
         });
-        CHECK(r2.clicks() == 0);
+        CHECK(no_tap_click(r2));
     }
     {   // arrives at 4 cm and rests 3 s: no click for the arrival; a hold only if depth < hold_m (here 3 cm)
         Sim s;
@@ -242,8 +255,9 @@ static void test_surface_jitter() {
 }
 
 static void test_swipe() {
-    std::puts("swipe down 10 cm in 0.25 s at 2 cm depth, then pull back: scroll + fling");
+    std::puts("stick mode: swipe down 10 cm in 0.25 s at 2 cm depth, then pull back: scroll + fling");
     Sim s;
+    s.tc.p.scroll_mode = ScrollMode::Stick;
     auto r = s.run(3.0, [](double t) {
         const float y = smooth(0.0f, -0.10f, t, 0.5, 0.75);
         const float d = t < 0.4 ? approach(t, 0.02f) : (t < 0.8 ? 0.02f : smooth(0.02f, 0.09f, t, 0.8, 0.85));
@@ -283,6 +297,7 @@ static void test_swipe() {
     CHECK(!r.f.back().o.stick_active && r.f.back().o.stick_y == 0.0f);
     // A lift beyond the hover zone ends the laser override (the stick keeps running):
     Sim s2;
+    s2.tc.p.scroll_mode = ScrollMode::Stick;
     auto r2 = s2.run(2.0, [](double t) {
         const float y = smooth(0.0f, -0.10f, t, 0.5, 0.75);
         const float d = t < 0.4 ? approach(t, 0.02f) : (t < 0.8 ? 0.02f : smooth(0.02f, 0.25f, t, 0.8, 0.85));
@@ -295,6 +310,7 @@ static void test_swipe() {
     CHECK(r2.clicks() == 0);
     // Un-natural sign flips y.
     Sim s3;
+    s3.tc.p.scroll_mode = ScrollMode::Stick;
     s3.tc.p.scroll_natural = false;
     auto r3 = s3.run(1.0, [](double t) {
         const float y = smooth(0.0f, -0.10f, t, 0.5, 0.75);
@@ -306,6 +322,7 @@ static void test_swipe() {
     CHECK(min_y < -0.5f);
     // Right swipe (finger right): natural -> stick x < 0.
     Sim s4;
+    s4.tc.p.scroll_mode = ScrollMode::Stick;
     auto r4 = s4.run(1.0, [](double t) {
         return Pose3{smooth(0.0f, 0.10f, t, 0.5, 0.75), 0.0f, t < 0.4 ? approach(t, 0.02f) : 0.02f};
     });
@@ -315,6 +332,7 @@ static void test_swipe() {
     CHECK(min_x < -0.5f);
     // A scroll also ends when the finger leaves the zone (depth > release_m) without the 4 cm pull-back: d_min 5 cm.
     Sim s5;
+    s5.tc.p.scroll_mode = ScrollMode::Stick;
     auto r5 = s5.run(2.0, [](double t) {
         const float y = smooth(0.0f, -0.10f, t, 0.5, 1.0);
         return Pose3{0.0f, y, t < 0.4 ? approach(t, 0.05f) : (t < 0.9 ? 0.05f : smooth(0.05f, 0.09f, t, 0.9, 0.95))};
@@ -496,7 +514,9 @@ struct Step {
         tc.p.hover_exit_m = 5.0f;
         tc.p.press_m = 1.0f;      // zone
         tc.p.release_m = 2.0f;
+        tc.p.start_behind_m = 4.0f;
         tc.p.behind_max_m = 4.0f;
+        tc.p.scroll_mode = ScrollMode::Stick;  // the old scroll tests; drag mode has its own
         tc.p.slop_m = 1.0f;
         tc.p.hold_s = 0.5f;
         tc.p.hold_m = 0.5f;
@@ -855,6 +875,201 @@ static void test_reentry_and_interrupts() {
     }
 }
 
+
+// ---- drag mode (the default) and push-through
+// A finger path: arrives at depth d_press, drags along (dx, dy) between t = 0.5 and 0.75, then pulls back at t_pull.
+static Pose3 drag_path(double t, float dx, float dy, float d_press, double t_pull) {
+    const float x = smooth(0.0f, dx, t, 0.5, 0.75), y = smooth(0.0f, dy, t, 0.5, 0.75);
+    const float d = t < 0.3 ? approach(t, d_press) : (t < t_pull ? d_press : smooth(d_press, 0.12f, t, t_pull, t_pull + 0.08));
+    return Pose3{x, y, d};
+}
+
+static void test_drag_mode() {
+    std::puts("drag mode: click down at p0, then the laser follows the finger 1:1; no stick, no fling, no tap");
+    CHECK(Params{}.scroll_mode == ScrollMode::Drag);
+    for (int variant = 0; variant < 3; ++variant) {  // down, right-and-up, a slow 6 cm drag
+        Sim s;
+        const float dx = variant == 1 ? 0.07f : 0.0f, dy = variant == 0 ? -0.10f : variant == 1 ? 0.05f : -0.06f;
+        auto r = s.run(3.0, [&](double t) { return drag_path(t, dx, dy, 0.02f, 1.5); });
+        CHECK(r.saw(State::Scroll));
+        CHECK(!r.saw(State::Fling));
+        CHECK(r.clicks() == 1);  // exactly one click edge: the drag's
+        // The press' p0: the laser during the Contact frames.
+        Vec3 p0{};
+        bool have_p0 = false;
+        int scroll_frames = 0, first = -1, last = -1;
+        for (size_t i = 0; i < r.f.size(); ++i) {
+            const auto& x = r.f[i];
+            CHECK(!x.o.stick_active && x.o.stick_x == 0 && x.o.stick_y == 0);  // never a stick in drag mode
+            if (x.o.state == State::Contact) {
+                CHECK(!x.o.click);  // no tap click, no Contact click
+                if (!have_p0) { p0 = laser_target(x.o, s.tc); have_p0 = true; }
+            }
+            if (x.o.state == State::Scroll) {
+                ++scroll_frames;
+                if (first < 0) first = int(i);
+                last = int(i);
+            }
+        }
+        CHECK(have_p0 && scroll_frames > 10);
+        // Click down on the FIRST scroll frame with the laser still exactly at p0; the next frame already follows.
+        const Frame& f0 = r.f[first];
+        CHECK(f0.o.click && f0.o.engaged);
+        CHECK(length(laser_target(f0.o, s.tc) - p0) < 1e-5f);
+        // The pointer closes the slop gap to the finger over drag_catchup_s, getting closer every frame, and then
+        // sits right under the finger (1:1, within 1 mm): what was under the finger stays under it.
+        float worst = 0, moved = 0, prev_gap = 1e9f;
+        for (int i = first + 1; i <= last; ++i) {
+            const auto& x = r.f[i];
+            CHECK(x.o.state == State::Scroll && x.o.click && x.o.engaged);  // held all the way
+            const Vec3 la = laser_target(x.o, s.tc), fgr = x.tip - f0.tip;
+            const float gap = std::hypot(la.x - x.tip.x, la.y - x.tip.y);
+            if (x.t - f0.t >= s.tc.p.drag_catchup_s + 1e-6) worst = std::max(worst, gap);
+            else CHECK(gap <= prev_gap + 1e-4f);
+            prev_gap = gap;
+            moved = std::max(moved, std::hypot(fgr.x, fgr.y));
+            CHECK(std::fabs((la - p0).z) < 1e-5f);  // on the plane
+        }
+        CHECK(worst < 1e-3f);
+        CHECK(moved > 0.02f);  // it really travelled (after the 3 cm slop)
+        // Released on the pull-back: the click goes up right after the last Scroll frame, with the laser still at
+        // the dragged position (not under the bare finger), and no tap after it.
+        const Frame& rel = r.f[last + 1];
+        CHECK(!rel.o.click && rel.o.state != State::Scroll && rel.o.state != State::Contact);
+        const Vec3 lr = laser_target(rel.o, s.tc), fr = rel.tip;
+        CHECK(rel.o.engaged && std::hypot(lr.x - fr.x, lr.y - fr.y) < 2e-3f);
+        for (size_t i = last + 1; i < r.f.size(); ++i) CHECK(!r.f[i].o.click);
+        CHECK(r.f.back().o.state == State::Hover);
+        // The pull-back that ends it: depth above d_min + scroll_pull_m (2 cm + 4 cm).
+        CHECK(rel.tip.z - kPoint.z > 0.02f + s.tc.p.scroll_pull_m - 1e-3f);
+    }
+    {   // a swipe that exits the zone sideways/up fast: the press ends, no tap click is ever produced
+        Sim s;
+        auto r = s.run(2.0, [](double t) { return drag_path(t, 0.0f, -0.10f, 0.02f, 0.70); });  // pull-back while still moving
+        CHECK(no_tap_click(r));
+        for (auto& x : r.f) CHECK(!x.o.stick_active);
+    }
+    {   // moved past the slop in the very frame the pull-back starts: neither a tap nor a drag
+        Step s;
+        s.tc.p.scroll_mode = ScrollMode::Drag;
+        s.press(0.25f);
+        const Output o = s.at(0.01, 1.5f, 2.0f);  // pull-back and 2 > slop in one frame
+        CHECK(!o.click && o.state != State::Scroll);
+        for (int i = 0; i < 10; ++i) CHECK(!s.at(0.01, 1.5f, 2.0f).click);
+    }
+}
+
+static void test_stick_mode_selected() {
+    std::puts("stick mode selected: old behaviour (no click, stick, fling)");
+    Sim s;
+    s.tc.p.scroll_mode = ScrollMode::Stick;
+    auto r = s.run(3.0, [](double t) { return drag_path(t, 0.0f, -0.10f, 0.02f, 0.8); });
+    CHECK(r.clicks() == 0 && r.saw(State::Scroll) && r.saw(State::Fling));
+    bool stick = false;
+    for (auto& x : r.f) stick = stick || (x.o.state == State::Scroll && x.o.stick_active && x.o.stick_y > 0.5f);
+    CHECK(stick);
+}
+
+static void test_push_through() {
+    std::puts("push-through: the press survives down to -12 cm behind the plane, releases deeper");
+    // Drag with the finger pushed through to -10 cm: click held the whole time.
+    {
+        Sim s;
+        auto r = s.run(3.0, [](double t) {
+            Pose3 p = drag_path(t, 0.0f, -0.10f, 0.02f, 2.0);
+            if (t >= 0.6 && t < 2.0) p.d = t < 0.7 ? smooth(0.02f, -0.10f, t, 0.6, 0.7) : -0.10f;
+            return p;
+        });
+        CHECK(r.clicks() == 1);
+        bool deep = false;
+        for (auto& x : r.f)
+            if (x.tip.z - kPoint.z < -0.095f) {
+                deep = true;
+                CHECK(x.o.state == State::Scroll && x.o.click);
+            }
+        CHECK(deep);
+        CHECK(!r.f.back().o.click);  // and it still ends on the pull-back
+        for (auto& x : r.f) CHECK(!x.o.stick_active);
+    }
+    // Pushed to -13 cm: released (no click), and it does not come back by itself on the way out.
+    {
+        Sim s;
+        auto r = s.run(3.0, [](double t) {
+            Pose3 p = drag_path(t, 0.0f, -0.10f, 0.02f, 2.0);
+            if (t >= 0.6 && t < 2.0) p.d = t < 0.7 ? smooth(0.02f, -0.13f, t, 0.6, 0.7) : -0.13f;
+            if (t >= 2.0) p.d = smooth(-0.13f, 0.12f, t, 2.0, 2.3);
+            return p;
+        });
+        bool released_deep = false;
+        for (size_t i = 1; i < r.f.size(); ++i) {
+            const auto& x = r.f[i];
+            if (x.tip.z - kPoint.z < -0.121f) {
+                CHECK(!x.o.click && x.o.state != State::Scroll);
+                released_deep = true;
+            }
+        }
+        CHECK(released_deep);
+        CHECK(r.clicks() == 1);  // the drag's click, released at depth -12 cm, no further clicks
+        for (auto& x : r.f) CHECK(x.o.state != State::Contact || !x.o.click);
+        CHECK(r.f.back().o.state == State::Hover && !r.f.back().o.click);
+    }
+    // Exact limit with Step (behind_max 4, zone 1): -3.9 holds, -4.1 releases. Hold and Scroll.
+    {
+        Step s;
+        s.tc.p.scroll_mode = ScrollMode::Drag;
+        s.press(0.25f);
+        s.at(0.01, 0.25f, 1.5f);  // Scroll (drag), click down
+        CHECK(s.tc.state() == State::Scroll);
+        for (int i = 0; i < 5; ++i) {
+            const Output o = s.at(0.01, -3.9f, 1.5f + 0.1f * i);
+            CHECK(o.state == State::Scroll && o.click);
+        }
+        const Output o = s.at(0.01, -4.1f, 2.0f);
+        CHECK(!o.click && o.state == State::Idle && o.engaged);  // click up where the drag was
+        Step h;
+        h.press(0.25f);
+        h.at(0.6, 0.25f);
+        CHECK(h.tc.state() == State::Hold);
+        CHECK(h.at(0.01, -3.9f).click);
+        CHECK(!h.at(0.01, -4.1f).click);
+        Step c;  // Contact: pushed too deep -> released, no tap
+        c.press(0.25f);
+        CHECK(c.at(0.01, -3.9f).state == State::Contact);
+        const Output oc = c.at(0.01, -4.1f);
+        CHECK(!oc.click && oc.state == State::Idle);
+        for (int i = 0; i < 20; ++i) CHECK(!c.at(0.01, 3.0f - 0.1f * i).click);
+    }
+    // A tap whose finger pushed to -10 cm and comes back out still taps (pull measured from the plane, not from -10 cm).
+    {
+        Sim s;
+        auto r = s.run(2.0, [](double t) {
+            return Pose3{0, 0, t < 0.3 ? approach(t, 0.02f) : (t < 0.4 ? smooth(0.02f, -0.10f, t, 0.3, 0.4) : smooth(-0.10f, 0.12f, t, 0.4, 0.55))};
+        });
+        CHECK(r.clicks() == 1);
+        for (auto& x : r.f)
+            if (x.o.click) CHECK(x.tip.z - kPoint.z > 0.01f);  // not clicked while still behind the plane
+    }
+}
+
+static void test_from_behind() {
+    std::puts("a finger arriving from behind never presses");
+    {   // at -10 cm, rises to the plane and 3 cm in front, rests there: nothing
+        Sim s;
+        auto r = s.run(3.0, [](double t) { return Pose3{0, 0, t < 0.5 ? -0.10f : (t < 0.8 ? smooth(-0.10f, 0.02f, t, 0.5, 0.8) : 0.02f)}; });
+        CHECK(!r.saw(State::Contact) && r.clicks() == 0);
+    }
+    {   // rises through the plane to 10 cm and comes back down slowly to 4 cm (no approach inside 0.4 s)
+        Sim s;
+        auto r = s.run(4.0, [](double t) { return Pose3{0, 0, t < 0.3 ? -0.10f : (t < 0.6 ? smooth(-0.10f, 0.10f, t, 0.3, 0.6) : smooth(0.10f, 0.04f, t, 0.6, 3.0))}; });
+        CHECK(!r.saw(State::Contact) && r.clicks() == 0);
+    }
+    {   // behind by more than start_behind_m (-8 cm, inside behind_max_m) neither hovers nor presses, even when deepening
+        Sim s;
+        auto r = s.run(2.0, [](double t) { return Pose3{0, 0, t < 0.5 ? -0.06f : smooth(-0.06f, -0.11f, t, 0.5, 0.7)}; });
+        CHECK(!r.saw(State::Contact) && !r.saw(State::Hover) && r.clicks() == 0);
+    }
+}
+
 int main() {
     test_tap();
     test_tap_rejects();
@@ -863,6 +1078,10 @@ int main() {
     test_surface_jitter();
     test_swipe();
     test_hold_drag();
+    test_drag_mode();
+    test_stick_mode_selected();
+    test_push_through();
+    test_from_behind();
     test_stale_plane();
     test_tracking_lost();
     test_drift();

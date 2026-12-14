@@ -3,6 +3,9 @@
 // Data: touch/tests_data (raw-space right fingertip, 50 ms gest-*, 200 ms tiprec*), all on valve.steam.gamepadui.bar:
 // plane point (-0.655, 0.673-1.083, 0.962), normal normalize(0.118, 0.237, -0.257) facing the user, up = world up
 // projected onto the plane. gest-swipes was recorded on ANOTHER (unknown) panel: only used as a motion sanity check.
+// try-observe-*.csv / try-live-*.csv are touchd --record files (touch_geom.h record_header): the R_ columns give the
+// tip, flags and touchd's plane (point, normal, overlay) per tick; up = world up projected. The user tapped about 36
+// times in "observe"; "live" is a mix of taps and drags (the driver then ran the state machine of the day).
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -50,6 +53,102 @@ static bool load(const std::string& path, std::vector<Sample>& out) {
     }
     std::fclose(f);
     return !out.empty();
+}
+
+// ---- touchd --record CSVs
+struct Row {
+    double t;
+    uint32_t flags;
+    Vec3 tip;
+    bool hit;
+    int overlay;
+    Vec3 point, normal;
+};
+static std::vector<std::string> split(const std::string& l) {
+    std::vector<std::string> v;
+    size_t a = 0;
+    for (;;) {
+        const size_t b = l.find(',', a);
+        v.push_back(l.substr(a, b == std::string::npos ? std::string::npos : b - a));
+        if (b == std::string::npos) break;
+        a = b + 1;
+    }
+    return v;
+}
+static bool load_csv(const std::string& path, std::vector<Row>& out) {
+    FILE* f = std::fopen(path.c_str(), "r");
+    if (!f) return false;
+    char line[4096];
+    std::vector<std::string> head;
+    if (std::fgets(line, sizeof line, f)) {
+        std::string h(line);
+        while (!h.empty() && (h.back() == '\n' || h.back() == '\r')) h.pop_back();
+        head = split(h);
+    }
+    auto col = [&](const char* name) {
+        for (size_t i = 0; i < head.size(); ++i)
+            if (head[i] == name) return int(i);
+        return -1;
+    };
+    const char* names[] = {"t", "R_flags", "R_tip_x", "R_tip_y", "R_tip_z", "R_hit", "R_overlay", "R_point_x", "R_point_y",
+                           "R_point_z", "R_normal_x", "R_normal_y", "R_normal_z"};
+    int c[13];
+    for (int i = 0; i < 13; ++i)
+        if ((c[i] = col(names[i])) < 0) { std::fclose(f); return false; }
+    while (std::fgets(line, sizeof line, f)) {
+        std::string l(line);
+        while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+        const auto v = split(l);
+        if (v.size() != head.size()) continue;
+        auto num = [&](int i) { return std::atof(v[c[i]].c_str()); };
+        Row r;
+        r.t = num(0);
+        r.flags = uint32_t(num(1));
+        r.tip = {float(num(2)), float(num(3)), float(num(4))};
+        r.hit = num(5) > 0.5;
+        r.overlay = int(num(6));
+        r.point = {float(num(7)), float(num(8)), float(num(9))};
+        r.normal = {float(num(10)), float(num(11)), float(num(12))};
+        out.push_back(r);
+    }
+    std::fclose(f);
+    return !out.empty();
+}
+
+struct CsvResult {
+    int taps = 0, drags = 0, holds = 0, flings = 0, frames = 0, rec_presses = 0;
+    int stick_frames = 0;
+};
+static CsvResult replay_csv(const std::vector<Row>& rows, Toucher& tc) {
+    CsvResult r;
+    State prev = State::Idle;
+    bool prev_click = false;
+    uint32_t prev_rec = 0;
+    for (const Row& x : rows) {
+        Input in;
+        in.t = x.t;
+        in.tracked = (x.flags & 1u) != 0;
+        in.extended = (x.flags & 2u) != 0;
+        in.enabled = (x.flags & 4u) != 0;
+        in.tip = x.tip;
+        in.plane_valid = x.hit;
+        in.plane_point = x.point;
+        in.plane_normal = x.normal;
+        in.plane_up = {0, 1, 0};
+        in.plane_t = x.t;
+        in.panel_id = uint32_t(std::max(x.overlay, 0));
+        const Output o = tc.update(in);
+        ++r.frames;
+        if (o.stick_active) ++r.stick_frames;
+        if (o.state == State::Scroll && prev != State::Scroll) ++r.drags;
+        if (o.state == State::Hold && prev != State::Hold) ++r.holds;
+        if (o.state == State::Fling && prev != State::Fling) ++r.flings;
+        if (o.click && !prev_click && o.state == State::Contact) ++r.taps;
+        prev = o.state;
+        prev_click = o.click;
+        (void)prev_rec;
+    }
+    return r;
 }
 
 static const Vec3 kPoint{-0.655f, 0.673f - 1.083f, 0.962f};
@@ -168,6 +267,31 @@ int main(int argc, char** argv) {
         Toucher tc;
         const Result r = replay(sw, tc);  // with the WRONG plane: just must not crash or report NaN
         CHECK(r.frames == int(sw.size()));
+    }
+    {   // touchd --record CSVs of the live test (beta 3 driver): the same plane per tick, the new state machine
+        std::vector<Row> ob, lv;
+        CHECK(load_csv(dir + "/try-observe-20261214-130631.csv", ob));
+        CHECK(load_csv(dir + "/try-live-20261214-130752.csv", lv));
+        if (!ob.empty()) {
+            Toucher tc;
+            const CsvResult r = replay_csv(ob, tc);
+            std::printf("try-observe: %d frames, taps %d (the user tapped about 36), drags %d, holds %d, flings %d\n", r.frames,
+                        r.taps, r.drags, r.holds, r.flings);
+            CHECK(r.taps >= 30);
+            CHECK(r.stick_frames == 0);
+        }
+        if (!lv.empty()) {
+            Toucher tc;
+            const CsvResult r = replay_csv(lv, tc);
+            std::printf("try-live: %d frames, taps %d, drags %d, holds %d, flings %d (drag mode, no stick)\n", r.frames, r.taps,
+                        r.drags, r.holds, r.flings);
+            CHECK(r.flings == 0 && r.stick_frames == 0);
+            Toucher ts;
+            ts.p.scroll_mode = ScrollMode::Stick;
+            const CsvResult q = replay_csv(lv, ts);
+            std::printf("try-live (stick mode, the old behaviour): taps %d, scrolls %d, holds %d, flings %d\n", q.taps, q.drags,
+                        q.holds, q.flings);
+        }
     }
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

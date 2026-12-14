@@ -595,8 +595,15 @@ SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::s
                         const Ov& o = ovs.list[i];
                         if (!o.alive || !o.visible) continue;  // only visible overlays are intersected
                         if (g_ipc.exhausted()) break;
+                        // Push-through (tip up to 12 cm behind the panel, geom::kDepthMin): from there this ray can start behind
+                        // the plane (it misses, or its normal is flipped by make_hit); the retry along the tracked panel's
+                        // normal below starts 15 cm in FRONT of the tip and is what keeps the plane through a push-through.
                         const V3 org = tip - d * 0.15f;
-                        const bool got = geom::consider(best, i, intersect(ov, o.h, org, d), tip, org, d);
+                        const geom::Hit h1 = intersect(ov, o.h, org, d);
+                        // For the tracked panel a hit whose normal came out opposite to the tracked one was flipped by an
+                        // origin behind the plane (a pushed-through finger): its depth would have the wrong sign. Retry.
+                        const bool flipped = h1.ok && s.has_n && s.ov_idx == i && touch::dot(h1.normal, s.last_n) < 0.f;
+                        const bool got = !flipped && geom::consider(best, i, h1, tip, org, d);
                         if (!got && s.has_n && s.ov_idx == i && !g_ipc.exhausted()) {  // the tracked panel: retry along its normal
                             const V3 o2 = tip + s.last_n * 0.15f, d2 = s.last_n * -1.f;
                             geom::consider(best, i, intersect(ov, o.h, o2, d2), tip, o2, d2);

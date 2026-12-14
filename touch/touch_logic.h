@@ -41,9 +41,16 @@ enum class State : uint32_t {
     Idle,     // nothing near
     Hover,    // fingertip in front of a panel, laser follows it
     Contact,  // a press has started (approach into the zone); laser frozen at p0. Also the state during a tap's click.
-    Scroll,   // dragging in the plane: stick = finger velocity, no click
+    Scroll,   // dragging in the plane. Drag mode (default): click down, the laser follows the finger 1:1, no stick.
+              // Stick mode: no click, stick = finger velocity
     Hold,     // still for hold_s: click down, laser follows the finger (drag)
     Fling,    // after a scroll release: the stick still decays; the laser is only overridden while hovering
+};
+
+// How a press that travelled more than slop_m in the plane scrolls.
+enum class ScrollMode : uint32_t {
+    Drag,   // click down at p0, then the laser follows the finger 1:1 (the panel's own drag scrolls); no stick, no fling
+    Stick,  // the old way: no click, the swipe stick follows the finger velocity, with a fling
 };
 
 struct Params {
@@ -62,13 +69,20 @@ struct Params {
     float hold_s = 0.6f;          // still this long (and below hold_m): Hold (click down, then drag)
     float tap_max_s = 0.6f;       // press start -> pull-back within this long (and no Scroll): a tap
     float scroll_gain = 6.0f;     // stick per m/s of finger velocity in the plane
-    bool scroll_natural = true;   // content follows the finger (see top)
+    bool scroll_natural = true;   // content follows the finger (see top); Stick mode only
+    ScrollMode scroll_mode = ScrollMode::Drag;
+    float drag_catchup_s = 0.12f;  // drag: the pointer starts at p0 and closes the slop gap to the finger over this time,
+                                   // so what was under the finger ends up under it again (the user's pinch-drag feel)
+    float tip_back_m = 0.008f;    // read by the driver: the tracked tip sits this far in front of the real fingertip, so
+                                  // it moves back along the finger (distal -> tip) before use. Not used by Toucher
     // New:
     float click_s = 0.06f;        // tap click duration
     float approach_m = 0.03f;     // a press needs depth to have fallen by this much ...
     float approach_s = 0.4f;      // ... within this long (a resting or drifting finger never presses)
     float pull_m = 0.025f;        // tap/hold ends when depth > d_min + pull_m (d_min = deepest point of this press)
     float scroll_pull_m = 0.04f;  // a scroll ends when depth > d_min + scroll_pull_m (or > release_m)
+    float pull_floor_m = -0.01f;  // d_min counts as no deeper than this for the pull-back rules: a finger that pushed
+                                  // 10 cm through the panel has to come back to the plane to end a press, not 2.5 cm
     float hold_m = 0.04f;         // a Hold needs depth below this
     float hold_depth_band_m = 0.015f;  // "still" for a hold: depth within +-this of where the stillness began
     float fling_tau_s = 0.35f;    // stick decay after a scroll release
@@ -76,7 +90,9 @@ struct Params {
     float laser_back_m = 0.08f;   // laser origin this far in front of the target
     float extended_min_ratio = 0.85f;  // index_extended(): straightness (chord / bone sum) needed
     float hover_exit_m = 0.16f;   // leave Hover above this (hysteresis over hover_m)
-    float behind_max_m = 0.05f;   // a press needs depth >= -behind_max_m (the finger did not come from behind)
+    float start_behind_m = 0.05f; // hover / a new press need depth >= -start_behind_m (the finger did not come from behind)
+    float behind_max_m = 0.12f;   // push-through: a press, scroll or hold lasts down to this depth behind the plane;
+                                  // deeper releases it (no click). touchd accepts hits down to the same depth
     float vel_tau_s = 0.03f;      // low-pass of the in-plane finger velocity
     float stick_deadzone = 0.02f; // stick values below this are sent as 0
     float fling_end = 0.03f;      // fling ends when both stick axes fall below this
@@ -220,7 +236,7 @@ public:
             }
             tap_active_ = false;
             // Hover, also when the finger is already pressing again (a quick second tap): then a press may start below.
-            const bool near = in.extended && depth >= -p.behind_max_m && depth < p.hover_m;
+            const bool near = in.extended && depth >= -p.start_behind_m && depth < p.hover_m;
             state_ = near ? State::Hover : State::Idle;
         }
 
@@ -246,12 +262,21 @@ public:
             state_ = State::Idle;
         }
 
+        // Pushed through further than behind_max_m: the press is over (no click).
+        if (in_press(state_) && depth < -p.behind_max_m) {
+            const bool was_drag = drag_;
+            const Vec3 target = proj + drag_offset(in.t, n);
+            Output r = released(in, depth, proj, n, o);
+            if (was_drag) laser_at_out(r, target, n);
+            return r;
+        }
+
         switch (state_) {
             case State::Off:
             case State::Idle:
             case State::Hover:
             case State::Fling: {
-                const bool front = in.extended && depth >= -p.behind_max_m &&
+                const bool front = in.extended && depth >= -p.start_behind_m &&
                                    depth < (state_ == State::Hover ? p.hover_exit_m : p.hover_m);
                 // A press: inside the zone, and the finger fell by approach_m within approach_s (it ARRIVED; a finger
                 // resting near the panel, drifting toward it, or leaving never presses).
@@ -264,6 +289,7 @@ public:
                     anchor_d_ = depth;
                     anchor_t_ = in.t;
                     panel_id_ = in.panel_id;
+                    drag_ = false;
                     vel_x_ = vel_y_ = 0;
                     stick_x_ = stick_y_ = 0;
                     push_hist(in.t, depth);
@@ -291,9 +317,13 @@ public:
                 push_hist(in.t, depth);
                 d_min_ = std::min(d_min_, depth);
                 compute_stick();
+                const bool drag_mode = p.scroll_mode == ScrollMode::Drag;
+                const bool moved = length(proj - p0_) > p.slop_m;
                 // Pull-back: depth above d_min + pull_m (or above the zone exit).
-                if (depth > std::min(d_min_ + p.pull_m, p.release_m)) {
-                    if (in.t - t0_ <= p.tap_max_s) {  // tap: click at p0 for click_s
+                if (depth > std::min(pull_ref() + p.pull_m, p.release_m)) {
+                    // Drag mode: a press that already travelled past the slop is a drag, never a tap; if it ends in the
+                    // same frame it just ends (no click at all).
+                    if (in.t - t0_ <= p.tap_max_s && !(drag_mode && moved)) {  // tap: click at p0 for click_s
                         tap_active_ = true;
                         tap_t0_ = in.t;
                         o.state = State::Contact;
@@ -303,11 +333,20 @@ public:
                     }
                     return released(in, depth, proj, n, o);
                 }
-                if (length(proj - p0_) > p.slop_m) {
+                if (moved) {
                     state_ = State::Scroll;
                     o.state = State::Scroll;
                     laser_at(p0_);
-                    put_stick();
+                    if (drag_mode) {
+                        // The click goes down with the laser still at p0; from the next frame the laser follows the
+                        // finger, offset so that it starts exactly at p0 (the slop travel is not replayed).
+                        drag_ = true;
+                        drag_off_ = p0_ - proj;
+                        drag_t_ = in.t;
+                        o.click = true;
+                    } else {
+                        put_stick();
+                    }
                     return o;
                 }
                 // Stillness for a hold: in-plane within slop_m and depth within the band, since anchor_t_.
@@ -332,8 +371,20 @@ public:
             case State::Scroll: {
                 push_hist(in.t, depth);
                 d_min_ = std::min(d_min_, depth);
+                if (drag_) {
+                    const Vec3 target = proj + drag_offset(in.t, n);
+                    if (depth > std::min(pull_ref() + p.scroll_pull_m, p.release_m)) {
+                        Output r = released(in, depth, proj, n, o);
+                        laser_at_out(r, target, n);  // the click goes up where the drag is, not under the bare finger
+                        return r;
+                    }
+                    o.state = State::Scroll;
+                    o.click = true;
+                    laser_at(target);
+                    return o;
+                }
                 compute_stick();
-                if (depth > std::min(d_min_ + p.scroll_pull_m, p.release_m)) {
+                if (depth > std::min(pull_ref() + p.scroll_pull_m, p.release_m)) {
                     if (std::fabs(stick_x_) >= p.fling_end || std::fabs(stick_y_) >= p.fling_end) {
                         state_ = State::Fling;
                         o.state = State::Fling;
@@ -351,7 +402,7 @@ public:
             case State::Hold: {
                 push_hist(in.t, depth);
                 d_min_ = std::min(d_min_, depth);
-                if (depth > std::min(d_min_ + p.pull_m, p.release_m)) return released(in, depth, proj, n, o);
+                if (depth > std::min(pull_ref() + p.pull_m, p.release_m)) return released(in, depth, proj, n, o);
                 o.state = State::Hold;
                 o.click = true;
                 laser_at(proj);
@@ -366,7 +417,7 @@ public:
 private:
     static bool in_press(State s) { return s == State::Contact || s == State::Scroll || s == State::Hold; }
     bool hover_zone(const Input& in, float depth) const {
-        return in.extended && depth >= -p.behind_max_m && depth < p.hover_m;
+        return in.extended && depth >= -p.start_behind_m && depth < p.hover_m;
     }
     struct Sample {
         double t;
@@ -392,9 +443,17 @@ private:
         }
         return false;
     }
+    // d_min for the pull-back rules (see Params::pull_floor_m).
+    float pull_ref() const { return std::max(d_min_, p.pull_floor_m); }
+    void laser_at_out(Output& o, Vec3 target, Vec3 n) const {
+        o.engaged = true;
+        o.laser_origin = target + n * p.laser_back_m;
+        o.laser_dir = n * -1.0f;
+    }
     // Back to Hover or Idle after a non-tap release. A new press needs a fresh approach.
     Output released(const Input& in, float depth, Vec3 proj, Vec3 n, Output o) {
         stick_x_ = stick_y_ = 0;
+        drag_ = false;
         const bool hovering = hover_zone(in, depth);
         state_ = hovering ? State::Hover : State::Idle;
         o.state = state_;
@@ -420,6 +479,7 @@ private:
     void lose() {
         state_ = State::Idle;
         tap_active_ = false;
+        drag_ = false;
         nhist_ = 0;
         vel_x_ = vel_y_ = stick_x_ = stick_y_ = 0;
     }
@@ -429,10 +489,18 @@ private:
     bool have_plane_ = false;
     uint32_t last_panel_ = 0;
     Vec3 prev_n_;
-    bool tap_active_ = false, have_prev_ = false;
+    bool tap_active_ = false, have_prev_ = false, drag_ = false;
     double t0_ = 0, tap_t0_ = 0, prev_t_ = 0, anchor_t_ = 0;
     uint32_t panel_id_ = 0;
-    Vec3 p0_, prev_tip_, anchor_pos_;
+    Vec3 p0_, prev_tip_, anchor_pos_, drag_off_;
+    double drag_t_ = 0;
+    // The drag pointer's offset from the projected finger: in-plane (the plane may have turned a bit), shrinking
+    // linearly from (p0 - finger) at the drag's start to zero after drag_catchup_s.
+    Vec3 drag_offset(double t, Vec3 n) const {
+        const Vec3 off = drag_off_ - n * dot(drag_off_, n);
+        const double k = p.drag_catchup_s > 0 ? 1.0 - (t - drag_t_) / p.drag_catchup_s : 0.0;
+        return off * static_cast<float>(std::clamp(k, 0.0, 1.0));
+    }
     float d_min_ = 0, anchor_d_ = 0;
     float vel_x_ = 0, vel_y_ = 0, stick_x_ = 0, stick_y_ = 0;
     Sample hist_[kHist];

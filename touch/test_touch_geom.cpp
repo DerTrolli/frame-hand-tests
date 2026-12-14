@@ -83,18 +83,20 @@ TEST(make_hit_rejects_garbage) {
 TEST(depth_rejection_ranges) {
     CHECK(depth_in_range(0.0f));
     CHECK(depth_in_range(-0.049f));
-    CHECK(!depth_in_range(-0.051f));
+    CHECK(depth_in_range(-0.119f));
+    CHECK(!depth_in_range(-0.121f));
+    CHECK(kDepthMin == -Params{}.behind_max_m);  // touchd keeps the plane for as deep as the state machine holds a press
     CHECK(depth_in_range(0.199f));
     CHECK(!depth_in_range(0.201f));
     CHECK(!depth_in_range(NAN));
     CHECK(!depth_in_range(INFINITY));
     const Hit h = make_hit({0, 0, 0}, {0, 0, 1}, 0, 0, 1, {0, 0, 1});
     Best b;
-    CHECK(!consider(b, 0, h, {0, 0, -0.06f}, {}, {}));  // too far behind
+    CHECK(!consider(b, 0, h, {0, 0, -0.13f}, {}, {}));  // too far behind
     CHECK(!consider(b, 0, h, {0, 0, 0.25f}, {}, {}));   // too far in front
     CHECK(!b.ok);
     CHECK(!consider(b, 0, Hit{}, {0, 0, 0.01f}, {}, {}));  // a miss
-    CHECK(consider(b, 0, h, {0, 0, -0.04f}, {}, {}));
+    CHECK(consider(b, 0, h, {0, 0, -0.10f}, {}, {}));  // pushed through, still a candidate
     CHECK(b.ok);
 }
 TEST(nearest_selection) {

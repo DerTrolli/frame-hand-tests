@@ -14,7 +14,7 @@ Design: [DESIGN.md](DESIGN.md). Status: built and tested offline only; not yet t
 
 Switch on in `~/.config/frame-hand-tracking/driver.txt` (reloaded live): `touch = right` (or `left`, `both`, `off`).
 Tuning keys: `touch_hover_m` 0.06, `touch_press_m` -0.004, `touch_release_m` 0.010, `touch_slop_m` 0.012,
-`touch_hold_s` 0.5, `touch_scroll_gain` 6, `touch_scroll_natural` 1.
+`touch_hold_s` 0.5, `touch_scroll_gain` 6, `touch_scroll_natural` 1. Beta 4: `touch_scroll_mode` drag|stick (default drag), `touch_tip_back_m` 0.008.
 
 Known limits:
 - SteamVR's laser lives on one hand at a time; the first tap with the other hand may only switch the laser to it.

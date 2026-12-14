@@ -65,7 +65,7 @@ Edit `~/.config/frame-hand-tracking/driver.txt` (the driver reloads it live, no 
 
 Off lets go of the laser, click and scroll at once, mid-press included.
 Tuning keys: `touch_hover_m` 0.06, `touch_press_m` -0.004, `touch_release_m` 0.010, `touch_slop_m` 0.012,
-`touch_hold_s` 0.5, `touch_scroll_gain` 6, `touch_scroll_natural` 1.
+`touch_hold_s` 0.5, `touch_scroll_gain` 6, `touch_scroll_natural` 1. Beta 4: `touch_scroll_mode` drag|stick (default drag), `touch_tip_back_m` 0.008.
 Stop the helper: `systemctl --user disable --now touchd.service`.
 
 ## Roll back

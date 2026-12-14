@@ -147,7 +147,7 @@
      void set_grip(Vec3 offset_mm, Vec3 turn_deg) {
          grip_offset_mm_ = offset_mm;
          grip_turn_deg_ = turn_deg;
-@@ -1267,6 +1347,85 @@
+@@ -1267,6 +1347,93 @@
          aim = {o, look_rotation(dir, {0, 1, 0})};
      }
  
@@ -166,7 +166,15 @@
 +            const Vec3 v = hs.joints[static_cast<int>(j)].pose.position;
 +            return touch::Vec3{v.x, v.y, v.z};
 +        };
-+        const touch::Vec3 tip = jp(Joint::IndexTip), distal = jp(Joint::IndexDistal);
++        const touch::Vec3 raw_tip = jp(Joint::IndexTip), distal = jp(Joint::IndexDistal);
++        // The tracked tip sits in front of the real fingertip (the dot floated 0.5-1 cm ahead of it): move it back along
++        // the finger (distal joint -> tip) by touch_tip_back_m. Used as the input tip and published to touchd (its dot).
++        touch::Vec3 tip = raw_tip;
++        {
++            const touch::Vec3 fd = touch::normalized(raw_tip - distal);
++            const float back = touch_toucher_.p.tip_back_m;
++            if (touch::finite(fd) && touch::length(fd) > 0.5f && std::isfinite(back)) tip = raw_tip - fd * back;
++        }
 +        const int side = side_ == Side::Left ? 0 : 1;
 +        const double now = touch::now_s();
 +        touch::PlaneHand ph{};
@@ -174,7 +182,7 @@
 +        touch::Input in;
 +        in.t = now;
 +        in.tracked = true;
-+        in.extended = touch::index_extended(tip, distal, jp(Joint::IndexIntermediate), jp(Joint::IndexProximal),
++        in.extended = touch::index_extended(raw_tip, distal, jp(Joint::IndexIntermediate), jp(Joint::IndexProximal),
 +                                            jp(Joint::Wrist), touch_toucher_.p.extended_min_ratio);
 +        in.tip = tip;
 +        in.plane_valid = have_plane;
@@ -201,7 +209,7 @@
 +        th.flags = touch::kTipEnabled | touch::kTipTracked | (in.extended ? touch::kTipExtended : 0u);
 +        th.state = static_cast<uint32_t>(o.state);
 +        th.tip[0] = tip.x; th.tip[1] = tip.y; th.tip[2] = tip.z;
-+        const touch::Vec3 dir = touch::normalized(tip - distal);
++        const touch::Vec3 dir = touch::normalized(raw_tip - distal);
 +        th.dir[0] = dir.x; th.dir[1] = dir.y; th.dir[2] = dir.z;
 +        th.depth = o.depth;
 +        touch_shared().publish(side, th);
@@ -233,7 +241,7 @@
      static Quat quat_from_matrix(const float m[3][4]) {
          float tr = m[0][0] + m[1][1] + m[2][2];
          Quat q;
-@@ -1314,6 +1473,13 @@
+@@ -1314,6 +1481,13 @@
      gazepinch::HitReader hit_reader_;
      float gaze_hide_frac_ = 0.9f;
      std::deque<std::pair<std::chrono::steady_clock::time_point, Quat>> gaze_hist_;
@@ -247,7 +255,7 @@
      bool gaze_aim_ = false, gaze_active_ = false;  // gazepinch: gaze_aim for this hand, and a fresh ray in use
      gazepinch::RayReader gaze_reader_;
      bool game_laser_aim_ = true;  // game_laser: in a game /pose/tip = Meta's pointer ray (else the device pose)
-@@ -1434,6 +1600,7 @@
+@@ -1434,6 +1608,7 @@
          auto* in = vr::VRDriverInput();
          float x = (g & wire::kSwipeRight) ? 1.0f : (g & wire::kSwipeLeft) ? -1.0f : 0.0f;
          float y = (g & wire::kSwipeUp) ? 1.0f : (g & wire::kSwipeDown) ? -1.0f : 0.0f;
@@ -255,7 +263,7 @@
          // Optional scroll acceleration (swipe_accel_s, off by default): the stick starts at swipe_accel_start and
          // reaches full over swipe_accel_s while a swipe is held (VrShell has accelerated scrolling).
          uint8_t dir = g & (wire::kSwipeUp | wire::kSwipeDown | wire::kSwipeLeft | wire::kSwipeRight);
-@@ -1447,13 +1614,17 @@
+@@ -1447,13 +1622,17 @@
              y *= v;
          }
          send_bool(tap_click_, (g & wire::kThumbTap) != 0);
@@ -274,7 +282,7 @@
          uint8_t fresh = g & ~last_gestures_ & ~(wire::kIndexPoint | wire::kRecenterHeld);
          if (fresh)
              log("%s microgesture:%s%s%s%s%s", serial(), (fresh & wire::kThumbTap) ? " tap (a)" : "",
-@@ -2075,6 +2246,20 @@
+@@ -2075,6 +2254,24 @@
                  hands_[s]->set_gaze_drag(static_cast<float>(cfg_.get_double("gaze_drag_gain", 1.0)),
                                           static_cast<float>(cfg_.get_double("gaze_drag_deadzone_deg", 2.0)));
              }
@@ -289,6 +297,10 @@
 +                tp.hold_s = f("touch_hold_s", tp.hold_s);
 +                tp.scroll_gain = f("touch_scroll_gain", tp.scroll_gain);
 +                tp.scroll_natural = cfg_.get_int("touch_scroll_natural", 1) != 0;
++                tp.tip_back_m = f("touch_tip_back_m", tp.tip_back_m);
++                // touch_scroll_mode = drag (default: the click goes down and the laser follows the finger 1:1) | stick
++                tp.scroll_mode = cfg_.get_string("touch_scroll_mode", "drag") == "stick" ? touch::ScrollMode::Stick
++                                                                                         : touch::ScrollMode::Drag;
 +                hands_[s]->set_touch(tm == "both" || tm == (s ? "right" : "left"), tp);
 +                hands_[s]->set_touch_observe(cfg_.get_int("touch_observe", 0) != 0);
 +            }

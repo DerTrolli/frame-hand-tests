@@ -47,8 +47,8 @@ inline Hit make_hit(Vec3 point, Vec3 raw_normal, float u, float v, float dist, V
     return h;
 }
 
-// A hit is a candidate when the fingertip is from kDepthMin (a little behind the panel) to kDepthMax in front of it.
-constexpr float kDepthMin = -0.05f, kDepthMax = 0.20f;
+// A hit is a candidate when the fingertip is from kDepthMin (12 cm behind the panel: the push-through range of the touch state machine) to kDepthMax in front of it.
+constexpr float kDepthMin = -0.12f, kDepthMax = 0.20f;  // = Params::behind_max_m: push-through must keep its plane
 
 // Signed distance of the tip in front of the hit's plane (positive = on the normal's side).
 inline float signed_depth(const Hit& h, Vec3 tip) { return dot(tip - h.point, h.normal); }
