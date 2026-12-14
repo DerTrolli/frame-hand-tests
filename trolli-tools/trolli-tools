@@ -7,7 +7,8 @@
 #   trolli-tools install ID...     install (or update) tools
 #   trolli-tools update [ID...]    update tools (default: every installed tool)
 #   trolli-tools uninstall ID...   remove tools
-#   trolli-tools try ID [MINUTES]  switch a tool on for a while (default 10 min), then off
+#   trolli-tools try ID [TIME]     switch a tool on for a while, then off by itself
+#                                  (gaze: minutes, default 10; touch: seconds, default 30)
 #   trolli-tools stop ID           end a trial early
 #   trolli-tools mode [MODE]       show or set the input mode: hand, gaze, touch, gaze+touch
 #                                  (same as --set MODE; needs Gaze select, which has the switch)
@@ -315,7 +316,7 @@ tool_menu() {
     if ! available "$id"; then ask "Press Enter to go back. " || return; return; fi
     cur="$(installed_version "$id")" || cur=""
     if [ -z "$cur" ]; then say "  i  Install"; else
-      if [ -f "$TT_ROOT/components/$id/try.sh" ]; then say "  t  Try it for 10 minutes"; say "  s  Stop the trial"; fi
+      if [ -f "$TT_ROOT/components/$id/try.sh" ]; then say "  t  $(conf_get "$id" try_label || true)"; say "  s  Stop the trial"; fi
       say "  u  Update or reinstall"; say "  r  Remove"; fi
     say "  b  Back"
     ask "> " || return
@@ -323,7 +324,7 @@ tool_menu() {
       i|I) [ -z "$cur" ] && confirm "Install $name?" && do_install "$id" ;;
       u|U) [ -n "$cur" ] && confirm "Update $name?" && do_install "$id" ;;
       r|R) [ -n "$cur" ] && confirm "Remove $name?" && do_uninstall "$id" ;;
-      t|T) [ -n "$cur" ] && do_try "$id" 10 ;;
+      t|T) [ -n "$cur" ] && do_try "$id" ;;
       s|S) [ -n "$cur" ] && do_stop "$id" ;;
       b|B|q|Q|"") return ;;
     esac

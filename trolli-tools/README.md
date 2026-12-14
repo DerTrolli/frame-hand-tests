@@ -33,6 +33,8 @@ trolli-tools update            # every installed tool
 trolli-tools uninstall touch
 trolli-tools try gaze 10       # switch on for 10 minutes, then off
 trolli-tools stop gaze
+trolli-tools try touch 30      # touch beta: 30 s live test (5..120 s, or "observe"), then off by itself
+trolli-tools stop touch
 trolli-tools mode              # show the input mode
 trolli-tools mode gaze+touch   # hand, gaze, touch or gaze+touch (same as --set; needs Gaze select)
 ```

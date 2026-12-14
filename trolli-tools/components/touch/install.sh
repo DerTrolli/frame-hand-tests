@@ -8,3 +8,9 @@ set -euo pipefail
 . "$(dirname "$0")/../hand-driver/lib.sh"
 drv="$(find_driver)" || { echo "UmeFrame's driver_fht.so not found" >&2; exit 1; }
 bash "$TT_PAYLOAD/install.sh" --pkg "$TT_PAYLOAD" --driver "$drv"
+# The time-boxed test script, for: trolli-tools try touch
+if [ -f "$TT_PAYLOAD/try-touch.sh" ]; then
+  mkdir -p "$HOME/.local/share/trolli-tools/touch"
+  cp "$TT_PAYLOAD/try-touch.sh" "$HOME/.local/share/trolli-tools/touch/try-touch.sh"
+  chmod 755 "$HOME/.local/share/trolli-tools/touch/try-touch.sh"
+fi

@@ -33,6 +33,7 @@ setup() {
   echo '#!/bin/sh' >"$T/p/touch/touchd"; chmod +x "$T/p/touch/touchd"
   printf '[Service]\nExecStart=%%h/.local/bin/touchd\n' >"$T/p/touch/touchd.service"
   cp "$HERE/fixtures/touch-install.sh" "$T/p/touch/install.sh"
+  printf '#!/bin/sh\necho "try-touch $* mode=$(cat "$HOME/.config/trolli-tools/mode")" >>"$FAKE_NET/try.log"; exit ${FAKE_TRY_RC:-0}\n' >"$T/p/touch/try-touch.sh"
   (cd "$T/p/touch" && sha256sum driver_fht.so touchd touchd.service >SHA256SUMS)
   mkpayload hand-driver hd 1; mkpayload touch touch b1
 }
@@ -238,6 +239,34 @@ tt mode
 check "mode: shows the saved mode" 'echo "$OUT" | grep -q "mode: gaze+touch"'
 tt mode laser
 check "mode: unknown name refused" '[ "$RC" != 0 ] && [ "$(grep -c . "$FAKE_NET/tab.log")" = 1 ]'
+teardown
+
+# 6f. touch test: time-boxed, mode bit on, previous mode back
+setup
+tt install touch
+tt try touch 30
+check "try touch without Gaze select explains" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "needs the mode switch from Gaze select"'
+TABF="$HOME/.local/share/trolli-tools/gaze/tab/trolli-tools"
+mkdir -p "$(dirname "$TABF")"
+printf '#!/bin/sh\necho "tab $*" >>"$FAKE_NET/tab.log"; mkdir -p "$HOME/.config/trolli-tools"; echo "$2" >"$HOME/.config/trolli-tools/mode"\n' >"$TABF"; chmod +x "$TABF"
+echo "1" >"$TT_HOME/state/touch/version"
+tt try touch 30
+check "try touch starts its own time-boxed unit" '[ "$RC" = 0 ] && grep -q -- "--unit=tt-try-touch -p RuntimeMaxSec=90 .*try-run.sh 30 live" "$FAKE_NET/systemd-run.log"'
+tt try touch 500
+check "try touch: length capped at 120 s" '[ "$RC" != 0 ]'
+tt try touch 30 laser
+check "try touch: only live or observe" '[ "$RC" != 0 ]'
+mkdir -p "$HOME/.config/trolli-tools"; echo gaze >"$HOME/.config/trolli-tools/mode"
+bash "$TT_ROOT/components/touch/try-run.sh" 30 observe >/dev/null 2>&1
+check "test run: gaze+touch during the test, gaze after" 'grep -q "^try-touch observe 30 mode=gaze+touch$" "$FAKE_NET/try.log" && [ "$(cat "$HOME/.config/trolli-tools/mode")" = gaze ]'
+echo hand >"$HOME/.config/trolli-tools/mode"
+FAKE_TRY_RC=3 bash "$TT_ROOT/components/touch/try-run.sh" 10 live >/dev/null 2>&1
+check "test run: a failing test still puts the mode back" 'grep -q "^try-touch live 10 mode=touch$" "$FAKE_NET/try.log" && [ "$(cat "$HOME/.config/trolli-tools/mode")" = hand ]'
+mkdir -p "$HOME/.config/frame-hand-tracking"; echo "touch = both" >>"$HOME/.config/frame-hand-tracking/driver.txt"
+tt stop touch
+check "stop touch: unit stopped, touch = off" '[ "$RC" = 0 ] && grep -q "stop tt-try-touch.service" "$FAKE_NET/systemctl.log" && grep -q "^touch = off$" "$HOME/.config/frame-hand-tracking/driver.txt" && ! grep -q "touch = both" "$HOME/.config/frame-hand-tracking/driver.txt"'
+tt uninstall touch
+check "uninstall touch removes the test script" '[ "$RC" = 0 ] && [ ! -e "$HOME/.local/share/trolli-tools/touch" ]'
 teardown
 
 # 7. gaze select: install (off), timed trial, stop, remove

@@ -8,5 +8,7 @@ S=${SYSTEMCTL:-systemctl}
 "$S" --user disable --now touchd.service >/dev/null 2>&1 || true
 rm -f "$HOME/.local/bin/touchd" "$HOME/.config/systemd/user/touchd.service"
 "$S" --user daemon-reload >/dev/null 2>&1 || true
+bash "$(dirname "$0")/stop.sh" >/dev/null 2>&1 || true
+rm -rf "$HOME/.local/share/trolli-tools/touch"
 set_key touch off
 echo "touch removed (touch = off)"
