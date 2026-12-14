@@ -11,3 +11,4 @@ scores/
 bench/build/
 __pycache__/
 venv/
+gaze/gazedot/build/

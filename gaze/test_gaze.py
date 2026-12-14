@@ -166,3 +166,56 @@ def test_collinear_dots_are_rejected():
 def test_correction_json_roundtrip():
     c = gazefit.Correction(a=[[1.1, 0.0], [0.0, 0.9]], b=[1.0, -2.0])
     assert gazefit.Correction.from_json(c.to_json()) == c
+
+
+# --- gazecal: windows, Babble offsets, settings merge ---
+import json  # noqa: E402
+import gazecal  # noqa: E402
+
+
+def test_robust_point_takes_median_and_drops_outlier():
+    pts = [(1.0, 2.0), (1.1, 2.1), (0.9, 1.9), (1.0, 2.05), (15.0, 2.0)]
+    p, why = gazecal.robust_point(pts)
+    assert why is None and abs(p[0] - 1.0) < 0.06 and abs(p[1] - 2.0) < 0.06
+
+
+def test_robust_point_rejects_a_saccade():
+    p, why = gazecal.robust_point([(0, 0), (0, 0), (10, 0), (10, 0), (20, 0)])
+    assert p is None and why
+
+
+def test_window_uses_only_samples_before_the_pinch():
+    hist = [(t / 15, (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)) for t in range(15)]
+    hist += [(1 + t / 15, (20.0, 0.0), (20.0, 0.0), (20.0, 0.0)) for t in range(5)]  # eyes move on
+    got, _ = gazecal._window(hist, 0.3, 0.95)
+    assert got["comb"] == (0.0, 0.0)
+
+
+def test_babble_offsets_are_zero_without_error():
+    pairs = [((t[0], t[1]), t) for t in gazefit.DOTS_9]
+    assert gazecal.babble_offsets(pairs) == (0.0, 0.0)
+
+
+def test_babble_offsets_correct_babbles_output():
+    # The tracker reads 3 deg too low and 2 deg too far left: Babble with the offsets must land on the dots.
+    pairs = [((t[0] + 2.0, t[1] - 3.0), t) for t in gazefit.DOTS_9]
+    yo, po = gazecal.babble_offsets(pairs)
+    for raw, (ty, tp) in pairs:
+        by, bp = gazecal.babble_angles(eyemmap.from_yaw_pitch(*raw), yo, po)
+        assert abs(by - (-ty)) < 0.35 and abs(bp - tp) < 0.35, (raw, by, bp)
+    assert po > 2.5 and yo > 1.5  # Babble yaw is right-positive: moving the gaze right is a positive offset
+
+
+def test_apply_babble_keeps_other_settings_and_backs_up():
+    d = tempfile.mkdtemp()
+    path = os.path.join(d, "settings.json")
+    orig = {"outputs": {"babble_osc": True}, "pipelines": {"gaze": {"smoothing": 0, "gaze_source": "independent"}}}
+    with open(path, "w") as f:
+        json.dump(orig, f)
+    backup = gazecal.apply_babble(1.5, -2.25, path)
+    with open(path) as f:
+        new = json.load(f)
+    assert new["outputs"] == orig["outputs"]
+    assert new["pipelines"]["gaze"] == {"smoothing": 0, "gaze_source": "independent", "yaw_offset": 1.5, "pitch_offset": -2.25}
+    with open(backup) as f:
+        assert json.load(f) == orig

@@ -11,7 +11,18 @@ Goal: look at something and pinch to select it, as a toggle next to UmeFrame's h
 - `gazeprobe.py`: a 10 s on-headset check of the feed: sample rate, latency, jitter, eyes lost.
 - `gazefit.py`: the per-user calibration fit. It takes 5 to 9 dots with a pinch on each and fits
   offset, gain and tilt, with a leave-one-out error estimate.
+- `gazecal.py`: the dot calibration on the headset. Look at each dot and pinch. It saves
+  `~/.config/gazepinch/calibration.json` and, with `--apply-babble`, writes the matching
+  `yaw_offset`/`pitch_offset` into Babble Frame Runtime's settings (backup kept) so VRChat
+  gets the corrected gaze too. `--check` measures the error with the saved calibration.
+- `gazedot/`: a tiny OpenVR overlay helper (C++, arm64) that shows the dot fixed to your view and
+  reports trigger presses (UmeFrame's index pinch). Build: `OPENVR=<sdk> gaze/gazedot/build.sh`.
 - `test_gaze.py`: offline tests (`python3 -m pytest gaze/`).
+
+## Measured on the user's Frame (2026-12-14, SteamOS 0.5.11, SteamVR 2.19.5)
+
+The layout is the SteamOS 0.4 one (shift 5). The tracker sends about 15 Hz (SteamVR's default rate)
+with about 18 ms latency. Both eyes were tracked almost the whole time, with a range of about ±40°.
 
 ## How it fits together (plan)
 
