@@ -44,7 +44,7 @@ times in a row (at most 3 s apart) while the other side is free is tried as the 
 new hands".
 
 **Evidence (offline).**
-- Geometry simulation with a 4-camera layout (`/tmp`-only script, results here): true re-finds of the same hand with
+- Geometry simulation with a 4-camera layout (`bench/tools/dup_sim.py`; rough layout, not measured from a Frame): true re-finds of the same hand with
   depth off by x0.6-1.4 line up from 2+ cameras 100% of the time (99% for x0.4-2.0). Two real hands 15-45 cm apart
   are wrongly skipped 5.7% of the time with the old rule and 3.7% with 2 cameras; the retry rule covers hands that
   stay lined up.
