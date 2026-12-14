@@ -68,7 +68,7 @@
 +            // Hand touch runs only in Trolli Tools' touch mode (or, without the menu, when driver.txt allows it).
 +            // Leaving touch mode lets go of everything at once: no laser, click or stick is left held.
 +            const bool touch_allowed = touch_on_ && (tmode == trolli::Mode::Unknown || tmode == trolli::Mode::Touch);
-+            if (touch_allowed) update_touch(hs, aim);
++            if (touch_allowed) update_touch(hs, aim, (w->buttons & wire::kIndexPinch) != 0);  // the real index pinch: wire Hand::buttons bit 0
 +            else if (touch_was_allowed_) touch_release();
 +            touch_was_allowed_ = touch_allowed;
              // The device pose: where an Index controller held in this hand would be (games built for Index place their
@@ -94,11 +94,14 @@
                  // The laser is attached to the hand device, so SteamVR's prediction from the hand's velocity swung
                  // the gaze laser around with the hand (user, 2026-12-14: "if I wave my hand around, the laser
                  // pointer moves"). In gaze aim the hand is held where it was sent.
-@@ -674,6 +722,11 @@
+@@ -674,6 +722,14 @@
              p.result = vr::TrackingResult_Running_OK;
  
              for (int i = 0; i < 4; ++i) {
-+                if (i == 0 && touch_out_.engaged) {  // touch: the panel press replaces the index pinch
++                // touch: the panel press replaces the index pinch (wire buttons bit 0 / pinch[0]) while touch is engaged: a tap,
++                // scroll or hold click, or a Grab (the real pinch near a panel, turned into the click by Toucher). Hover with no
++                // grab swallows it (click up); when touch is not engaged the real pinch passes through unchanged below.
++                if (i == 0 && touch_out_.engaged) {
 +                    send_scalar(pinch_value_[0], touch_out_.click ? 1.0f : 0.0f);
 +                    send_bool(pinch_click_[0], touch_out_.click);
 +                    continue;
@@ -106,7 +109,7 @@
                  send_scalar(pinch_value_[i], w->pinch[i]);
                  send_bool(pinch_click_[i], (w->buttons & (1 << i)) != 0);
              }
-@@ -721,6 +774,18 @@
+@@ -721,6 +777,18 @@
              skel_last_ = bones;
              if (debug_view_) send_debug(true, hs, bones, dev);
          } else {
@@ -125,7 +128,7 @@
              filters_ready_ = false;
              aim_meta_ready_ = false;
              meta_ready_ = false;
-@@ -907,6 +972,21 @@
+@@ -907,6 +975,21 @@
          gaze_aim_ = on;
          if (!on) gaze_active_ = false;
      }
@@ -147,7 +150,7 @@
      void set_grip(Vec3 offset_mm, Vec3 turn_deg) {
          grip_offset_mm_ = offset_mm;
          grip_turn_deg_ = turn_deg;
-@@ -1267,6 +1347,93 @@
+@@ -1267,6 +1350,99 @@
          aim = {o, look_rotation(dir, {0, 1, 0})};
      }
  
@@ -161,20 +164,17 @@
 +        touch_shared().publish(side_ == Side::Left ? 0 : 1, touch::TipHand{});
 +    }
 +    // Hand touch, once per pose update (room space, after interpolation; `aim` is replaced while engaged).
-+    void update_touch(const HandState& hs, Pose& aim) {
++    void update_touch(const HandState& hs, Pose& aim, bool real_pinch) {
 +        auto jp = [&](Joint j) {
 +            const Vec3 v = hs.joints[static_cast<int>(j)].pose.position;
 +            return touch::Vec3{v.x, v.y, v.z};
 +        };
 +        const touch::Vec3 raw_tip = jp(Joint::IndexTip), distal = jp(Joint::IndexDistal);
-+        // The tracked tip sits in front of the real fingertip (the dot floated 0.5-1 cm ahead of it): move it back along
-+        // the finger (distal joint -> tip) by touch_tip_back_m. Used as the input tip and published to touchd (its dot).
-+        touch::Vec3 tip = raw_tip;
-+        {
-+            const touch::Vec3 fd = touch::normalized(raw_tip - distal);
-+            const float back = touch_toucher_.p.tip_back_m;
-+            if (touch::finite(fd) && touch::length(fd) > 0.5f && std::isfinite(back)) tip = raw_tip - fd * back;
-+        }
++        // The touch point: the tracked tip sits in front of the real fingertip (the dot floated 0.5-1 cm ahead of it) and
++        // above the finger pad (beta 5: the circle appeared too high). touch::pad_point moves it back along the finger by
++        // touch_tip_back_m, then toward the pad by touch_tip_pad_m. Used as the input tip and published to touchd.
++        const touch::Vec3 tip = touch::pad_point(raw_tip, distal, jp(Joint::IndexProximal), jp(Joint::Palm),
++                                                 touch_toucher_.p.tip_back_m, touch_toucher_.p.tip_pad_m);
 +        const int side = side_ == Side::Left ? 0 : 1;
 +        const double now = touch::now_s();
 +        touch::PlaneHand ph{};
@@ -185,6 +185,13 @@
 +        in.extended = touch::index_extended(raw_tip, distal, jp(Joint::IndexIntermediate), jp(Joint::IndexProximal),
 +                                            jp(Joint::Wrist), touch_toucher_.p.extended_min_ratio);
 +        in.tip = tip;
++        // The grab (beta 5): the real index pinch (wire buttons bit 0, kIndexPinch) and its point, the midpoint of the index
++        // and thumb tips. The state machine decides if it is a Grab (near a panel); otherwise the pinch passes through.
++        in.pinch = real_pinch;
++        {
++            const touch::Vec3 it = jp(Joint::IndexTip), tt = jp(Joint::ThumbTip);
++            in.pinch_point = (it + tt) * 0.5f;
++        }
 +        in.plane_valid = have_plane;
 +        if (have_plane) {
 +            in.plane_point = {ph.point[0], ph.point[1], ph.point[2]};
@@ -206,7 +213,8 @@
 +        }
 +        touch::TipHand th{};
 +        th.t = now;
-+        th.flags = touch::kTipEnabled | touch::kTipTracked | (in.extended ? touch::kTipExtended : 0u);
++        th.flags = touch::kTipEnabled | touch::kTipTracked | (in.extended ? touch::kTipExtended : 0u) |
++                   (real_pinch ? touch::kTipPinch : 0u);
 +        th.state = static_cast<uint32_t>(o.state);
 +        th.tip[0] = tip.x; th.tip[1] = tip.y; th.tip[2] = tip.z;
 +        const touch::Vec3 dir = touch::normalized(raw_tip - distal);
@@ -216,9 +224,10 @@
 +        // Sparse log: presses (contact / scroll / hold / fling) and the end of each; hovering isn't logged.
 +        if (o.state != touch_last_state_) {
 +            const bool press = o.state == touch::State::Contact || o.state == touch::State::Scroll ||
-+                               o.state == touch::State::Hold || o.state == touch::State::Fling;
++                               o.state == touch::State::Hold || o.state == touch::State::Fling || o.state == touch::State::Grab;
 +            const bool was_press = touch_last_state_ == touch::State::Contact || touch_last_state_ == touch::State::Scroll ||
-+                                   touch_last_state_ == touch::State::Hold || touch_last_state_ == touch::State::Fling;
++                                   touch_last_state_ == touch::State::Hold || touch_last_state_ == touch::State::Fling ||
++                                   touch_last_state_ == touch::State::Grab;
 +            if (press || was_press) {
 +                // At most 20 lines per 10 s per hand (typing with a finger would otherwise fill the log).
 +                if (now - touch_log_win_ > 10.0) {
@@ -228,7 +237,7 @@
 +                }
 +                if (touch_log_n_ < 20) {
 +                    ++touch_log_n_;
-+                    log("%s touch: state %u -> %u (0 off, 1 idle, 2 hover, 3 contact, 4 scroll, 5 hold, 6 fling)", serial(),
++                    log("%s touch: state %u -> %u (0 off, 1 idle, 2 hover, 3 contact, 4 scroll, 5 hold, 6 fling, 7 grab)", serial(),
 +                        static_cast<unsigned>(touch_last_state_), static_cast<unsigned>(o.state));
 +                } else {
 +                    ++touch_log_skipped_;
@@ -241,7 +250,7 @@
      static Quat quat_from_matrix(const float m[3][4]) {
          float tr = m[0][0] + m[1][1] + m[2][2];
          Quat q;
-@@ -1314,6 +1481,13 @@
+@@ -1314,6 +1490,13 @@
      gazepinch::HitReader hit_reader_;
      float gaze_hide_frac_ = 0.9f;
      std::deque<std::pair<std::chrono::steady_clock::time_point, Quat>> gaze_hist_;
@@ -255,7 +264,7 @@
      bool gaze_aim_ = false, gaze_active_ = false;  // gazepinch: gaze_aim for this hand, and a fresh ray in use
      gazepinch::RayReader gaze_reader_;
      bool game_laser_aim_ = true;  // game_laser: in a game /pose/tip = Meta's pointer ray (else the device pose)
-@@ -1434,6 +1608,7 @@
+@@ -1434,6 +1617,7 @@
          auto* in = vr::VRDriverInput();
          float x = (g & wire::kSwipeRight) ? 1.0f : (g & wire::kSwipeLeft) ? -1.0f : 0.0f;
          float y = (g & wire::kSwipeUp) ? 1.0f : (g & wire::kSwipeDown) ? -1.0f : 0.0f;
@@ -263,7 +272,7 @@
          // Optional scroll acceleration (swipe_accel_s, off by default): the stick starts at swipe_accel_start and
          // reaches full over swipe_accel_s while a swipe is held (VrShell has accelerated scrolling).
          uint8_t dir = g & (wire::kSwipeUp | wire::kSwipeDown | wire::kSwipeLeft | wire::kSwipeRight);
-@@ -1447,13 +1622,17 @@
+@@ -1447,13 +1631,17 @@
              y *= v;
          }
          send_bool(tap_click_, (g & wire::kThumbTap) != 0);
@@ -282,7 +291,7 @@
          uint8_t fresh = g & ~last_gestures_ & ~(wire::kIndexPoint | wire::kRecenterHeld);
          if (fresh)
              log("%s microgesture:%s%s%s%s%s", serial(), (fresh & wire::kThumbTap) ? " tap (a)" : "",
-@@ -2075,6 +2254,24 @@
+@@ -2075,6 +2263,25 @@
                  hands_[s]->set_gaze_drag(static_cast<float>(cfg_.get_double("gaze_drag_gain", 1.0)),
                                           static_cast<float>(cfg_.get_double("gaze_drag_deadzone_deg", 2.0)));
              }
@@ -298,6 +307,7 @@
 +                tp.scroll_gain = f("touch_scroll_gain", tp.scroll_gain);
 +                tp.scroll_natural = cfg_.get_int("touch_scroll_natural", 1) != 0;
 +                tp.tip_back_m = f("touch_tip_back_m", tp.tip_back_m);
++                tp.tip_pad_m = f("touch_tip_pad_m", tp.tip_pad_m);
 +                // touch_scroll_mode = drag (default: the click goes down and the laser follows the finger 1:1) | stick
 +                tp.scroll_mode = cfg_.get_string("touch_scroll_mode", "drag") == "stick" ? touch::ScrollMode::Stick
 +                                                                                         : touch::ScrollMode::Drag;

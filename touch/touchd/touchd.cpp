@@ -3,7 +3,7 @@
 // Reads the index fingertips the UmeFrame driver publishes (/dev/shm/fht-touch-tips), finds the SteamVR
 // panel (any overlay: dashboard, browser window, keyboard, ...) under each fingertip with
 // IVROverlay::ComputeOverlayIntersection, and publishes that panel's plane (/dev/shm/fht-touch-planes).
-// It also shows a small dot on the panel under the fingertip that shrinks as the finger gets closer.
+// It also shows a small dot on the panel while hovering (the approach cue, shrinking as the finger closes in); once pressing, SteamVR's own cursor marks the spot.
 // The maths lives in touch_geom.h (unit-tested); this file is the OpenVR glue.
 //
 //   touchd                         run (60 Hz); status on stderr every 10 s
@@ -586,8 +586,10 @@ SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::s
                 s.was_valid = false;
                 continue;
             }
-            constexpr uint32_t need = touch::kTipTracked | touch::kTipExtended | touch::kTipEnabled;
-            if (have_tips && (th.flags & need) == need && std::fabs(now - th.t) < 0.2) {
+            // The panel is looked up for a pointing finger or, for a grab (beta 5), a pinching hand (a pinch is not extended).
+            constexpr uint32_t need = touch::kTipTracked | touch::kTipEnabled;
+            const bool pointing = (th.flags & touch::kTipExtended) != 0 || (th.flags & touch::kTipPinch) != 0;
+            if (have_tips && (th.flags & need) == need && pointing && std::fabs(now - th.t) < 0.2) {
                 const V3 tip = from3(th.tip), d = normalized(from3(th.dir));
                 geom::Best best;
                 if (touch::finite(tip) && touch::finite(d) && touch::length(d) > 0.5f) {
@@ -651,10 +653,14 @@ SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::s
                         std::fprintf(stderr, "touchd: hand %d -> overlay %zu %s depth=%.3f\n", hand, best.idx,
                                      ovs.list[best.idx].key.c_str(), best.depth);
                     s.ov_idx = uint32_t(best.idx);
-                    if (cfg.dot && geom::dot_visible(th.state, best.depth)) {
+                    // One pointer (beta 5): the dot is only the Hover approach cue, at the driver's touch target (its touch
+                    // point projected on the plane, where the driver's laser hits in Hover), sized by that point's depth.
+                    // In every other state SteamVR's own cursor marks the spot and the dot is hidden.
+                    const geom::DotTarget dt = geom::dot_target(tip, best.hit.point, n);
+                    if (cfg.dot && geom::dot_visible(th.state, dt.depth)) {
                         // Dot updates at 30 Hz at most, and only while the budget lasts.
                         if (now - s.dot_t >= 1.0 / 30 && !g_ipc.exhausted()) {
-                            place_dot(ov, dots[hand], best.hit.point, n, up, best.depth, th.state);
+                            place_dot(ov, dots[hand], dt.point, n, up, dt.depth, th.state);
                             s.dot_t = now;
                         }
                     } else {

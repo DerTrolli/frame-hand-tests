@@ -155,20 +155,33 @@ inline float dot_width(float depth) {
     return std::clamp(depth, 0.006f, 0.04f);
 }
 
-// The dot is shown while the driver's state machine is engaged with the panel and the finger is within the hover
-// range (hover_exit_m, 7 cm). Idle/Off: hidden, even if a panel is under the finger.
+// Beta 5, one pointer: SteamVR's own laser cursor marks the spot in every state but Hover (the driver puts the laser on
+// the projected touch point, frozen at p0 in Contact, the drag pointer in Scroll / Grab). The dot is only the approach cue:
+// shown in Hover, within the hover range (hover_exit_m, 16 cm), and nowhere else (Contact, Scroll, Hold, Fling, Grab, the click).
 inline bool dot_visible(uint32_t state, float depth, float hover_range_m = Params{}.hover_exit_m) {
-    if (state == uint32_t(State::Off) || state == uint32_t(State::Idle) || state > uint32_t(State::Fling)) return false;
+    if (state != uint32_t(State::Hover)) return false;
     return std::isfinite(depth) && depth <= hover_range_m;
 }
 
+// Where the dot goes: the driver's touch point (TipHand::tip, already pad-offset) projected onto the panel plane, i.e. the
+// point the driver's laser hits in Hover. `depth` is the touch point's distance in front of the plane (the dot's size).
+struct DotTarget {
+    Vec3 point;
+    float depth;
+};
+inline DotTarget dot_target(Vec3 touch_point, Vec3 plane_point, Vec3 normal) {
+    const float d = dot(touch_point - plane_point, normal);
+    return {touch_point - normal * d, d};
+}
+
 struct DotStyle {
-    int cls;  // 0 hover, 1 contact/hold, 2 scroll/fling
+    int cls;  // 0 hover, 1 contact/hold, 2 scroll/fling, 3 grab (the dot is never shown in 1-3 since beta 5; kept for the log/colour map)
     float r, g, b, a;
 };
 inline DotStyle dot_style(uint32_t state) {
     if (state == uint32_t(State::Contact) || state == uint32_t(State::Hold)) return {1, 0.2f, 0.9f, 1.0f, 0.95f};
     if (state == uint32_t(State::Scroll) || state == uint32_t(State::Fling)) return {2, 0.3f, 1.0f, 0.3f, 0.95f};
+    if (state == uint32_t(State::Grab)) return {3, 1.0f, 0.6f, 0.1f, 0.95f};
     return {0, 1.f, 1.f, 1.f, 0.75f};
 }
 

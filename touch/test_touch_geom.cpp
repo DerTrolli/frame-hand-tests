@@ -243,14 +243,28 @@ TEST(dot_width_and_style) {
     CHECK(dot_style(uint32_t(State::Scroll)).cls == 2);
     CHECK(dot_style(uint32_t(State::Fling)).cls == 2);
     CHECK(dot_style(uint32_t(State::Hover)).a < dot_style(uint32_t(State::Contact)).a);
+    CHECK(dot_style(uint32_t(State::Grab)).cls == 3);
+}
+TEST(dot_target_projects_touch_point) {
+    const DotTarget a = dot_target({0.1f, 1.3f, -0.96f}, {0, 1.2f, -1.0f}, {0, 0, 1});
+    NEAR(a.point.x, 0.1, 1e-6); NEAR(a.point.y, 1.3, 1e-6); NEAR(a.point.z, -1.0, 1e-6); NEAR(a.depth, 0.04, 1e-6);
+    const DotTarget b = dot_target({0, 1.2f, -1.02f}, {0, 1.2f, -1.0f}, {0, 0, 1});  // behind: negative depth
+    NEAR(b.point.z, -1.0, 1e-6); NEAR(b.depth, -0.02, 1e-6);
+    // a tilted plane: the projection lies on it and the offset is along the normal
+    const Vec3 n = normalized({1, 0, 1});
+    const DotTarget c = dot_target({0.5f, 0, 0.5f}, {0, 0, 0}, n);
+    NEAR(dot(c.point, n), 0.0, 1e-6); NEAR(c.depth, 0.70710678, 1e-5);
 }
 TEST(dot_visibility) {
     CHECK(!dot_visible(uint32_t(State::Off), 0.01f));
     CHECK(!dot_visible(uint32_t(State::Idle), 0.01f));
     CHECK(!dot_visible(99, 0.01f));
     CHECK(dot_visible(uint32_t(State::Hover), 0.03f));
-    CHECK(dot_visible(uint32_t(State::Contact), -0.01f));
-    CHECK(dot_visible(uint32_t(State::Scroll), 0.05f));
+    // Beta 5: only Hover shows the dot (SteamVR's own cursor marks Contact / Scroll / Hold / Fling / Grab)
+    for (State s : {State::Contact, State::Scroll, State::Hold, State::Fling, State::Grab}) {
+        CHECK(!dot_visible(uint32_t(s), 0.03f));
+        CHECK(!dot_visible(uint32_t(s), -0.01f));
+    }
     CHECK(!dot_visible(uint32_t(State::Hover), 0.20f));  // above the hover range
     CHECK(!dot_visible(uint32_t(State::Hover), NAN));
 }

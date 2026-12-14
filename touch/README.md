@@ -14,9 +14,14 @@ Design: [DESIGN.md](DESIGN.md). Status: built and tested offline only; not yet t
 
 Switch on in `~/.config/frame-hand-tracking/driver.txt` (reloaded live): `touch = right` (or `left`, `both`, `off`).
 Tuning keys: `touch_hover_m` 0.06, `touch_press_m` -0.004, `touch_release_m` 0.010, `touch_slop_m` 0.012,
-`touch_hold_s` 0.5, `touch_scroll_gain` 6, `touch_scroll_natural` 1. Beta 4: `touch_scroll_mode` drag|stick (default drag), `touch_tip_back_m` 0.008.
+`touch_hold_s` 0.5, `touch_scroll_gain` 6, `touch_scroll_natural` 1. Beta 4: `touch_scroll_mode` drag|stick (default drag), `touch_tip_back_m` 0.008. Beta 5: `touch_tip_pad_m` 0.007
+(touch point toward the finger pad; 0 = off).
 
 Known limits:
 - SteamVR's laser lives on one hand at a time; the first tap with the other hand may only switch the laser to it.
-- Panels draw over your hand, so the fingertip dot is the depth cue.
+- Panels draw over your hand, so the dot (shown while hovering, shrinking as you approach) is the depth cue; once you touch,
+  SteamVR's own cursor marks the spot (one pointer, beta 5).
+- Grab (beta 5): pinch (index + thumb) with the fingers within 15 cm in front of a panel (or up to 12 cm behind it) and the
+  click is held with the cursor at the pinch point, following it 1:1; open the fingers to release. A pinch far from any
+  panel passes through as before. Tap and drag-scroll are unchanged.
 - Poses with the fingertip pointing away from the cameras track worse (baseline test), so poke from slightly above.

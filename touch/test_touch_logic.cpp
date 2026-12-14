@@ -1070,6 +1070,226 @@ static void test_from_behind() {
     }
 }
 
+// ---------------------------------------------------------------- beta 5
+static void test_pad_point() {
+    std::puts("pad_point: back along the finger, then toward the pad (palm side), degenerate cases");
+    // Finger along +y, proximal at the origin, distal 4 cm up, tip 6 cm up; the palm is behind the proximal joint in -y and
+    // toward -z (the pad faces -z).
+    const Vec3 prox{0, 0, 0}, distal{0, 0.04f, 0}, tip{0, 0.06f, 0}, palm{0, -0.05f, -0.03f};
+    const Vec3 p = pad_point(tip, distal, prox, palm, 0.008f, 0.007f);
+    CHECK(std::fabs(p.x) < 1e-6f && std::fabs(p.y - 0.052f) < 1e-6f && std::fabs(p.z + 0.007f) < 1e-6f);
+    // Zero offsets: unchanged. Only back / only pad.
+    const Vec3 q = pad_point(tip, distal, prox, palm, 0.0f, 0.0f);
+    CHECK(length(q - tip) < 1e-7f);
+    const Vec3 b = pad_point(tip, distal, prox, palm, 0.008f, 0.0f);
+    CHECK(std::fabs(b.y - 0.052f) < 1e-6f && std::fabs(b.z) < 1e-7f);
+    const Vec3 d = pad_point(tip, distal, prox, palm, 0.0f, 0.007f);
+    CHECK(std::fabs(d.y - 0.06f) < 1e-6f && std::fabs(d.z + 0.007f) < 1e-6f);
+    // The pad step moves exactly pad_m, perpendicular to the finger, for a tilted finger.
+    const Vec3 t2{0.03f, 0.05f, 0.02f}, d2{0.02f, 0.035f, 0.012f}, pr2{0, 0, 0}, pa2{-0.01f, -0.04f, -0.04f};
+    const Vec3 e = pad_point(t2, d2, pr2, pa2, 0.0f, 0.01f);
+    const Vec3 fd = normalized(t2 - d2);
+    CHECK(std::fabs(length(e - t2) - 0.01f) < 1e-5f && std::fabs(dot(e - t2, fd)) < 1e-6f);
+    CHECK(dot(e - t2, pa2 - pr2) > 0.0f);  // toward the palm side
+    // Degenerate pad direction (the palm lies on the finger's axis): only the back step.
+    const Vec3 r = pad_point(tip, distal, prox, Vec3{0, -0.05f, 0}, 0.008f, 0.007f);
+    CHECK(length(r - Vec3{0, 0.052f, 0}) < 1e-6f);
+    // Degenerate finger (tip == distal) or NaN: the tip as given.
+    CHECK(length(pad_point(tip, tip, prox, palm, 0.008f, 0.007f) - tip) < 1e-9f);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK(length(pad_point(tip, distal, prox, Vec3{nan, 0, 0}, 0.008f, 0.007f) - Vec3{0, 0.052f, 0}) < 1e-6f);
+    CHECK(length(pad_point(tip, distal, prox, palm, nan, 0.007f) - Vec3{0, 0.06f, -0.007f}) < 1e-6f);
+    CHECK(length(pad_point(tip, distal, prox, palm, 0.008f, nan) - Vec3{0, 0.052f, 0}) < 1e-6f);
+    // Defaults of this beta.
+    const Params dp;
+    CHECK(std::fabs(dp.tip_pad_m - 0.007f) < 1e-9f && std::fabs(dp.pull_m - 0.02f) < 1e-9f &&
+          std::fabs(dp.laser_back_m - 0.02f) < 1e-9f);
+}
+
+// Pinch scripts: finger tip at (x, y, depth d), pinch from t_on to t_off with the pinch point at (px, py, pd).
+struct PinchSim {
+    Toucher tc;
+    double plane_t = -1e9;
+    std::vector<Output> out;
+    std::vector<Vec3> pp;
+    void step(double s, Vec3 tip, bool pinch, Vec3 pinch_point, bool tracked = true, bool plane = true, uint32_t panel = 1,
+              bool extended = false) {
+        Input in;
+        in.t = 10.0 + s;
+        in.tracked = tracked;
+        in.extended = extended;
+        in.tip = tip;
+        in.pinch = pinch;
+        in.pinch_point = pinch_point;
+        in.plane_valid = plane;
+        in.plane_point = kPoint;
+        in.plane_normal = {0, 0, 1};
+        in.plane_up = {0, 1, 0};
+        if (plane) plane_t = in.t;
+        in.plane_t = plane_t;
+        in.panel_id = panel;
+        out.push_back(tc.update(in));
+        pp.push_back(pinch_point);
+    }
+};
+
+static void test_grab() {
+    std::puts("grab: pinch near a panel, follow 1:1, release = click up");
+    {   // pinch at 3 cm in front, move 20 cm to the right and up 10 cm over 1 s, release
+        PinchSim s;
+        const float d0 = 0.03f;
+        int i = 0;
+        for (; i < 30; ++i) s.step(i / 90.0, {0, 0, kPoint.z + 0.10f}, false, {0, 0, 0});  // open hand far away
+        const int on = i;
+        for (; i < on + 90; ++i) {
+            const float k = std::min(1.0f, (i - on) / 60.0f);
+            const Vec3 pt{0.2f * k, kPoint.y + 0.1f * k, kPoint.z + d0 + 0.01f * k};
+            s.step(i / 90.0, pt + Vec3{0, 0.01f, 0.005f}, true, pt);
+        }
+        const int off = i;
+        for (; i < off + 10; ++i) s.step(i / 90.0, {0.2f, kPoint.y + 0.1f, kPoint.z + 0.04f}, false, {0.2f, kPoint.y + 0.1f, kPoint.z + 0.04f});
+        CHECK(s.out[on - 1].state == State::Idle && !s.out[on - 1].engaged);
+        for (int j = on; j < off; ++j) {
+            const Output& o = s.out[j];
+            CHECK(o.state == State::Grab && o.click && o.engaged);
+            const Vec3 tgt = laser_target(o, s.tc);
+            CHECK(std::fabs(tgt.x - s.pp[j].x) < 1e-3f && std::fabs(tgt.y - s.pp[j].y) < 1e-3f);  // follows within 1 mm
+            CHECK(std::fabs(tgt.z - kPoint.z) < 1e-4f);                                         // on the panel
+            CHECK(std::fabs(o.laser_dir.z + 1.0f) < 1e-6f && !o.stick_active);
+        }
+        CHECK(!s.out[off].click && s.out[off].state != State::Grab);  // the release frame: click up
+        // ... at the grab's last place (the pinch point of the previous frame is the same here)
+        CHECK(s.out[off].engaged && std::fabs(laser_target(s.out[off], s.tc).x - 0.2f) < 1e-3f);
+        for (int j = off + 1; j < i; ++j) CHECK(!s.out[j].click && s.out[j].state != State::Grab);
+        // the click went down once and up once
+        int downs = 0;
+        bool prev = false;
+        for (auto& o : s.out) { if (o.click && !prev) ++downs; prev = o.click; }
+        CHECK(downs == 1);
+    }
+    {   // a pinch from 1 cm behind the plane grabs; from deeper than behind_max_m does not
+        for (float pd : {-0.01f, -0.11f, 0.14f}) {
+            PinchSim s;
+            for (int i = 0; i < 5; ++i) s.step(i / 90.0, {0, 0, kPoint.z + 0.1f}, false, {0, 0, 0});
+            for (int i = 5; i < 15; ++i) s.step(i / 90.0, {0, kPoint.y, kPoint.z + pd}, true, {0, kPoint.y, kPoint.z + pd});
+            CHECK(s.out.back().state == State::Grab && s.out.back().click);
+        }
+        for (float pd : {-0.13f, 0.16f, 0.40f}) {  // too far behind / in front: passes through
+            PinchSim s;
+            for (int i = 0; i < 5; ++i) s.step(i / 90.0, {0, 0, kPoint.z + 0.1f}, false, {0, 0, 0});
+            for (int i = 5; i < 15; ++i) s.step(i / 90.0, {0, kPoint.y, kPoint.z + pd}, true, {0, kPoint.y, kPoint.z + pd});
+            CHECK(!s.out.back().engaged && !s.out.back().click && s.out.back().state != State::Grab);
+        }
+    }
+    {   // no plane at all: not engaged
+        PinchSim s;
+        for (int i = 0; i < 20; ++i) s.step(i / 90.0, {0, 0, 0}, i >= 5, {0, kPoint.y, kPoint.z + 0.02f}, true, false);
+        for (auto& o : s.out) CHECK(!o.engaged && !o.click && o.state != State::Grab);
+    }
+    {   // a pinch held from before (no edge) never grabs, even when it moves into the zone
+        PinchSim s;
+        for (int i = 0; i < 20; ++i) s.step(i / 90.0, {0, 0, kPoint.z + 0.5f}, true, {0, kPoint.y, kPoint.z + (i < 10 ? 0.5f : 0.02f)}, true, i >= 10);
+        for (auto& o : s.out) CHECK(o.state != State::Grab && !o.click);
+    }
+    {   // tracking loss mid-grab: click up, nothing held; a pinch held through the loss does not re-grab
+        PinchSim s;
+        const Vec3 pt{0.05f, kPoint.y, kPoint.z + 0.02f};
+        for (int i = 0; i < 5; ++i) s.step(i / 90.0, pt, false, pt);
+        for (int i = 5; i < 15; ++i) s.step(i / 90.0, pt, true, pt);
+        CHECK(s.out.back().state == State::Grab);
+        s.step(15 / 90.0, pt, true, pt, false);
+        CHECK(!s.out.back().click && !s.out.back().engaged && s.out.back().state == State::Idle);
+        for (int i = 16; i < 30; ++i) s.step(i / 90.0, pt, true, pt);
+        for (size_t j = 15; j < s.out.size(); ++j) CHECK(!s.out[j].click && s.out[j].state != State::Grab);
+        // after an opening and a new pinch it grabs again
+        s.step(30 / 90.0, pt, false, pt);
+        s.step(31 / 90.0, pt, true, pt);
+        CHECK(s.out.back().state == State::Grab && s.out.back().click);
+    }
+    {   // stale plane / panel change mid-grab release it (click up) and a still-held pinch does not re-grab
+        PinchSim s;
+        const Vec3 pt{0, kPoint.y, kPoint.z + 0.02f};
+        for (int i = 0; i < 5; ++i) s.step(i / 90.0, pt, false, pt);
+        for (int i = 5; i < 10; ++i) s.step(i / 90.0, pt, true, pt);
+        CHECK(s.out.back().state == State::Grab);
+        s.step(10 / 90.0, pt, true, pt, true, true, 2);  // panel 2 under the hand
+        CHECK(!s.out.back().click && s.out.back().state != State::Grab);
+        for (int i = 11; i < 15; ++i) s.step(i / 90.0, pt, true, pt, true, true, 2);
+        CHECK(!s.out.back().click && s.out.back().state != State::Grab);
+
+        PinchSim q;  // the plane goes stale
+        for (int i = 0; i < 5; ++i) q.step(i / 90.0, pt, false, pt);
+        for (int i = 5; i < 10; ++i) q.step(i / 90.0, pt, true, pt);
+        CHECK(q.out.back().state == State::Grab);
+        for (int i = 10; i < 40; ++i) q.step(i / 90.0, pt, true, pt, true, false);  // no refresh: stale after 0.2 s
+        CHECK(!q.out.back().click && q.out.back().state != State::Grab && !q.out.back().engaged);
+    }
+    {   // a pinch during a tap's press does nothing odd: the tap completes, no Grab, one click
+        Sim s;
+        // Re-implemented loop so the pinch edge lands in Contact (no extended pinch normally, but the tracker can say so).
+        std::vector<Output> out;
+        Toucher tc;
+        bool prev = false;
+        int downs = 0;
+        for (int i = 0; i <= 90; ++i) {
+            const double t = 10.0 + i / 90.0, ss = i / 90.0;
+            Input in;
+            in.t = t;
+            in.tracked = in.extended = true;
+            const float d = tap_depth(ss, 0.2, 0.02f);
+            in.tip = {0, kPoint.y, kPoint.z + d};
+            in.pinch = ss > 0.38 && ss < 0.52;
+            in.pinch_point = in.tip;
+            in.plane_valid = true;
+            in.plane_point = kPoint;
+            in.plane_normal = {0, 0, 1};
+            in.plane_up = {0, 1, 0};
+            in.plane_t = t;
+            in.panel_id = 1;
+            const Output o = tc.update(in);
+            CHECK(o.state != State::Grab);
+            if (o.click && !prev) ++downs;
+            prev = o.click;
+        }
+        CHECK(downs == 1);
+        // A pinch edge during a scroll press is ignored as well; the scroll goes on.
+        Toucher tc2;
+        bool saw_scroll = false;
+        for (int i = 0; i <= 120; ++i) {
+            const double t = 10.0 + i / 90.0, ss = i / 90.0;
+            Input in;
+            in.t = t;
+            in.tracked = in.extended = true;
+            in.tip = {ss < 0.3 ? 0.0f : 0.2f * float(ss - 0.3), kPoint.y, kPoint.z + (ss < 0.3 ? approach(ss, 0.02f) : 0.02f)};
+            in.pinch = ss > 0.7;
+            in.pinch_point = in.tip;
+            in.plane_valid = true;
+            in.plane_point = kPoint;
+            in.plane_normal = {0, 0, 1};
+            in.plane_up = {0, 1, 0};
+            in.plane_t = t;
+            in.panel_id = 1;
+            const Output o = tc2.update(in);
+            CHECK(o.state != State::Grab);
+            if (o.state == State::Scroll) saw_scroll = true;
+        }
+        CHECK(saw_scroll);
+        (void)s;
+    }
+    {   // a pinch edge right after Hover with an extended finger grabs too (no `extended` needed, but allowed)
+        PinchSim s;
+        const Vec3 pt{0, kPoint.y, kPoint.z + 0.05f};
+        for (int i = 0; i < 10; ++i) s.step(i / 90.0, pt, false, pt, true, true, 1, true);
+        CHECK(s.out.back().state == State::Hover);
+        s.step(10 / 90.0, pt, true, pt, true, true, 1, true);
+        CHECK(s.out.back().state == State::Grab && s.out.back().click);
+        // the numbers of the older states are unchanged
+        CHECK(uint32_t(State::Off) == 0 && uint32_t(State::Idle) == 1 && uint32_t(State::Hover) == 2 &&
+              uint32_t(State::Contact) == 3 && uint32_t(State::Scroll) == 4 && uint32_t(State::Hold) == 5 &&
+              uint32_t(State::Fling) == 6 && uint32_t(State::Grab) == 7);
+    }
+}
+
 int main() {
     test_tap();
     test_tap_rejects();
@@ -1092,6 +1312,8 @@ int main() {
     test_dt_jump();
     test_plane_flip();
     test_reentry_and_interrupts();
+    test_pad_point();
+    test_grab();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

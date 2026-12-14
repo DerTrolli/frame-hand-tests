@@ -61,7 +61,7 @@ release at +10 mm, almost never fired, and then on noise). A tap is an **approac
   moving away never presses (no approach). The depth history is cleared by tracking loss, stale plane, a plane flip,
   a panel change and by a frame gap > 0.1 s, so a press always needs a fresh, observed approach. The point `p0`
   where the press started is the aim point; the laser stays on it.
-- **Tap** (Contact -> click): depth rises above `d_min + pull_m` (2.5 cm), or above the zone exit `release_m`
+- **Tap** (Contact -> click): depth rises above `d_min + pull_m` (1.5 cm since beta 5, was 2.5), or above the zone exit `release_m`
   (8.5 cm), within `tap_max_s` (0.6 s) of the press start, and no Scroll happened. Click down at `p0` for `click_s`
   (60 ms), laser frozen there.
 - **Contact -> Scroll**: in-plane distance from `p0` above `slop_m` (3 cm) while pressed, before a tap or hold. Two modes
@@ -95,6 +95,30 @@ travel that makes a Scroll (3 cm: taps wander up to 2.5 cm in-plane inside the z
 `hold_depth_band_m`. Beta 4: `scroll_mode` (drag | stick), `start_behind_m`, `behind_max_m` 12 cm, `pull_floor_m`, and
 `tip_back_m` (driver only: 8 mm, `touch_tip_back_m`; the tracked tip is moved back along the finger, distal -> tip, because
 the dot floated 0.5-1 cm in front of the real fingertip; it feeds both the state machine and touchd's dot).
+
+Beta 5 (from the headset feedback on beta 4: "worked a lot better"):
+- **Pad offset**: the touch circle sat above the finger pad. `touch::pad_point(tip, distal, proximal, palm, back_m, pad_m)`
+  (touch_logic.h, unit-tested) replaces the inline tip_back code: back along the finger by `tip_back_m`, then `tip_pad_m`
+  (7 mm, `touch_tip_pad_m`) toward the pad, i.e. along the part of (Palm - IndexProximal) perpendicular to the finger
+  (distal -> tip), normalised; skipped if that part is under 5 mm. The result is the touch point everywhere (state
+  machine, `TipHand::tip`, touchd's ray and dot).
+- **Faster tap**: `pull_m` 1.5 cm (was 2.5): the click fires after a 1.5 cm pull-back. Replay: gest-taps 21, tiprec1/2 0,
+  try-observe 47 (the user tapped about 36: the shorter pull also splits some taps in two, so 2 cm gives 42, 2.5 cm 35).
+- **One pointer**: engaged `laser_back_m` is 2 cm (was 8), so the beam is short and SteamVR's cursor sits on the panel.
+  The click target is not published: in Hover, the only state with a dot, the driver's laser target is the projection of
+  its touch point on the plane, which touchd computes from `TipHand::tip` and its own plane (`geom::dot_target`).
+  `TipHand::pad` stays unused (0). The dot shows only in Hover (the approach cue, shrinking with depth) and is hidden in
+  Contact, Scroll, Hold, Fling, Grab and the click. Plane finding is unchanged (the finger-direction ray); touchd also
+  looks for a panel while `kTipPinch` is set, since a pinching finger is not extended.
+- **Grab** (`State::Grab` = 7, appended): `Input::pinch` (the tracker's real index pinch, wire `buttons` bit 0
+  `kIndexPinch`; the driver passes it into `update_touch`) and `Input::pinch_point` (midpoint of IndexTip and ThumbTip).
+  Starts on the pinch's rising edge when not in a press, the plane is valid and the pinch point's depth is within
+  [-`behind_max_m`, `hover_m`]; no extended finger needed. Engaged, click held, the laser at the pinch point projected on
+  the plane, 1:1. Ends on pinch release (click up, at the grab's last place), tracking loss, a stale plane or a panel
+  change (click up, no laser). A held pinch never starts a grab (no edge), nor re-grabs after a loss. Far from a panel (no
+  plane, or deeper than `hover_m`) the pinch is not engaged and the driver passes the real pinch through unchanged; while
+  engaged in Hover with no grab the real pinch is swallowed as before (the Grab edge is what takes it). A pinch edge
+  during a Contact / Scroll / Hold press is ignored.
 
 How the values were chosen (recordings in `tests_data/`, `test_replay.cpp`): the press zone must contain the shallowest
 tap (5.9 cm; a 5.5 cm zone loses 2 of 21) so it is 6.5 cm. `slop_m` 2 cm turned 3 of 21 taps into scrolls (worst

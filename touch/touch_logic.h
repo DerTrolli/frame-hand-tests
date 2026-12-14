@@ -45,6 +45,8 @@ enum class State : uint32_t {
               // Stick mode: no click, stick = finger velocity
     Hold,     // still for hold_s: click down, laser follows the finger (drag)
     Fling,    // after a scroll release: the stick still decays; the laser is only overridden while hovering
+    Grab,     // (beta 5, appended: the numbers above stay) a pinch near a panel: click held, the laser follows the pinch
+              // point (midpoint of the index and thumb tips) 1:1 until the pinch opens. Moves / resizes windows by their bar
 };
 
 // How a press that travelled more than slop_m in the plane scrolls.
@@ -75,11 +77,14 @@ struct Params {
                                    // so what was under the finger ends up under it again (the user's pinch-drag feel)
     float tip_back_m = 0.008f;    // read by the driver: the tracked tip sits this far in front of the real fingertip, so
                                   // it moves back along the finger (distal -> tip) before use. Not used by Toucher
+    float tip_pad_m = 0.007f;     // read by the driver (beta 5): then the touch point moves this far toward the finger pad
+                                  // (see pad_point). The touch circle sat above the pad, where the fingertip is touched
     // New:
     float click_s = 0.06f;        // tap click duration
     float approach_m = 0.03f;     // a press needs depth to have fallen by this much ...
     float approach_s = 0.4f;      // ... within this long (a resting or drifting finger never presses)
-    float pull_m = 0.025f;        // tap/hold ends when depth > d_min + pull_m (d_min = deepest point of this press)
+    float pull_m = 0.02f;        // tap/hold ends when depth > d_min + pull_m (d_min = deepest point of this press).
+                                  // Beta 5: 1.5 (was 2.5): the click fires sooner; replay: 1.5-4 cm all keep the taps
     float scroll_pull_m = 0.04f;  // a scroll ends when depth > d_min + scroll_pull_m (or > release_m)
     float pull_floor_m = -0.01f;  // d_min counts as no deeper than this for the pull-back rules: a finger that pushed
                                   // 10 cm through the panel has to come back to the plane to end a press, not 2.5 cm
@@ -87,7 +92,8 @@ struct Params {
     float hold_depth_band_m = 0.015f;  // "still" for a hold: depth within +-this of where the stillness began
     float fling_tau_s = 0.35f;    // stick decay after a scroll release
     float plane_max_age_s = 0.2f; // older plane = invalid
-    float laser_back_m = 0.08f;   // laser origin this far in front of the target
+    float laser_back_m = 0.02f;   // laser origin this far in front of the target (beta 5: 2 cm, so the beam is short and
+                                  // SteamVR's own cursor sits on the panel, the one pointer the user sees)
     float extended_min_ratio = 0.85f;  // index_extended(): straightness (chord / bone sum) needed
     float hover_exit_m = 0.16f;   // leave Hover above this (hysteresis over hover_m)
     float start_behind_m = 0.05f; // hover / a new press need depth >= -start_behind_m (the finger did not come from behind)
@@ -103,7 +109,9 @@ struct Input {
     bool enabled = true;          // false: State::Off
     bool tracked = false;
     bool extended = false;        // index finger straight (index_extended)
-    Vec3 tip;                     // index fingertip
+    Vec3 tip;                     // the touch point (driver: pad_point of the index fingertip)
+    bool pinch = false;           // the tracker's real index pinch click (wire Buttons::kIndexPinch)
+    Vec3 pinch_point;             // midpoint of IndexTip and ThumbTip (only read with pinch)
     bool plane_valid = false;
     Vec3 plane_point, plane_normal, plane_up;
     double plane_t = 0;           // when the plane was measured
@@ -129,6 +137,24 @@ inline bool index_extended(Vec3 tip, Vec3 distal, Vec3 intermediate, Vec3 proxim
     return ratio > min_ratio && dot(tip - proximal, proximal - wrist) > 0.0f;
 }
 
+// The touch point from the tracked index joints (beta 5). The tracked tip sits in front of the real fingertip: move it back
+// along the finger (distal -> tip) by back_m; then toward the finger pad by pad_m. The pad faces the palm: its direction is
+// the part of (palm - proximal) perpendicular to the finger, normalised. A degenerate finger direction (tip == distal, NaN)
+// returns the tip as given; a degenerate pad direction (finger pointing at the palm, < 5 mm perpendicular) skips the pad
+// step only. A non-finite back_m / pad_m skips its step.
+inline Vec3 pad_point(Vec3 tip, Vec3 distal, Vec3 proximal, Vec3 palm, float back_m, float pad_m) {
+    const Vec3 fd = normalized(tip - distal);
+    if (!finite(fd) || length(fd) < 0.5f) return tip;
+    Vec3 p = tip;
+    if (std::isfinite(back_m)) p = p - fd * back_m;
+    if (std::isfinite(pad_m)) {
+        const Vec3 v = palm - proximal;
+        const Vec3 perp = v - fd * dot(v, fd);
+        if (finite(perp) && length(perp) > 0.005f) p = p + normalized(perp) * pad_m;
+    }
+    return p;
+}
+
 class Toucher {
 public:
     Params p;
@@ -139,6 +165,7 @@ public:
         o.depth = nan;
         if (!in.enabled) {
             lose();
+            prev_pinch_ = true;  // a pinch held across a loss is no new edge
             have_prev_ = false;
             o.state = State::Off;
             return o;
@@ -147,6 +174,7 @@ public:
         // negative: a click held until the clock catches up; a NaN in the fling decay never ends).
         if (!std::isfinite(in.t) || (have_prev_ && in.t < prev_t_)) {
             lose();
+            prev_pinch_ = true;
             have_prev_ = false;
             have_plane_ = false;
             if (std::isfinite(in.t)) prev_t_ = in.t;
@@ -160,6 +188,7 @@ public:
         if (!in.tracked || !finite(in.tip)) {
             have_plane_ = false;
             lose();
+            prev_pinch_ = true;
             have_prev_ = false;
             o.state = State::Idle;
             return o;
@@ -202,6 +231,8 @@ public:
         }
         prev_tip_ = in.tip;
         have_prev_ = true;
+        const bool pinch_edge = in.pinch && !prev_pinch_;
+        prev_pinch_ = in.pinch;
         if (gap || !plane_ok || plane_changed) nhist_ = 0;  // depth history is only valid over a continuous, same-plane run
 
         auto laser_at = [&](Vec3 target) {
@@ -254,12 +285,49 @@ public:
             return o;
         }
         if (plane_changed) {
-            if (in_press(state_)) lose();  // no click
+            if (in_press(state_) || state_ == State::Grab) lose();  // no click
             if (state_ == State::Hover) state_ = State::Idle;
         }
-        if (in_press(state_) && in.panel_id != panel_id_) {
+        if ((in_press(state_) || state_ == State::Grab) && in.panel_id != panel_id_) {
             lose();  // slid onto another panel: release, no click
             state_ = State::Idle;
+        }
+
+        // Grab (beta 5): follows the pinch point 1:1 while the pinch is down; the pinch opening is the click up, at the
+        // grab's last place. Tracking loss, a stale plane and a panel change ended it above (lose(): click up, no laser).
+        const bool pinch_ok = in.pinch && finite(in.pinch_point);
+        auto pinch_target = [&]() { return in.pinch_point - n * dot(in.pinch_point - in.plane_point, n); };
+        if (state_ == State::Grab) {
+            if (pinch_ok) {
+                o.state = State::Grab;
+                o.click = true;
+                laser_at(pinch_target());
+                return o;
+            }
+            // Released: click up where the grab was (unless the point is gone), then Hover / Idle; a new press needs a
+            // fresh approach.
+            nhist_ = 0;
+            state_ = hover_zone(in, depth) ? State::Hover : State::Idle;
+            o.state = state_;
+            if (finite(in.pinch_point)) laser_at(pinch_target());
+            else if (state_ == State::Hover) laser_at(proj);
+            return o;
+        }
+        // Grab start: not in a press, a valid plane, the pinch goes down (an edge) with the pinch point from behind_max_m
+        // behind the plane to hover_m in front of it. Needs no extended finger. A pinch far from any panel passes through.
+        if (pinch_edge && pinch_ok && !in_press(state_)) {
+            const float pd = dot(in.pinch_point - in.plane_point, n);
+            if (pd >= -p.behind_max_m && pd <= p.hover_m) {
+                state_ = State::Grab;
+                panel_id_ = in.panel_id;
+                drag_ = false;
+                nhist_ = 0;
+                vel_x_ = vel_y_ = stick_x_ = stick_y_ = 0;
+                o.state = State::Grab;
+                o.click = true;
+                laser_at(pinch_target());
+                return o;
+            }
         }
 
         // Pushed through further than behind_max_m: the press is over (no click).
@@ -399,6 +467,8 @@ public:
                 put_stick();
                 return o;
             }
+            case State::Grab:  // handled above
+                break;
             case State::Hold: {
                 push_hist(in.t, depth);
                 d_min_ = std::min(d_min_, depth);
@@ -489,7 +559,7 @@ private:
     bool have_plane_ = false;
     uint32_t last_panel_ = 0;
     Vec3 prev_n_;
-    bool tap_active_ = false, have_prev_ = false, drag_ = false;
+    bool tap_active_ = false, have_prev_ = false, drag_ = false, prev_pinch_ = false;
     double t0_ = 0, tap_t0_ = 0, prev_t_ = 0, anchor_t_ = 0;
     uint32_t panel_id_ = 0;
     Vec3 p0_, prev_tip_, anchor_pos_, drag_off_;

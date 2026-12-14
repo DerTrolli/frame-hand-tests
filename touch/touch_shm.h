@@ -32,12 +32,15 @@ struct TipHand {
     double t;          // pose time
     uint32_t flags;    // kTip*
     uint32_t state;    // touch::State of the driver's state machine (for the dot's colour)
-    float tip[3];      // index fingertip position
+    float tip[3];      // the TOUCH POINT (beta 5): the index tip moved back (tip_back_m) and toward the finger pad (tip_pad_m)
+                       // by touch::pad_point. touchd's ray and the dot use it; in Hover the driver's laser hits its projection
     float dir[3];      // unit direction the index finger points (distal joint -> tip)
     float depth;       // signed distance in front of the current plane (m), NaN if none
-    float pad;
+    float pad;         // unused, always 0 (struct padding). Beta 5 considered it for the click target and did not need it:
+                       // the target is the projection of `tip` on the plane in Hover, the only state where touchd shows a dot
 };
-enum : uint32_t { kTipTracked = 1u, kTipExtended = 2u, kTipEnabled = 4u };  // enabled: touch on for this hand
+enum : uint32_t { kTipTracked = 1u, kTipExtended = 2u, kTipEnabled = 4u,  // enabled: touch on for this hand
+                  kTipPinch = 8u };  // the tracker's real index pinch is down (beta 5): touchd also finds the panel then
 struct Tips {
     uint32_t magic;    // kTipsMagic
     uint32_t seq;
