@@ -20,7 +20,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import record_poses as rp  # noqa: E402
 
-VERSION = "0.5"
+VERSION = "0.6"
 IR_LED = "/sys/class/leds/mp3317-scene-illum-ir/brightness"
 GX, GY = 16, 12
 MIN_HAND = 0.04
@@ -34,46 +34,46 @@ LIGHTS = {
     "C": ("Evening, all room lights on", "ir_off"),
     "D": ("Lights off, headset infrared on", "ir_on"),
 }
-OWN = "about 40 centimetres in front of you, at chest height, a little to the {side}"
+OWN = "{side} half of your view"
 # (key, column title, seconds, palm label, instruction after "<Side> hand, ", side check possible, extra labels)
 ONE_HAND = [
-    ("palm", "Open, palm to you", 5, "cameras", OWN + ". Open hand, palm facing you. You see the inside of your hand.", True, {}),
-    ("back", "Open, back to you", 5, "away", OWN + ". Open hand, back of the hand facing you. You see your fingernails.", True, {}),
-    ("fist_back", "Fist, back to you", 5, "away", OWN + ". Make a fist, back of the hand facing you.", True, {"fingers_up": ""}),
-    ("pinch", "Pinch, palm to you", 5, "cameras", OWN + ". Palm facing you, thumb and index finger touching, other fingers up.", True,
+    ("palm", "Open, palm to you", 5, "cameras", OWN + ". Open hand, palm facing you.", True, {}),
+    ("back", "Open, back to you", 5, "away", OWN + ". Open hand, back of the hand facing you.", True, {}),
+    ("fist_back", "Fist, back to you", 5, "away", OWN + ". Fist, back of the hand facing you.", True, {"fingers_up": ""}),
+    ("pinch", "Pinch, palm to you", 5, "cameras", OWN + ". Palm facing you, pinch thumb and index, other fingers up.", True,
      {"fingers_up": "middle,ring,pinky"}),
     ("middle", "Only middle finger", 5, "cameras", OWN + ". Palm facing you, only the middle finger up.", True, {"fingers_up": "middle"}),
-    ("two", "Two fingers up", 5, "cameras", OWN + ". Palm facing you, index and middle finger up, like a peace sign.", True,
+    ("two", "Two fingers up", 5, "cameras", OWN + ". Palm facing you, peace sign.", True,
      {"fingers_up": "index,middle"}),
-    ("three", "Three fingers up", 5, "cameras", OWN + ". Palm facing you, index, middle and ring finger up, thumb and little finger folded.", True,
+    ("three", "Three fingers up", 5, "cameras", OWN + ". Palm facing you, index, middle and ring finger up.", True,
      {"fingers_up": "index,middle,ring"}),
-    ("thumb_up", "Thumb up", 5, "sideways", OWN + ". Make a fist with the thumb pointing up.", True, {"fingers_up": "thumb"}),
-    ("half", "All half bent", 5, "cameras", OWN + ". Palm facing you, all fingers half bent, as if holding a ball.", True,
+    ("thumb_up", "Thumb up", 5, "sideways", OWN + ". Thumbs up.", True, {"fingers_up": "thumb"}),
+    ("half", "All half bent", 5, "cameras", OWN + ". Palm facing you, fingers half bent, like holding a ball.", True,
      {"fingers_half": "thumb,index,middle,ring,pinky"}),
-    ("hook", "Index half bent", 5, "cameras", OWN + ". Palm facing you, a fist, with only the index finger half bent, like a hook.", True,
+    ("hook", "Index half bent", 5, "cameras", OWN + ". Palm facing you, fist, index finger half bent like a hook.", True,
      {"fingers_half": "index"}),
-    ("relaxed", "Relaxed hand", 5, "away", OWN + ". Back of the hand facing you, hand relaxed, fingers loose, as it rests by itself.", True,
+    ("relaxed", "Relaxed hand", 5, "away", OWN + ". Back of the hand facing you, relaxed, fingers loose.", True,
      {"fingers_half": "relaxed"}),
-    ("tips_away", "Fingertips away", 5, "sideways", OWN + ". Open hand, fingertips pointing straight ahead, away from you.", True,
+    ("tips_away", "Fingertips away", 5, "sideways", OWN + ". Open hand, fingertips pointing away from you.", True,
      {"fingertips": "away"}),
-    ("point", "Point ahead", 5, "sideways", "arm stretched out. Point straight ahead with the index finger.", False,
+    ("point", "Point ahead", 5, "sideways", "arm stretched out, point straight ahead.", False,
      {"fingertips": "away", "fingers_up": "index", "distance": "far"}),
-    ("center", "In front of nose", 5, "cameras", "right in front of your nose. Open hand, palm facing you.", False, {"where": "center"}),
-    ("far", "Arm stretched", 5, "cameras", "arm stretched all the way out. Open hand, palm facing you.", False, {"distance": "far"}),
-    ("turn", "Turn over slowly", 8, "turning", OWN + ". Open hand. Slowly turn it over and back, again and again.", False,
+    ("center", "In front of nose", 5, "cameras", "centre of your view, close to your face. Open hand, palm facing you.", False, {"where": "center"}),
+    ("far", "Arm stretched", 5, "cameras", "arm fully stretched. Open hand, palm facing you.", False, {"distance": "far"}),
+    ("turn", "Turn over slowly", 8, "turning", OWN + ". Open hand, slowly turn it over and back.", False,
      {"motion": "turn_over"}),
 ]
 TWO_HANDS = [
     ("both_palms", "Both, palms", 6, {"left": "cameras", "right": "cameras"},
-     "Both hands up, side by side, a hand's width apart, palms facing you."),
+     "Both hands, side by side, palms facing you."),
     ("both_backs", "Both, backs", 6, {"left": "away", "right": "away"},
-     "Both hands up, side by side, backs of the hands facing you."),
+     "Both hands, side by side, backs facing you."),
     ("both_mixed", "Left palm, right back", 6, {"left": "cameras", "right": "away"},
-     "Both hands up, side by side. Left palm facing you, right hand with its back facing you."),
+     "Both hands. Left palm facing you, right back facing you."),
     ("both_wide", "Both, wide apart", 6, {"left": "cameras", "right": "cameras"},
-     "Both hands up, far apart, arms open wide, palms facing you."),
+     "Both hands, wide apart, palms facing you."),
 ]
-REF = dict(id="ref", text="Both hands in your lap, out of view. Sit as you will for the recording and keep still.",
+REF = dict(id="ref", text="No hands. Both hands down and out of view, keep still.",
            hands={}, seconds=3, title="No hands", side_check=False, extra={})
 FIRST_SET = ("ref", "r_palm", "l_palm", "r_back", "l_back", "both_palms", "both_backs")
 PHRASES = ("3, 2, 1.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
