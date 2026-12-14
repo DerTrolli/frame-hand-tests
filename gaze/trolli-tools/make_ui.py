@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Draws the Trolli Tools menu pictures (one per active mode, plus the tab icon) with Pillow.
+"""Draws the Trolli Tools menu pictures (mode-0..3.png, one per mode value, plus the tab icon) with Pillow.
+
+Mode value: bit 0 gaze, bit 1 touch; 0 is the hand laser.
 
   python3 make_ui.py <out dir> [font.ttf]
 
@@ -27,14 +29,14 @@ def font(path, size):
         return ImageFont.load_default(size)
 
 
-def draw(active, out, fpath, fbold):
+def draw(mode, out, fpath, fbold):
     im = Image.new("RGBA", (W, H), BG + (255,))
     d = ImageDraw.Draw(im)
     d.text((MARGIN, 50), "Trolli Tools", font=font(fbold, 64), fill=TEXT)
     d.text((W - MARGIN, 72), "input mode", font=font(fpath, 30), fill=DIM, anchor="ra")
     for i, (key, title, sub) in enumerate(MODES):
         x0 = MARGIN + i * (BW + GAP)
-        on = key == active
+        on = mode == 0 if key == "hand" else bool(mode & (1 if key == "gaze" else 2))
         d.rounded_rectangle((x0, BAND_Y0, x0 + BW, BAND_Y1), 28, fill=ACCENT if on else CARD,
                             outline=None if on else (70, 74, 86), width=3)
         col = BG if on else TEXT
@@ -43,7 +45,8 @@ def draw(active, out, fpath, fbold):
                fill=BG if on else DIM, anchor="mm")
         if on:
             d.text((x0 + BW / 2, BAND_Y1 - 30), "ON", font=font(fbold, 26), fill=BG, anchor="mm")
-    d.text((MARGIN, H - 110), "Double blink: Gaze select on / back to the last mode.", font=font(fpath, 28), fill=DIM)
+    d.text((MARGIN, H - 110), "Gaze and Touch can be on together. Double blink turns Gaze on or off.",
+           font=font(fpath, 28), fill=DIM)
     d.text((MARGIN, H - 68), "In Gaze select, a middle pinch nudges the cursor and teaches the calibration.",
            font=font(fpath, 28), fill=DIM)
     im.save(out)
@@ -61,6 +64,6 @@ if __name__ == "__main__":
     out = sys.argv[1]
     fpath = sys.argv[2] if len(sys.argv) > 2 else "/usr/share/fonts/opentype/inter/Inter-Regular.otf"
     fbold = fpath.replace("Regular", "Bold")
-    for key, _, _ in MODES:
-        draw(key, f"{out}/mode-{key}.png", fpath, fbold)
+    for mode in range(4):
+        draw(mode, f"{out}/mode-{mode}.png", fpath, fbold)
     icon(f"{out}/icon.png", fbold)

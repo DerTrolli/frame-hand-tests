@@ -44,6 +44,11 @@ int main() {
         CHECK(f.mode() == 1);
         f.set(7);  // ignored
         CHECK(f.mode() == 1);
+        CHECK(f.press(2) == 3);  // gaze + touch
+        CHECK(slurp(persist) == "gaze+touch");
+        CHECK(f.press(1) == 2);
+        CHECK(f.press(0) == 0);
+        CHECK(f.press(1) == 1);
     }
     // Raw layout: magic, even seq, mode gaze, previous touch.
     {
@@ -52,7 +57,7 @@ int main() {
         in.read(reinterpret_cast<char*>(w), 16);
         CHECK(w[0] == 0x314D5254u);
         CHECK((w[1] & 1u) == 0);
-        CHECK(w[2] == 1 && w[3] == 2);
+        CHECK(w[2] == 1 && w[3] == 0);
     }
     // A new shm (after a reboot) starts from the persisted choice; gaze is never restored as "previous".
     std::remove(shm.c_str());

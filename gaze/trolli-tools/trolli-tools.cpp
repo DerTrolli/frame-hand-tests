@@ -1,5 +1,6 @@
-// trolli-tools: the "Trolli Tools" tab in the SteamVR menu. Three buttons pick the input mode:
-//   Hand laser (UmeFrame's normal laser), Gaze select (look + pinch, no beam), Touch (poke panels).
+// trolli-tools: the "Trolli Tools" tab in the SteamVR menu. Three buttons:
+//   Hand laser (UmeFrame's normal laser: turns the other two off), Gaze select (look + pinch, no beam) and
+//   Touch (poke panels) are switches that can be on together; the hand laser is hidden while either is on.
 // The choice goes to /dev/shm/trolli-mode (see umeframe/trolli_mode.h), which the UmeFrame driver,
 // gazed and touchd read, and to ~/.config/trolli-tools/mode so it survives restarts. gazed's double
 // blink also writes the file; this menu follows it.
@@ -7,7 +8,7 @@
 //   trolli-tools                run the menu (SteamVR starts it itself once installed)
 //   trolli-tools --install      register with SteamVR and start with it
 //   trolli-tools --uninstall    undo that
-//   trolli-tools --set hand|gaze|touch   set the mode from a shell and quit (no SteamVR needed)
+//   trolli-tools --set hand|gaze|touch|gaze+touch   set the mode from a shell and quit (no SteamVR needed)
 //   trolli-tools --minutes N    trial run: quit after N minutes and put the mode back to hand laser
 //
 // Pictures come from ui/ next to the binary and are loaded with SetOverlayFromFile only (raw uploads
@@ -135,8 +136,8 @@ int run(double minutes) {
             break;
         }
         const uint32_t m = file.mode();
-        if (m != shown && m <= 2) {
-            ov->SetOverlayFromFile(main, (ui + "mode-" + trolli::kNames[m] + ".png").c_str());
+        if (m != shown && m <= 3) {
+            ov->SetOverlayFromFile(main, (ui + "mode-" + std::to_string(m) + ".png").c_str());
             std::printf("mode %s\n", trolli::kNames[m]);
             std::fflush(stdout);
             shown = m;
@@ -145,7 +146,7 @@ int run(double minutes) {
         while (ov->PollNextOverlayEvent(main, &ev, sizeof ev)) {
             if (ev.eventType == vr::VREvent_MouseButtonDown) {
                 const int b = trolli::button_at(ev.data.mouse.x, ev.data.mouse.y);
-                if (b >= 0) file.set(uint32_t(b));
+                if (b >= 0) file.press(b);
             }
         }
         vr::VREvent_t sys{};
@@ -175,13 +176,13 @@ int main(int argc, char** argv) {
     if (argc >= 3 && !std::strcmp(argv[1], "--set")) {
         trolli::ModeFile file;
         if (!file.open(shm_path(), config_dir() + "/mode")) return 1;
-        for (uint32_t i = 0; i < 3; ++i)
+        for (uint32_t i = 0; i < 4; ++i)
             if (!std::strcmp(argv[2], trolli::kNames[i])) {
                 file.set(i);
                 std::printf("mode %s\n", trolli::kNames[i]);
                 return 0;
             }
-        std::fprintf(stderr, "use hand, gaze or touch\n");
+        std::fprintf(stderr, "use hand, gaze, touch or gaze+touch\n");
         return 2;
     }
     if (argc >= 3 && !std::strcmp(argv[1], "--minutes")) {
@@ -189,7 +190,7 @@ int main(int argc, char** argv) {
         if (m > 0) return run(m);
     }
     if (argc >= 2) {
-        std::fprintf(stderr, "usage: trolli-tools [--install | --uninstall | --set hand|gaze|touch | --minutes N]\n");
+        std::fprintf(stderr, "usage: trolli-tools [--install | --uninstall | --set hand|gaze|touch|gaze+touch | --minutes N]\n");
         return 2;
     }
     return run(0);

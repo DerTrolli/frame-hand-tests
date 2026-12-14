@@ -299,11 +299,11 @@ def main() -> int:
     print(f"gazed: {'calibrated' if calibrated else 'NOT calibrated (run gazecal.py)'}; writing {a.ray_file}", flush=True)
     ef = eyemmap.EyeFile(a.eye_file)
     steady = Steady(a.lock_deg)
-    # The input mode is shared with Trolli Tools and the driver: gaze aim is on in gaze select mode only.
+    # The input mode is shared with Trolli Tools and the driver: gaze aim is on while gaze select is on.
     mode = trollimode.TrolliMode(a.mode_file)
     if a.on:
-        mode.set(trollimode.GAZE)
-    enabled = mode.read()[0] == trollimode.GAZE
+        mode.set(mode.read()[0] | trollimode.GAZE)
+    enabled = trollimode.gaze_on(mode.read()[0])
     toggle = DoubleBlink()
     lessons = Lessons(LESSONS_PATH)
     lesson_in = LessonReader()
@@ -331,9 +331,9 @@ def main() -> int:
         closed = max(s.openness) < 0.3 or not (s.tracked("left") or s.tracked("right"))
         if not a.no_blink_toggle and toggle.update(s.t, closed):
             new = mode.toggle_gaze()
-            beep(new == trollimode.GAZE)
+            beep(trollimode.gaze_on(new))
             print(f"gazed: double blink: mode {trollimode.NAMES[new]}", flush=True)
-        now_on = mode.read()[0] == trollimode.GAZE  # the menu may have changed it too
+        now_on = trollimode.gaze_on(mode.read()[0])  # the menu may have changed it too
         if now_on != enabled:
             enabled = now_on
             steady.v = None

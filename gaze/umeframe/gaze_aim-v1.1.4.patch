@@ -19,7 +19,7 @@
 +            // With no fresh gaze (gazed not running, eyes closed for long, headset off) the hand's laser comes back.
 +            // Trolli Tools picks one input mode; gaze aim runs only in gaze select (or as before without the menu).
 +            const trolli::Mode tmode = mode_reader_.mode();
-+            const bool gaze_allowed = gaze_aim_ && (tmode == trolli::Mode::Unknown || tmode == trolli::Mode::Gaze);
++            const bool gaze_allowed = gaze_aim_ && (tmode == trolli::Mode::Unknown || trolli::gaze_on(tmode));
 +            if (!gaze_allowed && (gaze_active_ || gaze_locked_ || gaze_hold_)) {
 +                gaze_active_ = gaze_locked_ = gaze_hold_ = gaze_pinch_ = false;
 +                gaze_hist_.clear();
