@@ -1,0 +1,50 @@
+# Builds UmeFrame's tracker (fht-trackerd) for the Frame (aarch64) with our patches applied, the way UmeFrame's own
+# release workflow does (same runner, ONNX Runtime and ncnn pins), runs UmeFrame's tests, and uploads the binary.
+name: Build patched tracker
+on:
+  push:
+    paths: ['umeframe/**', '.github/workflows/build-tracker.yml']
+  workflow_dispatch:
+env:
+  ORT_VERSION: 1.23.1
+jobs:
+  frame:
+    runs-on: ubuntu-22.04-arm   # glibc 2.35, older than the Frame's
+    steps:
+      - uses: actions/checkout@v4
+      - name: UmeFrame at the pinned commit, with our patches
+        run: |
+          git clone https://github.com/Minty245/UmeFrame ume
+          git -C ume checkout "$(cat umeframe/UPSTREAM)"
+          for p in umeframe/patches/*.patch; do git -C ume apply --index "$PWD/$p"; done
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ patchelf file git libfreetype-dev libegl-dev
+      - uses: actions/cache@v4
+        id: ort-cache
+        with: { path: ort, key: "ort-aarch64-${{ env.ORT_VERSION }}" }
+      - name: ONNX Runtime (aarch64)
+        if: steps.ort-cache.outputs.cache-hit != 'true'
+        run: |
+          t=onnxruntime-linux-aarch64-$ORT_VERSION
+          curl -fsSL -o ort.tgz https://github.com/microsoft/onnxruntime/releases/download/v$ORT_VERSION/$t.tgz
+          tar -xzf ort.tgz && mkdir -p ort && cp -r $t/include $t/lib $t/LICENSE ort/
+      - uses: actions/cache@v4
+        with: { path: ncnn, key: "ncnn-aarch64-${{ hashFiles('umeframe/UPSTREAM') }}" }
+      - name: ncnn
+        run: bash ume/installer/build_ncnn.sh $PWD/ncnn
+      - name: Build
+        run: |
+          cmake -S ume -B build -DCMAKE_BUILD_TYPE=Release -DFHT_ONNXRUNTIME_DIR=$PWD/ort -DFHT_NCNN_DIR=$PWD/ncnn \
+            -DFHT_BUILD_STEAMVR_DRIVER=OFF | tee cmake.log
+          grep -q "model backends: ncnn" cmake.log
+          cmake --build build -j$(nproc) --target fht-trackerd fht_tests
+      - name: Tests
+        run: ./build/fht_tests
+      - name: Package
+        run: |
+          mkdir -p dist && cp build/fht-trackerd dist/
+          patchelf --set-rpath '$ORIGIN:$ORIGIN/../onnxruntime/lib' dist/fht-trackerd
+          cp umeframe/UPSTREAM dist/ && git rev-parse --short HEAD > dist/PATCHES_REV
+          file dist/fht-trackerd
+      - uses: actions/upload-artifact@v4
+        with: { name: fht-trackerd-patched, path: dist/ }
