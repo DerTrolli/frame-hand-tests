@@ -61,3 +61,29 @@ UmeTrack's sample recording, so `umetrack_dual_start` now defaults to 0. The occ
 guessed as a side already followed > 15 cm away, while the other side is free, is the other hand) stays on under its
 own key, `umetrack_occupied_side` (default 1). The test needs ground truth from the Frame (a guided run with known
 left/right steps) before it can come back.
+
+## 0004: Steam menu gesture fires by accident
+
+**Problem.** The dashboard (Steam menu) gesture is "palm towards your eyes, then pinch". On the Frame it often fired
+while the *back* of the hand faced the headset during ordinary click pinches (user report, 2026-12-14). In grayscale
+a palm and the back of a hand look alike, and the tracker sometimes fits the hand palm-first for a moment; UmeFrame
+armed the gesture on that same frame, so a click pinch that started then opened the menu.
+
+**Fix** (`src/gestures/gestures.cpp`, `DashboardGesture`):
+- `dashboard_arm_ms` (300): the palm must have faced you this long before the pinch starts. A pinch already going
+  when the palm "turns" never counts; let go and pinch again.
+- `dashboard_flip_deg` (100) / `dashboard_flip_block_ms` (700): a palm that turns more than 100 degrees between two
+  frames (under 100 ms apart) is a palm/back flip by the tracker, and the gesture can't arm for 0.7 s after it.
+The gesture itself, its angle (35 deg), openness and hold time are unchanged.
+
+**Evidence (offline).**
+- New unit test `test_dashboard_false_pinch`: back-of-hand flip + pinch on the same frame: no menu; flip, then pinch
+  200 ms later: no menu; a real 90 deg turn over 330 ms, palm held, pinch after 400 ms: fires once; pinch too soon
+  after a real turn: no menu, a second pinch works. UmeFrame's dashboard tests pass (their pinch now starts 0.33 s
+  after the palm is shown instead of 0.22 s).
+- Real tracking of a moving hand (UmeTrack sample through the full pipeline, `bench/tools/palm_flip_check.py`):
+  the palm turned at most 7.4 degrees between frames (99th percentile 4.9), so the 100-degree flip rule has a wide
+  margin and doesn't block genuine turns.
+- Cost: a little more deliberate: turn the palm, then pinch about a third of a second later.
+
+Not yet run on a Frame.
