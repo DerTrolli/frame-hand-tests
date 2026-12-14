@@ -597,6 +597,10 @@ SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::s
                     for (size_t i = 0; i < ovs.list.size(); ++i) {
                         const Ov& o = ovs.list[i];
                         if (!o.alive || !o.visible) continue;  // only visible overlays are intersected
+                        // While a panel is tracked, the others are only checked every 4th tick (15 Hz): a finger
+                        // rarely jumps between panels, and it halves the IPC load with several panels open
+                        // (test 7: the 300/s budget was hit 34 times in 2 min with the keyboard up).
+                        if (s.has_n && s.ov_idx != i && loops % 4 != 0) continue;
                         if (g_ipc.exhausted()) break;
                         // Push-through (tip up to 12 cm behind the panel, geom::kDepthMin): from there this ray can start behind
                         // the plane (it misses, or its normal is flipped by make_hit); the retry along the tracked panel's
