@@ -327,3 +327,48 @@ def test_first_live_run_is_fixed_by_choose():
     name, corr, rep = gazefit.choose(RUN1_COMB)
     assert rep["dropped"] == 1
     assert rep["expected_median_deg"] < rep["raw_median_deg"] - 0.5
+
+
+def test_babble_gain_fixes_a_vertical_overshoot():
+    # Tracker overshoots by 15% both ways (like run 2's up/down): the gain must come out near 1/1.15.
+    pairs = []
+    for t in gazefit.DOTS_13:
+        v = eyemmap.from_yaw_pitch(*t)
+        ry, rp = gazecal.babble_angles(v, 0, 0)
+        raw_b = (ry * 1.15, rp * 1.15)
+        # back to our convention: Babble yaw is right+, angles are atan2 over z
+        z = 1.0
+        x, y = math.tan(math.radians(raw_b[0])), math.tan(math.radians(raw_b[1]))
+        pairs.append((eyemmap.yaw_pitch((x, y, -z)), t))
+    yo, po, g = gazecal.babble_fit(pairs)
+    assert abs(g - 1 / 1.15) < 0.01 and abs(yo) < 0.1 and abs(po) < 0.1
+
+
+def test_apply_babble_gain_sets_max_deg_from_45():
+    d = tempfile.mkdtemp()
+    path = os.path.join(d, "settings.json")
+    with open(path, "w") as f:
+        json.dump({"pipelines": {"gaze": {"max_deg": 50}}}, f)
+    gazecal.apply_babble(0.0, 0.0, path, gain=0.9)
+    with open(path) as f:
+        assert json.load(f)["pipelines"]["gaze"]["max_deg"] == 50.0
+    gazecal.apply_babble(0.0, 0.0, path, gain=1.0)
+    with open(path) as f:
+        assert "max_deg" not in json.load(f)["pipelines"]["gaze"]
+
+
+def test_run2_babble_gain_beats_offsets():
+    d = os.path.join(os.path.dirname(__file__), "tests_data", "run2_comb.json")
+    pts = [(tuple(r), tuple(t)) for r, t in json.load(open(d))]
+
+    def med(yo, po, g):
+        e = []
+        for r, t in pts:
+            by, bp = gazecal.babble_angles(eyemmap.from_yaw_pitch(*r), yo, po)
+            ty, tp = gazecal.babble_angles(eyemmap.from_yaw_pitch(*t), 0, 0)
+            e.append(math.hypot(g * by - ty, g * bp - tp))
+        return sorted(e)[len(e) // 2]
+    raw = med(0, 0, 1)
+    off = med(*gazecal.babble_offsets(pts), 1)
+    full = med(*gazecal.babble_fit(pts))
+    assert full < off < raw and full < raw - 1.0

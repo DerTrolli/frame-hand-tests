@@ -83,40 +83,61 @@ def babble_angles(v, yaw_off: float, pitch_off: float, roll_off: float = 0.0):
     return math.degrees(math.atan2(x, z)), math.degrees(math.atan2(y, z))
 
 
-def babble_offsets(pairs) -> tuple[float, float]:
-    """Babble yaw_offset/pitch_offset that best map raw gaze to the dots (least squares, Gauss-Newton)."""
+def babble_fit(pairs, with_scale: bool = True) -> tuple[float, float, float]:
+    """Babble yaw_offset, pitch_offset and a gain that best map raw gaze to the dots (Gauss-Newton).
+
+    Babble has no gain setting, but it sends angle / max_deg and every receiver (VRCFT's module and
+    VRChat's native OSC) treats 1.0 as a fixed angle, so a gain g is max_deg / g. Run 2 (2026-12-14)
+    showed why it matters: looking 20 deg up read 4.3 deg too high and 24 deg down 2.8 deg too low,
+    the "looks further up or down" seen in VRChat. Offsets alone: 2.96 -> 2.62 deg; with the gain 1.53.
+    """
     if not pairs:
-        return 0.0, 0.0
+        return 0.0, 0.0, 1.0
     # Compare in Babble's own angles (atan2 of x and y over z), so corner dots aren't biased.
     obs = [(eyemmap.from_yaw_pitch(*raw), babble_angles(eyemmap.from_yaw_pitch(*t), 0, 0)) for raw, t in pairs]
 
-    def resid(yo, po):
+    def resid(p):
+        yo, po, g = p
         r = []
         for v, (ty, tp) in obs:
             by, bp = babble_angles(v, yo, po)
-            r += [by - ty, bp - tp]
+            r += [g * by - ty, g * bp - tp]
         return r
 
-    yo = po = 0.0
-    for _ in range(8):
-        r0 = resid(yo, po)
-        h = 1e-3
-        jy = [(a - b) / h for a, b in zip(resid(yo + h, po), r0)]
-        jp = [(a - b) / h for a, b in zip(resid(yo, po + h), r0)]
-        a11, a12, a22 = sum(x * x for x in jy), sum(x * y for x, y in zip(jy, jp)), sum(x * x for x in jp)
-        g1, g2 = sum(x * y for x, y in zip(jy, r0)), sum(x * y for x, y in zip(jp, r0))
-        det = a11 * a22 - a12 * a12
-        if abs(det) < 1e-12:
+    p = [0.0, 0.0, 1.0]
+    n = 3 if with_scale and len(pairs) >= 5 else 2
+    for _ in range(12):
+        r0 = resid(p)
+        cols = []
+        for i in range(n):
+            q = p[:]
+            q[i] += 1e-4
+            cols.append([(a - b) / 1e-4 for a, b in zip(resid(q), r0)])
+        m = [[sum(x * y for x, y in zip(cols[i], cols[j])) for j in range(n)] for i in range(n)]
+        g = [sum(x * y for x, y in zip(cols[i], r0)) for i in range(n)]
+        if n == 2:
+            m = [m[0] + [0.0], m[1] + [0.0], [0.0, 0.0, 1.0]]
+            g = g + [0.0]
+        try:
+            step = gazefit._solve3(m, g)
+        except ValueError:
             break
-        dy, dp = (a22 * g1 - a12 * g2) / det, (a11 * g2 - a12 * g1) / det
-        yo, po = yo - dy, po - dp
-        if abs(dy) + abs(dp) < 1e-6:
+        p = [p[i] - step[i] for i in range(3)]
+        if sum(abs(x) for x in step) < 1e-7:
             break
-    return round(yo, 2), round(po, 2)
+    return round(p[0], 2), round(p[1], 2), round(p[2], 3)
 
 
-def apply_babble(yaw_off: float, pitch_off: float, path: str = BABBLE_SETTINGS) -> str:
-    """Write pipelines.gaze.yaw_offset / pitch_offset, keeping every other setting. Returns the backup path."""
+def babble_offsets(pairs) -> tuple[float, float]:
+    """Offsets only (the gain left at 1)."""
+    yo, po, _ = babble_fit(pairs, with_scale=False)
+    return yo, po
+
+
+def apply_babble(yaw_off: float, pitch_off: float, path: str = BABBLE_SETTINGS, gain: float = 1.0) -> str:
+    """Write pipelines.gaze.yaw_offset / pitch_offset (and max_deg for a gain), keeping every other
+    setting. Returns the backup path. max_deg is set from the default 45, not the current value, so
+    applying twice doesn't compound."""
     with open(path) as f:
         cfg = json.load(f)
     backup = f"{path}.bak-gazepinch-{time.strftime('%Y%m%d-%H%M%S')}"
@@ -124,6 +145,10 @@ def apply_babble(yaw_off: float, pitch_off: float, path: str = BABBLE_SETTINGS) 
     gaze = cfg.setdefault("pipelines", {}).setdefault("gaze", {})
     gaze["yaw_offset"] = yaw_off
     gaze["pitch_offset"] = pitch_off
+    if abs(gain - 1.0) > 1e-3:
+        gaze["max_deg"] = round(45.0 / gain, 2)
+    else:
+        gaze.pop("max_deg", None)
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump(cfg, f, indent=2)
@@ -328,8 +353,9 @@ def main() -> int:
     kept = [p for p in pairs["comb"]
             if gazefit.errors_deg(gazefit.Correction(**result["comb"]["correction"]), [p])[0] <= gazefit.GROSS_DEG] \
         if comb_ok else []
-    yo, po = babble_offsets(kept) if kept else (0.0, 0.0)
-    result["babble"] = {"yaw_offset": yo, "pitch_offset": po, "useful": comb_ok}
+    yo, po, gain = babble_fit(kept) if kept else (0.0, 0.0, 1.0)
+    result["babble"] = {"yaw_offset": yo, "pitch_offset": po, "gain": gain,
+                        "max_deg": round(45.0 / gain, 2), "useful": comb_ok}
     os.makedirs(CONFIG_DIR, exist_ok=True)
     with open(CALIB_PATH, "w") as f:
         json.dump(result, f, indent=2)
@@ -343,8 +369,9 @@ def main() -> int:
         elif not os.path.exists(BABBLE_SETTINGS):
             print(f"No Babble settings at {BABBLE_SETTINGS}; not applied.")
         else:
-            backup = apply_babble(yo, po)
-            print(f"Babble: yaw_offset={yo} pitch_offset={po} written (backup {backup}). Restart SteamVR to use it.")
+            backup = apply_babble(yo, po, gain=gain)
+            print(f"Babble: yaw_offset={yo} pitch_offset={po} max_deg={45.0 / gain:.2f} written "
+                  f"(backup {backup}). Restart SteamVR to use it.")
     return 0
 
 
