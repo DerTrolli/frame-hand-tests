@@ -25,3 +25,13 @@ Known limits:
   click is held with the cursor at the pinch point, following it 1:1; open the fingers to release. A pinch far from any
   panel passes through as before. Tap and drag-scroll are unchanged.
 - Poses with the fingertip pointing away from the cameras track worse (baseline test), so poke from slightly above.
+- Beta 6 (after test 7):
+  - A press, drag, hold or grab keeps the panel it started on until it ends, so dragging past an edge no longer aborts.
+  - Each panel's plane reaches `margin_m` (12 cm) past its edge, for a pinch only: SteamVR's window handles sit there.
+    Reach the handle from the window (the margin starts from the last point over the panel).
+  - `pinch_only = key[@u0/v0/u1/v1]` in touchd.conf marks spots where a pinch may grab but a finger may not press.
+  - More panels: Steam's gamepadui overlays (main, floatingfooter = the bar under a window, keyboard, ...), Full Keyboard
+    (`org.framekeyboard.panel`), and Steam's popups (`valve.steam.gamepadui.barpopup.<id>`, `.frame.menu.<id>`), whose keys
+    touchd reads from `~/.local/share/Steam/logs/vrcompositor.txt` as they open (no handle scanning).
+  - touchd logs `overlay N = key` for every panel it finds; `--record FILE` also writes `FILE.keys`. The record's hit
+    column holds the plane flags (1 valid, 2 pinch-only, 4 held, 8 margin).

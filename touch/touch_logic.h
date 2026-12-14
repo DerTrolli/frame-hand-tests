@@ -116,6 +116,7 @@ struct Input {
     Vec3 plane_point, plane_normal, plane_up;
     double plane_t = 0;           // when the plane was measured
     uint32_t panel_id = 0;        // touchd's overlay index; a change during Contact/Scroll/Hold releases (no click)
+    bool pinch_only = false;      // (beta 6) touchd: a pinch-only spot (window handles, past a panel's edge): no press starts
 };
 
 struct Output {
@@ -348,7 +349,7 @@ public:
                                    depth < (state_ == State::Hover ? p.hover_exit_m : p.hover_m);
                 // A press: inside the zone, and the finger fell by approach_m within approach_s (it ARRIVED; a finger
                 // resting near the panel, drifting toward it, or leaving never presses).
-                if (front && depth < p.press_m && approached(in.t, depth)) {
+                if (front && !in.pinch_only && depth < p.press_m && approached(in.t, depth)) {
                     state_ = State::Contact;
                     p0_ = proj;
                     t0_ = in.t;

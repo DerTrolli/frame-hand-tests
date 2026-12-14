@@ -22,6 +22,12 @@
 //   hz = 60
 //   ipc_budget = 300       IVROverlay/IVRSystem calls per second; used up -> no intersections / dot updates until the
 //                          next second (logged once a minute)
+//   pinch_only = key[@u0/v0/u1/v1],...   (beta 6) spots where a pinch may grab but a finger may not press (window
+//                          handles); key may end in '*'; the uv box is OpenVR's (v from the bottom)
+//   margin_m = 0.12        (beta 6) the plane reaches this far past a panel's edge, pinch-only there; 0 = off
+//   hold_max_s = 60        (beta 6) a press / scroll / hold / grab keeps its plane until it ends, at most this long
+//   log = PATH|off         (beta 6) compositor log to learn new overlay keys from (default
+//                          ~/.local/share/Steam/logs/vrcompositor.txt)
 //
 // Lifecycle (run mode): touchd never exits because SteamVR is missing. It retries VR_Init every 3 s (quietly,
 // one log line per distinct error and one per 30 s), and when SteamVR quits (VREvent_Quit /
@@ -31,6 +37,8 @@
 //
 // Overlays are found by KEY only (FindOverlay on the key list, every 2 s; system.systemui first). Never scan
 // handles: on the device a scan of ~30k handles (7,000 IPC calls/s) starved the headset's head tracking.
+// Steam's popups get a new key on every open (valve.steam.gamepadui.barpopup.<id>, .frame.menu.<id>): touchd reads
+// those keys from the compositor log as it grows (a local file, no IPC) and looks each new one up once.
 // Trolli Tools mode (/dev/shm/trolli-mode): Hand or Gaze -> touchd idles (dots hidden, invalid planes at 10 Hz);
 // Touch or no mode file -> it runs.
 //
@@ -55,6 +63,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <string>
@@ -105,8 +114,16 @@ geom::Config load_config() {
 // Overlay keys seen on the user's Frame (device list 2026-12-14): system.systemui (Steam menu), valve.steam.gamepadui.bar
 // (the Steam bar: Room View, Steam button), and desktop windows from gamescope as gamescope.gamescope-0.window.<N>
 // (DashboardTab; their .layerK subviews are skipped). No handle scanning: it starved head tracking (beta 2).
+// Test 7 log grep (2026-12-14) added Steam's gamepadui overlays: main (library, store ...), floatingfooter (the bar under a
+// window: Show Keyboard, Float in World, View in Theater, More Options, Close), keyboard, notifications, volumelevel; and
+// Full Keyboard for Steam Frame (TaiKeid, src/vr.cpp: org.framekeyboard.panel, .resizer.0/1, .curve-bar.0/1).
 const char* const kCandidateKeys[] = {
-    "system.systemui", "valve.steam.gamepadui.bar", "system.keyboard", "valve.steam.keyboard",
+    "system.systemui", "valve.steam.gamepadui.bar", "valve.steam.gamepadui.floatingfooter",
+    "valve.steam.gamepadui.main", "valve.steam.gamepadui.keyboard", "system.keyboard", "valve.steam.keyboard",
+    "org.framekeyboard.panel", "org.framekeyboard.resizer.0", "org.framekeyboard.resizer.1",
+    "org.framekeyboard.curve-bar.0", "org.framekeyboard.curve-bar.1",
+    "valve.steam.gamepadui.notifications", "valve.steam.gamepadui.volumelevel",
+    "system.vrwebhelper.controllerbinding",
 };
 constexpr int kGamescopeWindows = 128;  // gamescope.gamescope-0.window.0 .. 127, looked up every 5th cycle (10 s)
 
@@ -115,10 +132,13 @@ constexpr int kGamescopeWindows = 128;  // gamescope.gamescope-0.window.0 .. 127
 bool excluded_key(const std::string& k) {
     return k.rfind("fht.", 0) == 0 || k == "system.pointer" || k.find(".layer") != std::string::npos;
 }
+// Subviews are no longer excluded by type (beta 6: Steam's menus might be subviews); gamescope's window layers are
+// still skipped by key (".layer").
 bool excluded_type(vr::VROverlayTransformType t) {
     return t == vr::VROverlayTransform_Cursor || t == vr::VROverlayTransform_TrackedDeviceRelative ||
-           t == vr::VROverlayTransform_TrackedComponent || t == vr::VROverlayTransform_Subview;
+           t == vr::VROverlayTransform_TrackedComponent;
 }
+FILE* g_keys_file = nullptr;  // --record FILE: FILE.keys gets "index,key,name,via,transform" for every overlay found
 
 // The dot picture, written atomically (temp file + rename) to an ABSOLUTE path (SetOverlayFromFile needs one).
 std::string write_dot_png() {
@@ -206,6 +226,13 @@ struct Overlays {
         list[i].alive = true;
         list[i].name = text_of(h, true);
         index[h] = i;
+        // Always logged (test 7 had no way to tell which overlay an index was).
+        std::fprintf(stderr, "touchd: overlay %zu = %s \"%s\" (%s, transform %d)\n", i, key.c_str(), list[i].name.c_str(),
+                     via, int(tt));
+        if (g_keys_file) {
+            std::fprintf(g_keys_file, "%zu,%s,\"%s\",%s,%d\n", i, key.c_str(), list[i].name.c_str(), via, int(tt));
+            std::fflush(g_keys_file);
+        }
         return true;
     }
     // The keys to look for: the built-in candidates (system.systemui first) if enabled, then the configured ones.
@@ -236,12 +263,41 @@ struct Overlays {
         }
         return found;
     }
+    // Keys learned from the compositor log (beta 6): each looked up once when first seen (and again if seen again in a
+    // later line, e.g. reopened), at most kLogLookups per cycle; the rest wait for the next cycle.
+    std::vector<std::string> log_queue;
+    static constexpr size_t kLogLookups = 24;
+    void queue_log_key(const std::string& k) {
+        if (excluded_key(k) || cfg.exclude.count(k)) return;
+        auto it = by_key.find(k);
+        if (it != by_key.end() && list[it->second].alive) return;
+        if (std::find(log_queue.begin(), log_queue.end(), k) == log_queue.end()) log_queue.push_back(k);
+        if (log_queue.size() > 256) log_queue.erase(log_queue.begin());  // oldest first: they are likely gone
+    }
+    bool by_log_queue() {
+        bool found = false;
+        size_t n = 0;
+        // Newest first: a popup that was just opened is the one the finger is going for.
+        while (!log_queue.empty() && n < kLogLookups && !g_ipc.exhausted()) {
+            const std::string k = log_queue.back();
+            log_queue.pop_back();
+            ++n;
+            vr::VROverlayHandle_t h = 0;
+            g_ipc.count();
+            if (ov->FindOverlay(k.c_str(), &h) == vr::VROverlayError_None && h) found |= add(h, "log");
+        }
+        return found;
+    }
     // Liveness: one IPC per overlay (a destroyed overlay's key is gone).
     void refresh_alive() {
         for (auto& o : list) {
-            if (!o.h) continue;
-            if (key_of(o.h).empty()) { o.alive = false; o.visible = false; }
-            else o.alive = true;
+            if (!o.h || !o.alive) continue;  // a dead overlay costs nothing until FindOverlay finds its key again
+            if (key_of(o.h).empty()) {
+                o.alive = false;
+                o.visible = false;
+                index.erase(o.h);
+                o.h = 0;
+            }
         }
     }
     // Visibility: one IPC per alive overlay.
@@ -260,15 +316,30 @@ struct Overlays {
 
 // Discovery for the run loop: every 2 s, FindOverlay on the key list, then liveness (one GetOverlayKey per known
 // overlay). No handle scanning.
+std::string default_log_path() {
+    const char* home = std::getenv("HOME");
+    return std::string(home ? home : "") + "/.local/share/Steam/logs/vrcompositor.txt";
+}
 struct Discovery {
     Overlays& o;
-    double next_cycle = 0;
-    explicit Discovery(Overlays& ov) : o(ov) {}
+    double next_cycle = 0, next_log = 0;
+    std::unique_ptr<geom::LogTail> tail;
+    explicit Discovery(Overlays& ov) : o(ov) {
+        const std::string path = o.cfg.log_path.empty() ? default_log_path() : o.cfg.log_path;
+        if (path != "off") tail.reset(new geom::LogTail(path, 256 * 1024));
+    }
     // Returns true when a new overlay appeared.
     bool tick(double now) {
-        if (now < next_cycle) return false;
+        bool changed = false;
+        if (tail && now >= next_log) {  // the log: 4 Hz (a popup is found within ~0.3 s of opening)
+            next_log = now + 0.25;
+            for (const auto& line : tail->poll())
+                for (const auto& k : geom::keys_in_line(line, geom::log_key_prefixes())) o.queue_log_key(k);
+            changed |= o.by_log_queue();
+        }
+        if (now < next_cycle) return changed;
         next_cycle = now + 2.0;
-        const bool changed = o.by_key_lists();
+        changed |= o.by_key_lists();
         o.refresh_alive();
         return changed;
     }
@@ -404,6 +475,16 @@ void print_matrix(const vr::HmdMatrix34_t& m) {
 
 void list_once(vr::IVRSystem* sys, Overlays& ovs) {
     vr::IVROverlay* ov = ovs.ov;
+    // Keys from the compositor log too (beta 6): Steam's popups, menus and anything else it logged.
+    static std::unique_ptr<geom::LogTail> tail;
+    if (!tail) {
+        const std::string path = ovs.cfg.log_path.empty() ? default_log_path() : ovs.cfg.log_path;
+        if (path != "off") tail.reset(new geom::LogTail(path, 512 * 1024));
+    }
+    if (tail)
+        for (const auto& line : tail->poll())
+            for (const auto& k : geom::keys_in_line(line, geom::log_key_prefixes())) ovs.queue_log_key(k);
+    for (int i = 0; i < 3 && !ovs.log_queue.empty(); ++i) ovs.by_log_queue();  // newest 72 keys per call at most
     ovs.by_key_lists();
     ovs.refresh_alive();
     ovs.refresh_visible();
@@ -508,6 +589,19 @@ SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::s
         double up_t = 0, dot_t = 0;
         uint32_t ov_idx = ~0u;
         bool was_valid = false;
+        // (beta 6) Held plane: while the driver is in a press / scroll / hold / grab, the plane it started on is
+        // published unchanged (no panel switch, no loss past an edge or behind a panel).
+        bool held = false;
+        double held_t0 = 0;
+        uint32_t held_idx = 0;
+        V3 held_point, held_n, held_up;
+        // (beta 6) Edge margin: the last point the finger was over the tracked panel.
+        bool has_anchor = false;
+        V3 anchor;
+        // What was published last tick (the hold starts from it).
+        bool pub_valid = false;
+        uint32_t pub_idx = 0;
+        V3 pub_point, pub_n, pub_up;
         uint64_t hits = 0, hits_last = 0;
     } hs[2];
     touch::Planes planes{};
@@ -581,7 +675,46 @@ SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::s
                 s.up_computed = false;
                 s.ov_idx = ~0u;
                 s.was_valid = false;
+                s.held = false;
+                s.has_anchor = false;
+                s.pub_valid = false;
                 continue;
+            }
+            // (beta 6) Held plane: needs no IPC, so it goes before the budget check.
+            {
+                const bool want_hold = have_tips && geom::held_state(th.state) && (th.flags & touch::kTipTracked) &&
+                                       std::fabs(now - th.t) < 0.5;
+                if (want_hold && !s.held && s.pub_valid) {
+                    s.held = true;
+                    s.held_t0 = now;
+                    s.held_idx = s.pub_idx;
+                    s.held_point = s.pub_point;
+                    s.held_n = s.pub_n;
+                    s.held_up = s.pub_up;
+                    if (verbose) std::fprintf(stderr, "touchd: hand %d holds overlay %u\n", hand, s.held_idx);
+                }
+                if (s.held && (!want_hold || now - s.held_t0 > cfg.hold_max_s)) {
+                    if (verbose) std::fprintf(stderr, "touchd: hand %d lets go of overlay %u\n", hand, s.held_idx);
+                    s.held = false;
+                }
+                if (s.held) {
+                    const V3 tip = from3(th.tip);
+                    const V3 proj = touch::finite(tip) ? tip - s.held_n * touch::dot(tip - s.held_point, s.held_n) : s.held_point;
+                    out.flags = touch::kPlaneValid | touch::kPlaneHeld;
+                    out.overlay = s.held_idx;
+                    to3(out.point, proj);
+                    to3(out.normal, s.held_n);
+                    to3(out.up, s.held_up);
+                    rh.hit = true;
+                    rh.plane_flags = out.flags;
+                    rh.overlay = int(s.held_idx);
+                    rh.point = proj;
+                    rh.normal = s.held_n;
+                    rh.depth = touch::finite(tip) ? touch::dot(tip - s.held_point, s.held_n) : NAN;
+                    hide_dot(ov, dots[hand]);
+                    s.was_valid = true;
+                    continue;  // pub_* stays the plane the hold started from
+                }
             }
             if (over_budget) {  // no intersections, no dot updates: this second's planes are invalid
                 s.was_valid = false;
@@ -617,12 +750,41 @@ SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::s
                         }
                     }
                 }
+                // (beta 6) Past the edge of the tracked panel: aim at the anchor (the last point the finger was over it)
+                // to get the panel's current plane, and keep it while the tip is within margin_m of it. Pinch-only.
+                bool margin = false;
+                if (!best.ok && s.has_n && s.has_anchor && s.ov_idx < ovs.list.size() && cfg.margin_m > 0 &&
+                    ovs.list[s.ov_idx].alive && ovs.list[s.ov_idx].visible && !g_ipc.exhausted()) {
+                    const V3 o2 = tip + s.last_n * 0.15f;
+                    const V3 d2 = normalized(s.anchor - o2);
+                    const geom::Hit ha = intersect(ov, ovs.list[s.ov_idx].h, o2, d2);
+                    V3 proj;
+                    float depth = 0;
+                    if (ha.ok && touch::dot(ha.normal, s.last_n) > 0.9f && geom::in_margin(ha, tip, cfg.margin_m, proj, depth)) {
+                        best.ok = true;
+                        best.idx = s.ov_idx;
+                        best.hit = ha;
+                        best.hit.point = proj;
+                        best.hit.u = NAN;
+                        best.hit.v = NAN;
+                        best.depth = depth;
+                        best.org = o2;
+                        best.dir = d2;
+                        margin = true;
+                    }
+                }
                 if (best.ok) {
                     valid = true;
                     ++s.hits;
+                    if (!margin) {
+                        s.anchor = best.hit.point;
+                        s.has_anchor = true;
+                    }
+                    const bool pinch_only = margin || geom::is_pinch_only(cfg.pinch_only, ovs.list[best.idx].key,
+                                                                          best.hit.u, best.hit.v);
                     const V3 n = best.hit.normal;
-                    const bool refresh = !s.up_computed || s.ov_idx != best.idx ||
-                                         now - s.up_t > (s.has_up ? 0.25 : 1.0) || dot(n, s.up_n) < 0.9998f;
+                    const bool refresh = !margin && (!s.up_computed || s.ov_idx != best.idx ||
+                                         now - s.up_t > (s.has_up ? 0.25 : 1.0) || dot(n, s.up_n) < 0.9998f);
                     if (refresh && !g_ipc.exhausted()) {
                         V3 up;
                         auto probe = [&](V3 o, V3 dd) { return intersect(ov, ovs.list[best.idx].h, o, dd); };
@@ -642,12 +804,19 @@ SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::s
                     const V3 up = geom::reproject_up(s.up, n);
                     s.last_n = n;
                     s.has_n = true;
-                    out.flags = touch::kPlaneValid;
+                    out.flags = touch::kPlaneValid | (pinch_only ? touch::kPlanePinchOnly : 0u) |
+                                (margin ? touch::kPlaneMargin : 0u);
                     out.overlay = uint32_t(best.idx);
                     to3(out.point, best.hit.point);
                     to3(out.normal, n);
                     to3(out.up, up);
+                    s.pub_valid = true;
+                    s.pub_idx = uint32_t(best.idx);
+                    s.pub_point = best.hit.point;
+                    s.pub_n = n;
+                    s.pub_up = up;
                     rh.hit = true;
+                    rh.plane_flags = out.flags;
                     rh.overlay = int(best.idx);
                     rh.point = best.hit.point;
                     rh.normal = n;
@@ -677,6 +846,8 @@ SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::s
                 if (verbose && s.was_valid) std::fprintf(stderr, "touchd: hand %d -> no panel\n", hand);
                 s.ov_idx = ~0u;
                 s.has_n = false;
+                s.has_anchor = false;
+                s.pub_valid = false;
                 s.up_computed = false;
                 hide_dot(ov, dots[hand]);
             }
@@ -812,6 +983,8 @@ int main(int argc, char** argv) {
         const std::string h = geom::record_header() + "\n";
         std::fwrite(h.data(), 1, h.size(), g_record);
         std::fflush(g_record);
+        g_keys_file = std::fopen((record_path + ".keys").c_str(), "w");
+        if (g_keys_file) std::fputs("index,key,name,via,transform\n", g_keys_file);
     }
 
     touch::TipsShm tips_shm(touch::kTipsPath);
@@ -847,5 +1020,6 @@ int main(int argc, char** argv) {
     }
     planes_shm.write(none);
     if (g_record) std::fclose(g_record);
+    if (g_keys_file) std::fclose(g_keys_file);
     return 0;
 }

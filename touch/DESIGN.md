@@ -129,6 +129,24 @@ back 3-30 cm); 2.5 cm sits well above the +-3 mm tip jitter. `approach_m` 2-5 cm
 Beta 4 replays: `try-observe` (touchd --record, about 36 taps) gives 35 taps, no drag misread as a tap; `try-live` gives
 10 taps and 13 drags. A resting finger (tiprec1, depth 0; tiprec2, depth 3.3 cm) gives no press at all, as it never approached.
 
+## Held plane, edge margin, pinch-only (beta 6)
+
+Test 7 showed drags aborting past a panel's edge and nothing outside the known overlays being reachable (window handles,
+Steam's popups). SteamVR does the hit test of the click itself: the driver only needs a plane to measure depth against.
+
+- Held plane: when the driver's state (TipHand::state) is Contact, Scroll, Hold or Grab, touchd publishes the plane it
+  published last, unchanged (kPlaneHeld), until the state ends (at most hold_max_s). No intersections, so no IPC, and no
+  panel change mid-press. Replay of test 7: 11 presses that ended for want of a plane -> 0.
+- Edge margin: past the tracked panel's edge, touchd aims a ray at the anchor (the last point the finger was over the
+  panel) to get its current plane, and keeps that plane while the fingertip is within margin_m of the hit
+  (kPlaneMargin | kPlanePinchOnly). One IPC per tick, only while just past an edge.
+- Pinch-only (kPlanePinchOnly): the state machine starts no press there (Input::pinch_only), hovers (so SteamVR's laser
+  makes the handles appear) and lets a pinch grab. The user's rule: window grab and resize handles answer a pinch, never a
+  touch. touchd.conf `pinch_only` adds known spots by key and uv box.
+- Popups: Steam's gamepadui creates `valve.steam.gamepadui.barpopup.<id>`, `.frame.menu.<id>`, `.tooltip.<id>` per open.
+  touchd follows vrcompositor.txt (geom::LogTail, 4 Hz, local file) and FindOverlay's each new key once (newest first,
+  24 per cycle at most).
+
 ## Shared memory
 
 See `touch_shm.h` for both layouts (seqlocked, little-endian, fixed size, magic + version).

@@ -62,6 +62,7 @@ struct Sim {
     std::function<bool(double)> extended = [](double) { return true; };
     std::function<bool(double)> plane_fresh = [](double) { return true; };  // does touchd refresh the plane now
     double plane_t = -1e9;
+    std::function<bool(double)> pinch_only = [](double) { return false; };  // (beta 6) touchd's pinch-only flag
 
     Run run(double dur, const std::function<Pose3(double)>& path) {
         Run r;
@@ -83,6 +84,7 @@ struct Sim {
             in.plane_normal = {0, 0, 1};
             in.plane_up = {0, 1, 0};
             in.plane_t = plane_t;
+            in.pinch_only = pinch_only(s);
             r.f.push_back({s, tc.update(in), in.tip});
         }
         return r;
@@ -1112,6 +1114,7 @@ struct PinchSim {
     double plane_t = -1e9;
     std::vector<Output> out;
     std::vector<Vec3> pp;
+    bool pinch_only = false;
     void step(double s, Vec3 tip, bool pinch, Vec3 pinch_point, bool tracked = true, bool plane = true, uint32_t panel = 1,
               bool extended = false) {
         Input in;
@@ -1128,6 +1131,7 @@ struct PinchSim {
         if (plane) plane_t = in.t;
         in.plane_t = plane_t;
         in.panel_id = panel;
+        in.pinch_only = pinch_only;
         out.push_back(tc.update(in));
         pp.push_back(pinch_point);
     }
@@ -1290,7 +1294,56 @@ static void test_grab() {
     }
 }
 
+// (beta 6) Pinch-only spots (window handles, past a panel's edge): a finger hovers (the laser shows the handle) but never
+// presses; a pinch still grabs; a press that started before the spot became pinch-only carries on.
+static void test_pinch_only() {
+    std::puts("pinch-only: no press, hover yes, grab yes, a running press carries on");
+    for (float dmin : {-0.004f, 0.0f, 0.03f, 0.055f}) {
+        Sim s;
+        s.pinch_only = [](double) { return true; };
+        auto r = s.run(1.0, [dmin](double t) { return Pose3{0.10f, 0.05f, tap_depth(t, 0.2, dmin)}; });
+        CHECK(r.clicks() == 0);
+        CHECK(!r.saw(State::Contact) && !r.saw(State::Scroll) && !r.saw(State::Hold));
+        CHECK(r.saw(State::Hover));
+        bool engaged = false;
+        for (auto& x : r.f) engaged |= x.o.engaged;
+        CHECK(engaged);
+    }
+    {   // a swipe on a pinch-only spot: nothing
+        Sim s;
+        s.pinch_only = [](double) { return true; };
+        auto r = s.run(1.2, [](double t) {
+            return Pose3{smooth(-0.05f, 0.10f, t, 0.35, 0.8), 0.f, t < 0.35 ? approach(t, 0.02f) : t < 0.9 ? 0.02f : smooth(0.02f, 0.12f, t, 0.9, 1.1)};
+        });
+        CHECK(r.clicks() == 0 && !r.saw(State::Scroll));
+    }
+    {   // the same tap, flag off: one click (the flag is what stops it)
+        Sim s;
+        auto r = s.run(1.0, [](double t) { return Pose3{0.10f, 0.05f, tap_depth(t, 0.2, 0.03f)}; });
+        CHECK(r.clicks() == 1);
+    }
+    {   // the flag comes up mid-press (finger slid onto a handle): the press carries on, the tap still clicks
+        Sim s;
+        s.pinch_only = [](double t) { return t > 0.40; };
+        auto r = s.run(1.0, [](double t) { return Pose3{0.10f, 0.05f, tap_depth(t, 0.2, 0.03f)}; });
+        CHECK(r.clicks() == 1);
+    }
+    {   // a pinch on a pinch-only spot grabs and follows
+        PinchSim s;
+        s.pinch_only = true;
+        int i = 0;
+        for (; i < 10; ++i) s.step(i / 90.0, {0, 0, kPoint.z + 0.10f}, false, {0, 0, 0});
+        for (; i < 40; ++i) {
+            const Vec3 pt{0.001f * float(i - 10), kPoint.y, kPoint.z + 0.03f};
+            s.step(i / 90.0, pt, true, pt);
+        }
+        CHECK(s.out.back().state == State::Grab && s.out.back().click && s.out.back().engaged);
+        CHECK(std::fabs(laser_target(s.out.back(), s.tc).x - 0.029f) < 1e-3f);
+    }
+}
+
 int main() {
+    test_pinch_only();
     test_tap();
     test_tap_rejects();
     test_no_false_taps();

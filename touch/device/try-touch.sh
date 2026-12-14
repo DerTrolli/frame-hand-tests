@@ -37,8 +37,8 @@ trap 'exit 130' INT TERM  # EXIT then restores
 stamp=$(date +%Y%m%d-%H%M%S)
 rec="$OUT/try-$MODE-$stamp.csv"
 set_key touch_observe "$([[ $MODE == observe ]] && echo 1 || echo 0)"
-set_key touch right
-echo "touch $MODE for $SECS s (right hand). Recording to $rec"
+set_key touch both
+echo "touch $MODE for $SECS s (both hands). Recording to $rec"
 sleep 1  # the driver reloads driver.txt live
 "$TOUCHD" --duration "$SECS" --record "$rec" || echo "touchd exited with $?"
 restore

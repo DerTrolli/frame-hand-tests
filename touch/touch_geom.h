@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <set>
+#include <sys/stat.h>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -193,7 +194,34 @@ struct Config {
     float v_sign = 1.f;
     double hz = 60;
     int ipc_budget = 300;  // IVROverlay/IVRSystem calls per second touchd may spend
+    // (beta 6) Pinch-only spots: a pinch may grab there, a finger may not press (window handles). One rule per entry.
+    struct PinchRule {
+        std::string key;        // exact overlay key, or a prefix ending in '*'
+        bool whole = true;      // no uv box: the whole overlay
+        float u0 = 0, v0 = 0, u1 = 1, v1 = 1;
+    };
+    std::vector<PinchRule> pinch_only;
+    float margin_m = 0.12f;     // the plane reaches this far past a panel's edge (pinch-only there); 0 = off
+    double hold_max_s = 60;     // a held plane (press / scroll / hold / grab) is let go after this long
+    std::string log_path;       // compositor log to read new overlay keys from ("" = the default; "off" = don't)
 };
+
+// "key" or "key@u0/v0/u1/v1" (uv 0..1, OpenVR's v), key may end in '*'. Returns false for a malformed entry.
+inline bool parse_pinch_rule(const std::string& item, Config::PinchRule& r);
+
+// Does a rule list make (key, u, v) pinch-only?
+inline bool key_matches(const std::string& pat, const std::string& key) {
+    if (!pat.empty() && pat.back() == '*') return key.compare(0, pat.size() - 1, pat, 0, pat.size() - 1) == 0;
+    return pat == key;
+}
+inline bool is_pinch_only(const std::vector<Config::PinchRule>& rules, const std::string& key, float u, float v) {
+    for (const auto& r : rules) {
+        if (!key_matches(r.key, key)) continue;
+        if (r.whole) return true;
+        if (std::isfinite(u) && std::isfinite(v) && u >= r.u0 && u <= r.u1 && v >= r.v0 && v <= r.v1) return true;
+    }
+    return false;
+}
 
 inline std::string trim(std::string s) {
     const char* ws = " \t\r\n\v\f";
@@ -232,6 +260,27 @@ inline bool parse_bool(const std::string& s, bool& out) {
 }
 
 // "key = value" lines, '#' starts a comment, unknown keys and unparsable values are ignored (defaults stay).
+inline bool parse_pinch_rule(const std::string& item, Config::PinchRule& r) {
+    r = Config::PinchRule{};
+    const size_t at = item.find('@');
+    r.key = trim(item.substr(0, at));
+    if (r.key.empty() || r.key.find_first_of(" \t") != std::string::npos) return false;
+    if (at == std::string::npos) return true;
+    std::stringstream ss(item.substr(at + 1));
+    std::string part;
+    double d[4];
+    int n = 0;
+    while (std::getline(ss, part, '/')) {
+        if (n >= 4 || !parse_double(trim(part), d[n])) return false;
+        ++n;
+    }
+    if (n != 4) return false;
+    r.whole = false;
+    r.u0 = float(std::min(d[0], d[2])); r.u1 = float(std::max(d[0], d[2]));
+    r.v0 = float(std::min(d[1], d[3])); r.v1 = float(std::max(d[1], d[3]));
+    return true;
+}
+
 inline Config parse_config(const std::string& text) {
     Config c;
     std::istringstream in(text);
@@ -251,9 +300,112 @@ inline Config parse_config(const std::string& text) {
         else if (k == "v_sign") { if (parse_double(v, d) && d != 0) c.v_sign = d < 0 ? -1.f : 1.f; }
         else if (k == "hz") { if (parse_double(v, d)) c.hz = std::clamp(d, 10.0, 500.0); }
         else if (k == "ipc_budget") { if (parse_double(v, d)) c.ipc_budget = int(std::clamp(d, 20.0, 100000.0)); }
+        else if (k == "pinch_only") {
+            for (auto& it : split_commas(v)) {
+                Config::PinchRule r;
+                if (parse_pinch_rule(it, r)) c.pinch_only.push_back(r);
+            }
+        }
+        else if (k == "margin_m") { if (parse_double(v, d)) c.margin_m = float(std::clamp(d, 0.0, 0.3)); }
+        else if (k == "hold_max_s") { if (parse_double(v, d)) c.hold_max_s = std::clamp(d, 1.0, 600.0); }
+        else if (k == "log") { if (!v.empty()) c.log_path = v; }
     }
     return c;
 }
+
+// ---------------------------------------------------------------- held plane and edge margin (beta 6)
+// Driver states whose plane touchd holds until they end (touch_logic State: Contact 3, Scroll 4, Hold 5, Grab 7).
+inline bool held_state(uint32_t s) { return s == 3 || s == 4 || s == 5 || s == 7; }
+
+// Past the edge: `h` is a hit on the panel aimed at the last point the finger was over it (the anchor). The tip counts
+// when it is in the depth range and its projection is no further than margin_m from that hit point. Returns the
+// projection in `proj` and the signed depth in `depth`.
+inline bool in_margin(const Hit& h, Vec3 tip, float margin_m, Vec3& proj, float& depth) {
+    if (!h.ok || !(margin_m > 0)) return false;
+    depth = signed_depth(h, tip);
+    if (!depth_in_range(depth)) return false;
+    proj = tip - h.normal * depth;
+    return length(proj - h.point) <= margin_m;
+}
+
+// ---------------------------------------------------------------- overlay keys from the compositor log (beta 6)
+// Steam's popups (valve.steam.gamepadui.barpopup.<id>, .frame.menu.<id>, .tooltip.<id>) get a new key on every open;
+// vrcompositor logs each key. touchd reads new log lines (a local file: no IPC) and FindOverlay's each new key once.
+// Returns the dotted tokens of a line that start with one of the prefixes (letters, digits, '_', '-', '.').
+inline std::vector<std::string> keys_in_line(const std::string& line, const std::vector<std::string>& prefixes) {
+    std::vector<std::string> out;
+    auto keych = [](char c) { return std::isalnum((unsigned char)c) || c == '_' || c == '-' || c == '.'; };
+    size_t i = 0;
+    while (i < line.size()) {
+        if (!keych(line[i])) { ++i; continue; }
+        size_t j = i;
+        while (j < line.size() && keych(line[j])) ++j;
+        std::string tok = line.substr(i, j - i);
+        while (!tok.empty() && (tok.back() == '.' || tok.back() == '-')) tok.pop_back();
+        for (const auto& p : prefixes)
+            if (tok.size() > p.size() && tok.compare(0, p.size(), p) == 0) {
+                if (std::find(out.begin(), out.end(), tok) == out.end()) out.push_back(tok);
+                break;
+            }
+        i = j;
+    }
+    return out;
+}
+inline const std::vector<std::string>& log_key_prefixes() {
+    static const std::vector<std::string> p = {"valve.steam.", "system.", "org.framekeyboard."};
+    return p;
+}
+
+// Follows a growing text file: returns the complete new lines since the last call. Starts `tail_bytes` before the end
+// (keys of overlays already open). A shorter file (rotated / truncated) or a new inode starts over from its beginning.
+class LogTail {
+public:
+    LogTail(std::string path, long tail_bytes) : path_(std::move(path)), tail_(tail_bytes) {}
+    std::vector<std::string> poll() {
+        std::vector<std::string> lines;
+        FILE* f = std::fopen(path_.c_str(), "rb");
+        if (!f) { open_ = false; return lines; }
+        struct stat st {};
+        if (fstat(fileno(f), &st) != 0) { std::fclose(f); return lines; }
+        const long size = long(st.st_size);
+        if (!open_ || st.st_ino != ino_ || size < pos_) {
+            pos_ = (!open_ && tail_ >= 0) ? std::max(0L, size - tail_) : 0;  // first open: the tail; a new file: all
+            skip_partial_ = false;
+            if (!open_ && pos_ > 0 && std::fseek(f, pos_ - 1, SEEK_SET) == 0)  // starts mid-line unless after a '\n'
+                skip_partial_ = std::fgetc(f) != '\n';
+            partial_.clear();
+            ino_ = st.st_ino;
+            open_ = true;
+        }
+        if (size > pos_ && std::fseek(f, pos_, SEEK_SET) == 0) {
+            long want = std::min(size - pos_, kMaxRead);
+            std::string buf(size_t(want), '\0');
+            const size_t got = std::fread(&buf[0], 1, buf.size(), f);
+            buf.resize(got);
+            pos_ += long(got);
+            partial_ += buf;
+            size_t start = 0, nl;
+            while ((nl = partial_.find('\n', start)) != std::string::npos) {
+                if (skip_partial_) skip_partial_ = false;  // the first line after a mid-file start is cut: drop it
+                else lines.push_back(partial_.substr(start, nl - start));
+                start = nl + 1;
+            }
+            partial_.erase(0, start);
+            if (partial_.size() > 65536) partial_.clear();  // a runaway line
+        }
+        std::fclose(f);
+        return lines;
+    }
+    static constexpr long kMaxRead = 1 << 20;  // per poll
+
+private:
+    std::string path_;
+    long tail_;
+    bool open_ = false, skip_partial_ = false;
+    ino_t ino_ = 0;
+    long pos_ = 0;
+    std::string partial_;
+};
 
 // ---------------------------------------------------------------- IPC budget
 // Every IVROverlay / IVRSystem call touchd makes is counted here. Calls are counted in one-second windows (the
@@ -292,13 +444,14 @@ private:
 };
 
 // ---------------------------------------------------------------- --record CSV
-// One row per tick. Per hand (L then R): tip flags, driver state, tip, dir, the driver's depth, hit, overlay index,
+// One row per tick. Per hand (L then R): tip flags, driver state, tip, dir, the driver's depth, hit (0, or the plane flags: 1 valid | 2 pinch-only | 4 held | 8 margin), overlay index,
 // hit point, normal, touchd's depth, uv. Non-finite numbers (and the hit fields without a hit) are left empty.
 struct RecordHand {
     uint32_t flags = 0, state = 0;
     Vec3 tip, dir;
     float driver_depth = NAN;
     bool hit = false;
+    uint32_t plane_flags = 1;  // (beta 6) recorded in the hit column: 1 valid | 2 pinch-only | 4 held | 8 margin
     int overlay = -1;
     Vec3 point, normal;
     float depth = NAN, u = NAN, v = NAN;
@@ -328,7 +481,12 @@ inline void record_hand(std::string& out, const RecordHand& r) {
     std::snprintf(b, sizeof b, ",%u,%u", unsigned(r.flags), unsigned(r.state));
     out += b;
     for (float f : {r.tip.x, r.tip.y, r.tip.z, r.dir.x, r.dir.y, r.dir.z, r.driver_depth}) record_num(out, f, "%.4f");
-    out += r.hit ? ",1" : ",0";
+    if (r.hit) {
+        std::snprintf(b, sizeof b, ",%u", unsigned(r.plane_flags | 1u));
+        out += b;
+    } else {
+        out += ",0";
+    }
     if (!r.hit) {
         out += ",-1";
         for (int i = 0; i < 9; ++i) out += ',';  // point(3) normal(3) depth u v

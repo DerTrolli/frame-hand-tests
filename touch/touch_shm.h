@@ -59,7 +59,10 @@ struct PlaneHand {
     float up[3];       // unit panel "up" (the overlay's +v direction, in the plane)
     float pad;
 };
-enum : uint32_t { kPlaneValid = 1u };
+enum : uint32_t { kPlaneValid = 1u,
+                  kPlanePinchOnly = 2u,  // (beta 6) a pinch may grab here, a finger may not press: window handles, edge margin
+                  kPlaneHeld = 4u,       // (beta 6) touchd holds the plane of a press / scroll / hold / grab until it ends
+                  kPlaneMargin = 8u };   // (beta 6) the finger is just past the panel's edge (implies kPlanePinchOnly)
 struct Planes {
     uint32_t magic;    // kPlanesMagic
     uint32_t seq;

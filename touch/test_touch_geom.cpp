@@ -6,6 +6,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include <unistd.h>
 
 #include "touch_geom.h"
 
@@ -479,11 +480,128 @@ TEST(record_csv) {
     CHECK(f.size() == 43);
     CHECK(f[0] == "12.346" && f[1] == "touch" && f[2] == "281");
     CHECK(f[3] == "7" && f[4] == "2" && f[5] == "0.1000" && f[10] == "-1.0000" && f[11] == "0.0500");
-    CHECK(f[12] == "1" && f[13] == "3" && f[14] == "1.0000" && f[19] == "1.0000");
+    CHECK(f[12] == "1" && f[13] == "3" && f[14] == "1.0000" && f[19] == "1.0000");  // plane_flags default 1
     CHECK(f[20] == "0.0123" && f[21] == "0.2500" && f[22] == "0.7500");
     CHECK(f[23] == "1" && f[24] == "0" && f[25] == "0.0000");  // R: flags, state, tip x
     CHECK(f[31] == "" && f[32] == "0" && f[33] == "-1");       // NaN driver depth empty; no hit
     for (int i = 34; i < 43; ++i) CHECK(f[i].empty());
+}
+
+TEST(record_plane_flags) {  // (beta 6) the hit column carries the plane flags
+    RecordHand l, r;
+    l.hit = true; l.plane_flags = 2 | 8; l.overlay = 1;
+    r.hit = true; r.plane_flags = 1 | 4; r.overlay = 0;
+    const auto f = split_csv(record_line(1.0, "touch", 0, l, r));
+    CHECK(f.size() == 43);
+    CHECK(f[12] == "11" && f[32] == "5");  // valid bit always set
+}
+
+TEST(config_beta6) {
+    const Config d = parse_config("");
+    CHECK(d.pinch_only.empty() && std::fabs(d.margin_m - 0.12f) < 1e-6f && d.hold_max_s == 60 && d.log_path.empty());
+    const Config c = parse_config(
+        "pinch_only = valve.steam.gamepadui.floatingfooter@0.9/0/1/0.3, system.systemui*, bad@1/2/3, @0/0/1/1, x@a/b/c/d\n"
+        "margin_m = 0.5\nhold_max_s = 0.1\nlog = off\n");
+    CHECK(c.pinch_only.size() == 2);
+    if (c.pinch_only.size() == 2) {
+        CHECK(c.pinch_only[0].key == "valve.steam.gamepadui.floatingfooter" && !c.pinch_only[0].whole);
+        NEAR(c.pinch_only[0].u0, 0.9, 1e-6); NEAR(c.pinch_only[0].v1, 0.3, 1e-6);
+        CHECK(c.pinch_only[1].key == "system.systemui*" && c.pinch_only[1].whole);
+    }
+    NEAR(c.margin_m, 0.3, 1e-6);   // clamped
+    CHECK(c.hold_max_s == 1.0);    // clamped
+    CHECK(c.log_path == "off");
+    // a reversed box is normalised
+    Config::PinchRule r;
+    CHECK(parse_pinch_rule("k@1/0.5/0.8/0.2", r) && !r.whole);
+    NEAR(r.u0, 0.8, 1e-6); NEAR(r.u1, 1.0, 1e-6); NEAR(r.v0, 0.2, 1e-6); NEAR(r.v1, 0.5, 1e-6);
+    CHECK(!parse_pinch_rule("k@1/2/3/4/5", r));
+    CHECK(!parse_pinch_rule("a b", r));
+}
+
+TEST(pinch_only_rules) {
+    const Config c = parse_config("pinch_only = foot@0.9/0/1/0.3, valve.steam.gamepadui.barpopup.*\n");
+    CHECK(is_pinch_only(c.pinch_only, "foot", 0.95f, 0.1f));
+    CHECK(!is_pinch_only(c.pinch_only, "foot", 0.5f, 0.1f));
+    CHECK(!is_pinch_only(c.pinch_only, "foot", NAN, 0.1f));
+    CHECK(!is_pinch_only(c.pinch_only, "footer", 0.95f, 0.1f));
+    CHECK(is_pinch_only(c.pinch_only, "valve.steam.gamepadui.barpopup.25380001", 0.5f, 0.5f));
+    CHECK(!is_pinch_only(c.pinch_only, "valve.steam.gamepadui.bar", 0.5f, 0.5f));
+    CHECK(!is_pinch_only({}, "foot", 0.95f, 0.1f));
+    CHECK(key_matches("*", "anything"));
+}
+
+TEST(held_states) {
+    for (uint32_t st : {3u, 4u, 5u, 7u}) CHECK(held_state(st));
+    for (uint32_t st : {0u, 1u, 2u, 6u, 8u}) CHECK(!held_state(st));
+    CHECK(held_state(uint32_t(State::Contact)) && held_state(uint32_t(State::Scroll)) && held_state(uint32_t(State::Hold)) &&
+          held_state(uint32_t(State::Grab)) && !held_state(uint32_t(State::Fling)) && !held_state(uint32_t(State::Hover)));
+}
+
+TEST(edge_margin) {
+    // Panel z = -1 facing +z, the anchor ray hit at (0.3, 1.2, -1) (the edge). Tip 5 cm in front.
+    const Vec3 org{0.3f, 1.2f, -0.8f};
+    const Hit h = make_hit({0.3f, 1.2f, -1}, {0, 0, 1}, 0.99f, 0.5f, 0.2f, org);
+    Vec3 proj; float depth = 0;
+    CHECK(in_margin(h, {0.38f, 1.2f, -0.95f}, 0.12f, proj, depth));  // 8 cm past the edge
+    NEAR(depth, 0.05, 1e-5); NEAR(proj.x, 0.38, 1e-5); NEAR(proj.z, -1, 1e-5);
+    CHECK(!in_margin(h, {0.45f, 1.2f, -0.95f}, 0.12f, proj, depth));  // 15 cm: too far
+    CHECK(!in_margin(h, {0.35f, 1.2f, -0.70f}, 0.12f, proj, depth));  // 30 cm in front: out of depth range
+    CHECK(in_margin(h, {0.35f, 1.2f, -1.10f}, 0.12f, proj, depth));   // 10 cm behind: push-through range
+    CHECK(!in_margin(h, {0.35f, 1.2f, -0.95f}, 0.0f, proj, depth));   // margin off
+    CHECK(!in_margin(Hit{}, {0.35f, 1.2f, -0.95f}, 0.12f, proj, depth));
+}
+
+TEST(log_keys) {
+    const auto& P = log_key_prefixes();
+    // vrcompositor-like lines (format guessed; any dotted token with a known prefix counts)
+    auto k = keys_in_line("Mon Dec 14 2026 13:31:41.706 [Info] - CreateOverlay valve.steam.gamepadui.barpopup.25380001 (Steam) ok", P);
+    CHECK(k.size() == 1 && k[0] == "valve.steam.gamepadui.barpopup.25380001");
+    k = keys_in_line("overlay 'valve.steam.gamepadui.frame.menu.25750005', parent=system.systemui.", P);
+    CHECK(k.size() == 2 && k[0] == "valve.steam.gamepadui.frame.menu.25750005" && k[1] == "system.systemui");
+    k = keys_in_line("key=org.framekeyboard.curve-bar.1 key=org.framekeyboard.curve-bar.1", P);
+    CHECK(k.size() == 1 && k[0] == "org.framekeyboard.curve-bar.1");
+    CHECK(keys_in_line("/opt/steamvr/bin/linuxarm64/vrdashboard 2026.12.14 system. valve.steam fht.handview.left", P).empty());
+    CHECK(keys_in_line("", P).empty());
+}
+
+TEST(log_tail) {
+    char path[] = "/tmp/touchd-logtail-XXXXXX";
+    const int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    if (fd < 0) return;
+    close(fd);
+    auto write = [&](const char* mode, const std::string& text) {
+        FILE* f = std::fopen(path, mode);
+        std::fputs(text.c_str(), f);
+        std::fclose(f);
+    };
+    write("w", "old line one\nold line two\n");
+    LogTail all(path, 0);  // tail 0: start at the end
+    CHECK(all.poll().empty());
+    write("a", "new A\nnew B (part");
+    auto l = all.poll();
+    CHECK(l.size() == 1 && l[0] == "new A");
+    write("a", "ial)\n");
+    l = all.poll();
+    CHECK(l.size() == 1 && l[0] == "new B (partial)");
+    CHECK(all.poll().empty());
+    // rotation: a new, shorter file is read from its start
+    write("w", "rotated\n");
+    l = all.poll();
+    CHECK(l.size() == 1 && l[0] == "rotated");
+    // a tail that starts mid-line drops the cut line
+    write("w", "aaaaaaaaaa\nbbb\n");
+    LogTail mid(path, 8);  // last 8 bytes: "aaaa\nbbb\n" cut -> only "bbb"
+    l = mid.poll();
+    CHECK(l.size() == 1 && l[0] == "bbb");
+    LogTail big(path, 1 << 20);  // tail longer than the file: from the start, nothing dropped
+    l = big.poll();
+    CHECK(l.size() == 2 && l[0] == "aaaaaaaaaa");
+    std::remove(path);
+    CHECK(big.poll().empty());  // gone: no crash
+    LogTail none("/nonexistent/touchd.log", 100);
+    CHECK(none.poll().empty());
 }
 
 int main() {

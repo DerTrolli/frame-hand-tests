@@ -14,7 +14,8 @@
 #include <string>
 #include <vector>
 
-#include "touch_logic.h"
+#include "touch_geom.h"
+#include "touch_shm.h"
 
 using namespace touch;
 
@@ -61,6 +62,7 @@ struct Row {
     uint32_t flags;
     Vec3 tip;
     bool hit;
+    uint32_t plane_flags;  // (beta 6 records) the hit column holds the plane flags; older records: 1
     int overlay;
     Vec3 point, normal;
 };
@@ -106,6 +108,7 @@ static bool load_csv(const std::string& path, std::vector<Row>& out) {
         r.flags = uint32_t(num(1));
         r.tip = {float(num(2)), float(num(3)), float(num(4))};
         r.hit = num(5) > 0.5;
+        r.plane_flags = r.hit ? uint32_t(num(5)) : 0u;
         r.overlay = int(num(6));
         r.point = {float(num(7)), float(num(8)), float(num(9))};
         r.normal = {float(num(10)), float(num(11)), float(num(12))};
@@ -118,9 +121,17 @@ static bool load_csv(const std::string& path, std::vector<Row>& out) {
 struct CsvResult {
     int taps = 0, drags = 0, holds = 0, flings = 0, frames = 0, rec_presses = 0;
     int stick_frames = 0;
+    int aborts = 0;  // a press / scroll / hold / grab that ended on a frame without a plane (tracked finger): test 7's bug
 };
-static CsvResult replay_csv(const std::vector<Row>& rows, Toucher& tc) {
+// hold = true replays touchd beta 6: while the state machine is in a press / scroll / hold / grab, the plane it started
+// on is fed again (geom::held_state), whatever the recorded hit was.
+static CsvResult replay_csv(const std::vector<Row>& rows, Toucher& tc, bool hold = false) {
     CsvResult r;
+    bool held = false;
+    Vec3 held_point, held_normal;
+    uint32_t held_panel = 0, last_panel = 0;
+    bool have_last = false;
+    Vec3 last_point, last_normal;
     State prev = State::Idle;
     bool prev_click = false;
     uint32_t prev_rec = 0;
@@ -137,7 +148,32 @@ static CsvResult replay_csv(const std::vector<Row>& rows, Toucher& tc) {
         in.plane_up = {0, 1, 0};
         in.plane_t = x.t;
         in.panel_id = uint32_t(std::max(x.overlay, 0));
+        in.pinch_only = (x.plane_flags & (touch::kPlanePinchOnly | touch::kPlaneMargin)) != 0;
+        const bool want = hold && geom::held_state(uint32_t(prev));
+        if (want && !held && have_last) {  // touchd starts the hold from the plane it published last
+            held = true;
+            held_point = last_point;
+            held_normal = last_normal;
+            held_panel = last_panel;
+        }
+        if (x.hit) {
+            have_last = true;
+            last_point = x.point;
+            last_normal = x.normal;
+            last_panel = in.panel_id;
+        }
+        if (!want) held = false;
+        if (held) {
+            in.plane_valid = true;
+            in.plane_point = held_point;
+            in.plane_normal = held_normal;
+            in.panel_id = held_panel;
+            in.pinch_only = false;
+        }
         const Output o = tc.update(in);
+        if (geom::held_state(uint32_t(prev)) && !geom::held_state(uint32_t(o.state)) && !in.plane_valid && in.tracked &&
+            !o.click)
+            ++r.aborts;
         ++r.frames;
         if (o.stick_active) ++r.stick_frames;
         if (o.state == State::Scroll && prev != State::Scroll) ++r.drags;
@@ -291,6 +327,21 @@ int main(int argc, char** argv) {
             const CsvResult q = replay_csv(lv, ts);
             std::printf("try-live (stick mode, the old behaviour): taps %d, scrolls %d, holds %d, flings %d\n", q.taps, q.drags,
                         q.holds, q.flings);
+        }
+    }
+    {   // (beta 6) test 7 (beta 5 driver, 2 min live): drags past a panel's edge aborted. With touchd's held plane
+        // replayed, no press / scroll / hold / grab may end for want of a plane.
+        std::vector<Row> t7;
+        CHECK(load_csv(dir + "/try-live-20261214-133949.csv", t7));
+        if (!t7.empty()) {
+            Toucher a, b;
+            const CsvResult r0 = replay_csv(t7, a, false), r1 = replay_csv(t7, b, true);
+            std::printf("test 7: %d frames; as recorded: taps %d, drags %d, holds %d, aborted %d; with the held plane: taps %d, "
+                        "drags %d, holds %d, aborted %d\n",
+                        r0.frames, r0.taps, r0.drags, r0.holds, r0.aborts, r1.taps, r1.drags, r1.holds, r1.aborts);
+            CHECK(r1.aborts == 0);
+            CHECK(r1.taps >= r0.taps - 1);  // holding the plane must not cost taps
+            CHECK(r1.stick_frames == 0);
         }
     }
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
