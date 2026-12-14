@@ -119,10 +119,13 @@ def score_session(manifest, results):
         if pid not in results:
             continue
         sides = ("left", "right") if p["hand"] == "both" else (p["hand"],)
-        entry = dict(hand=p["hand"], palm=p.get("palm"), labels=p["fingers"], sides={})
+        fingers = p.get("fingers")
+        if not isinstance(fingers, dict):  # absent / "unknown" (e.g. a converted dataset): side only, no finger accuracy
+            fingers = None
+        entry = dict(hand=p["hand"], palm=p.get("palm"), labels=fingers, sides={})
         for side in ("left", "right"):
             frames = results[pid].get(side, [])
-            entry["sides"][side] = score_side(frames, p["fingers"] if side in sides else None)
+            entry["sides"][side] = score_side(frames, fingers if side in sides else None)
             entry["sides"][side]["labelled"] = side in sides
         if len(sides) == 1:  # one-hand pose: how often the hand came out as the other side, and how often it flipped
             mine, other = results[pid].get(sides[0], []), results[pid].get("left" if sides[0] == "right" else "right", [])
