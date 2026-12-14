@@ -14,7 +14,7 @@ Design: [DESIGN.md](DESIGN.md). Status: built and tested offline only; not yet t
 
 Switch on in `~/.config/frame-hand-tracking/driver.txt` (reloaded live): `touch = right` (or `left`, `both`, `off`).
 Tuning keys: `touch_hover_m` 0.06, `touch_press_m` -0.004, `touch_release_m` 0.010, `touch_slop_m` 0.012,
-`touch_hold_s` 0.5, `touch_scroll_gain` 6, `touch_scroll_natural` 1. Beta 4: `touch_scroll_mode` drag|stick (default drag), `touch_tip_back_m` 0.008. Beta 5: `touch_tip_pad_m` 0.007
+`touch_hold_s` 0.5, `touch_hide_laser` 1 (touch mode hides the hand laser), `touch_scroll_gain` 6, `touch_scroll_natural` 1. Beta 4: `touch_scroll_mode` drag|stick (default drag), `touch_tip_back_m` 0.008. Beta 5: `touch_tip_pad_m` 0.007
 (touch point toward the finger pad; 0 = off).
 
 Known limits:
