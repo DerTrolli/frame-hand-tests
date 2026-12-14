@@ -20,7 +20,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import record_poses as rp  # noqa: E402
 
-VERSION = "0.4"
+VERSION = "0.5"
 IR_LED = "/sys/class/leds/mp3317-scene-illum-ir/brightness"
 GX, GY = 16, 12
 MIN_HAND = 0.04
@@ -260,21 +260,27 @@ def write_preview(path, frames, scale=4):
 
 
 def write_zoom(path, frames, grids, ref, size=448):
-    """Full-size cut-outs around what differs from the no-hands shot, one per camera that shows a difference:
-    enough detail for a person to tell palm from back and count fingers."""
+    """Cut-outs of everything that differs from the no-hands shot (the whole arm and hand, never cut off), one per
+    camera that shows a difference, scaled to `size`: enough for a person to tell palm from back and count fingers."""
     tiles = []
     for node in sorted(frames):
         w, h, imgs = frames[node]
-        if ref is None or node not in ref or node not in grids or w < size or h < size:
+        if ref is None or node not in ref or node not in grids:
             continue
         cells = [(i % GX, i // GX) for i, (a, b) in enumerate(zip(grids[node], ref[node])) if abs(a - b) > max(10.0, 0.18 * b)]
         if len(cells) < 2:
             continue
-        cx = int((mean([c[0] for c in cells]) + 0.5) * w / GX)
-        cy = int((mean([c[1] for c in cells]) + 0.5) * h / GY)
-        x0, y0 = min(max(cx - size // 2, 0), w - size), min(max(cy - size // 2, 0), h - size)
+        x0, x1 = min(c[0] for c in cells) * w // GX, (max(c[0] for c in cells) + 1) * w // GX
+        y0, y1 = min(c[1] for c in cells) * h // GY, (max(c[1] for c in cells) + 1) * h // GY
+        side = min(max(x1 - x0, y1 - y0, size // 2) + w // GX, w, h)   # a square with a margin, inside the picture
+        x0 = min(max((x0 + x1 - side) // 2, 0), w - side)
+        y0 = min(max((y0 + y1 - side) // 2, 0), h - side)
         img = imgs[len(imgs) // 2]
-        tiles.append([img[(y0 + y) * w + x0:(y0 + y) * w + x0 + size] for y in range(size)])
+        tile = []
+        for ty in range(size):
+            row = img[(y0 + ty * side // size) * w + x0:(y0 + ty * side // size) * w + x0 + side]
+            tile.append(bytes(row[tx * side // size] for tx in range(size)))
+        tiles.append(tile)
     if not tiles:
         return False
     os.makedirs(os.path.dirname(path), exist_ok=True)

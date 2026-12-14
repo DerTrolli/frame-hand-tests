@@ -105,7 +105,8 @@ class Checks(unittest.TestCase):
                 d = f.read()
             self.assertEqual((int.from_bytes(d[16:20], "big"), int.from_bytes(d[20:24], "big")), (448, 448))
             raw = zlib.decompress(d[d.index(b"IDAT") + 4:-16])
-            self.assertGreater(raw.count(bytes([200])), 100 * 120 * 0.95)   # the whole blob is inside the cut-out
+            bright = raw.count(bytes([200]))
+            self.assertTrue(448 * 448 * 0.08 < bright < 448 * 448 * 0.6, bright)   # the blob fills a good part, not all
             self.assertFalse(rs.write_zoom(p + "2", fr, ref, ref))
 
 
