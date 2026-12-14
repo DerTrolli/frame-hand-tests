@@ -58,7 +58,7 @@
  class HandDevice : public vr::ITrackedDeviceServerDriver {
      struct Sample {  // one camera frame for interpolation (smoothed, in the room)
          int64_t ts, arrived;
-@@ -492,6 +529,7 @@
+@@ -533,6 +570,7 @@
                      gaze_active_ = ok;
                  }
              }
@@ -66,7 +66,7 @@
              // The device pose: where an Index controller held in this hand would be (games built for Index place their
              // hand from it; skeleton-driven games don't mind, since the skeleton is given relative to it). The
              // dashboard's laser is Meta's pointer ray (aim) on /pose/tip while the dashboard is open or no game runs
-@@ -509,7 +547,8 @@
+@@ -550,7 +588,8 @@
              // to be the device pose there, whose forward axis (an Index controller's raw pose) points down the handle:
              // lasers came out at ~90 degrees to the hand in games without hand support (users, 2026-12-08). Now Meta's
              // pointer ray there as well (game_laser = pointer), unless device_pose = index or game_laser = hand.
@@ -76,7 +76,17 @@
              if (tip_ok_) {
                  const vr::HmdMatrix34_t tip = relative_matrix(dev, tip_aim ? aim : dev);
                  update_pose_component(vr::VRDriverInput(), tip_, &tip, 0);
-@@ -584,6 +623,11 @@
+@@ -594,7 +633,8 @@
+                 bool looking = last_look_ns_ != 0 && nn - last_look_ns_ < 150'000'000;
+                 p.poseTimeOffset = looking ? 0.0 : -interp_predict_ms_ * 1e-3;
+             }
+-            if (gaze_aim_ && (gaze_active_ || gaze_locked_)) {
++            // Touch (touch_out_.engaged) holds the laser fixed on the panel in the room: the same reason applies.
++            if ((gaze_aim_ && (gaze_active_ || gaze_locked_)) || touch_out_.engaged) {
+                 // The laser is attached to the hand device, so SteamVR's prediction from the hand's velocity swung
+                 // the gaze laser around with the hand (user, 2026-12-14: "if I wave my hand around, the laser
+                 // pointer moves"). In gaze aim the hand is held where it was sent.
+@@ -632,6 +672,11 @@
              p.result = vr::TrackingResult_Running_OK;
  
              for (int i = 0; i < 4; ++i) {
@@ -88,7 +98,7 @@
                  send_scalar(pinch_value_[i], w->pinch[i]);
                  send_bool(pinch_click_[i], (w->buttons & (1 << i)) != 0);
              }
-@@ -631,6 +675,18 @@
+@@ -679,6 +724,18 @@
              skel_last_ = bones;
              if (debug_view_) send_debug(true, hs, bones, dev);
          } else {
@@ -107,7 +117,7 @@
              filters_ready_ = false;
              aim_meta_ready_ = false;
              meta_ready_ = false;
-@@ -811,6 +867,17 @@
+@@ -864,6 +921,17 @@
          gaze_aim_ = on;
          if (!on) gaze_active_ = false;
      }
@@ -125,7 +135,7 @@
      void set_grip(Vec3 offset_mm, Vec3 turn_deg) {
          grip_offset_mm_ = offset_mm;
          grip_turn_deg_ = turn_deg;
-@@ -1171,6 +1238,59 @@
+@@ -1224,6 +1292,59 @@
          aim = {o, look_rotation(dir, {0, 1, 0})};
      }
  
@@ -185,10 +195,10 @@
      static Quat quat_from_matrix(const float m[3][4]) {
          float tr = m[0][0] + m[1][1] + m[2][2];
          Quat q;
-@@ -1209,6 +1329,11 @@
-     std::string render_model_ = "{fht}fht_hand_invisible";
-     bool last_system_ = false, system_button_ = true;
-     vr::VRInputComponentHandle_t tip_ = vr::k_ulInvalidInputComponentHandle;  // /pose/tip: the laser
+@@ -1266,6 +1387,11 @@
+     bool gaze_pinch_ = false, gaze_locked_ = false;
+     Quat gaze_lock_{}, gaze_hand0_{};
+     std::deque<std::pair<std::chrono::steady_clock::time_point, Quat>> gaze_hist_;
 +    // Hand touch. touch_out_ is the state machine's last answer (engaged = the laser, click and stick are ours).
 +    bool touch_on_ = false;
 +    touch::Toucher touch_toucher_;
@@ -197,7 +207,7 @@
      bool gaze_aim_ = false, gaze_active_ = false;  // gazepinch: gaze_aim for this hand, and a fresh ray in use
      gazepinch::RayReader gaze_reader_;
      bool game_laser_aim_ = true;  // game_laser: in a game /pose/tip = Meta's pointer ray (else the device pose)
-@@ -1329,6 +1454,7 @@
+@@ -1386,6 +1512,7 @@
          auto* in = vr::VRDriverInput();
          float x = (g & wire::kSwipeRight) ? 1.0f : (g & wire::kSwipeLeft) ? -1.0f : 0.0f;
          float y = (g & wire::kSwipeUp) ? 1.0f : (g & wire::kSwipeDown) ? -1.0f : 0.0f;
@@ -205,7 +215,7 @@
          // Optional scroll acceleration (swipe_accel_s, off by default): the stick starts at swipe_accel_start and
          // reaches full over swipe_accel_s while a swipe is held (VrShell has accelerated scrolling).
          uint8_t dir = g & (wire::kSwipeUp | wire::kSwipeDown | wire::kSwipeLeft | wire::kSwipeRight);
-@@ -1342,6 +1468,10 @@
+@@ -1399,6 +1526,10 @@
              y *= v;
          }
          send_bool(tap_click_, (g & wire::kThumbTap) != 0);
@@ -216,9 +226,9 @@
          send_scalar(swipe_x_, x);
          send_scalar(swipe_y_, y);
          bool point = (g & wire::kIndexPoint) != 0;
-@@ -1966,6 +2096,19 @@
-                 const std::string ga = cfg_.get_string("gaze_aim", "off");
-                 hands_[s]->set_gaze_aim(ga == "both" || ga == (s ? "right" : "left"));
+@@ -2026,6 +2157,19 @@
+                 hands_[s]->set_gaze_drag(static_cast<float>(cfg_.get_double("gaze_drag_gain", 1.0)),
+                                          static_cast<float>(cfg_.get_double("gaze_drag_deadzone_deg", 2.0)));
              }
 +            {   // hand touch: touch = off | right | left | both; tuning keys are in metres / seconds
 +                const std::string tm = cfg_.get_string("touch", "off");
