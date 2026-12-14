@@ -535,5 +535,39 @@ class HandsFree(unittest.TestCase):
         self.assertIn("--hands-free", subprocess.run([sys.executable, record_poses.__file__, "--help"],
                                                       capture_output=True, text=True).stdout)
 
+
+class PromptsV12(unittest.TestCase):
+    def test_hand_break_only_on_switch(self):
+        from unittest import mock
+        P = [dict(hand="right"), dict(hand="right"), dict(hand="left"), dict(hand="both")]
+        with mock.patch.object(record_poses, "speak") as sp, mock.patch.object(record_poses.time, "sleep") as sl, \
+                redirect_stdout(io.StringIO()):
+            for i in range(len(P)):
+                record_poses.hand_break(P, i)
+        self.assertEqual(sp.call_count, 2)
+        self.assertTrue(all(c.args[0] >= 2.5 for c in sl.call_args_list))  # longer than UmeFrame's 2 s window
+
+    def test_speak_waits_until_done(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {}, clear=False), \
+                mock.patch.object(record_poses.shutil, "which", side_effect=lambda c: c == "spd-say"), \
+                mock.patch.object(record_poses.subprocess, "run") as run:
+            os.environ.pop("FHT_NO_SYSTEMCTL", None)
+            self.assertTrue(record_poses.speak("hello"))
+        cmd = run.call_args.args[0]
+        self.assertEqual(cmd[0], "spd-say")
+        self.assertIn("--wait", cmd)
+
+    def test_pose_list_balanced_and_described(self):
+        from collections import Counter
+        c = Counter(p["hand"] for p in record_poses.POSES)
+        self.assertEqual(c["right"], c["left"])
+        for p in record_poses.POSES:
+            self.assertIn(p.get("distance"), ("near", "far"), p["id"])
+
+    def test_hand_filter(self):
+        r = subprocess.run([sys.executable, record_poses.__file__, "--help"], capture_output=True, text=True).stdout
+        self.assertIn("--hand", r)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

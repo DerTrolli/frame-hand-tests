@@ -124,6 +124,21 @@ def score_session(manifest, results):
             frames = results[pid].get(side, [])
             entry["sides"][side] = score_side(frames, p["fingers"] if side in sides else None)
             entry["sides"][side]["labelled"] = side in sides
+        if len(sides) == 1:  # one-hand pose: how often the hand came out as the other side, and how often it flipped
+            mine, other = results[pid].get(sides[0], []), results[pid].get("left" if sides[0] == "right" else "right", [])
+            wrong = flips = 0
+            prev = None
+            for a, b in zip(mine, other):
+                state = "mine" if a["tracked"] else "other" if b["tracked"] else None
+                if state == "other":
+                    wrong += 1
+                if state and prev and state != prev:
+                    flips += 1
+                if state:
+                    prev = state
+            n = min(len(mine), len(other))
+            entry["sides"][sides[0]]["wrong_side_pct"] = 100.0 * wrong / n if n else None
+            entry["sides"][sides[0]]["side_flips"] = flips
         out[pid] = entry
     return out
 
@@ -202,6 +217,10 @@ def _notes(m, other):
         n.append("NEVER TRACKED")
     if m.get("note"):
         n.append(m["note"])
+    if (m.get("wrong_side_pct") or 0) >= 1:
+        n.append(f"WRONG SIDE: only the other hand reported in {m['wrong_side_pct']:.0f}% of packets")
+    if m.get("side_flips"):
+        n.append(f"side flipped {m['side_flips']}x")
     if m["sets"] and not other["labelled"] and other["tracked"]:
         n.append(f"other hand also tracked {other['tracked_pct']:.0f}%")
     return "; ".join(n)

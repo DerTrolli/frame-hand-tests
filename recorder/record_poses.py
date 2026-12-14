@@ -17,7 +17,7 @@ import subprocess, sys, threading, time, zlib
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-VERSION = "1.1"
+VERSION = "1.2"
 MAGIC = 0x50415443
 K_BUFFER, K_FRAME = 1, 2
 BUF_FMT = struct.Struct("=8I4I4I4I")      # BufferMsg, 80 bytes
@@ -40,42 +40,55 @@ def _f(up=(), **kw):
 
 
 ALL = FINGERS
-_SET = [  # (suffix, instruction, fingers up)
-    ("open", "OPEN hand, fingers spread", ALL),
-    ("index_down", "Open hand, fold only the INDEX finger down", ("thumb", "middle", "ring", "pinky")),
-    ("middle_down", "Open hand, fold only the MIDDLE finger down", ("thumb", "index", "ring", "pinky")),
-    ("ring_down", "Open hand, fold only the RING finger down", ("thumb", "index", "middle", "pinky")),
-    ("pinky_down", "Open hand, fold only the PINKY down", ("thumb", "index", "middle", "ring")),
-    ("only_index", "Only the INDEX finger up", ("index",)),
-    ("only_middle", "Only the MIDDLE finger up", ("middle",)),
-    ("fist", "FIST", ()),
-    ("pinch", "PINCH thumb and index together, other fingers up", ("middle", "ring", "pinky")),
+NEAR = "about 40 centimetres in front of your face, at chest height, elbow bent"
+FAR = "with your arm stretched all the way out"
+_SET = [  # (suffix, spoken/printed instruction, fingers up)
+    ("open", "open hand, fingers spread", ALL),
+    ("index_down", "open hand, fold only the index finger down", ("thumb", "middle", "ring", "pinky")),
+    ("middle_down", "open hand, fold only the middle finger down", ("thumb", "index", "ring", "pinky")),
+    ("ring_down", "open hand, fold only the ring finger down", ("thumb", "index", "middle", "pinky")),
+    ("pinky_down", "open hand, fold only the little finger down", ("thumb", "index", "middle", "ring")),
+    ("only_index", "only the index finger up, thumb tucked in", ("index",)),
+    ("only_middle", "only the middle finger up, thumb tucked in", ("middle",)),
+    ("fist", "make a fist, thumb outside", ()),
+    ("pinch", "pinch thumb and index together, other fingers up", ("middle", "ring", "pinky")),
 ]
 
 
 def _build():
+    """Every one-hand pose for both hands (right first, then left), then the two-hand poses."""
     P = []
 
     def add(pid, text, hand, palm, fingers, **extra):
         P.append(dict(id=pid, text=text, hand=hand, palm=palm, fingers=fingers, **extra))
 
-    for palm, key, txt in (("cameras", "toward", "RIGHT hand, palm TOWARDS the cameras"),
-                           ("away", "away", "RIGHT hand, palm AWAY (back of hand to the cameras)")):
-        for suf, t, up in _SET:
-            add(f"r_{key}_{suf}", f"{txt}: {t}", "right", palm, _f(up))
-    add("both_palms_facing", "BOTH hands, palms facing each other, fingertips forward",
-        "both", "sideways", _f(ALL), fingertips="forward")
-    add("r_point_forward", "RIGHT hand, arm extended: point straight ahead with INDEX, fingertips away from cameras",
-        "right", "sideways", _f(("index",)), fingertips="away")
-    add("r_open_fingers_away", "RIGHT hand open, fingertips pointing AWAY from the cameras",
-        "right", "sideways", _f(ALL), fingertips="away")
-    add("r_wave", "RIGHT hand open: slow WAVE across the view",
-        "right", "cameras", _f(ALL), motion="wave")
-    for suf, t, up in (("open", "open palm", ALL), ("only_index", "only INDEX up", ("index",)),
-                       ("only_middle", "only MIDDLE up", ("middle",)), ("fist", "FIST", ())):
-        add(f"l_toward_{suf}", f"LEFT hand, palm TOWARDS the cameras: {t}", "left", "cameras", _f(up))
-    add("l_point_forward", "LEFT hand, arm extended: point straight ahead with INDEX, fingertips away from cameras",
-        "left", "sideways", _f(("index",)), fingertips="away")
+    for side, k in (("right", "r"), ("left", "l")):
+        H = side.capitalize() + " hand"
+        for palm, key, txt in (("cameras", "toward", "palm facing you"),
+                               ("away", "away", "back of the hand facing you")):
+            for suf, t, up in _SET:
+                add(f"{k}_{key}_{suf}", f"{H}, {txt}, {NEAR}: {t}.", side, palm, _f(up), distance="near")
+        add(f"{k}_toward_open_far", f"{H}, palm facing you, {FAR}: open hand, fingers spread.",
+            side, "cameras", _f(ALL), distance="far")
+        add(f"{k}_toward_only_index_far", f"{H}, palm facing you, {FAR}: only the index finger up.",
+            side, "cameras", _f(("index",)), distance="far")
+        add(f"{k}_point_forward", f"{H}, {FAR}: point straight ahead with the index finger, "
+            "like pointing at something across the room.", side, "sideways", _f(("index",)),
+            fingertips="away", distance="far")
+        add(f"{k}_open_fingers_away", f"{H}, {NEAR}: open hand, fingertips pointing straight ahead, away from you.",
+            side, "sideways", _f(ALL), fingertips="away", distance="near")
+        add(f"{k}_wave", f"{H}, open: wave slowly from side to side in front of you.",
+            side, "cameras", _f(ALL), motion="wave", distance="near")
+        add(f"{k}_bring_in", f"{H}: keep it in your lap during the countdown. At the long beep, raise it in front of "
+            "you, open, palm facing you, and hold it there.", side, "cameras", _f(ALL), motion="bring_in",
+            distance="near")
+        add(f"{k}_turn_over", f"{H}, {NEAR}, open: slowly turn it over and back, palm facing you, then the back of "
+            "the hand, again and again.", side, "turning", _f(ALL), motion="turn_over", distance="near")
+        add(f"{k}_point_sweep", f"{H}, {FAR}: point with the index finger and slowly sweep from left to right, "
+            "as if pointing at things around the room.", side, "sideways", _f(("index",)), fingertips="away",
+            motion="sweep", distance="far")
+    add("both_palms_facing", f"Both hands, {NEAR}: palms facing each other, fingertips pointing ahead.",
+        "both", "sideways", _f(ALL), fingertips="forward", distance="near")
     return P
 
 
@@ -393,15 +406,36 @@ def tone(freq=880, ms=150):
         pass
 
 
+HAND_BREAK_S = 4.0
+
+
+def hand_break(poses, i):
+    """Before the first pose of the other hand: both hands out of view for longer than UmeFrame's 2 s window in which
+    a hand found where the other side's hand was just lost is taken for that other hand (umetrack_backend.cpp,
+    "MediaPipe sometimes calls a hand the wrong side"). Without the break the left hand was tracked as the right."""
+    if i == 0 or poses[i - 1]["hand"] == poses[i]["hand"]:
+        return
+    print("\n   >>> Lower BOTH hands out of view (into your lap) ...", flush=True)
+    speak("Switching hands. Lower both hands into your lap.")
+    time.sleep(HAND_BREAK_S)
+
+
 def speak(text):
-    """Spoken prompt if a speech tool is installed (spd-say, espeak-ng, espeak); otherwise the printed text only."""
-    for cmd in ("spd-say", "espeak-ng", "espeak"):
-        if shutil.which(cmd) and not os.environ.get("FHT_NO_SYSTEMCTL"):
+    """Spoken prompt, waiting until it has been said (so beeps never talk over it): spd-say, espeak-ng or espeak,
+    slowed down and at full volume. Without a speech tool the printed text is all there is."""
+    if os.environ.get("FHT_NO_SYSTEMCTL"):
+        return False
+    variants = (["spd-say", "--wait", "--rate", "-25", "--volume", "100", "--voice-type", "female1"],
+                ["espeak-ng", "-s", "135", "-a", "200", "-g", "4", "-v", "en-us+f3"],
+                ["espeak", "-s", "135", "-a", "200", "-g", "4", "-v", "en-us+f3"])
+    for cmd in variants:
+        if shutil.which(cmd[0]):
             try:
-                subprocess.Popen([cmd, text], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                return
-            except OSError:
+                subprocess.run(cmd + [text], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+                return True
+            except (OSError, subprocess.TimeoutExpired):
                 pass
+    return False
 
 
 def write_manifest(sdir, manifest):
@@ -719,7 +753,10 @@ def run_live(args, poses, sdir):
                 print("\n" + "=" * 70 + f"\n  [{i + 1}/{len(poses)}]  {pose['text'].upper()}\n" + "=" * 70)
                 print(f"  labels: hand={pose['hand']} palm={pose['palm']} fingers={pose['fingers']}")
                 if not args.auto:
+                    hand_break(poses, i)
                     speak(pose["text"])
+                    print("   get into position ...", flush=True)
+                    time.sleep(2)
                     for n in (3, 2, 1):
                         print(f"   {n} ...", flush=True)
                         tone(660, 120)
@@ -796,6 +833,8 @@ def main(argv=None):
     ap.add_argument("--out", help="session dir (default ~/hand-poses/<timestamp>)")
     ap.add_argument("--seconds", type=float, default=5)
     ap.add_argument("--only", help="comma separated pose ids")
+    ap.add_argument("--hand", choices=("both", "right", "left"), default="both",
+                    help="only the poses for this hand (two-hand poses are in every choice)")
     ap.add_argument("--auto", action="store_true", help="no prompts/countdown, keep every pose (tests)")
     ap.add_argument("--hands-free", action="store_true",
                     help="spoken prompts and countdown, no key presses: every pose is kept and the next one follows")
@@ -820,6 +859,8 @@ def main(argv=None):
             print("unknown pose ids: " + ", ".join(bad) + "\nknown: " + ", ".join(sorted(known)), file=sys.stderr)
             return 2
         poses = [p for p in POSES if p["id"] in want]
+    if args.hand != "both":
+        poses = [p for p in poses if p["hand"] in (args.hand, "both")]
 
     sdir = args.out or os.path.join(os.path.expanduser("~/hand-poses"), datetime.now().strftime("%Y%m%d_%H%M%S") +
                                     ("_" + re.sub(r"[^A-Za-z0-9._-]+", "_", args.tag) if args.tag else ""))
@@ -886,7 +927,10 @@ def main(argv=None):
                 print("\n" + "=" * 70 + f"\n  [{i + 1}/{len(poses)}]  {pose['text'].upper()}\n" + "=" * 70)
                 print(f"  labels: hand={pose['hand']} palm={pose['palm']} fingers={pose['fingers']}")
                 if not args.auto:
+                    hand_break(poses, i)
                     speak(pose["text"])
+                    print("   get into position ...", flush=True)
+                    time.sleep(2)
                     for n in (3, 2, 1):
                         print(f"   {n} ...", flush=True)
                         tone(660, 120)
