@@ -200,15 +200,16 @@ unset FHT_SEARCH_DIRS
 rm -rf "$HOME/.local/share/Steam"
 DRV_DIR="$HOME/.local/share/frame-hand-tracking/driver/fht/bin/linuxarm64"
 mkdir -p "$DRV_DIR" "$HOME/gazepinch" "$HOME/handtouch/backup"
-echo "umeframe original" >"$HOME/gazepinch/driver_fht.so.orig"; touch -d '2026-12-13 20:00' "$HOME/gazepinch/driver_fht.so.orig"
+echo "umeframe original" >"$HOME/gazepinch/driver_fht.so.orig-v1.1.4"; touch -d '2026-12-13 20:00' "$HOME/gazepinch/driver_fht.so.orig-v1.1.4"
 echo "touch beta1" >"$HOME/handtouch/backup/driver_fht.so.abc123"; touch -d '2026-12-14 01:00' "$HOME/handtouch/backup/driver_fht.so.abc123"
+echo "gaze beta" >"$HOME/gazepinch/driver_fht.so.gazeaim"; touch -d '2026-12-13 19:00' "$HOME/gazepinch/driver_fht.so.gazeaim"
 echo "touch beta2" >"$DRV_DIR/driver_fht.so"
 echo "# old" >"$HOME/gazepinch/gazed.py"
 tt list
 check "hand-installed gaze beta is detected" 'echo "$OUT" | grep -q "^gaze .*hand-installed beta in ~/gazepinch, install 0.5.1 to take it over"'
 tt install gaze touch
 check "driver found in UmeFrame's own folder" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/driver_fht.so")" = "combined driver v1" ]'
-check "oldest beta backup is taken as the original" '[ "$(cat "$TT_HOME/state/hand-driver/backup/driver_fht.so")" = "umeframe original" ]'
+check "the orig backup wins even over an older beta backup" '[ "$(cat "$TT_HOME/state/hand-driver/backup/driver_fht.so")" = "umeframe original" ]'
 check "touch install gets the driver path" '[ -x "$HOME/.local/bin/touchd" ]'
 tt list
 check "gaze now shows installed" 'echo "$OUT" | grep -q "^gaze .*installed 0.5.1$"'

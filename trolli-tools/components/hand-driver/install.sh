@@ -15,10 +15,13 @@ ours="$(cat "$TT_STATE/sha256" 2>/dev/null || true)"
 
 # Pick what counts as UmeFrame's original, unless the driver is already ours.
 if [ "$cur" != "$(sha "$new")" ] && [ "$cur" != "$ours" ]; then
-  # The oldest backup the gaze/touch betas made is UmeFrame's original.
+  # UmeFrame's original from the gaze/touch betas: an "orig" backup first (gaze beta:
+  # driver_fht.so.orig-v1.1.4), else the oldest backup they made.
   orig="$drv"
-  old="$(find "$HOME/gazepinch" "$HOME/handtouch/backup" -maxdepth 1 -type f \( -name '*driver_fht*orig*' -o -name 'driver_fht.so.*' \) \
-         ! -name '*.tmp' -printf '%T@ %p\n' 2>/dev/null | sort -n | head -n1 | cut -d' ' -f2- || true)"
+  oldest() { find "$HOME/gazepinch" "$HOME/handtouch/backup" -maxdepth 1 -type f "$@" ! -name '*.tmp' \
+             -printf '%T@ %p\n' 2>/dev/null | sort -n | head -n1 | cut -d' ' -f2- || true; }
+  old="$(oldest -name '*driver_fht*orig*')"
+  [ -n "$old" ] || old="$(oldest -name 'driver_fht.so.*')"
   [ -n "$old" ] && orig="$old"
   cp "$orig" "$B/driver_fht.so.tmp" && mv -f "$B/driver_fht.so.tmp" "$B/driver_fht.so"
   sha "$B/driver_fht.so" >"$B/original.sha256"
