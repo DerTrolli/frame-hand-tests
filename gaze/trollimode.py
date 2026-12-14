@@ -1,4 +1,8 @@
-"""The shared input mode (hand laser / gaze select / touch), as umeframe/trolli_mode.h reads it.
+"""The shared input mode, as umeframe/trolli_mode.h reads it.
+
+The mode is two switches: bit 0 gaze select, bit 1 touch. Gaze and touch can be on together; with both off
+it is the normal hand laser (0). So 0 hand, 1 gaze, 2 touch, 3 gaze + touch (user, 2026-12-14: the hand
+laser never shows while gaze or touch is on).
 
 /dev/shm/trolli-mode, 16 bytes, little-endian, seqlocked: magic 'TRM1', seq, mode, previous mode.
 The choice is also kept in ~/.config/trolli-tools/mode, so it survives restarts.
@@ -11,8 +15,16 @@ import struct
 
 SHM = "/dev/shm/trolli-mode"
 MAGIC = 0x314D5254
-HAND, GAZE, TOUCH = 0, 1, 2
-NAMES = {HAND: "hand", GAZE: "gaze", TOUCH: "touch"}
+HAND, GAZE, TOUCH, GAZE_TOUCH = 0, 1, 2, 3
+NAMES = {HAND: "hand", GAZE: "gaze", TOUCH: "touch", GAZE_TOUCH: "gaze+touch"}
+
+
+def gaze_on(mode: int) -> bool:
+    return 0 <= mode <= 3 and bool(mode & GAZE)
+
+
+def touch_on(mode: int) -> bool:
+    return 0 <= mode <= 3 and bool(mode & TOUCH)
 PERSIST = os.path.join(os.environ.get("TROLLI_CONFIG", os.path.expanduser("~/.config/trolli-tools")), "mode")
 
 
@@ -29,7 +41,7 @@ class TrolliMode:
             os.close(fd)
         if new or struct.unpack_from("<I", self.m, 0)[0] != MAGIC:
             mode = self._load_persisted()
-            struct.pack_into("<IIII", self.m, 0, MAGIC, 0, mode, mode if mode != GAZE else HAND)
+            struct.pack_into("<IIII", self.m, 0, MAGIC, 0, mode, mode & ~GAZE)
 
     def _load_persisted(self) -> int:
         try:
@@ -51,7 +63,7 @@ class TrolliMode:
 
     def set(self, mode: int):
         cur, _ = self.read()
-        if mode == cur:
+        if mode == cur or not 0 <= mode <= 3:
             return
         seq = struct.unpack_from("<I", self.m, 4)[0] & ~1
         struct.pack_into("<I", self.m, 4, seq + 1)
@@ -66,8 +78,16 @@ class TrolliMode:
             pass
 
     def toggle_gaze(self) -> int:
-        """Double blink: into gaze select, or back to the mode before it."""
-        mode, prev = self.read()
-        new = (prev if prev != GAZE else HAND) if mode == GAZE else GAZE
+        """Double blink: gaze select on or off; touch stays as it was."""
+        mode, _ = self.read()
+        new = (mode if 0 <= mode <= 3 else HAND) ^ GAZE
+        self.set(new)
+        return new
+
+    def press(self, button: int) -> int:
+        """A menu button: 0 hand laser (gaze and touch off), 1 toggles gaze, 2 toggles touch."""
+        mode, _ = self.read()
+        mode = mode if 0 <= mode <= 3 else HAND
+        new = HAND if button == 0 else mode ^ (GAZE if button == 1 else TOUCH)
         self.set(new)
         return new

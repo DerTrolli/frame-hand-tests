@@ -109,7 +109,7 @@ bool session(gazepinch::HitWriter& out, double minutes, bool print, clock_t_::ti
                 quit = true;
             }
         if (quit) break;  // no more overlay calls once SteamVR is going down
-        if (mode.mode() != trolli::Mode::Gaze) {  // idle: no SteamVR calls
+        if (!trolli::gaze_on(mode.mode())) {  // idle: no SteamVR calls
             out.write(false, 0);
             sleep_ms(250);
             continue;

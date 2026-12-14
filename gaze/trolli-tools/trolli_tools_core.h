@@ -17,7 +17,7 @@ namespace trolli {
 
 // make_ui.py: 1200x600, three buttons of 333 px with 40 px gaps after a 60 px margin, rows 170..430.
 constexpr float kW = 1200, kH = 600, kMargin = 60, kGap = 40, kBW = 333, kY0 = 170, kY1 = 430;
-constexpr const char* kNames[3] = {"hand", "gaze", "touch"};
+constexpr const char* kNames[4] = {"hand", "gaze", "touch", "gaze+touch"};
 
 // Which button a mouse point hits (-1 for none). The band is symmetric, so it doesn't matter whether
 // SteamVR counts y from the top or the bottom.
@@ -52,7 +52,7 @@ public:
         if (fresh || load(0) != kMagic) {
             const uint32_t mode = persisted();
             store(8, mode);
-            store(12, mode == 1 ? 0 : mode);
+            store(12, mode & ~1u);
             store(4, 0);
             store(0, kMagic);
         }
@@ -76,7 +76,7 @@ public:
 
     void set(uint32_t mode) {
         const uint32_t cur = mode_or_hand();
-        if (mode == cur || mode > 2) return;
+        if (mode == cur || mode > 3) return;
         const uint32_t seq = load(4) & ~1u;
         store(4, seq + 1);
         std::atomic_thread_fence(std::memory_order_release);
@@ -87,10 +87,18 @@ public:
         save(mode);
     }
 
+    // A menu button: 0 hand laser (gaze and touch off), 1 toggles gaze, 2 toggles touch. Returns the new mode.
+    uint32_t press(int button) {
+        const uint32_t cur = mode_or_hand();
+        const uint32_t next = button == 0 ? 0u : cur ^ (button == 1 ? 1u : 2u);
+        set(next);
+        return next;
+    }
+
 private:
     uint32_t mode_or_hand() const {
         const uint32_t m = mode();
-        return m <= 2 ? m : 0;
+        return m <= 3 ? m : 0;
     }
     uint32_t persisted() const {
         FILE* f = std::fopen(persist_.c_str(), "r");
@@ -100,7 +108,7 @@ private:
         std::fclose(f);
         std::string s(buf, n);
         while (!s.empty() && (s.back() == '\n' || s.back() == ' ')) s.pop_back();
-        for (uint32_t i = 0; i < 3; ++i)
+        for (uint32_t i = 0; i < 4; ++i)
             if (s == kNames[i]) return i;
         return 0;
     }

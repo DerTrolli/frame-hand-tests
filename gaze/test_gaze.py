@@ -564,19 +564,34 @@ def test_driver_lesson_reaches_gazed(tmp_path):
 import trollimode  # noqa: E402
 
 
-def test_mode_double_blink_goes_to_gaze_and_back_to_the_previous_mode(tmp_path):
+def test_mode_double_blink_toggles_gaze_and_keeps_touch(tmp_path):
     m = trollimode.TrolliMode(str(tmp_path / "mode"), str(tmp_path / "persist"))
     assert m.read()[0] == trollimode.HAND
     m.set(trollimode.TOUCH)
-    assert m.toggle_gaze() == trollimode.GAZE
+    assert m.toggle_gaze() == trollimode.GAZE_TOUCH
+    assert (tmp_path / "persist").read_text().strip() == "gaze+touch"
     assert m.toggle_gaze() == trollimode.TOUCH
-    assert (tmp_path / "persist").read_text().strip() == "touch"
+    assert m.toggle_gaze() == trollimode.GAZE_TOUCH
+    m.set(trollimode.HAND)
+    assert m.toggle_gaze() == trollimode.GAZE
+    assert m.toggle_gaze() == trollimode.HAND
+
+
+def test_mode_menu_buttons(tmp_path):
+    m = trollimode.TrolliMode(str(tmp_path / "mode"), str(tmp_path / "persist"))
+    assert m.press(1) == trollimode.GAZE
+    assert m.press(2) == trollimode.GAZE_TOUCH  # gaze and touch together
+    assert m.press(1) == trollimode.TOUCH
+    assert m.press(0) == trollimode.HAND  # hand laser turns both off
+    assert m.press(2) == trollimode.TOUCH
+    assert m.press(2) == trollimode.HAND  # last one off: back to the hand laser
+    assert trollimode.gaze_on(3) and trollimode.touch_on(3) and not trollimode.gaze_on(2)
 
 
 def test_mode_is_restored_from_the_persisted_choice(tmp_path):
-    (tmp_path / "persist").write_text("gaze\n")
+    (tmp_path / "persist").write_text("gaze+touch\n")
     m = trollimode.TrolliMode(str(tmp_path / "mode"), str(tmp_path / "persist"))
-    assert m.read() == (trollimode.GAZE, trollimode.HAND)
+    assert m.read() == (trollimode.GAZE_TOUCH, trollimode.TOUCH)
 
 
 def test_mode_file_is_read_by_the_driver_header(tmp_path):
@@ -587,7 +602,8 @@ def test_mode_file_is_read_by_the_driver_header(tmp_path):
     src = tmp_path / "t.cpp"
     src.write_text('''#include "trolli_mode.h"
 #include <cstdio>
-int main(){ trolli::ModeReader r; std::printf("%u\\n", unsigned(r.mode())); }''')
+int main(){ trolli::ModeReader r; const auto m = r.mode();
+  std::printf("%u %d %d\\n", unsigned(m), int(trolli::gaze_on(m)), int(trolli::touch_on(m))); }''')
     exe = tmp_path / "t"
     subprocess.run(["g++", "-std=c++17", "-I", os.path.join(here, "umeframe"), str(src), "-o", str(exe)], check=True)
     if os.path.exists(trollimode.SHM):
@@ -596,7 +612,9 @@ int main(){ trolli::ModeReader r; std::printf("%u\\n", unsigned(r.mode())); }'''
     try:
         m = trollimode.TrolliMode(trollimode.SHM, str(tmp_path / "persist"))
         m.set(trollimode.TOUCH)
-        assert subprocess.run([str(exe)], capture_output=True, text=True).stdout.strip() == "2"
+        assert subprocess.run([str(exe)], capture_output=True, text=True).stdout.strip() == "2 0 1"
+        m.set(trollimode.GAZE_TOUCH)
+        assert subprocess.run([str(exe)], capture_output=True, text=True).stdout.strip() == "3 1 1"
     finally:
         os.unlink(trollimode.SHM)
 
@@ -628,7 +646,7 @@ def test_trolli_tools_file_matches_python(tmp_path, monkeypatch):
     m = trollimode.TrolliMode(shm, persist)
     m.set(trollimode.TOUCH)
     m.toggle_gaze()
-    assert m.read() == (trollimode.GAZE, trollimode.TOUCH)
-    assert open(persist).read().strip() == "gaze"
+    assert m.read() == (trollimode.GAZE_TOUCH, trollimode.TOUCH)
+    assert open(persist).read().strip() == "gaze+touch"
     m.toggle_gaze()
-    assert m.read() == (trollimode.TOUCH, trollimode.GAZE)
+    assert m.read() == (trollimode.TOUCH, trollimode.GAZE_TOUCH)

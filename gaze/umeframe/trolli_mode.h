@@ -1,7 +1,9 @@
 // trolli_mode.h: the one input mode switch shared by Trolli Tools, gazed and the UmeFrame driver.
 // /dev/shm/trolli-mode, 16 bytes, little-endian, seqlocked (seq odd while a writer is writing):
-//   0 u32 magic 'TRM1'   4 u32 seq   8 u32 mode (0 hand laser, 1 gaze select, 2 touch)   12 u32 previous mode
-// Written by the Trolli Tools menu and by gazed (double blink: to gaze, and back to the previous mode).
+//   0 u32 magic 'TRM1'   4 u32 seq   8 u32 mode   12 u32 previous mode
+// The mode is two switches: bit 0 gaze select, bit 1 touch, so 0 hand laser, 1 gaze, 2 touch, 3 gaze + touch.
+// The hand laser only shows with both off. Written by the Trolli Tools menu and by gazed (double blink
+// toggles gaze).
 // The driver reads it every frame. With no file (nothing installed), mode() is Unknown and the driver
 // keeps its driver.txt behaviour.
 #pragma once
@@ -18,7 +20,11 @@
 
 namespace trolli {
 
-enum class Mode : uint32_t { Hand = 0, Gaze = 1, Touch = 2, Unknown = 0xffffffffu };
+enum class Mode : uint32_t { Hand = 0, Gaze = 1, Touch = 2, GazeTouch = 3, Unknown = 0xffffffffu };
+
+// With no mode file (Unknown) both are false: callers decide what Unknown means (the driver keeps driver.txt).
+inline bool gaze_on(Mode m) { return m != Mode::Unknown && (uint32_t(m) & 1u); }
+inline bool touch_on(Mode m) { return m != Mode::Unknown && (uint32_t(m) & 2u); }
 
 class ModeReader {
 public:
@@ -45,7 +51,7 @@ public:
             std::atomic_thread_fence(std::memory_order_acquire);
             std::memcpy(&s2, map_ + 4, 4);
             if (s1 == s2) {
-                last_ = m <= 2 ? static_cast<Mode>(m) : Mode::Unknown;
+                last_ = m <= 3 ? static_cast<Mode>(m) : Mode::Unknown;
                 return last_;
             }
         }
