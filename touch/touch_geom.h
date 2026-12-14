@@ -150,9 +150,10 @@ inline DotMatrix dot_matrix(Vec3 point, Vec3 n, Vec3 up) {
 }
 
 // The dot's diameter equals the fingertip's distance to the panel (it shrinks as the finger closes in), 6..40 mm.
+// Beta 6b: smaller (the user: the circle covered the keys). 4 mm at the panel, 0.3 x depth, 15 mm at most.
 inline float dot_width(float depth) {
-    if (!std::isfinite(depth)) return 0.04f;
-    return std::clamp(depth, 0.006f, 0.04f);
+    if (!std::isfinite(depth)) return 0.015f;
+    return std::clamp(0.3f * depth, 0.004f, 0.015f);
 }
 
 // Beta 5, one pointer: SteamVR's own laser cursor marks the spot in every state but Hover (the driver puts the laser on
@@ -200,6 +201,9 @@ struct Config {
         float u0 = 0, v0 = 0, u1 = 1, v1 = 1;
     };
     std::vector<PinchRule> pinch_only;
+    // (beta 6b) Keyboards: a press may only tap, never drag or hold (run K: a drag held a key down and it repeated).
+    std::vector<std::string> tap_only = {"org.framekeyboard.*", "valve.steam.gamepadui.keyboard", "system.keyboard",
+                                         "valve.steam.keyboard"};
     float margin_m = 0.12f;     // the plane reaches this far past a panel's edge (pinch-only there); 0 = off
     double hold_max_s = 60;     // a held plane (press / scroll / hold / grab) is let go after this long
 };
@@ -211,6 +215,11 @@ inline bool parse_pinch_rule(const std::string& item, Config::PinchRule& r);
 inline bool key_matches(const std::string& pat, const std::string& key) {
     if (!pat.empty() && pat.back() == '*') return key.compare(0, pat.size() - 1, pat, 0, pat.size() - 1) == 0;
     return pat == key;
+}
+inline bool is_tap_only(const std::vector<std::string>& pats, const std::string& key) {
+    for (const auto& p : pats)
+        if (key_matches(p, key)) return true;
+    return false;
 }
 inline bool is_pinch_only(const std::vector<Config::PinchRule>& rules, const std::string& key, float u, float v) {
     for (const auto& r : rules) {
@@ -304,6 +313,7 @@ inline Config parse_config(const std::string& text) {
                 if (parse_pinch_rule(it, r)) c.pinch_only.push_back(r);
             }
         }
+        else if (k == "tap_only") { c.tap_only = split_commas(v); }
         else if (k == "margin_m") { if (parse_double(v, d)) c.margin_m = float(std::clamp(d, 0.0, 0.3)); }
         else if (k == "hold_max_s") { if (parse_double(v, d)) c.hold_max_s = std::clamp(d, 1.0, 600.0); }
     }

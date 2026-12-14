@@ -121,11 +121,13 @@ static bool load_csv(const std::string& path, std::vector<Row>& out) {
 struct CsvResult {
     int taps = 0, drags = 0, holds = 0, flings = 0, frames = 0, rec_presses = 0;
     int stick_frames = 0;
+    std::vector<double> tap_t;
+    std::vector<Vec3> tap_xy;
     int aborts = 0;  // a press / scroll / hold / grab that ended on a frame without a plane (tracked finger): test 7's bug
 };
 // hold = true replays touchd beta 6: while the state machine is in a press / scroll / hold / grab, the plane it started
 // on is fed again (geom::held_state), whatever the recorded hit was.
-static CsvResult replay_csv(const std::vector<Row>& rows, Toucher& tc, bool hold = false) {
+static CsvResult replay_csv(const std::vector<Row>& rows, Toucher& tc, bool hold = false, bool all_tap_only = false) {
     CsvResult r;
     bool held = false;
     Vec3 held_point, held_normal;
@@ -148,7 +150,8 @@ static CsvResult replay_csv(const std::vector<Row>& rows, Toucher& tc, bool hold
         in.plane_up = {0, 1, 0};
         in.plane_t = x.t;
         in.panel_id = uint32_t(std::max(x.overlay, 0));
-        in.pinch_only = (x.plane_flags & (touch::kPlanePinchOnly | touch::kPlaneMargin)) != 0;
+        in.pinch_only = (x.plane_flags & touch::kPlanePinchOnly) != 0;
+        in.tap_only = (x.plane_flags & (touch::kPlaneMargin | touch::kPlaneTapOnly)) != 0 || all_tap_only;
         const bool want = hold && geom::held_state(uint32_t(prev));
         if (want && !held && have_last) {  // touchd starts the hold from the plane it published last
             held = true;
@@ -169,6 +172,7 @@ static CsvResult replay_csv(const std::vector<Row>& rows, Toucher& tc, bool hold
             in.plane_normal = held_normal;
             in.panel_id = held_panel;
             in.pinch_only = false;
+            in.tap_only = false;
         }
         const Output o = tc.update(in);
         if (geom::held_state(uint32_t(prev)) && !geom::held_state(uint32_t(o.state)) && !in.plane_valid && in.tracked &&
@@ -179,7 +183,7 @@ static CsvResult replay_csv(const std::vector<Row>& rows, Toucher& tc, bool hold
         if (o.state == State::Scroll && prev != State::Scroll) ++r.drags;
         if (o.state == State::Hold && prev != State::Hold) ++r.holds;
         if (o.state == State::Fling && prev != State::Fling) ++r.flings;
-        if (o.click && !prev_click && o.state == State::Contact) ++r.taps;
+        if (o.click && !prev_click && o.state == State::Contact) { ++r.taps; r.tap_t.push_back(x.t); r.tap_xy.push_back(x.tip); }
         prev = o.state;
         prev_click = o.click;
         (void)prev_rec;
@@ -342,6 +346,34 @@ int main(int argc, char** argv) {
             CHECK(r1.aborts == 0);
             CHECK(r1.taps >= r0.taps - 1);  // holding the plane must not cost taps
             CHECK(r1.stick_frames == 0);
+        }
+    }
+    {   // (beta 6b) run K: typing on Full Keyboard (user: worked, one "a" came out twice). Debounce on vs off.
+        std::vector<Row> k;
+        CHECK(load_csv(dir + "/try-live-20261214-140749.csv", k));
+        if (!k.empty()) {
+            Toucher on, off;
+            off.p.retap_s = 0;
+            Toucher kb;
+            const CsvResult a = replay_csv(k, on, true), b = replay_csv(k, off, true), c = replay_csv(k, kb, true, true);
+            std::printf("run K as a tap-only keyboard (beta 6b): taps %d, drags %d, holds %d\n", c.taps, c.drags, c.holds);
+            CHECK(c.drags == 0 && c.holds == 0 && c.taps >= a.taps - 2);
+            std::printf("run K (keyboard): taps %d with the 0.25 s debounce, %d without; drags %d / %d\n", a.taps, b.taps,
+                        a.drags, b.drags);
+            if (std::getenv("TAPS"))
+                for (size_t i = 0; i < b.tap_t.size(); ++i)
+                    std::printf("  tap %.2f s  dt %.2f  moved %.1f cm\n", b.tap_t[i] - k[0].t, i ? b.tap_t[i] - b.tap_t[i - 1] : 0.0,
+                                i ? 100 * length(b.tap_xy[i] - b.tap_xy[i - 1]) : 0.0);
+            CHECK(std::abs(a.taps - b.taps) <= 2);
+            CHECK(a.aborts == 0);
+        }
+        std::vector<Row> ra;
+        CHECK(load_csv(dir + "/try-live-20261214-140528.csv", ra));
+        if (!ra.empty()) {
+            Toucher t1;
+            const CsvResult a = replay_csv(ra, t1, true);
+            std::printf("run A (menus, window bar): taps %d, drags %d, aborted %d\n", a.taps, a.drags, a.aborts);
+            CHECK(a.aborts == 0);
         }
     }
     std::printf("%d checks, %d failed\n", g_checks, g_fail);

@@ -163,7 +163,7 @@
      void set_grip(Vec3 offset_mm, Vec3 turn_deg) {
          grip_offset_mm_ = offset_mm;
          grip_turn_deg_ = turn_deg;
-@@ -1267,6 +1363,100 @@
+@@ -1267,6 +1363,101 @@
          aim = {o, look_rotation(dir, {0, 1, 0})};
      }
  
@@ -212,7 +212,8 @@
 +            in.plane_up = {ph.up[0], ph.up[1], ph.up[2]};
 +            in.plane_t = ph.t;
 +            in.panel_id = ph.overlay;
-+            in.pinch_only = (ph.flags & (touch::kPlanePinchOnly | touch::kPlaneMargin)) != 0;
++            in.pinch_only = (ph.flags & touch::kPlanePinchOnly) != 0;
++            in.tap_only = (ph.flags & (touch::kPlaneMargin | touch::kPlaneTapOnly)) != 0;
 +        }
 +        touch_out_ = touch_toucher_.update(in);
 +        if (touch_observe_) {  // touch_observe = 1: run and publish the state machine, but drive nothing
@@ -264,7 +265,7 @@
      static Quat quat_from_matrix(const float m[3][4]) {
          float tr = m[0][0] + m[1][1] + m[2][2];
          Quat q;
-@@ -1314,6 +1504,13 @@
+@@ -1314,6 +1505,13 @@
      gazepinch::HitReader hit_reader_;
      float gaze_hide_frac_ = 0.9f;
      std::deque<std::pair<std::chrono::steady_clock::time_point, Quat>> gaze_hist_;
@@ -278,7 +279,7 @@
      bool gaze_aim_ = false, gaze_active_ = false;  // gazepinch: gaze_aim for this hand, and a fresh ray in use
      gazepinch::RayReader gaze_reader_;
      bool game_laser_aim_ = true;  // game_laser: in a game /pose/tip = Meta's pointer ray (else the device pose)
-@@ -1434,6 +1631,7 @@
+@@ -1434,6 +1632,7 @@
          auto* in = vr::VRDriverInput();
          float x = (g & wire::kSwipeRight) ? 1.0f : (g & wire::kSwipeLeft) ? -1.0f : 0.0f;
          float y = (g & wire::kSwipeUp) ? 1.0f : (g & wire::kSwipeDown) ? -1.0f : 0.0f;
@@ -286,7 +287,7 @@
          // Optional scroll acceleration (swipe_accel_s, off by default): the stick starts at swipe_accel_start and
          // reaches full over swipe_accel_s while a swipe is held (VrShell has accelerated scrolling).
          uint8_t dir = g & (wire::kSwipeUp | wire::kSwipeDown | wire::kSwipeLeft | wire::kSwipeRight);
-@@ -1447,13 +1645,17 @@
+@@ -1447,13 +1646,17 @@
              y *= v;
          }
          send_bool(tap_click_, (g & wire::kThumbTap) != 0);
@@ -305,7 +306,7 @@
          uint8_t fresh = g & ~last_gestures_ & ~(wire::kIndexPoint | wire::kRecenterHeld);
          if (fresh)
              log("%s microgesture:%s%s%s%s%s", serial(), (fresh & wire::kThumbTap) ? " tap (a)" : "",
-@@ -2075,6 +2277,26 @@
+@@ -2075,6 +2278,26 @@
                  hands_[s]->set_gaze_drag(static_cast<float>(cfg_.get_double("gaze_drag_gain", 1.0)),
                                           static_cast<float>(cfg_.get_double("gaze_drag_deadzone_deg", 2.0)));
              }

@@ -28,7 +28,11 @@ Known limits:
 - Beta 6 (after test 7):
   - A press, drag, hold or grab keeps the panel it started on until it ends, so dragging past an edge no longer aborts.
   - Each panel's plane reaches `margin_m` (12 cm) past its edge, for a pinch only: SteamVR's window handles sit there.
-    Reach the handle from the window (the margin starts from the last point over the panel).
+    Reach the handle from the window (the margin starts from the last point over the panel). Beta 6b: taps work there too.
+  - Beta 6b (after rounds A, K, B): past an edge a press may tap but never drag or hold (the buttons under a window live
+    there; a tap on a handle does nothing); keyboards are tap-only too (a drag held a key down and it repeated); no new
+    press within 0.25 s of a tap; the hover dot is 4-15 mm (was up to 4 cm); a lost panel stays tracked for 1 s so a
+    pinch right after a loss can still grab.
   - `pinch_only = key[@u0/v0/u1/v1]` in touchd.conf marks spots where a pinch may grab but a finger may not press.
   - More panels: Steam's gamepadui overlays (main, floatingfooter = the bar under a window, keyboard, ...), Full Keyboard
     (`org.framekeyboard.panel`), and Steam's menus (`valve.steam.gamepadui.barpopup.<N>0001`, `.frame.menu.<N>0005`),

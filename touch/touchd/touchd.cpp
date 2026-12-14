@@ -24,7 +24,8 @@
 //                          next second (logged once a minute)
 //   pinch_only = key[@u0/v0/u1/v1],...   (beta 6) spots where a pinch may grab but a finger may not press (window
 //                          handles); key may end in '*'; the uv box is OpenVR's (v from the bottom)
-//   margin_m = 0.12        (beta 6) the plane reaches this far past a panel's edge, pinch-only there; 0 = off
+//   margin_m = 0.12        (beta 6) the plane reaches this far past a panel's edge (tap or pinch there, no drag); 0 = off
+//   tap_only = key,...     (beta 6b) panels where a press may only tap (default: the keyboards; key may end in '*')
 //   hold_max_s = 60        (beta 6) a press / scroll / hold / grab keeps its plane until it ends, at most this long
 //
 // Lifecycle (run mode): touchd never exits because SteamVR is missing. It retries VR_Init every 3 s (quietly,
@@ -118,7 +119,6 @@ const char* const kCandidateKeys[] = {
     "system.systemui", "valve.steam.gamepadui.bar", "valve.steam.gamepadui.floatingfooter",
     "valve.steam.gamepadui.main", "valve.steam.gamepadui.keyboard", "system.keyboard", "valve.steam.keyboard",
     "org.framekeyboard.panel", "org.framekeyboard.resizer.0", "org.framekeyboard.resizer.1",
-    "org.framekeyboard.curve-bar.0", "org.framekeyboard.curve-bar.1",
     "valve.steam.gamepadui.notifications", "valve.steam.gamepadui.volumelevel",
     "system.vrwebhelper.controllerbinding",
 };
@@ -126,6 +126,8 @@ constexpr int kGamescopeWindows = 128;  // gamescope.gamescope-0.window.0 .. 127
 
 // Never touch targets: our own overlays and UmeFrame's hand view (it sits on the hand, so the finger always "hit" it:
 // beta 2's touches far from any panel), the laser cursor, and overlays that follow a device or another overlay.
+// (Beta 6 run K: every keyboard touch found org.framekeyboard.resizer.0, never the panel, and typing worked: the resizer
+// overlay lies over the keyboard's plane and SteamVR's laser, started 2 cm in front, still reaches the keys. Kept.)
 bool excluded_key(const std::string& k) {
     return k.rfind("fht.", 0) == 0 || k == "system.pointer" || k.find(".layer") != std::string::npos;
 }
@@ -527,6 +529,7 @@ const char* mode_name(trolli::Mode m) {
 }
 
 enum class SessionEnd { Stop, Quit, Lost, Failed };
+constexpr double kRecentS = 1.0;  // (beta 6b) how long a lost panel stays the tracked one (retry + margin), seconds
 
 // One SteamVR session: create the dots, run the loop until stop / SteamVR quits / the connection is lost, tear down.
 SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::string& png, bool verbose, Overlays& ovs,
@@ -561,6 +564,7 @@ SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::s
         bool has_anchor = false;
         V3 anchor;
         // What was published last tick (the hold starts from it).
+        double lost_t = -1e9;  // when the plane was last lost
         bool pub_valid = false;
         uint32_t pub_idx = 0;
         V3 pub_point, pub_n, pub_up;
@@ -713,7 +717,8 @@ SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::s
                     }
                 }
                 // (beta 6) Past the edge of the tracked panel: aim at the anchor (the last point the finger was over it)
-                // to get the panel's current plane, and keep it while the tip is within margin_m of it. Pinch-only.
+                // to get the panel's current plane, and keep it while the tip is within margin_m of it. A press there
+                // may only tap (beta 6b: the buttons under a window live there; a tap on a handle does nothing), a pinch grabs.
                 bool margin = false;
                 if (!best.ok && s.has_n && s.has_anchor && s.ov_idx < ovs.list.size() && cfg.margin_m > 0 &&
                     ovs.list[s.ov_idx].alive && ovs.list[s.ov_idx].visible && !g_ipc.exhausted()) {
@@ -742,7 +747,7 @@ SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::s
                         s.anchor = best.hit.point;
                         s.has_anchor = true;
                     }
-                    const bool pinch_only = margin || geom::is_pinch_only(cfg.pinch_only, ovs.list[best.idx].key,
+                    const bool pinch_only = !margin && geom::is_pinch_only(cfg.pinch_only, ovs.list[best.idx].key,
                                                                           best.hit.u, best.hit.v);
                     const V3 n = best.hit.normal;
                     const bool refresh = !margin && (!s.up_computed || s.ov_idx != best.idx ||
@@ -766,8 +771,9 @@ SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::s
                     const V3 up = geom::reproject_up(s.up, n);
                     s.last_n = n;
                     s.has_n = true;
+                    const bool tap_only = geom::is_tap_only(cfg.tap_only, ovs.list[best.idx].key);
                     out.flags = touch::kPlaneValid | (pinch_only ? touch::kPlanePinchOnly : 0u) |
-                                (margin ? touch::kPlaneMargin : 0u);
+                                (margin ? touch::kPlaneMargin : 0u) | (tap_only ? touch::kPlaneTapOnly : 0u);
                     out.overlay = uint32_t(best.idx);
                     to3(out.point, best.hit.point);
                     to3(out.normal, n);
@@ -806,9 +812,15 @@ SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::s
             }
             if (!valid) {
                 if (verbose && s.was_valid) std::fprintf(stderr, "touchd: hand %d -> no panel\n", hand);
-                s.ov_idx = ~0u;
-                s.has_n = false;
-                s.has_anchor = false;
+                // (beta 6b) The last panel is remembered for kRecentS after a loss: the retry along its normal and the
+                // edge margin keep working for a hand that briefly lost it (round B: pinches near a handle came a few
+                // frames after the plane was lost, so no grab could start).
+                if (s.was_valid) s.lost_t = now;
+                if (now - s.lost_t > kRecentS) {
+                    s.ov_idx = ~0u;
+                    s.has_n = false;
+                    s.has_anchor = false;
+                }
                 s.pub_valid = false;
                 s.up_computed = false;
                 hide_dot(ov, dots[hand]);

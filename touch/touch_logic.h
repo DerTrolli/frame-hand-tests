@@ -92,6 +92,7 @@ struct Params {
     float hold_depth_band_m = 0.015f;  // "still" for a hold: depth within +-this of where the stillness began
     float fling_tau_s = 0.35f;    // stick decay after a scroll release
     float plane_max_age_s = 0.2f; // older plane = invalid
+    float retap_s = 0.25f;        // (beta 6b) no new press this soon after a tap's click (run K: one "a" typed twice)
     float laser_back_m = 0.02f;   // laser origin this far in front of the target (beta 5: 2 cm, so the beam is short and
                                   // SteamVR's own cursor sits on the panel, the one pointer the user sees)
     float extended_min_ratio = 0.85f;  // index_extended(): straightness (chord / bone sum) needed
@@ -116,7 +117,9 @@ struct Input {
     Vec3 plane_point, plane_normal, plane_up;
     double plane_t = 0;           // when the plane was measured
     uint32_t panel_id = 0;        // touchd's overlay index; a change during Contact/Scroll/Hold releases (no click)
-    bool pinch_only = false;      // (beta 6) touchd: a pinch-only spot (window handles, past a panel's edge): no press starts
+    bool pinch_only = false;      // (beta 6) touchd: a pinch-only spot (configured handles): no press starts
+    bool tap_only = false;        // (beta 6b) touchd: just past a panel's edge (window bar buttons, handles): a press
+                                  // started here may only tap: moving past the slop or resting cancels it (no click)
 };
 
 struct Output {
@@ -349,7 +352,8 @@ public:
                                    depth < (state_ == State::Hover ? p.hover_exit_m : p.hover_m);
                 // A press: inside the zone, and the finger fell by approach_m within approach_s (it ARRIVED; a finger
                 // resting near the panel, drifting toward it, or leaving never presses).
-                if (front && !in.pinch_only && depth < p.press_m && approached(in.t, depth)) {
+                if (front && !in.pinch_only && depth < p.press_m && approached(in.t, depth) &&
+                    !(have_tap_ && in.t - tap_t0_ < p.retap_s)) {
                     state_ = State::Contact;
                     p0_ = proj;
                     t0_ = in.t;
@@ -359,6 +363,7 @@ public:
                     anchor_t_ = in.t;
                     panel_id_ = in.panel_id;
                     drag_ = false;
+                    tap_only_ = in.tap_only;
                     vel_x_ = vel_y_ = 0;
                     stick_x_ = stick_y_ = 0;
                     push_hist(in.t, depth);
@@ -395,6 +400,7 @@ public:
                     if (in.t - t0_ <= p.tap_max_s && !(drag_mode && moved)) {  // tap: click at p0 for click_s
                         tap_active_ = true;
                         tap_t0_ = in.t;
+                        have_tap_ = true;
                         o.state = State::Contact;
                         o.click = true;
                         laser_at(p0_);
@@ -402,6 +408,8 @@ public:
                     }
                     return released(in, depth, proj, n, o);
                 }
+                // A tap-only press (begun past a panel's edge: handles live there) never drags or holds.
+                if (tap_only_ && (moved || in.t - t0_ > p.tap_max_s)) return released(in, depth, proj, n, o);
                 if (moved) {
                     state_ = State::Scroll;
                     o.state = State::Scroll;
@@ -560,7 +568,7 @@ private:
     bool have_plane_ = false;
     uint32_t last_panel_ = 0;
     Vec3 prev_n_;
-    bool tap_active_ = false, have_prev_ = false, drag_ = false, prev_pinch_ = false;
+    bool tap_active_ = false, have_prev_ = false, drag_ = false, prev_pinch_ = false, tap_only_ = false, have_tap_ = false;
     double t0_ = 0, tap_t0_ = 0, prev_t_ = 0, anchor_t_ = 0;
     uint32_t panel_id_ = 0;
     Vec3 p0_, prev_tip_, anchor_pos_, drag_off_;

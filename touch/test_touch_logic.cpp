@@ -790,6 +790,7 @@ static void test_reentry_and_interrupts() {
     std::puts("re-press after a tap, fling interrupted, hold then motion, side entry");
     {   // finger goes down again inside the tap's click window: a press right after the click, not stuck idle
         Step s;
+        s.tc.p.retap_s = 0;  // (the debounce has its own test below)
         s.press(0.5f);
         CHECK(s.at(0.1, 1.5f).click);   // pull-back -> click
         s.at(0.01, 0.5f);               // pressing again while the click runs
@@ -1342,7 +1343,62 @@ static void test_pinch_only() {
     }
 }
 
+// (beta 6b) Debounce: no new press within retap_s of a tap's click (run K: one "a" typed twice); after it, a fresh approach
+// presses as usual. Tap-only presses (past a panel's edge) click on a tap but never drag or hold.
+static void test_retap_and_tap_only() {
+    std::puts("retap debounce, tap-only presses");
+    {
+        Step s;
+        s.press(0.5f);
+        CHECK(s.at(0.1, 1.5f).click);
+        bool contact = false;
+        for (int i = 0; i < 5; ++i) { const Output q = s.press(0.5f); contact |= q.state == State::Contact && !q.click; }  // 0.10 s
+        CHECK(!contact);
+        s.at(0.2, 1.5f);  // 0.3 s after the click
+        CHECK(s.press(0.5f).state == State::Contact);
+        CHECK(s.at(0.05, 1.5f).click);  // and it taps
+    }
+    {   // the real-size tap train: taps 0.5 s apart all count
+        Sim sm;
+        auto r = sm.run(3.0, [](double t) { return Pose3{0.0f, 0.0f, tap_depth(t, std::floor(t * 2) / 2 + 0.05, 0.03f)}; });
+        CHECK(r.clicks() >= 5);
+    }
+    for (int kind = 0; kind < 3; ++kind) {
+        Step s;
+        s.tc.p.scroll_mode = ScrollMode::Drag;
+        auto in_tap_only = [&](double dt, float d, float x) {
+            s.t += dt;
+            Input in;
+            in.t = s.t; in.tracked = true; in.extended = true; in.tip = {x, 0, d};
+            in.plane_valid = true; in.plane_point = {0, 0, 0}; in.plane_normal = {0, 0, 1}; in.plane_up = {0, 1, 0};
+            in.plane_t = s.t; in.panel_id = 1; in.tap_only = true;
+            return s.tc.update(in);
+        };
+        in_tap_only(0.01, 1.5f, 0);
+        Output o = in_tap_only(0.01, 0.5f, 0);
+        CHECK(o.state == State::Contact);
+        int clicks = 0;
+        bool scrolled = false, held = false;
+        if (kind == 0) {  // tap: click
+            o = in_tap_only(0.1, 1.5f, 0);
+            clicks += o.click;
+        } else if (kind == 1) {  // slide past the slop: cancelled, no click, no scroll
+            for (int i = 0; i < 20; ++i) {
+                o = in_tap_only(0.01, 0.5f, 0.1f * i);
+                clicks += o.click; scrolled |= o.state == State::Scroll;
+            }
+        } else {  // rest: no hold, no click
+            for (int i = 0; i < 100; ++i) {
+                o = in_tap_only(0.01, 0.3f, 0);
+                clicks += o.click; held |= o.state == State::Hold;
+            }
+        }
+        CHECK(clicks == (kind == 0 ? 1 : 0) && !scrolled && !held);
+    }
+}
+
 int main() {
+    test_retap_and_tap_only();
     test_pinch_only();
     test_tap();
     test_tap_rejects();

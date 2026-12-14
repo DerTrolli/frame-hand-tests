@@ -233,11 +233,11 @@ TEST(dot_matrix_degenerate_up) {  // up parallel to the normal: still a valid fr
     VNEAR(z, n, 1e-6f);
 }
 TEST(dot_width_and_style) {
-    NEAR(dot_width(0.0f), 0.006, 1e-7);
-    NEAR(dot_width(-0.01f), 0.006, 1e-7);
-    NEAR(dot_width(0.02f), 0.02, 1e-7);
-    NEAR(dot_width(0.5f), 0.04, 1e-7);
-    NEAR(dot_width(NAN), 0.04, 1e-7);
+    NEAR(dot_width(0.0f), 0.004, 1e-7);
+    NEAR(dot_width(-0.01f), 0.004, 1e-7);
+    NEAR(dot_width(0.03f), 0.009, 1e-7);
+    NEAR(dot_width(0.5f), 0.015, 1e-7);
+    NEAR(dot_width(NAN), 0.015, 1e-7);
     CHECK(dot_style(uint32_t(State::Hover)).cls == 0);
     CHECK(dot_style(uint32_t(State::Contact)).cls == 1);
     CHECK(dot_style(uint32_t(State::Hold)).cls == 1);

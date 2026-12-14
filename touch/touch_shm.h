@@ -62,7 +62,8 @@ struct PlaneHand {
 enum : uint32_t { kPlaneValid = 1u,
                   kPlanePinchOnly = 2u,  // (beta 6) a pinch may grab here, a finger may not press: window handles, edge margin
                   kPlaneHeld = 4u,       // (beta 6) touchd holds the plane of a press / scroll / hold / grab until it ends
-                  kPlaneMargin = 8u };   // (beta 6) the finger is just past the panel's edge (implies kPlanePinchOnly)
+                  kPlaneMargin = 8u,    // (beta 6) the finger is just past the panel's edge: a press there may only tap
+                  kPlaneTapOnly = 16u }; // (beta 6b) a keyboard: a press may only tap (a held key would auto-repeat)
 struct Planes {
     uint32_t magic;    // kPlanesMagic
     uint32_t seq;
