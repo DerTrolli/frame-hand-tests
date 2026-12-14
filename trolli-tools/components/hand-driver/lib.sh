@@ -2,13 +2,16 @@
 # Shared helpers for the hand-driver scripts (sourced, not run).
 # FHT_SEARCH_DIRS (colon separated) replaces the default search dirs (tests).
 find_driver() {  # prints the one UmeFrame driver_fht.so, or fails
-  local dirs=() d f found=()
+  local dirs=() d f found=() known="$HOME/.local/share/frame-hand-tracking/driver/fht/bin/linuxarm64/driver_fht.so"
+  # UmeFrame's own install folder: a direct check, no search.
+  if [ -z "${FHT_SEARCH_DIRS+x}" ] && [ -f "$known" ]; then realpath "$known"; return 0; fi
+  # Otherwise look only where drivers live (never the whole Steam library; no symlink following).
   if [ -n "${FHT_SEARCH_DIRS+x}" ]; then IFS=: read -r -a dirs <<<"$FHT_SEARCH_DIRS"
-  else dirs=("$HOME/.local/share/frame-hand-tracking" "$HOME/.local/share/Steam" "$HOME/.steam"); fi
+  else dirs=("$HOME/.local/share/frame-hand-tracking" "$HOME/.local/share/Steam/steamapps/common/SteamVR/drivers"); fi
   for d in "${dirs[@]}"; do
     [ -d "$d" ] || continue
     while IFS= read -r -d '' f; do found+=("$(realpath "$f")"); done \
-      < <(find -L "$d" -maxdepth 12 -type f -name driver_fht.so -path '*/fht/bin/linuxarm64/driver_fht.so' -print0 2>/dev/null)
+      < <(timeout 20 find "$d" -maxdepth 8 -type f -name driver_fht.so -path '*/fht/bin/linuxarm64/driver_fht.so' -print0 2>/dev/null)
   done
   mapfile -t found < <(printf '%s\n' "${found[@]+"${found[@]}"}" | sort -u | sed '/^$/d')
   [ "${#found[@]}" -eq 1 ] || return 1
