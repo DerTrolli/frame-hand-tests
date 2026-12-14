@@ -328,7 +328,7 @@ class LiveConfTests(unittest.TestCase):
             lc = record_poses.LiveConf(td, 27999)
             lc.apply()
             txt = open(p, "rb").read()
-            self.assertIn(b"pc_host = 127.0.0.1\npc_driver_port = 27999\nlocal_driver = 0\n", txt)
+            self.assertIn(b"pc_host = 127.0.0.1\npc_driver_port = 27999\nlocal_driver = 0\npause_when_controllers_active = 0\n", txt)
             self.assertNotIn(b"192.168.1.77", txt)
             self.assertIn(b"umetrack_backbone = ncnn_int8", txt)
             self.assertEqual(open(lc.backup, "rb").read(), CONF)

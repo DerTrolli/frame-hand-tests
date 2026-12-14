@@ -331,6 +331,19 @@ def copy_device_files(sdir):
         shutil.copytree(msrc, os.path.join(dev, "models"), dirs_exist_ok=True)
 
 
+def save_tracker_log(sdir, since):
+    """The tracker's log during the run (controller-in-hand, cameras, hand finds) next to the report."""
+    if not since or os.environ.get("FHT_NO_SYSTEMCTL"):
+        return
+    try:
+        out = subprocess.run(["journalctl", "--user", "-u", "fht-trackerd", "--since", since, "--no-pager", "-o",
+                              "short-monotonic"], capture_output=True, text=True, timeout=30).stdout
+        with open(os.path.join(sdir, "tracker.log"), "w") as f:
+            f.write(out)
+    except Exception as e:  # the report matters more than the log
+        print(f"warning: could not save the tracker's log: {e}", file=sys.stderr)
+
+
 def systemctl(action):
     if os.environ.get("FHT_NO_SYSTEMCTL") == "1":
         return
@@ -402,7 +415,10 @@ def write_manifest(sdir, manifest):
 # --live: score the tracker's own output (hand packets) on the headset, no camera images saved
 # --------------------------------------------------------------------------
 LIVE_PORT = 27880
-LIVE_KEYS = ("pc_host", "pc_driver_port", "local_driver")   # what live mode takes over in handtracking.conf
+LIVE_KEYS = ("pc_host", "pc_driver_port", "local_driver", "pause_when_controllers_active")
+# What live mode takes over in handtracking.conf. pause_when_controllers_active = 0: with local_driver = 0 the Frame's
+# driver sees no hands, so a controller that is merely on can be reported as "in hand"; the tracker then pauses that
+# side and a hand it finds there can land on the other side (the first baseline run had no left hand at all).
 SMOOTH_RE = re.compile(r"^(smooth|smoothing|meta_|aim_|interp_|max_hand_speed)")
 
 
@@ -500,7 +516,8 @@ class LiveConf:
         if text and not text.endswith("\n"):
             text += "\n"
         text += (f"# --- record_poses.py --live (temporary; the original is in {os.path.basename(self.backup)}) ---\n"
-                 f"pc_host = 127.0.0.1\npc_driver_port = {self.port}\nlocal_driver = 0\n")
+                 f"pc_host = 127.0.0.1\npc_driver_port = {self.port}\nlocal_driver = 0\n"
+                 f"pause_when_controllers_active = 0\n")
         self.applied = True     # from here on restore() must run
         self._write(text.encode())
 
@@ -685,6 +702,7 @@ def run_live(args, poses, sdir):
         print(f"{len(poses)} poses x {args.seconds:g}s. handtracking.conf now sends the tracker's hands to "
               f"127.0.0.1:{port} (original saved as {lc.backup}; restored when this ends).")
         restarted = True
+        log_since = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         systemctl("restart")
         gz = gzip.open(os.path.join(sdir, "live_results.csv.gz"), "wt", newline="")
         wr = csv.writer(gz)
@@ -755,6 +773,7 @@ def run_live(args, poses, sdir):
         signal.signal(signal.SIGTERM, old_term)
         signal.signal(signal.SIGHUP, old_hup)
         signal.signal(signal.SIGINT, old_int)
+    save_tracker_log(sdir, locals().get("log_since"))
     meta.update(finished=datetime.now().isoformat(timespec="seconds"), packets_ok=recv.ok, packets_ahead=recv.ahead,
                 packets_dup=recv.dup, packets_bad=recv.bad)
     if meta["poses"]:
