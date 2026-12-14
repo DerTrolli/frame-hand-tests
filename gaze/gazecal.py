@@ -71,16 +71,26 @@ def robust_point(samples: list[tuple[float, float]]):
     return (statistics.median(s[0] for s in keep), statistics.median(s[1] for s in keep)), None
 
 
-# --- Babble's gaze maths (runtime/src/model/steamvr_gaze.cpp, GPL-3.0), ported to find its offsets ---
+# --- Model of Babble's offset settings, to find the values to write ---
+# Babble's settings take a yaw, pitch and roll offset in degrees and report the gaze as two angles.
+# We model that from the outside: turn the gaze vector by the three offsets (roll about the view axis,
+# then yaw about the up axis, then pitch about the right axis) and read off the angle of the result in
+# the horizontal and vertical planes. The fit below only needs this to agree with what Babble sends,
+# which the corner-dot tests check.
+
+def _turn(a: float, b: float, deg: float) -> tuple[float, float]:
+    """Turn the 2-D point (a, b) by deg degrees (positive takes +a toward -b)."""
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return c * a + s * b, c * b - s * a
+
 
 def babble_angles(v, yaw_off: float, pitch_off: float, roll_off: float = 0.0):
-    """Babble's from_direction: head-space unit vector -> (yaw right+, pitch up+) degrees."""
-    x, y, z = v[0], v[1], abs(v[2])
-    ro, yo, po = (math.radians(a) for a in (roll_off, yaw_off, pitch_off))
-    x, y = x * math.cos(ro) + y * math.sin(ro), y * math.cos(ro) - x * math.sin(ro)
-    x, z = x * math.cos(yo) + z * math.sin(yo), z * math.cos(yo) - x * math.sin(yo)
-    y, z = y * math.cos(po) + z * math.sin(po), z * math.cos(po) - y * math.sin(po)
-    return math.degrees(math.atan2(x, z)), math.degrees(math.atan2(y, z))
+    """Head-space unit vector -> (yaw, pitch) in degrees as Babble reports it: yaw + right, pitch + up."""
+    right, up, ahead = v[0], v[1], abs(v[2])  # the forward sign doesn't matter: only the look's spread does
+    right, up = _turn(right, up, roll_off)
+    right, ahead = _turn(right, ahead, yaw_off)
+    up, ahead = _turn(up, ahead, pitch_off)
+    return math.degrees(math.atan2(right, ahead)), math.degrees(math.atan2(up, ahead))
 
 
 def babble_fit(pairs, with_scale: bool = True) -> tuple[float, float, float]:

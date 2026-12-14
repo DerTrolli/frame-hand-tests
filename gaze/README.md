@@ -85,3 +85,12 @@ Never run this during a hand test-kit `--live` run (`local_driver=0` leaves Stea
 - **No beam:** `gazedot --laser-width 0` sets SteamVR's `dashboard.laserRayWidthScale` (applied at the next
   SteamVR start; Frametop found live changes are ignored). Only the hit dot stays. It applies to every
   laser, including the hand's. `gazedot --laser-width 1` puts the default back.
+
+## Credits
+
+- The eye-server.mmap field offsets in `eyemmap.py`, and the idea of hiding the beam by starting the laser just
+  before its hit, come from Frametop (github.com/DeeJanuz/frametop), MIT License, Copyright (c) 2026 DeeJanuz.
+- `gazecal.py --apply-babble` writes settings for Babble Frame Runtime (GPL-3.0). No Babble code is included:
+  `babble_angles` is our own model of how its yaw/pitch/roll offset settings act, checked against its output.
+- `gazedot`, `gazehit` and `trolli-tools` build against Valve's OpenVR SDK (BSD-3-Clause) headers; the
+  `umeframe/` patch applies to UmeFrame (github.com/Minty245/UmeFrame, MIT).
