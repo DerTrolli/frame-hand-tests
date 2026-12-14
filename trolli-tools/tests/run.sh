@@ -115,6 +115,9 @@ tt install hand-driver
 check "beta install: earlier original backup is reused" '[ "$(cat "$TT_HOME/state/hand-driver/backup/driver_fht.so")" = "umeframe original" ]'
 tt install hand-driver
 check "reinstall keeps the original backup" '[ "$(cat "$TT_HOME/state/hand-driver/backup/driver_fht.so")" = "umeframe original" ]'
+echo "combined driver v2" >"$T/p/hd/driver_fht.so"; mkpayload hand-driver hd 2
+tt update hand-driver
+check "driver upgrade in place keeps UmeFrame's original as backup" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/driver_fht.so")" = "combined driver v2" ] && [ "$(cat "$TT_HOME/state/hand-driver/backup/driver_fht.so")" = "umeframe original" ]'
 echo "umeframe 1.2" >"$DRV_DIR/driver_fht.so"
 tt list
 check "UmeFrame update over our driver shows not installed" 'echo "$OUT" | grep -q "^hand-driver .*not installed"'
