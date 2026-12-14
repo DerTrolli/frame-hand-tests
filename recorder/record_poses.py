@@ -64,6 +64,9 @@ def _build():
 
     for side, k in (("right", "r"), ("left", "l")):
         H = side.capitalize() + " hand"
+        # Keep each hand on its own side: a single new hand near the middle gets its side from MediaPipe's
+        # left/right guess, which is unreliable on these cameras (the baseline's left hand came out as the right).
+        NEAR = f"about 40 centimetres in front of you, at chest height, a little to the {side} of your nose, elbow bent"
         for palm, key, txt in (("cameras", "toward", "palm facing you"),
                                ("away", "away", "back of the hand facing you")):
             for suf, t, up in _SET:
