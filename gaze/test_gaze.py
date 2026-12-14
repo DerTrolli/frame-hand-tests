@@ -484,3 +484,75 @@ def test_gazed_off_publishes_no_valid_ray(tmp_path):
         p.wait(5)
         stop.set()
         th.join()
+
+
+def test_fixation_lock_holds_still_and_breaks_the_chase():
+    st = gazed.Steady(2.0)
+    first = [st(10.0, 0.0), st(10.4, 0.2), st(9.8, -0.2)]  # land and settle
+    v = first[-1]
+    assert abs(v[0] - 10.07) < 0.01
+    # The eye chases the cursor: each look at it reads 1.5 deg further right; inside the lock nothing moves.
+    for _ in range(10):
+        assert st(v[0] - 1.5, v[1]) == v
+    # A real look elsewhere jumps at once.
+    assert st(0.0, 0.0) == (0.0, 0.0)
+
+
+def test_fixation_lock_off():
+    st = gazed.Steady(0.0)
+    st(1.0, 1.0)
+    assert st(1.2, 1.0) == (1.2, 1.0)
+
+
+# --- learning from nudges ---
+
+def test_one_lesson_moves_its_spot_halfway_and_fades_with_distance():
+    L = gazed.Lessons()
+    assert L.add((10.0, 0.0), (12.0, 1.0), now=0)
+    cy, cp = L.correction(10.0, 0.0, now=0)
+    assert abs(cy - 1.0) < 1e-6 and abs(cp - 0.5) < 1e-6
+    far = L.correction(-30.0, 0.0, now=0)
+    assert abs(far[0]) < 0.05
+
+
+def test_lessons_converge_and_old_ones_fade():
+    L = gazed.Lessons()
+    for i in range(8):
+        L.add((0.0, 0.0), (2.0, 0.0), now=0)
+    assert L.correction(0, 0, now=0)[0] > 1.7
+    assert L.correction(0, 0, now=10 * 3600)[0] < 0.1  # ten hours later they barely count
+
+
+def test_drags_are_not_lessons():
+    L = gazed.Lessons()
+    assert not L.add((0.0, 0.0), (25.0, 0.0), now=0)  # a 25 deg "correction" was a drag
+    assert not L.add((0.0, 0.0), (0.05, 0.0), now=0)  # no real move
+
+
+def test_lessons_persist(tmp_path):
+    p = str(tmp_path / "l.jsonl")
+    gazed.Lessons(p).add((1.0, 1.0), (2.0, 1.0), now=time.time())
+    assert len(gazed.Lessons(p).items) == 1
+
+
+def test_driver_lesson_reaches_gazed(tmp_path):
+    """gaze_ray.h's LessonWriter (native) -> LessonReader: the head-relative angles come through."""
+    if not shutil.which("g++"):
+        import pytest
+        pytest.skip("no g++")
+    if os.path.exists("/dev/shm/gazepinch-lesson"):
+        import pytest
+        pytest.skip("a real driver writes lessons here")
+    here = os.path.dirname(__file__)
+    exe = tmp_path / "tl"
+    subprocess.run(["g++", "-std=c++17", "-I", os.path.join(here, "umeframe"),
+                    os.path.join(here, "umeframe", "test_lesson.cpp"), "-o", str(exe)], check=True)
+    try:
+        rd = gazed.LessonReader()
+        r = subprocess.run([str(exe)], capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout
+        rd.seq = 0  # as if gazed was already running before the driver wrote
+        got = rd.poll()
+        assert got and abs(got[0][0] - 5) < 0.01 and abs(got[1][0] - 7) < 0.01 and abs(got[1][1] - 1) < 0.01
+    finally:
+        os.unlink("/dev/shm/gazepinch-lesson")
