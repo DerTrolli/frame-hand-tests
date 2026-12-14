@@ -20,10 +20,11 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import record_poses as rp  # noqa: E402
 
-VERSION = "0.7"
+VERSION = "0.8"
 IR_LED = "/sys/class/leds/mp3317-scene-illum-ir/brightness"
 GX, GY = 16, 12
-MIN_HAND = 0.04
+MIN_HAND = 0.04    # the two side-template shots (r_palm, l_palm)
+MIN_SMALL = 0.02   # every other hand shot: a fist with the thumb up measured 2.5-3.6% on the Frame
 
 # --------------------------------------------------------------------------
 # The shot sheet: edit here. Rows = lighting, columns = positions; every cell is recorded once per session.
@@ -227,7 +228,7 @@ def check_shot(shot, counts, grids, ref, templates, ir, light, expect_cameras=2)
     if shot["hands"]:
         # A hand held up in view changes at least 4% of the cameras' pictures (first Frame sessions: 6-35%; 2.6% was a
         # hand still on its way up, and as the side template it then failed every right-hand shot after it).
-        need = max(need, MIN_HAND)
+        need = max(need, MIN_HAND if shot["id"] in ("r_palm", "l_palm") else MIN_SMALL)
         res.append(("hand seen", frac >= need, f"{frac * 100:.1f}% of the picture differs from no hands (needs {need * 100:.1f}%)"
                     + ("" if frac >= need else ": hold the hand higher, in front of your chest, before the beep")))
     else:
