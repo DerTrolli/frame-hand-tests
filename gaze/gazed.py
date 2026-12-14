@@ -85,17 +85,39 @@ class RayFile:
 
 
 def load_correction():
+    """{'comb','left','right'} -> Correction (missing ones left out), and whether any was found."""
+    out = {}
     try:
         with open(CALIB_PATH) as f:
-            c = json.load(f)["comb"]["correction"]
-        return gazefit.Correction(a=c["a"], b=c["b"]), True
-    except (OSError, KeyError, ValueError):
-        return gazefit.Correction(), False
+            d = json.load(f)
+    except (OSError, ValueError):
+        return out, False
+    for k in ("comb", "left", "right"):
+        try:
+            c = d[k]["correction"]
+            out[k] = gazefit.Correction(a=c["a"], b=c["b"])
+        except (KeyError, TypeError):
+            pass
+    return out, "comb" in out
+
+
+def gaze_of(s, corr: dict, source: str):
+    """The corrected gaze. "avg": each eye through its own correction, averaged (run 2: 1.54 deg
+    leave-one-out against 1.75 for the combined gaze); one eye alone while the other is lost."""
+    if source in ("avg", "left", "right") and "left" in corr and "right" in corr:
+        eyes = [e for e in (("left",) if source == "left" else ("right",) if source == "right" else ("left", "right"))
+                if s.tracked(e)]
+        if eyes:
+            pts = [corr[e].apply(*s.eye(e)) for e in eyes]
+            return sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+    return corr.get("comb", gazefit.Correction()).apply(*s.combined)
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--print", action="store_true")
+    ap.add_argument("--source", choices=("avg", "comb", "left", "right"), default="avg",
+                    help="which gaze to use (default: both eyes, each calibrated on its own)")
     ap.add_argument("--eye-file", default=os.environ.get("GAZEPINCH_EYE_FILE", eyemmap.EYE_SERVER))
     ap.add_argument("--ray-file", default=RAY_PATH)
     a = ap.parse_args()
@@ -111,7 +133,7 @@ def main() -> int:
     ef = eyemmap.EyeFile(a.eye_file)
     steady = Steady()
     last_good = None  # (t, yaw, pitch)
-    last_n = None
+    last_t = None
     stats_t, n_pub, n_held = time.monotonic(), 0, 0
     while not stop:
         if ef.shift is None:
@@ -120,23 +142,20 @@ def main() -> int:
                 time.sleep(1.0)  # tracker idle (headset off): check again later
                 continue
             print(f"gazed: eye tracker found (layout shift {ef.shift})", flush=True)
-        n = ef.counter()
-        if n == last_n:
+        s = ef.read()
+        if s is None or s.t == last_t:  # the counter ticks faster than the eye samples (~15 Hz): go by time
             time.sleep(0.003)
             if time.monotonic() - stats_t > 10:
                 if last_good and time.clock_gettime(time.CLOCK_MONOTONIC_RAW) - last_good[0] > 2:
                     ef.shift = None  # no samples for 2 s: re-detect (SteamVR restarted?)
                 stats_t = time.monotonic()
             continue
-        last_n = n
-        s = ef.read()
-        if s is None:
-            continue
+        last_t = s.t
         ok = s.tracked("left") or s.tracked("right")
         ok = ok and max(s.openness) > 0.25
         flags = 4 if calibrated else 0
         if ok:
-            yaw, pitch = steady(*corr.apply(*s.combined))
+            yaw, pitch = steady(*gaze_of(s, corr, a.source))
             last_good = (s.t, yaw, pitch)
             ray.publish(s.t, yaw, pitch, flags | 1)
             n_pub += 1
