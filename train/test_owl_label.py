@@ -1,0 +1,77 @@
+"""Checks for owl_label.py with a stand-in detector: python3 -m unittest test_owl_label (needs numpy, opencv)."""
+import csv
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import owl_label as ol
+
+
+class Filter(unittest.TestCase):
+    def test_clean_drops_sizes_and_overlaps(self):
+        raw = [[100, 100, 200, 200, 0.3], [105, 100, 205, 198, 0.2], [0, 0, 900, 900, 0.5], [10, 10, 14, 14, 0.4]]
+        self.assertEqual(ol.clean(raw, 1056, 1024), [[100, 100, 200, 200, 0.3]])
+
+    def test_steady_hand_beats_flicker(self):
+        frames = []
+        for t in range(20):
+            boxes = [[300 + t, 400, 400 + t, 500, 0.2]]                 # the hand, drifting slowly, low score
+            if t % 5 == 0:
+                boxes.append([700, 100, 760, 160, 0.6])                 # a false box that flickers, high score
+            if t >= 4:
+                boxes.append([100, 800, 180, 880, 0.15])                # resting hand in the lap
+            frames.append(boxes)
+        hand, other = ol.choose(ol.link(frames), 20, want=1)
+        self.assertEqual(len(hand), 1)
+        self.assertEqual(len(hand[0]), 20)
+        self.assertEqual(hand[0][0][1][:2], [300, 400])
+        self.assertEqual(len(other), 1)                                  # the lap hand is kept as "other", the flicker is gone
+        self.assertEqual(other[0][0][1][0], 100)
+
+    def test_gap_is_bridged(self):
+        frames = [[[300, 400, 400, 500, 0.2]] if t not in (5, 6) else [] for t in range(12)]
+        self.assertEqual(len(ol.link(frames)), 1)
+
+
+class EndToEnd(unittest.TestCase):
+    def test_session_with_fake_detector(self):
+        with tempfile.TemporaryDirectory() as td:
+            sdir = os.path.join(td, "shots", "20261214_000000_C_test")
+            w, h = 320, 240
+            for take in ("ref", "r_palm"):
+                d = os.path.join(sdir, take)
+                os.makedirs(d)
+                rows = []
+                with open(os.path.join(d, "cam3.raw"), "wb") as f:
+                    for i in range(30):
+                        rows.append(("3", i, i * 11_000_000, w, h, f.tell()))
+                        f.write(np.full((h, w), 100 if take == "ref" else 110, np.uint8).tobytes())
+                with open(os.path.join(d, "frames.csv"), "w", newline="") as f:
+                    wr = csv.writer(f)
+                    wr.writerow(["node", "seq", "timestamp_ns", "width", "height", "file_offset"])
+                    wr.writerows(rows)
+            with open(os.path.join(sdir, "manifest.json"), "w") as f:
+                json.dump(dict(cameras={"3": {"role": "slam_left"}}, rejected=[],
+                               poses=[dict(id="ref", extra=dict(hands={})), dict(id="r_palm", extra=dict(hands={"right": "cameras"}))]), f)
+
+            def det(img, thr):
+                return [[100.0, 80.0, 150.0, 130.0, 0.25]] if img.mean() > 105 else []
+
+            out = os.path.join(td, "boxes")
+            self.assertEqual(ol.main([os.path.join(td, "shots"), "--out", out], det=det), 0)
+            lines = [json.loads(x) for x in open(os.path.join(out, "20261214_000000_C_test", "r_palm.jsonl"))]
+            self.assertEqual(len(lines), 10)
+            self.assertTrue(all(x["boxes"][0]["side"] == "right" and x["boxes"][0]["role"] == "hand" for x in lines))
+            rows = json.load(open(os.path.join(out, "summary.json")))
+            st = {r["take"]: r["cameras"]["slam_left"] for r in rows}
+            self.assertEqual((st["r_palm"]["all_hands"], st["r_palm"]["frames"], st["ref"]["raw_any"]), (10, 10, 0))
+            self.assertTrue(os.listdir(os.path.join(out, "20261214_000000_C_test", "overlay")))
+
+
+if __name__ == "__main__":
+    unittest.main()
