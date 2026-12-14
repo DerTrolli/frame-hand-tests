@@ -27,7 +27,7 @@ Once the repository is public, no token is needed and the first command just wor
 | Frame Cord | Discord on the Frame, with Go Live of your game | ready |
 | Gaze select | Look and pinch to click; double blink toggles it; Trolli Tools dashboard tab | beta (try mode) |
 | Touch | Tap and scroll SteamVR panels with your finger | coming soon |
-| Hand driver | Shared driver that Gaze select and Touch need (installed for you) | coming soon |
+| Hand driver | Shared driver that Gaze select and Touch need (installed for you) | beta |
 | Hand tracking | Improved hand tracking | in development |
 
 New features never switch themselves on at install. `trolli-tools try gaze` turns Gaze select on for

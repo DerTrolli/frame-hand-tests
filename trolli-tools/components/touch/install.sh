@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Runs Touch's own installer. The hand driver is already in place (same file),
-# so this installs touchd, enables it and sets touch = right.
+# Runs Touch's own installer in files-only mode: the hand driver is already in
+# place (same file), touchd and its unit are copied, nothing is enabled and
+# driver.txt is not changed (touch stays off).
 set -euo pipefail
 [ -f "$TT_PAYLOAD/install.sh" ] || { echo "payload has no install.sh" >&2; exit 1; }
-bash "$TT_PAYLOAD/install.sh" --pkg "$TT_PAYLOAD" --enable-touchd --touch "${TT_TOUCH_HAND:-right}"
+bash "$TT_PAYLOAD/install.sh" --pkg "$TT_PAYLOAD"

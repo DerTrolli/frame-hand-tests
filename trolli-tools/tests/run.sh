@@ -85,8 +85,8 @@ setup
 tt install touch
 check "touch installs hand driver first" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/driver_fht.so")" = "combined driver v1" ]'
 check "original driver backed up" '[ "$(cat "$TT_HOME/state/hand-driver/backup/driver_fht.so")" = "umeframe original" ]'
-check "touchd installed and enabled" '[ -x "$HOME/.local/bin/touchd" ] && grep -q "enable --now touchd.service" "$FAKE_NET/systemctl.log"'
-check "touch = right set" 'grep -q "^touch = right" "$HOME/.config/frame-hand-tracking/driver.txt"'
+check "touchd installed but not enabled" '[ -x "$HOME/.local/bin/touchd" ] && ! grep -q "enable" "$FAKE_NET/systemctl.log"'
+check "touch setting left alone (stays off)" '! grep -qs "^touch" "$HOME/.config/frame-hand-tracking/driver.txt"'
 tt list
 check "both show installed" 'echo "$OUT" | grep -q "^touch .*installed b1$" && echo "$OUT" | grep -q "^hand-driver .*installed 1$"'
 tt uninstall hand-driver
@@ -181,6 +181,17 @@ unset TT_NO_SELF_UPDATE
 echo 7.7.7 >"$T/root/VERSION"; mkhub "$(printf 'f%.0s' {1..40})"
 OUT="$(bash "$HOME/.local/bin/trolli-tools" list 2>&1)"
 check "self-update works without a token" 'echo "$OUT" | grep -q "updated to 7.7.7"'
+teardown
+
+# 6c. the bundled real payloads unpack and pass their own checksums
+setup
+for c in hand-driver touch gaze; do cp "$REPO/components/$c/component.conf" "$TT_ROOT/components/$c/component.conf"; done
+sed -i "s/^available=.*/available=yes/" "$TT_ROOT/components/touch/component.conf"
+tt install gaze touch
+check "real payloads: gaze + hand driver + touch install" '[ "$RC" = 0 ] && cmp -s "$DRV_DIR/driver_fht.so" <(tar -xzOf "$REPO"/payloads/hand-driver-*.tar.gz --wildcards "*/driver_fht.so") && [ -x "$HOME/.local/bin/touchd" ]'
+check "real payloads: nothing switched on" '! grep -q enable "$FAKE_NET/systemctl.log" && ! grep -qsE "^(touch|gaze_aim)" "$HOME/.config/frame-hand-tracking/driver.txt"'
+tt uninstall touch gaze hand-driver
+check "real payloads: full removal restores UmeFrame" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/driver_fht.so")" = "umeframe original" ]'
 teardown
 
 # 7. gaze select: install (off), timed trial, stop, remove
