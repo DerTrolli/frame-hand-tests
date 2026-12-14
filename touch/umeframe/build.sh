@@ -21,7 +21,7 @@ fi
 
 cd "$UME"
 git checkout -q -- drivers/steamvr/driver_fht.cpp   # start from pristine v1.1.4
-cp "$FHT/gaze/umeframe/gaze_ray.h" "$FHT/touch/touch_logic.h" "$FHT/touch/touch_shm.h" "$DRV/"
+cp "$FHT/gaze/umeframe/gaze_ray.h" "$FHT/gaze/umeframe/trolli_mode.h" "$FHT/touch/touch_logic.h" "$FHT/touch/touch_shm.h" "$DRV/"
 patch -p1 --no-backup-if-mismatch < "$FHT/gaze/umeframe/gaze_aim-v1.1.4.patch"
 patch -p1 --no-backup-if-mismatch < "$HERE/touch-v1.1.4.patch"
 

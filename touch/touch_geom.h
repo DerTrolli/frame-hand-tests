@@ -3,6 +3,7 @@
 //   - hit acceptance, signed depth (normal flip) and choosing the best hit across overlays
 //   - the panel "up" from the UV gradient (and its fallback), the dot's transform, width and colour
 //   - touchd.conf parsing
+//   - the IPC call budget (IpcBudget) and the --record CSV formatting
 //   - a dependency-free PNG encoder (for the dot picture)
 //
 // Space: SteamVR raw tracking space, metres (see touch_shm.h). Vectors are touch::Vec3 (touch_logic.h).
@@ -15,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <set>
 #include <sstream>
@@ -176,7 +178,8 @@ struct Config {
     bool use_candidates = true;
     bool dot = true;
     float v_sign = 1.f;
-    double hz = 120;
+    double hz = 60;
+    int ipc_budget = 300;  // IVROverlay/IVRSystem calls per second touchd may spend
 };
 
 inline std::string trim(std::string s) {
@@ -234,8 +237,105 @@ inline Config parse_config(const std::string& text) {
         else if (k == "dot") { if (parse_bool(v, b)) c.dot = b; }
         else if (k == "v_sign") { if (parse_double(v, d) && d != 0) c.v_sign = d < 0 ? -1.f : 1.f; }
         else if (k == "hz") { if (parse_double(v, d)) c.hz = std::clamp(d, 10.0, 500.0); }
+        else if (k == "ipc_budget") { if (parse_double(v, d)) c.ipc_budget = int(std::clamp(d, 20.0, 100000.0)); }
     }
     return c;
+}
+
+// ---------------------------------------------------------------- IPC budget
+// Every IVROverlay / IVRSystem call touchd makes is counted here. Calls are counted in one-second windows (the
+// caller passes the time); when `limit` calls are used up inside a window, exhausted() is true until the window
+// rolls over. last_second() is the number of calls of the previous full window (what --record logs).
+class IpcBudget {
+public:
+    explicit IpcBudget(int limit = 300) : limit_(limit > 0 ? limit : 1) {}
+    void set_limit(int limit) { limit_ = limit > 0 ? limit : 1; }
+    int limit() const { return limit_; }
+    // Advance the clock; rolls the window when a second has passed (a gap of 2 s or more means the last window is empty).
+    void tick(double now) {
+        if (start_ < 0) { start_ = now; return; }
+        if (now - start_ >= 1.0) {
+            last_ = now - start_ < 2.0 ? count_ : 0;
+            count_ = 0;
+            start_ = now;
+        }
+    }
+    void count(int n = 1) { count_ += n; total_ += uint64_t(n); }
+    bool exhausted() const { return count_ >= limit_; }
+    int used() const { return count_; }
+    int last_second() const { return last_; }
+    uint64_t total() const { return total_; }
+    // Call when a tick was skipped because of exhaustion: returns true at most once a minute (the caller logs then).
+    bool should_log(double now) {
+        if (next_log_ >= 0 && now < next_log_) return false;
+        next_log_ = now + 60.0;
+        return true;
+    }
+
+private:
+    int limit_, count_ = 0, last_ = 0;
+    uint64_t total_ = 0;
+    double start_ = -1, next_log_ = -1;
+};
+
+// ---------------------------------------------------------------- --record CSV
+// One row per tick. Per hand (L then R): tip flags, driver state, tip, dir, the driver's depth, hit, overlay index,
+// hit point, normal, touchd's depth, uv. Non-finite numbers (and the hit fields without a hit) are left empty.
+struct RecordHand {
+    uint32_t flags = 0, state = 0;
+    Vec3 tip, dir;
+    float driver_depth = NAN;
+    bool hit = false;
+    int overlay = -1;
+    Vec3 point, normal;
+    float depth = NAN, u = NAN, v = NAN;
+};
+
+inline std::string record_header() {
+    std::string h = "t,mode,ipc_calls_last_s";
+    for (const char* s : {"L", "R"}) {
+        const std::string p = std::string(",") + s + "_";
+        for (const char* c : {"flags", "state", "tip_x", "tip_y", "tip_z", "dir_x", "dir_y", "dir_z", "driver_depth", "hit",
+                              "overlay", "point_x", "point_y", "point_z", "normal_x", "normal_y", "normal_z",
+                              "touchd_depth", "u", "v"})
+            h += p + c;
+    }
+    return h;
+}
+
+inline void record_num(std::string& out, double v, const char* fmt) {
+    out += ',';
+    if (!std::isfinite(v)) return;
+    char b[48];
+    std::snprintf(b, sizeof b, fmt, v);
+    out += b;
+}
+inline void record_hand(std::string& out, const RecordHand& r) {
+    char b[48];
+    std::snprintf(b, sizeof b, ",%u,%u", unsigned(r.flags), unsigned(r.state));
+    out += b;
+    for (float f : {r.tip.x, r.tip.y, r.tip.z, r.dir.x, r.dir.y, r.dir.z, r.driver_depth}) record_num(out, f, "%.4f");
+    out += r.hit ? ",1" : ",0";
+    if (!r.hit) {
+        out += ",-1";
+        for (int i = 0; i < 9; ++i) out += ',';  // point(3) normal(3) depth u v
+        return;
+    }
+    std::snprintf(b, sizeof b, ",%d", r.overlay);
+    out += b;
+    for (float f : {r.point.x, r.point.y, r.point.z, r.normal.x, r.normal.y, r.normal.z, r.depth, r.u, r.v})
+        record_num(out, f, "%.4f");
+}
+// One complete line, ending in '\n'.
+inline std::string record_line(double t, const char* mode, int ipc_last_s, const RecordHand& l, const RecordHand& r) {
+    std::string out;
+    char b[64];
+    std::snprintf(b, sizeof b, "%.3f,%s,%d", t, mode, ipc_last_s);
+    out = b;
+    record_hand(out, l);
+    record_hand(out, r);
+    out += '\n';
+    return out;
 }
 
 // ---------------------------------------------------------------- PNG (stored deflate blocks, no dependencies)

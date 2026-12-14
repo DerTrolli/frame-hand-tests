@@ -256,7 +256,7 @@ TEST(dot_visibility) {
 // ---------------------------------------------------------------- config
 TEST(config_defaults) {
     const Config c = parse_config("");
-    CHECK(c.use_candidates && c.dot && c.v_sign == 1.f && c.hz == 120 && c.extra_keys.empty() && c.exclude.empty());
+    CHECK(c.use_candidates && c.dot && c.v_sign == 1.f && c.hz == 60 && c.extra_keys.empty() && c.exclude.empty());
 }
 TEST(config_full) {
     const Config c = parse_config(
@@ -285,13 +285,13 @@ TEST(config_bad_values_keep_defaults) {
         "no equals sign\n"
         "= novalue\n"
         "overlays =\n");
-    CHECK(c.dot && c.use_candidates && c.v_sign == 1.f && c.hz == 120 && c.extra_keys.empty());
+    CHECK(c.dot && c.use_candidates && c.v_sign == 1.f && c.hz == 60 && c.extra_keys.empty());
     CHECK(parse_config("hz = 5").hz == 10);      // clamped
     CHECK(parse_config("hz = 9999").hz == 500);
     CHECK(parse_config("v_sign = -0.5").v_sign == -1.f);
     CHECK(parse_config("dot = 0").dot == false);
     CHECK(parse_config("dot = TRUE").dot == true);
-    CHECK(parse_config("hz = 60x").hz == 120);   // trailing junk: ignored, not half-parsed
+    CHECK(parse_config("hz = 60x").hz == 60);   // trailing junk: ignored, not half-parsed
     CHECK(parse_config("#dot = 0").dot == true);
     CHECK(parse_config("dot = 0 = 1").dot == true);  // "0 = 1" is not a bool
     CHECK(parse_config("dot=0\ndot=1").dot == true);  // last wins
@@ -403,6 +403,71 @@ TEST(png_multi_block_and_corruption) {
     CHECK(!decode_png(bad).ok);
     const Decoded e = decode_png(png_encode_rgba(1, 1, {1, 2, 3, 4}));
     CHECK(e.ok && e.pixels == (std::vector<uint8_t>{1, 2, 3, 4}));
+}
+
+TEST(ipc_budget_window) {
+    IpcBudget b(5);
+    b.tick(10.0);
+    CHECK(!b.exhausted() && b.last_second() == 0);
+    b.count(4);
+    CHECK(!b.exhausted() && b.used() == 4);
+    b.count();
+    CHECK(b.exhausted());
+    b.tick(10.5);
+    CHECK(b.exhausted());  // same window
+    b.count(3);            // over-spending (housekeeping) is still counted
+    b.tick(11.01);
+    CHECK(!b.exhausted() && b.used() == 0 && b.last_second() == 8);
+    b.count(2);
+    b.tick(13.5);  // a gap of 2 s or more: the last window is empty
+    CHECK(b.last_second() == 0 && b.used() == 0);
+    CHECK(b.total() == 10);
+    b.set_limit(0);
+    CHECK(b.limit() == 1);
+}
+TEST(ipc_budget_log_once_a_minute) {
+    IpcBudget b(1);
+    CHECK(b.should_log(100.0));
+    CHECK(!b.should_log(100.1));
+    CHECK(!b.should_log(159.9));
+    CHECK(b.should_log(160.0));
+}
+TEST(config_ipc_budget) {
+    CHECK(parse_config("").ipc_budget == 300);
+    CHECK(parse_config("ipc_budget = 150").ipc_budget == 150);
+    CHECK(parse_config("ipc_budget = 1").ipc_budget == 20);
+    CHECK(parse_config("ipc_budget = abc").ipc_budget == 300);
+}
+static std::vector<std::string> split_csv(const std::string& line) {
+    std::vector<std::string> v;
+    std::string cur;
+    for (char c : line) {
+        if (c == ',' || c == '\n') { v.push_back(cur); cur.clear(); }
+        else cur += c;
+    }
+    if (!cur.empty()) v.push_back(cur);
+    return v;
+}
+TEST(record_csv) {
+    const auto hdr = split_csv(record_header() + "\n");
+    CHECK(hdr.size() == 43);
+    CHECK(hdr[0] == "t" && hdr[1] == "mode" && hdr[2] == "ipc_calls_last_s");
+    CHECK(hdr[3] == "L_flags" && hdr[22] == "L_v" && hdr[23] == "R_flags" && hdr[42] == "R_v");
+    RecordHand l, r;
+    l.flags = 7; l.state = 2; l.tip = {0.1f, 0.2f, 0.3f}; l.dir = {0, 0, -1}; l.driver_depth = 0.05f;
+    l.hit = true; l.overlay = 3; l.point = {1, 2, 3}; l.normal = {0, 0, 1}; l.depth = 0.0123f; l.u = 0.25f; l.v = 0.75f;
+    r.flags = 1;  // tracked only, no hit, NaN depth
+    const std::string line = record_line(12.3456, "touch", 281, l, r);
+    CHECK(line.back() == '\n');
+    const auto f = split_csv(line);
+    CHECK(f.size() == 43);
+    CHECK(f[0] == "12.346" && f[1] == "touch" && f[2] == "281");
+    CHECK(f[3] == "7" && f[4] == "2" && f[5] == "0.1000" && f[10] == "-1.0000" && f[11] == "0.0500");
+    CHECK(f[12] == "1" && f[13] == "3" && f[14] == "1.0000" && f[19] == "1.0000");
+    CHECK(f[20] == "0.0123" && f[21] == "0.2500" && f[22] == "0.7500");
+    CHECK(f[23] == "1" && f[24] == "0" && f[25] == "0.0000");  // R: flags, state, tip x
+    CHECK(f[31] == "" && f[32] == "0" && f[33] == "-1");       // NaN driver depth empty; no hit
+    for (int i = 34; i < 43; ++i) CHECK(f[i].empty());
 }
 
 int main() {
