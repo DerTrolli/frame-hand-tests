@@ -269,6 +269,23 @@ tt uninstall touch
 check "uninstall touch removes the test script" '[ "$RC" = 0 ] && [ ! -e "$HOME/.local/share/trolli-tools/touch" ]'
 teardown
 
+# 6g. combined update: shared driver first, nothing reported wrongly, no double install
+setup
+tt install touch
+echo "combined driver v2" >"$T/p/hd/driver_fht.so"; cp "$T/p/hd/driver_fht.so" "$T/p/touch/"
+(cd "$T/p/touch" && sha256sum driver_fht.so touchd touchd.service >SHA256SUMS)
+mkpayload hand-driver hd 2; mkpayload touch touch b2
+tt update --yes
+check "update: hand driver first, no false 'not installed'" '[ "$RC" = 0 ] && ! echo "$OUT" | grep -q "not installed" && [ "$(echo "$OUT" | grep -n "installing Hand driver" | cut -d: -f1)" -lt "$(echo "$OUT" | grep -n "installing Touch" | cut -d: -f1)" ]'
+tt list
+check "update: both at the new version" 'echo "$OUT" | grep -q "^hand-driver .*installed 2$" && echo "$OUT" | grep -q "^touch .*installed b2$"'
+tt install touch
+check "install of an up-to-date tool does nothing" '[ "$RC" = 0 ] && echo "$OUT" | grep -q "up to date (b2)" && ! echo "$OUT" | grep -q "installing"'
+echo "combined driver v3" >"$T/p/hd/driver_fht.so"; mkpayload hand-driver hd 3
+tt install touch
+check "install brings an outdated shared driver up first" 'echo "$OUT" | grep -q "needs the newest Hand driver first" && [ "$(cat "$DRV_DIR/driver_fht.so")" = "combined driver v3" ]'
+teardown
+
 # 7. gaze select: install (off), timed trial, stop, remove
 setup
 tt install gaze

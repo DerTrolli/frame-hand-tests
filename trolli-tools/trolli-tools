@@ -174,14 +174,27 @@ run_adapter() {  # run_adapter ID SCRIPT TMPDIR [args]
     bash "$script" "$@"
 }
 
+# up_to_date ID: installed and at the newest version.
+up_to_date() {
+  local cur new
+  cur="$(installed_version "$1")" || return 1
+  new="$(latest_version "$1")"
+  [ -z "$new" ] || [ "$new" = "$cur" ]
+}
+
+# do_install ID [force]: installs or updates ID. Without force, a tool that is
+# already up to date is left alone. What it needs is installed or updated first,
+# so a shared part (the hand driver) is never replaced by a tool's own installer.
 do_install() {
-  local id="$1" name req r tmp rc ver
+  local id="$1" force="${2:-}" name req r tmp rc ver
   valid_id "$id" || { warn "unknown tool: $id (try: trolli-tools list)"; return 1; }
   name="$(conf_get "$id" name)"
   available "$id" || { warn "$name is not ready yet."; return 1; }
   for r in $(conf_get "$id" requires | tr ',' ' '); do
-    installed_version "$r" >/dev/null || { info "$name needs $(conf_get "$r" name) first."; do_install "$r" || return 1; }
+    if ! installed_version "$r" >/dev/null; then info "$name needs $(conf_get "$r" name) first."; do_install "$r" || return 1
+    elif ! up_to_date "$r"; then info "$name needs the newest $(conf_get "$r" name) first."; do_install "$r" || return 1; fi
   done
+  if [ -z "$force" ] && up_to_date "$id"; then info "$name is up to date ($(installed_version "$id"))."; return 0; fi
   tmp="$(mktemp -d)"
   get_payload "$tmp" "$id" || { rm -rf "$tmp"; return 1; }
   info "installing $name..."
@@ -220,14 +233,17 @@ do_uninstall() {
 }
 
 do_update() {
-  local ids=("$@") id cur new rc=0
+  local ids=("$@") id rc=0 first=() rest=()
   [ ${#ids[@]} -gt 0 ] || mapfile -t ids < <(installed_ids)
   [ ${#ids[@]} -gt 0 ] || { info "Nothing installed yet."; return 0; }
+  # Parts other tools need (the hand driver) go first.
   for id in "${ids[@]}"; do
+    if all_ids | { while read -r o; do case ",$(conf_get "$o" requires)," in *",$id,"*) exit 0 ;; esac; done; exit 1; }
+    then first+=("$id"); else rest+=("$id"); fi
+  done
+  for id in "${first[@]+"${first[@]}"}" "${rest[@]+"${rest[@]}"}"; do
     valid_id "$id" || { warn "unknown tool: $id"; rc=1; continue; }
-    cur="$(installed_version "$id")" || { info "$(conf_get "$id" name) is not installed."; continue; }
-    new="$(latest_version "$id")"
-    if [ -n "$new" ] && [ "$new" = "$cur" ]; then info "$(conf_get "$id" name) is up to date ($cur)."; continue; fi
+    installed_version "$id" >/dev/null || { info "$(conf_get "$id" name) is not installed."; continue; }
     do_install "$id" || rc=1
   done
   return $rc
@@ -322,7 +338,7 @@ tool_menu() {
     ask "> " || return
     case "$REPLY" in
       i|I) [ -z "$cur" ] && confirm "Install $name?" && do_install "$id" ;;
-      u|U) [ -n "$cur" ] && confirm "Update $name?" && do_install "$id" ;;
+      u|U) [ -n "$cur" ] && confirm "Update $name?" && do_install "$id" force ;;
       r|R) [ -n "$cur" ] && confirm "Remove $name?" && do_uninstall "$id" ;;
       t|T) [ -n "$cur" ] && do_try "$id" ;;
       s|S) [ -n "$cur" ] && do_stop "$id" ;;
