@@ -20,7 +20,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import record_poses as rp  # noqa: E402
 
-VERSION = "0.1"
+VERSION = "0.2"
 IR_LED = "/sys/class/leds/mp3317-scene-illum-ir/brightness"
 GX, GY = 16, 12
 
@@ -188,12 +188,13 @@ def overlap(a, b):
     return inter / union if union else 0.0
 
 
-def check_shot(shot, counts, grids, ref, templates, ir, light):
+def check_shot(shot, counts, grids, ref, templates, ir, light, expect_cameras=2):
     """[(name, ok, text)]: ok None = information only. `ref` and `templates` may be missing early in a session."""
     res = []
     n = [v for v in counts.values()]
-    ok = len(n) >= 2 and min(n) > 0 and min(n) >= 0.8 * max(n)
-    res.append(("cameras", ok, f"{len(n)} cameras, {min(n) if n else 0}-{max(n) if n else 0} frames each"))
+    need = 20 * shot["seconds"]  # the cameras run at different rates (60 and 90 a second seen): each needs 20 a second
+    ok = len(n) >= expect_cameras and min(n) >= need
+    res.append(("cameras", ok, f"{len(n)} cameras, {min(n) if n else 0}-{max(n) if n else 0} frames each (needs {need})"))
     bright = mean([mean(g) for g in grids.values()])
     if ir is not None:
         want_on = LIGHTS[light][1] == "ir_on"
@@ -319,7 +320,8 @@ class Session:
             rp.tone(660, 300)
         frames = clip_frames(pdir) if sum(res["counts"].values()) else {}
         grids = clip_grids(frames)
-        checks = check_shot(s, res["counts"], grids, self.ref, self.templates, read_ir(), self.light)
+        checks = check_shot(s, res["counts"], grids, self.ref, self.templates, read_ir(), self.light,
+                            expect_cameras=max(2, len(self.recv.nodes)))
         write_preview(os.path.join(self.sdir, "preview", s["id"] + ".png"), frames)
         ok = all(c[1] is not False for c in checks)
         self.last = dict(res=res, grids=grids, checks=checks, ok=ok)
@@ -551,7 +553,7 @@ def main(argv=None):
     s = sub.add_parser("send")
     s.add_argument("cmd")
     s.add_argument("--session")
-    s.add_argument("--wait", type=float, default=60.0)
+    s.add_argument("--wait", type=float, default=60.0, help="seconds to wait for the answer (quit: for the end of compression)")
     a = ap.parse_args(argv)
     if a.what == "sheet":
         print(sheet_markdown())

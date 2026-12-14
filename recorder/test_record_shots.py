@@ -25,7 +25,7 @@ def grids(blobs_by_node, base=60):
 RIGHT, LEFT = [(200, 80, 280, 180, 200)], [(40, 80, 120, 180, 200)]
 REF = grids({"0": [], "1": []})
 TPL = {"right": rs.activity(grids({"0": RIGHT, "1": RIGHT}), REF), "left": rs.activity(grids({"0": LEFT, "1": LEFT}), REF)}
-COUNTS = {"0": 300, "1": 298}
+COUNTS = {"0": 300, "1": 450}
 
 
 def shot(i):
@@ -72,7 +72,9 @@ class Checks(unittest.TestCase):
         self.assertIs(result(rs.check_shot(rs.REF, COUNTS, REF, None, {}, 900, "A"))["infrared"], False)
 
     def test_missing_camera(self):
-        self.assertIs(result(rs.check_shot(rs.REF, {"0": 300, "1": 100}, REF, None, {}, None, "C"))["cameras"], False)
+        self.assertIs(result(rs.check_shot(rs.REF, {"0": 300, "1": 40}, REF, None, {}, None, "C"))["cameras"], False)
+        self.assertIs(result(rs.check_shot(rs.REF, {"0": 180, "1": 270}, REF, None, {}, None, "C"))["cameras"], True)
+        self.assertIs(result(rs.check_shot(rs.REF, {"0": 180, "1": 270}, REF, None, {}, None, "C", expect_cameras=4))["cameras"], False)
 
     def test_preview_png(self):
         with tempfile.TemporaryDirectory() as td:
@@ -114,7 +116,7 @@ class EndToEnd(unittest.TestCase):
                 send("go")
                 self.assertIn("l_palm", send("keep"))
                 self.assertIn("All shots done", send("skip"))
-                subprocess.run([sys.executable, me, "send", "quit", "--session", out, "--wait", "1"], capture_output=True)
+                subprocess.run([sys.executable, me, "send", "quit", "--session", out, "--wait", "30"], capture_output=True)
                 self.assertEqual(p.wait(timeout=60), 0)
             finally:
                 fake.stop = True
