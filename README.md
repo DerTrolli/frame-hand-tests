@@ -6,7 +6,16 @@ when I point straight ahead?" or "does it read my middle finger as my index fing
 setting or model change actually helps. The same labelled recordings can later train a small correction step on
 top of UmeTrack.
 
-Status: work in progress. Tested only against simulated camera data so far.
+> **Work in progress.** A personal project: trying out how far hand tracking on my own Steam Frame can be
+> improved for my use. Expect rough edges and breaking changes. Not affiliated with Valve, Meta or the UmeFrame
+> authors.
+>
+> **Built with Claude.** The code and docs here were written by [Claude](https://claude.ai) (Anthropic's AI) under
+> my direction, and tested on my headset as noted in each change.
+
+Status: the on-headset live scoring has run on a Frame; the recorder's raw mode and the bench are tested against
+simulated data and Meta's public UmeTrack sample recording. The `umeframe/` tracker patch is built and tested
+offline, not yet on a Frame.
 
 ## Pieces
 
@@ -77,7 +86,16 @@ python3 bench/tests/test_bench.py              # after setup_bench.sh; needs num
 The decoder is checked against packets made by UmeFrame's own encoder: `recorder/tests/fixtures.bin`, rebuilt with
 `g++ -std=c++17 -I$UME/src -I$UME/include recorder/tests/gen_fixtures.cpp $UME/src/output/packet.cpp -o gen_fixtures`.
 
-## Credits
+## Licence and credits
 
-Built on UmeFrame by Minty and Lumince (MIT). UmeTrack is Meta's research model (CC BY-NC 4.0). MediaPipe Hands is
-Google's (Apache-2.0).
+This repository's own code is under the MIT licence (`LICENSE`).
+
+| Used | By | Licence | How |
+|---|---|---|---|
+| [UmeFrame](https://github.com/Minty245/UmeFrame) | Minty and Lumince | MIT | `umeframe/patches/` are changes to its code (MIT); the bench builds against a pinned checkout fetched by `tools/setup_bench.sh` |
+| [UmeTrack](https://github.com/facebookresearch/UmeTrack) model and sample data | Meta | CC BY-NC 4.0 (non-commercial) | Never included here. Models come from your own headset or are built on your machine; `bench/tools/convert_umetrack.py` reads a local checkout |
+| MediaPipe Hands models | Google | Apache-2.0 | Fetched with UmeFrame |
+| ONNX Runtime / ncnn | Microsoft / Tencent | MIT / BSD-3-Clause | Downloaded or built by the setup script and CI |
+
+The patched tracker built by CI contains no UmeTrack model files. Anything trained or built from UmeTrack stays
+non-commercial.

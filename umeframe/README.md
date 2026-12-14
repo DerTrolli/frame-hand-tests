@@ -1,6 +1,6 @@
 # Patches to UmeFrame's tracker
 
-Applied on top of UmeFrame at the commit in `UPSTREAM`; CI (`.github/workflows/build-tracker.yml`) builds the Frame
+Changes to UmeFrame (MIT, by Minty and Lumince), applied on top of the commit in `UPSTREAM`; CI (`.github/workflows/build-tracker.yml`) builds the Frame
 binary with them. Meant to be offered upstream to UmeFrame once tested on a Frame.
 
 ## 0001: left/right test for new hands
