@@ -17,7 +17,7 @@ If the repository is ever private again, set `TT_TOKEN` to a read-only fine-grai
 |---|---|---|
 | Frame Cord | Discord on the Frame, with Go Live of your game | ready |
 | Gaze select | Look and pinch to click; double blink toggles it; Trolli Tools dashboard tab | beta (try mode) |
-| Touch | Tap and scroll SteamVR panels with your finger | coming soon |
+| Touch | Tap and scroll SteamVR panels with your finger | beta (installs switched off) |
 | Hand driver | Shared driver that Gaze select and Touch need (installed for you) | beta |
 | Hand tracking | Improved hand tracking | in development |
 
@@ -33,6 +33,8 @@ trolli-tools update            # every installed tool
 trolli-tools uninstall touch
 trolli-tools try gaze 10       # switch on for 10 minutes, then off
 trolli-tools stop gaze
+trolli-tools mode              # show the input mode
+trolli-tools mode gaze+touch   # hand, gaze, touch or gaze+touch (same as --set; needs Gaze select)
 ```
 
 Trolli Tools checks for a newer version of itself each time it starts (one small request; it downloads only when something changed). It never needs sudo.

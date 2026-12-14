@@ -9,6 +9,8 @@
 #   trolli-tools uninstall ID...   remove tools
 #   trolli-tools try ID [MINUTES]  switch a tool on for a while (default 10 min), then off
 #   trolli-tools stop ID           end a trial early
+#   trolli-tools mode [MODE]       show or set the input mode: hand, gaze, touch, gaze+touch
+#                                  (same as --set MODE; needs Gaze select, which has the switch)
 #   trolli-tools self-update       refresh Trolli Tools itself
 #   trolli-tools --version
 # Options: -y / --yes  do not ask before changing things (for scripts and SSH).
@@ -281,6 +283,20 @@ do_stop() {
   TT_STATE="$STATE/$1" bash "$TT_ROOT/components/$1/stop.sh"
 }
 
+# The input mode lives in the Trolli Tools tab (part of Gaze select); this forwards to it.
+TAB="$HOME/.local/share/trolli-tools/gaze/tab/trolli-tools"
+do_mode() {
+  local f="${TROLLI_CONFIG:-$HOME/.config/trolli-tools}/mode"
+  if [ $# -eq 0 ]; then
+    if [ -s "$f" ]; then say "mode: $(head -n1 "$f")"; else say "mode: hand (never switched)"; fi
+    return 0
+  fi
+  case "$1" in hand|gaze|touch|gaze+touch) ;; *) warn "mode must be hand, gaze, touch or gaze+touch"; return 1 ;; esac
+  [ -x "$TAB" ] || { warn "Mode switching comes with Gaze select: trolli-tools install gaze"; return 1; }
+  log "mode $1"
+  "$TAB" --set "$1"
+}
+
 # ---- menu -----------------------------------------------------------------
 header() {
   say ""
@@ -370,6 +386,7 @@ main() {
     uninstall|remove) [ $# -gt 0 ] || die "uninstall needs a tool id"
              rc=0; for a in "$@"; do do_uninstall "$a" || rc=1; done; return $rc ;;
     try) [ $# -ge 1 ] || die "try needs a tool id"; do_try "$@" ;;
+    mode|--set) do_mode "$@" ;;
     stop) [ $# -eq 1 ] || die "stop needs a tool id"; do_stop "$1" ;;
     *) die "unknown command: $cmd (try --help)" ;;
   esac

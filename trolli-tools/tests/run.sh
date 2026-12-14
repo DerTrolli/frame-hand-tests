@@ -90,7 +90,7 @@ check "touch setting left alone (stays off)" '! grep -qs "^touch" "$HOME/.config
 tt list
 check "both show installed" 'echo "$OUT" | grep -q "^touch .*installed b1$" && echo "$OUT" | grep -q "^hand-driver .*installed 1$"'
 tt uninstall hand-driver
-check "driver removal refused while touch needs it" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "Touch needs Hand driver" && [ "$(cat "$DRV_DIR/driver_fht.so")" = "combined driver v1" ]'
+check "driver removal refused while touch needs it" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "Touch (beta) needs Hand driver" && [ "$(cat "$DRV_DIR/driver_fht.so")" = "combined driver v1" ]'
 tt uninstall touch
 check "touch removed, driver kept" '[ "$RC" = 0 ] && [ ! -e "$HOME/.local/bin/touchd" ] && grep -q "^touch = off" "$HOME/.config/frame-hand-tracking/driver.txt" && [ "$(cat "$DRV_DIR/driver_fht.so")" = "combined driver v1" ]'
 tt uninstall hand-driver
@@ -221,6 +221,23 @@ tt list
 check "gaze now shows installed" 'echo "$OUT" | grep -q "^gaze .*installed 0.6.0$"'
 tt uninstall touch gaze hand-driver
 check "removal puts UmeFrame's original back" '[ "$(cat "$DRV_DIR/driver_fht.so")" = "umeframe original" ]'
+teardown
+
+# 6e. input mode forwards to the tab binary from Gaze select
+setup
+tt mode
+check "mode: default shows hand" '[ "$RC" = 0 ] && echo "$OUT" | grep -q "mode: hand (never switched)"'
+tt --set touch
+check "mode: without Gaze select explains what is needed" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "comes with Gaze select"'
+mkdir -p "$HOME/.local/share/trolli-tools/gaze/tab"
+printf '#!/bin/sh\necho "tab $*" >>"$FAKE_NET/tab.log"; mkdir -p "$HOME/.config/trolli-tools"; echo "$2" >"$HOME/.config/trolli-tools/mode"\n' >"$HOME/.local/share/trolli-tools/gaze/tab/trolli-tools"
+chmod +x "$HOME/.local/share/trolli-tools/gaze/tab/trolli-tools"
+tt --set gaze+touch
+check "mode: --set forwards to the tab" '[ "$RC" = 0 ] && grep -q "^tab --set gaze+touch$" "$FAKE_NET/tab.log"'
+tt mode
+check "mode: shows the saved mode" 'echo "$OUT" | grep -q "mode: gaze+touch"'
+tt mode laser
+check "mode: unknown name refused" '[ "$RC" != 0 ] && [ "$(grep -c . "$FAKE_NET/tab.log")" = 1 ]'
 teardown
 
 # 7. gaze select: install (off), timed trial, stop, remove
