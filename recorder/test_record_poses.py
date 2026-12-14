@@ -569,5 +569,59 @@ class PromptsV12(unittest.TestCase):
         r = subprocess.run([sys.executable, record_poses.__file__, "--help"], capture_output=True, text=True).stdout
         self.assertIn("--hand", r)
 
+
+class Phase0(unittest.TestCase):
+    def test_list(self):
+        P = record_poses.PHASE0
+        ids = [p["id"] for p in P]
+        self.assertEqual(len(ids), len(set(ids)))
+        for p in P:
+            self.assertIn("hands", p, p["id"])
+            self.assertTrue(set(p["hands"]) <= {"left", "right"}, p["id"])
+            self.assertGreaterEqual(p["seconds"], 5, p["id"])
+        one = [p for p in P if len(p["hands"]) == 1]
+        self.assertEqual(sum(1 for p in one if "left" in p["hands"]), sum(1 for p in one if "right" in p["hands"]))
+        self.assertEqual(sum(p.get("menu_expect", 0) for p in P), 2)
+        self.assertTrue(any(not p["hands"] for p in P))
+        self.assertLess(sum(p["seconds"] for p in P), 300)
+
+    def test_wav_voice_first(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            os.environ["FHT_VOICE_DIR"] = td
+            try:
+                open(record_poses.voice_file("hello"), "wb").close()
+                with mock.patch.object(record_poses.shutil, "which", side_effect=lambda c: c in ("pw-play", "spd-say")), \
+                        mock.patch.object(record_poses.subprocess, "run") as run:
+                    saved = os.environ.pop("FHT_NO_SYSTEMCTL", None)
+                    try:
+                        self.assertTrue(record_poses.speak("hello"))
+                    finally:
+                        if saved is not None:
+                            os.environ["FHT_NO_SYSTEMCTL"] = saved
+                self.assertEqual(run.call_args.args[0][0], "pw-play")
+            finally:
+                os.environ.pop("FHT_VOICE_DIR")
+
+    def test_end_to_end_phase0(self):
+        with tempfile.TemporaryDirectory() as td:
+            sock = os.path.join(td, "camtap.sock")
+            out = os.path.join(td, "session")
+            fake = FakeXR(sock)
+            fake.start()
+            env = dict(os.environ, FHT_CAMTAP_SOCK=sock, FHT_NO_SYSTEMCTL="1")
+            r = subprocess.run([sys.executable, os.path.join(HERE, "record_poses.py"), "--set", "phase0", "--out", out,
+                                "--auto", "--only", "none,l_joins"], env=env, capture_output=True, text=True, timeout=90)
+            fake.stop = True
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            man = json.load(open(os.path.join(out, "manifest.json")))
+            self.assertEqual([p["id"] for p in man["poses"]], ["l_joins", "none"])
+            j = man["poses"][0]
+            self.assertEqual(j["hand"], "both")
+            self.assertEqual(j["extra"]["hands"], {"right": "cameras", "left": "cameras"})
+            self.assertEqual(j["pose_set"], "phase0")
+            n = sum(j["frames"].values())
+            self.assertGreater(n, 4 * 60 * 8)  # 10 s pose, 4 cameras ~60 Hz
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -17,7 +17,7 @@ import subprocess, sys, threading, time, zlib
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-VERSION = "1.2"
+VERSION = "1.3"
 MAGIC = 0x50415443
 K_BUFFER, K_FRAME = 1, 2
 BUF_FMT = struct.Struct("=8I4I4I4I")      # BufferMsg, 80 bytes
@@ -96,6 +96,67 @@ def _build():
 
 
 POSES = _build()
+
+
+def _build_phase0():
+    """Phase 0 bench session (about 15 minutes): pickup, left/right, two hands, re-finds and the Steam menu gesture.
+    Every pose says which hands are up (hands: side -> palm), so the replay can score sides and pickups."""
+    P = []
+    NEAR = "about 40 centimetres in front of you, at chest height, elbow bent"
+
+    def add(pid, text, hands, seconds, **extra):
+        hand = "both" if len(hands) == 2 else (next(iter(hands)) if hands else "none")
+        palm = next(iter(hands.values())) if len(set(hands.values())) == 1 else "mixed" if hands else "none"
+        P.append(dict(id=pid, text=text, hand=hand, palm=palm, fingers=_f(ALL), hands=hands, seconds=seconds,
+                      **extra))
+
+    for side in ("right", "left"):
+        H = side.capitalize()
+        add(f"{side[0]}_alone_palm", f"{H} hand only, {NEAR}, a little to the {side}. Open, palm facing you.",
+            {side: "cameras"}, 6)
+        add(f"{side[0]}_alone_back", f"{H} hand only, same place. Open, back of the hand facing you.",
+            {side: "away"}, 6)
+        add(f"{side[0]}_center", f"{H} hand only, right in front of your nose. Open, palm facing you.",
+            {side: "cameras"}, 6, where="center")
+        add(f"{side[0]}_crossed", f"{H} hand only, reach across to the other side of your body. Open, palm facing you.",
+            {side: "cameras"}, 6, where="crossed")
+    for first, second in (("right", "left"), ("left", "right")):
+        add(f"{second[0]}_joins", f"Raise your {first} hand and keep it up. At the long beep, raise your {second} "
+            f"hand next to it, about a hand's width apart, palms facing you.",
+            {first: "cameras", second: "cameras"}, 10, motion="join", first=first)
+    add("both_close", f"Both hands up, side by side, a hand's width apart, palms facing you.",
+        {"left": "cameras", "right": "cameras"}, 8)
+    add("both_back", "Both hands up, side by side, backs of the hands facing you.",
+        {"left": "away", "right": "away"}, 8)
+    add("both_wide", "Both hands up, far apart, arms open wide, palms facing you.",
+        {"left": "cameras", "right": "cameras"}, 8)
+    for side, other in (("left", "right"), ("right", "left")):
+        add(f"{side[0]}_refind", f"Both hands up. Keep the {other} hand up. Slowly put the {side} hand in your lap "
+            f"and raise it again, twice.", {"left": "cameras", "right": "cameras"}, 14, motion="refind", moving=side)
+    add("both_refind", "Both hands up. Slowly lower both hands into your lap, and raise them again, twice.",
+        {"left": "cameras", "right": "cameras"}, 14, motion="refind", moving="both")
+    for side in ("right", "left"):
+        H = side.capitalize()
+        add(f"{side[0]}_menu_back_pinch", f"{H} hand, back of the hand facing you. Pinch and let go, slowly, three "
+            "times. The Steam menu should not open.", {side: "away"}, 10, motion="pinch", menu_expect=0)
+        add(f"{side[0]}_menu_back_grab", f"{H} hand, back of the hand facing you. Pinch and hold, like grabbing "
+            "something, until the next beep. The menu should not open.", {side: "away"}, 8, motion="grab",
+            menu_expect=0)
+        add(f"{side[0]}_menu_palm", f"{H} hand, palm towards your face. Wait one second, then pinch once and let "
+            "go. The Steam menu should open. Close it afterwards.", {side: "cameras"}, 8, motion="pinch",
+            menu_expect=1)
+        add(f"{side[0]}_turn_over", f"{H} hand, {NEAR}, open. Slowly turn it over and back, again and again.",
+            {side: "turning"}, 10, motion="turn_over")
+        add(f"{side[0]}_point_sweep", f"{H} hand, arm stretched out. Point with the index finger and slowly sweep "
+            "from left to right.", {side: "sideways"}, 10, motion="sweep")
+        add(f"{side[0]}_only_middle", f"{H} hand, palm facing you. Only the middle finger up.",
+            {side: "cameras"}, 5, fingers_up="middle")
+    add("none", "Both hands in your lap, out of view. Keep still.", {}, 6)
+    return P
+
+
+PHASE0 = _build_phase0()
+SETS = {"poses": POSES, "phase0": PHASE0}
 
 
 # --------------------------------------------------------------------------
@@ -423,11 +484,31 @@ def hand_break(poses, i):
     time.sleep(HAND_BREAK_S)
 
 
+FIXED_PHRASES = ("Done. Next pose.", "Switching hands. Lower both hands into your lap.", "3, 2, 1.")
+
+
+def voice_file(text):
+    """Pre-recorded prompt for this text (make_voice.py), in $FHT_VOICE_DIR or voice/ next to this script."""
+    import hashlib
+    d = os.environ.get("FHT_VOICE_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice")
+    return os.path.join(d, hashlib.sha1(text.encode()).hexdigest()[:16] + ".wav")
+
+
 def speak(text):
-    """Spoken prompt, waiting until it has been said (so beeps never talk over it): spd-say, espeak-ng or espeak,
-    slowed down and at full volume. Without a speech tool the printed text is all there is."""
+    """Spoken prompt, waiting until it has been said (so beeps never talk over it). A pre-recorded WAV first (the Frame
+    has no speech tool), then spd-say, espeak-ng or espeak, slowed down and at full volume. Without any of them the
+    printed text is all there is."""
     if os.environ.get("FHT_NO_SYSTEMCTL"):
         return False
+    wav = voice_file(text)
+    if os.path.exists(wav):
+        for player in ("pw-play", "paplay", "aplay"):
+            if shutil.which(player):
+                try:
+                    subprocess.run([player, wav], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+                    return True
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
     variants = (["spd-say", "--wait", "--rate", "-25", "--volume", "100", "--voice-type", "female1"],
                 ["espeak-ng", "-s", "135", "-a", "200", "-g", "4", "-v", "en-us+f3"],
                 ["espeak", "-s", "135", "-a", "200", "-g", "4", "-v", "en-us+f3"])
@@ -759,17 +840,22 @@ def run_live(args, poses, sdir):
                     hand_break(poses, i)
                     speak(pose["text"])
                     print("   get into position ...", flush=True)
-                    time.sleep(2)
-                    for n in (3, 2, 1):
-                        print(f"   {n} ...", flush=True)
-                        tone(660, 120)
-                        time.sleep(1)
+                    time.sleep(args.prep)
+                    if args.set == "phase0":
+                        print("   3, 2, 1 ...", flush=True)
+                        if not speak("3, 2, 1."):
+                            time.sleep(3)
+                    else:
+                        for n in (3, 2, 1):
+                            print(f"   {n} ...", flush=True)
+                            tone(660, 120)
+                            time.sleep(1)
                     print("   RECORDING", flush=True)
                     tone(990, 300)
                 recv.start_recording()
                 t0 = time.time()
                 try:
-                    while time.time() - t0 < args.seconds:
+                    while time.time() - t0 < pose.get("seconds", args.seconds):
                         time.sleep(0.02)
                 finally:
                     pk = recv.stop_recording()
@@ -788,6 +874,7 @@ def run_live(args, poses, sdir):
             meta["poses"].append(dict(
                 id=pose["id"], instruction=pose["text"], hand=pose["hand"], palm=pose["palm"], fingers=pose["fingers"],
                 extra={k: v for k, v in pose.items() if k not in ("id", "text", "hand", "palm", "fingers")},
+                pose_set=args.set,
                 packets=len(pk)))
             if ans == "q":
                 break
@@ -834,7 +921,11 @@ def run_live(args, poses, sdir):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", help="session dir (default ~/hand-poses/<timestamp>)")
-    ap.add_argument("--seconds", type=float, default=5)
+    ap.add_argument("--seconds", type=float, default=5, help="seconds per pose (a pose's own length wins)")
+    ap.add_argument("--set", choices=sorted(SETS), default="poses",
+                    help="pose list: poses (the finger kit) or phase0 (the ~15 min bench session)")
+    ap.add_argument("--prep", type=float, default=None,
+                    help="seconds to get into position after the prompt (default 2; 10 for --set phase0)")
     ap.add_argument("--only", help="comma separated pose ids")
     ap.add_argument("--hand", choices=("both", "right", "left"), default="both",
                     help="only the poses for this hand (two-hand poses are in every choice)")
@@ -853,15 +944,18 @@ def main(argv=None):
     if args.compare:
         return compare_runs(*args.compare)
 
-    poses = POSES
+    POSE_LIST = SETS[args.set]
+    poses = POSE_LIST
+    if args.prep is None:
+        args.prep = 10.0 if args.set == "phase0" else 2.0
     if args.only:
         want = [s.strip() for s in args.only.split(",") if s.strip()]
-        known = {p["id"] for p in POSES}
+        known = {p["id"] for p in POSE_LIST}
         bad = [w for w in want if w not in known]
         if bad:
             print("unknown pose ids: " + ", ".join(bad) + "\nknown: " + ", ".join(sorted(known)), file=sys.stderr)
             return 2
-        poses = [p for p in POSES if p["id"] in want]
+        poses = [p for p in POSE_LIST if p["id"] in want]
     if args.hand != "both":
         poses = [p for p in poses if p["hand"] in (args.hand, "both")]
 
@@ -872,9 +966,9 @@ def main(argv=None):
     if args.connect_timeout is None:
         args.connect_timeout = 5.0
     os.makedirs(sdir, exist_ok=True)
-    est = len(poses) * args.seconds * EST_FPS_PER_NODE * EST_NODES * EST_BYTES_PER_FRAME
+    est = sum(p.get("seconds", args.seconds) for p in poses) * EST_FPS_PER_NODE * EST_NODES * EST_BYTES_PER_FRAME
     free = shutil.disk_usage(sdir).free
-    print(f"{len(poses)} poses x {args.seconds:g}s. Estimated {est / 1e9:.1f} GB uncompressed in total "
+    print(f"{len(poses)} poses, {sum(p.get('seconds', args.seconds) for p in poses):g} s recorded. Estimated {est / 1e9:.1f} GB uncompressed in total "
           f"(~{est / max(len(poses), 1) / 1e9:.2f} GB per pose before compression; "
           f"assumes {EST_NODES} cameras @ {EST_FPS_PER_NODE} Hz, ~1.1 MB/frame). Free: {free / 1e9:.1f} GB.")
     if free < args.min_free_gb * 1e9:
@@ -933,17 +1027,22 @@ def main(argv=None):
                     hand_break(poses, i)
                     speak(pose["text"])
                     print("   get into position ...", flush=True)
-                    time.sleep(2)
-                    for n in (3, 2, 1):
-                        print(f"   {n} ...", flush=True)
-                        tone(660, 120)
-                        time.sleep(1)
+                    time.sleep(args.prep)
+                    if args.set == "phase0":
+                        print("   3, 2, 1 ...", flush=True)
+                        if not speak("3, 2, 1."):
+                            time.sleep(3)
+                    else:
+                        for n in (3, 2, 1):
+                            print(f"   {n} ...", flush=True)
+                            tone(660, 120)
+                            time.sleep(1)
                     print("   RECORDING", flush=True)
                     tone(990, 300)
                 recv.start_recording(pdir)
                 t0 = time.time()
                 try:
-                    while time.time() - t0 < args.seconds and not recv.closed.is_set():
+                    while time.time() - t0 < pose.get("seconds", args.seconds) and not recv.closed.is_set():
                         time.sleep(0.02)
                 finally:
                     res = recv.stop_recording()
@@ -963,6 +1062,7 @@ def main(argv=None):
                 id=pose["id"], instruction=pose["text"], hand=pose["hand"], palm=pose["palm"],
                 fingers=pose["fingers"],
                 extra={k: v for k, v in pose.items() if k not in ("id", "text", "hand", "palm", "fingers")},
+                pose_set=args.set,
                 frames=res["counts"], total_frames=total,
                 start_timestamp_ns=res["start_ts_ns"], end_timestamp_ns=res["end_ts_ns"]))
             manifest["cameras"] = {str(k): dict(v, role=roles.get(str(k), "")) for k, v in sorted(recv.nodes.items())}
