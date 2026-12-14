@@ -306,7 +306,7 @@ def test_gazecal_end_to_end_with_dwell(tmp_path):
                GAZEPINCH_CONFIG=str(tmp_path / "cfg"))
     try:
         r = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(__file__), "gazecal.py"),
-                            "--dots", "5", "--dwell"], env=env, capture_output=True, text=True, timeout=60)
+                            "--dots", "5", "--dwell", "--start-delay", "0.5"], env=env, capture_output=True, text=True, timeout=60)
     finally:
         stop.set()
         th.join()

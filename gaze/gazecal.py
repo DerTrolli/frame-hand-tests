@@ -255,6 +255,8 @@ def main() -> int:
     ap.add_argument("--dots", type=int, choices=(5, 9, 13), default=13)
     ap.add_argument("--dwell", action="store_true", help="holding the gaze still also confirms a dot")
     ap.add_argument("--check", action="store_true", help="measure only; keep the saved calibration")
+    ap.add_argument("--start-delay", type=float, default=5.0,
+                    help="seconds the first dot waits before anything is taken (get comfortable)")
     ap.add_argument("--apply-babble", action="store_true", help="write the offsets into Babble's settings")
     a = ap.parse_args()
 
@@ -273,11 +275,20 @@ def main() -> int:
         print("  The Steam menu is open: close it, or it may cover the dots.", flush=True)
     targets = {5: gazefit.DOTS_5, 9: gazefit.DOTS_9, 13: gazefit.DOTS_13}[a.dots]
     order = [targets[0]] + random.sample(targets[1:], len(targets) - 1)
+    # The first dot shows at once but nothing is taken until the start delay is over, so you can
+    # find it and settle. Each dot then stays until a steady look at it has been taken (it flashes
+    # green), however long that takes, up to 12 s.
+    if a.start_delay > 0:
+        print(f"Starting in {a.start_delay:.0f} s: find the dot in the middle.", flush=True)
+        dot.send(f"show {order[0][0]:.3f} {order[0][1]:.3f}")
+        time.sleep(a.start_delay)
     samples = []
     try:
         for i, t in enumerate(order, 1):
             for attempt in range(2):
                 got, why = collect(ef, dot, t, dwell)
+                if got:
+                    time.sleep(0.4)  # let the green flash be seen before the dot moves
                 dot.send("hide")
                 time.sleep(0.35)  # a gap between dots, so the next one is noticed as new
                 if got:
