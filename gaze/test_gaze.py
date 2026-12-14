@@ -372,3 +372,56 @@ def test_run2_babble_gain_beats_offsets():
     off = med(*gazecal.babble_offsets(pts), 1)
     full = med(*gazecal.babble_fit(pts))
     assert full < off < raw and full < raw - 1.0
+
+
+# --- gazed + the driver's reader ---
+import shutil  # noqa: E402
+
+
+def test_gazed_publishes_a_ray_the_driver_reads(tmp_path):
+    """gazed.py on a fake tracker -> /dev/shm-style file -> gaze_ray.h (native build), end to end."""
+    if not shutil.which("g++"):
+        import pytest
+        pytest.skip("no g++")
+    eye = tmp_path / "eye.mmap"
+    eye.write_bytes(bytes(4096))
+    state = tmp_path / "dot.state"
+    state.write_text("10 5")  # the "user" looks 10 left, 5 up; tracker error +2, -1.5 (see _eye_follower)
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    corr = gazefit.Correction(b=[-2.0, 1.5])
+    (cfg / "calibration.json").write_text(json.dumps({"comb": {"correction": {"a": corr.a, "b": corr.b}}}))
+    ray = "/dev/shm/gazepinch-ray"
+    if os.path.exists(ray):
+        import pytest
+        pytest.skip("a real gazed is running here")
+    stop = threading.Event()
+    th = threading.Thread(target=_eye_follower, args=(str(eye), str(state), stop), daemon=True)
+    th.start()
+    env = dict(os.environ, GAZEPINCH_CONFIG=str(cfg))
+    p = subprocess.Popen([sys.executable, "-I", os.path.join(os.path.dirname(__file__), "gazed.py"),
+                          "--eye-file", str(eye)], env=env, stdout=subprocess.PIPE, text=True)
+    try:
+        exe = tmp_path / "t"
+        here = os.path.dirname(__file__)
+        subprocess.run(["g++", "-std=c++17", "-I", os.path.join(here, "umeframe"),
+                        os.path.join(here, "umeframe", "test_gaze_ray.cpp"), "-o", str(exe)], check=True)
+        out = None
+        for _ in range(40):
+            time.sleep(0.1)
+            r = subprocess.run([str(exe)], capture_output=True, text=True)
+            if r.returncode == 0:
+                out = r.stdout.split()
+                break
+        assert out, "the driver's reader never saw a ray"
+        yaw, pitch, ryaw, rpitch, flags = float(out[0]), float(out[1]), float(out[2]), float(out[3]), int(out[4])
+        assert abs(yaw - 10) < 0.3 and abs(pitch - 5) < 0.3  # calibrated back onto the true direction
+        assert abs(ryaw - 10) < 0.05 and abs(rpitch - 5) < 0.05  # the rotation points the laser there
+        assert flags & 1 and flags & 4
+    finally:
+        p.terminate()
+        p.wait(5)
+        stop.set()
+        th.join()
+        if os.path.exists(ray):
+            os.unlink(ray)

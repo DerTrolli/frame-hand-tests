@@ -48,3 +48,18 @@ with about 18 ms latency. Both eyes were tracked almost the whole time, with a r
    release clicks there. Each nudge can feed back into the correction.
 
 Never run this during a hand test-kit `--live` run (`local_driver=0` leaves SteamVR without hands).
+
+## Gaze aim (first test build)
+
+- `gazed.py` publishes the calibrated, steadied gaze ray in `/dev/shm/gazepinch-ray` (blinks are
+  held for 0.4 s, and the calibration is reloaded when gazecal writes a new one).
+- `umeframe/gaze_aim-v1.1.4.patch` + `umeframe/gaze_ray.h`: UmeFrame v1.1.4 driver change.
+  `gaze_aim = right` (or `left`, `both`, `off`) in `~/.config/frame-hand-tracking/driver.txt` makes
+  that hand's laser start at the head and follow the gaze. Its pinch still clicks. The setting is
+  reloaded live. With no fresh gaze, the hand's own laser comes back.
+- Cross-build (no Frame needed): copy both files into an UmeFrame v1.1.4 checkout, apply the patch,
+  then `cmake -S . -B build-arm -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64
+  -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++ -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc
+  -DOPENVR_INCLUDE_DIR=<dir with openvr_driver.h v2.15.6> -DFHT_BUILD_SETTINGS=OFF -DFHT_BUILD_TESTS=OFF
+  "-DCMAKE_SHARED_LINKER_FLAGS=-static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL"`
+  and `cmake --build build-arm --target driver_fht`.
