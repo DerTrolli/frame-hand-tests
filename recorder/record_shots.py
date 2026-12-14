@@ -20,7 +20,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import record_poses as rp  # noqa: E402
 
-VERSION = "0.8"
+VERSION = "0.9"
 IR_LED = "/sys/class/leds/mp3317-scene-illum-ir/brightness"
 GX, GY = 16, 12
 MIN_HAND = 0.04    # the two side-template shots (r_palm, l_palm)
@@ -396,6 +396,24 @@ class Session:
                      f"{s['id']}.png shows the clip)")
         return "\n".join(lines)
 
+    def set_aside(self, why):
+        """A take that was not kept stays as rejected/<shot>_takeN with its checks in the manifest: still training data,
+        to be labelled again later (user's ask)."""
+        s, L = self.shots[self.i], self.last
+        src = os.path.join(self.sdir, s["id"])
+        if not os.path.isdir(src) or not L:
+            return
+        rej = self.manifest.setdefault("rejected", [])
+        name = f"{s['id']}_take{1 + sum(1 for r in rej if r['id'] == s['id'])}"
+        os.makedirs(os.path.join(self.sdir, "rejected"), exist_ok=True)
+        os.rename(src, os.path.join(self.sdir, "rejected", name))
+        res = L["res"]
+        rej.append(dict(id=s["id"], dir="rejected/" + name, why=why, instruction=s["text"], hands=s["hands"],
+                        frames=res["counts"], start_timestamp_ns=res["start_ts_ns"], end_timestamp_ns=res["end_ts_ns"],
+                        checks=[dict(name=c[0], ok=c[1], text=c[2]) for c in L["checks"]], check_passed=L["ok"]))
+        rp.write_manifest(self.sdir, self.manifest)
+        self.comp.q.put(os.path.join(self.sdir, "rejected", name))
+
     def keep(self):
         s, L = self.shots[self.i], self.last
         if s["id"] == "ref":
@@ -437,6 +455,8 @@ class Session:
             self.shots.insert(self.i, REF)
             return "A new no-hands shot comes first.\n" + self.announce()
         if cmd == "skip":
+            if self.phase == "recorded":
+                self.set_aside("skip")
             shutil.rmtree(os.path.join(self.sdir, s["id"]), ignore_errors=True)
             self.i += 1
             self.say("Skipped.")
@@ -448,7 +468,7 @@ class Session:
             self.say("Kept.")
             return self.announce()
         if cmd in ("retake", "go") and self.phase == "recorded":
-            shutil.rmtree(os.path.join(self.sdir, s["id"]), ignore_errors=True)
+            self.set_aside("retake")
             self.retakes += 1
             self.say("Again.")
             return self.announce()

@@ -154,6 +154,8 @@ class EndToEnd(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(out, "preview", "r_palm.png")))
             self.assertTrue(os.path.exists(os.path.join(out, "r_palm", "cam0.raw.z")))
             self.assertFalse(os.path.exists(os.path.join(out, "l_palm")))
+            self.assertEqual([(x["id"], x["why"]) for x in man["rejected"]], [("r_palm", "retake")])
+            self.assertTrue(os.path.exists(os.path.join(out, "rejected", "r_palm_take1", "cam0.raw.z")))
             self.assertEqual(json.load(open(os.path.join(out, "status.json")))["phase"], "ended")
             r = subprocess.run([sys.executable, me, "previews", "--session", out], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
