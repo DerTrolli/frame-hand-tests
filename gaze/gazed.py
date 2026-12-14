@@ -32,6 +32,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import eyemmap  # noqa: E402
 import gazefit  # noqa: E402
+import trollimode  # noqa: E402
 
 RAY_PATH = "/dev/shm/gazepinch-ray"
 MAGIC = 0x31505A47
@@ -39,7 +40,6 @@ SIZE = 32
 CALIB_PATH = os.environ.get("GAZEPINCH_CONFIG", os.path.expanduser("~/.config/gazepinch")) + "/calibration.json"
 
 HOLD_S = 0.4  # keep the last good ray this long through a blink or a lost eye
-STATE_PATH = os.path.join(os.path.dirname(CALIB_PATH), "state.json")
 LESSONS_PATH = os.path.join(os.path.dirname(CALIB_PATH), "lessons.jsonl")
 LESSON_SHM = "/dev/shm/gazepinch-lesson"
 
@@ -167,22 +167,6 @@ class DoubleBlink:
         return False
 
 
-def load_enabled() -> bool:
-    try:
-        with open(STATE_PATH) as f:
-            return bool(json.load(f).get("enabled", False))
-    except (OSError, ValueError):
-        return False
-
-
-def save_enabled(on: bool):
-    os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
-    tmp = STATE_PATH + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump({"enabled": on}, f)
-    os.replace(tmp, STATE_PATH)
-
-
 def beep(on: bool):
     """A rising two-tone for on, falling for off, through PipeWire/Pulse if available. Never blocks."""
     import subprocess
@@ -296,7 +280,8 @@ def main() -> int:
     ap.add_argument("--print", action="store_true")
     ap.add_argument("--lock-deg", type=float, default=Steady.LOCK_DEG,
                     help="fixation lock radius: the ray holds still while the eyes stay this close (0 = off)")
-    ap.add_argument("--on", action="store_true", help="start with gaze aim on (default: as last left)")
+    ap.add_argument("--on", action="store_true", help="switch to gaze select at start (default: as last left)")
+    ap.add_argument("--mode-file", default=os.environ.get("TROLLI_MODE_FILE", trollimode.SHM))
     ap.add_argument("--no-blink-toggle", action="store_true", help="ignore double blinks")
     ap.add_argument("--source", choices=("avg", "comb", "left", "right"), default="avg",
                     help="which gaze to use (default: both eyes, each calibrated on its own)")
@@ -314,7 +299,11 @@ def main() -> int:
     print(f"gazed: {'calibrated' if calibrated else 'NOT calibrated (run gazecal.py)'}; writing {a.ray_file}", flush=True)
     ef = eyemmap.EyeFile(a.eye_file)
     steady = Steady(a.lock_deg)
-    enabled = True if a.on else load_enabled()
+    # The input mode is shared with Trolli Tools and the driver: gaze aim is on in gaze select mode only.
+    mode = trollimode.TrolliMode(a.mode_file)
+    if a.on:
+        mode.set(trollimode.GAZE)
+    enabled = mode.read()[0] == trollimode.GAZE
     toggle = DoubleBlink()
     lessons = Lessons(LESSONS_PATH)
     lesson_in = LessonReader()
@@ -341,10 +330,14 @@ def main() -> int:
         last_t = s.t
         closed = max(s.openness) < 0.3 or not (s.tracked("left") or s.tracked("right"))
         if not a.no_blink_toggle and toggle.update(s.t, closed):
-            enabled = not enabled
-            save_enabled(enabled)
-            beep(enabled)
-            print(f"gazed: double blink: gaze aim {'ON' if enabled else 'off'}", flush=True)
+            new = mode.toggle_gaze()
+            beep(new == trollimode.GAZE)
+            print(f"gazed: double blink: mode {trollimode.NAMES[new]}", flush=True)
+        now_on = mode.read()[0] == trollimode.GAZE  # the menu may have changed it too
+        if now_on != enabled:
+            enabled = now_on
+            steady.v = None
+            print(f"gazed: gaze aim {'ON' if enabled else 'off'}", flush=True)
         ok = not closed
         flags = 4 if calibrated else 0
         if not enabled:  # published as not valid: the driver keeps the hand's own laser

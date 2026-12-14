@@ -398,7 +398,8 @@ def test_gazed_publishes_a_ray_the_driver_reads(tmp_path):
     stop = threading.Event()
     th = threading.Thread(target=_eye_follower, args=(str(eye), str(state), stop), daemon=True)
     th.start()
-    env = dict(os.environ, GAZEPINCH_CONFIG=str(cfg))
+    env = dict(os.environ, GAZEPINCH_CONFIG=str(cfg), TROLLI_MODE_FILE=str(tmp_path / "mode"),
+               TROLLI_CONFIG=str(tmp_path / "trolli"))
     p = subprocess.Popen([sys.executable, "-I", os.path.join(os.path.dirname(__file__), "gazed.py"),
                           "--eye-file", str(eye), "--on"], env=env, stdout=subprocess.PIPE, text=True)
     try:
@@ -473,7 +474,8 @@ def test_gazed_off_publishes_no_valid_ray(tmp_path):
     th.start()
     p = subprocess.Popen([sys.executable, "-I", os.path.join(os.path.dirname(__file__), "gazed.py"),
                           "--eye-file", str(eye), "--ray-file", str(ray)],
-                         env=dict(os.environ, GAZEPINCH_CONFIG=str(cfg)), stdout=subprocess.PIPE, text=True)
+                         env=dict(os.environ, GAZEPINCH_CONFIG=str(cfg), TROLLI_MODE_FILE=str(tmp_path / "mode"),
+                                  TROLLI_CONFIG=str(tmp_path / "trolli")), stdout=subprocess.PIPE, text=True)
     try:
         time.sleep(2.0)
         b = ray.read_bytes()
@@ -556,3 +558,44 @@ def test_driver_lesson_reaches_gazed(tmp_path):
         assert got and abs(got[0][0] - 5) < 0.01 and abs(got[1][0] - 7) < 0.01 and abs(got[1][1] - 1) < 0.01
     finally:
         os.unlink("/dev/shm/gazepinch-lesson")
+
+
+# --- the shared mode switch ---
+import trollimode  # noqa: E402
+
+
+def test_mode_double_blink_goes_to_gaze_and_back_to_the_previous_mode(tmp_path):
+    m = trollimode.TrolliMode(str(tmp_path / "mode"), str(tmp_path / "persist"))
+    assert m.read()[0] == trollimode.HAND
+    m.set(trollimode.TOUCH)
+    assert m.toggle_gaze() == trollimode.GAZE
+    assert m.toggle_gaze() == trollimode.TOUCH
+    assert (tmp_path / "persist").read_text().strip() == "touch"
+
+
+def test_mode_is_restored_from_the_persisted_choice(tmp_path):
+    (tmp_path / "persist").write_text("gaze\n")
+    m = trollimode.TrolliMode(str(tmp_path / "mode"), str(tmp_path / "persist"))
+    assert m.read() == (trollimode.GAZE, trollimode.HAND)
+
+
+def test_mode_file_is_read_by_the_driver_header(tmp_path):
+    if not shutil.which("g++"):
+        import pytest
+        pytest.skip("no g++")
+    here = os.path.dirname(__file__)
+    src = tmp_path / "t.cpp"
+    src.write_text('''#include "trolli_mode.h"
+#include <cstdio>
+int main(){ trolli::ModeReader r; std::printf("%u\\n", unsigned(r.mode())); }''')
+    exe = tmp_path / "t"
+    subprocess.run(["g++", "-std=c++17", "-I", os.path.join(here, "umeframe"), str(src), "-o", str(exe)], check=True)
+    if os.path.exists(trollimode.SHM):
+        import pytest
+        pytest.skip("a real mode file is here")
+    try:
+        m = trollimode.TrolliMode(trollimode.SHM, str(tmp_path / "persist"))
+        m.set(trollimode.TOUCH)
+        assert subprocess.run([str(exe)], capture_output=True, text=True).stdout.strip() == "2"
+    finally:
+        os.unlink(trollimode.SHM)

@@ -13,3 +13,4 @@ __pycache__/
 venv/
 gaze/gazedot/build/
 touch/touchd/build/
+gaze/trolli-tools/build/
