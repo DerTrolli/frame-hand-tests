@@ -95,6 +95,7 @@ This repository's own code is under the MIT licence (`LICENSE`).
 | [UmeFrame](https://github.com/Minty245/UmeFrame) | Minty and Lumince | MIT | `umeframe/patches/` are changes to its code (MIT); the bench builds against a pinned checkout fetched by `tools/setup_bench.sh` |
 | [UmeTrack](https://github.com/facebookresearch/UmeTrack) model and sample data | Meta | CC BY-NC 4.0 (non-commercial) | Never included here. Models come from your own headset or are built on your machine; `bench/tools/convert_umetrack.py` reads a local checkout |
 | MediaPipe Hands models | Google | Apache-2.0 | Fetched with UmeFrame |
+| [Frametop](https://github.com/DeeJanuz/Frametop) | DeeJanuz | MIT, Copyright (c) 2026 DeeJanuz | Gaze tools (on the gaze branch); see `gaze/README.md` Credits |
 | ONNX Runtime / ncnn | Microsoft / Tencent | MIT / BSD-3-Clause | Downloaded or built by the setup script and CI |
 
 The patched tracker built by CI contains no UmeTrack model files. Anything trained or built from UmeTrack stays
