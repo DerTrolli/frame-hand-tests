@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""record_shots.py: the checks on synthetic pictures, and a whole session against the fake camera feed."""
+import json, os, subprocess, sys, tempfile, time, unittest, zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import record_shots as rs  # noqa: E402
+from test_record_poses import FakeXR  # noqa: E402
+
+W, H = 320, 240
+
+
+def picture(base=60, blobs=()):
+    img = bytearray([base]) * (W * H)
+    for x0, y0, x1, y1, v in blobs:
+        for y in range(y0, y1):
+            img[y * W + x0:y * W + x1] = bytes([v]) * (x1 - x0)
+    return bytes(img)
+
+
+def grids(blobs_by_node, base=60):
+    return rs.clip_grids({n: (W, H, [picture(base, b)]) for n, b in blobs_by_node.items()})
+
+
+RIGHT, LEFT = [(200, 80, 280, 180, 200)], [(40, 80, 120, 180, 200)]
+REF = grids({"0": [], "1": []})
+TPL = {"right": rs.activity(grids({"0": RIGHT, "1": RIGHT}), REF), "left": rs.activity(grids({"0": LEFT, "1": LEFT}), REF)}
+COUNTS = {"0": 300, "1": 298}
+
+
+def shot(i):
+    return next(s for s in rs.SHOTS if s["id"] == i)
+
+
+def result(checks):
+    return {c[0]: c[1] for c in checks}
+
+
+class Checks(unittest.TestCase):
+    def test_sheet_and_shots(self):
+        ids = [s["id"] for s in rs.SHOTS]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(ids[0], "ref")
+        self.assertTrue(set(rs.FIRST_SET) <= set(ids))
+        sheet = rs.sheet_markdown().splitlines()
+        self.assertEqual(len(sheet), 2 + len(rs.LIGHTS))
+        self.assertEqual(len({line.count("|") for line in sheet}), 1)
+
+    def test_right_hand_passes(self):
+        r = result(rs.check_shot(shot("r_back"), COUNTS, grids({"0": RIGHT, "1": RIGHT}), REF, TPL, 0, "C"))
+        self.assertEqual(r, {"cameras": True, "infrared": True, "light": True, "hand seen": True, "side": True})
+
+    def test_wrong_hand_is_flagged(self):
+        r = result(rs.check_shot(shot("r_back"), COUNTS, grids({"0": LEFT, "1": LEFT}), REF, TPL, 0, "C"))
+        self.assertIs(r["side"], False)
+
+    def test_no_hand_is_flagged(self):
+        r = result(rs.check_shot(shot("l_palm"), COUNTS, grids({"0": [], "1": []}), REF, TPL, 0, "C"))
+        self.assertIs(r["hand seen"], False)
+
+    def test_hand_in_no_hands_shot(self):
+        r = result(rs.check_shot(dict(rs.REF, id="none2"), COUNTS, grids({"0": RIGHT, "1": RIGHT}), REF, TPL, 0, "C"))
+        self.assertIs(r["no hands"], False)
+
+    def test_light_changed(self):
+        r = result(rs.check_shot(shot("r_palm"), COUNTS, grids({"0": RIGHT, "1": RIGHT}, base=20), REF, TPL, 0, "C"))
+        self.assertTrue(r.get("light") is False or r.get("view") is False)
+
+    def test_infrared_expectation(self):
+        self.assertIs(result(rs.check_shot(rs.REF, COUNTS, REF, None, {}, 0, "D"))["infrared"], False)
+        self.assertIs(result(rs.check_shot(rs.REF, COUNTS, REF, None, {}, 900, "D"))["infrared"], True)
+        self.assertIs(result(rs.check_shot(rs.REF, COUNTS, REF, None, {}, 900, "A"))["infrared"], False)
+
+    def test_missing_camera(self):
+        self.assertIs(result(rs.check_shot(rs.REF, {"0": 300, "1": 100}, REF, None, {}, None, "C"))["cameras"], False)
+
+    def test_preview_png(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "preview", "x.png")
+            rs.write_preview(p, {"0": (W, H, [picture(60, RIGHT)]), "1": (W, H, [picture(60, LEFT)])})
+            d = open(p, "rb").read()
+            self.assertEqual(d[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(int.from_bytes(d[16:20], "big"), 2 * W // 4)
+            self.assertEqual(int.from_bytes(d[20:24], "big"), H // 4)
+
+
+class EndToEnd(unittest.TestCase):
+    def test_session_with_send(self):
+        with tempfile.TemporaryDirectory() as td:
+            sock, out = os.path.join(td, "camtap.sock"), os.path.join(td, "s")
+            fake = FakeXR(sock)
+            fake.start()
+            env = dict(os.environ, FHT_CAMTAP_SOCK=sock, FHT_NO_SYSTEMCTL="1", FHT_IR_LED=os.path.join(td, "none"))
+            me = os.path.join(HERE, "record_shots.py")
+            p = subprocess.Popen([sys.executable, me, "run", "--light", "C", "--only", "ref,r_palm,l_palm", "--out", out,
+                                  "--quiet", "--no-stdin"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            try:
+                for _ in range(100):
+                    if os.path.exists(os.path.join(out, "status.json")):
+                        break
+                    time.sleep(0.1)
+
+                def send(cmd):
+                    r = subprocess.run([sys.executable, me, "send", cmd, "--session", out], capture_output=True, text=True, timeout=90)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    return r.stdout
+
+                self.assertIn("ref", json.load(open(os.path.join(out, "status.json")))["text"])
+                self.assertIn("does not fit", send("keep"))          # nothing recorded yet
+                self.assertIn("keep or retake", send("go"))
+                self.assertIn("r_palm", send("keep"))
+                send("go")
+                self.assertIn("r_palm", send("retake"))               # same shot again
+                send("go")
+                self.assertIn("l_palm", send("keep"))
+                self.assertIn("All shots done", send("skip"))
+                subprocess.run([sys.executable, me, "send", "quit", "--session", out, "--wait", "1"], capture_output=True)
+                self.assertEqual(p.wait(timeout=60), 0)
+            finally:
+                fake.stop = True
+                if p.poll() is None:
+                    p.kill()
+            man = json.load(open(os.path.join(out, "manifest.json")))
+            self.assertEqual([x["id"] for x in man["poses"]], ["ref", "r_palm"])
+            self.assertEqual(man["light"], "C")
+            self.assertEqual(man["retakes"], 1)
+            self.assertEqual(man["poses"][1]["extra"]["hands"], {"right": "cameras"})
+            self.assertTrue(os.path.exists(os.path.join(out, "preview", "r_palm.png")))
+            self.assertTrue(os.path.exists(os.path.join(out, "r_palm", "cam0.raw.z")))
+            self.assertFalse(os.path.exists(os.path.join(out, "l_palm")))
+            self.assertEqual(json.load(open(os.path.join(out, "status.json")))["phase"], "ended")
+
+
+if __name__ == "__main__":
+    unittest.main()

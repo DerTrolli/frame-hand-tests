@@ -30,3 +30,22 @@ both tracked with two hands up, palm read as facing you while the back faces you
 pickup time of a joining hand, the longest gap of a hand that should stay tracked, and hands reported with none up.
 Exit criterion for Phase 0: the replay of the stock tracker shows the failures seen live (missed left hand,
 wrong-side starts, palm/back flips) before any change is judged on it.
+
+## Training shots, one at a time (`recorder/record_shots.py`)
+
+For training data the session is slower and checked shot by shot. One session is one lighting condition (A facing the
+window, B back to it, C room lights, D dark with the headset's infrared); `record_shots.py sheet` prints the shot
+sheet (lighting x hand position, seconds per shot).
+
+    python3 recorder/record_shots.py run --light C --set first     # 7 shots to try the kit; without --set: all 37
+    python3 recorder/record_shots.py send go                       # from a second shell (SSH): also keep, retake,
+                                                                   # skip, say, ref, status, quit
+
+Per shot: spoken instruction, nothing happens until `go`, spoken 3-2-1, the clip, then an automatic check and a wait
+for `keep` or `retake`. The check covers: all cameras delivered, the headset's infrared light on or off as the lighting
+expects, brightness as at the start of the session, a hand where one is expected (difference to the no-hands shot),
+and for hands held on their own side the expected side (compared with the session's own first right-hand and
+left-hand shots). It cannot see palm or back, or fingers: `preview/<shot>.png` (all cameras, quarter size) is there
+for a person to look at, and wrong shots are redone later with `--only id,id`. The manifest has the record_poses.py
+layout plus `light`, `checks` and `check_passed` per shot, so `fht_replay` reads these sessions too.
+Voice: `make_voice.py` renders these prompts as well.

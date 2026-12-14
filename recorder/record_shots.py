@@ -1,0 +1,563 @@
+#!/usr/bin/env python3
+"""One shot at a time: labelled camera clips for training, by lighting condition and hand position.
+
+Each shot: the instruction is spoken, nothing is recorded until "go", then a spoken 3-2-1, the clip, an automatic check
+(cameras complete, light as at the start, a hand where one is expected, the expected side), and the shot waits for
+"keep" or "retake". Lighting changes happen between sessions: one session = one lighting condition.
+
+    python3 record_shots.py sheet                         the shot sheet as a Markdown table
+    python3 record_shots.py run --light C [--set first]   record (stops the tracker, starts it again at the end)
+    python3 record_shots.py send go|keep|retake|skip|say|status|quit [--session DIR]
+                                                          steer a running session from another shell (e.g. over SSH)
+In the terminal of `run`: Enter = go / keep, r = retake, s = skip, q = quit.
+Output: ~/hand-shots/<time>_<light>/ with manifest.json (record_poses.py layout, so bench/fht_replay reads it),
+one folder per shot, preview/<shot>.png (all cameras, quarter size) for a human check, status.json.
+Needs record_poses.py next to this file. Env as record_poses.py (FHT_CAMTAP_SOCK, FHT_NO_SYSTEMCTL, FHT_VOICE_DIR).
+"""
+import argparse, csv, json, os, queue, re, shutil, signal, struct, sys, threading, time, zlib
+from datetime import datetime
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import record_poses as rp  # noqa: E402
+
+VERSION = "0.1"
+IR_LED = "/sys/class/leds/mp3317-scene-illum-ir/brightness"
+GX, GY = 16, 12
+
+# --------------------------------------------------------------------------
+# The shot sheet: edit here. Rows = lighting, columns = positions; every cell is recorded once per session.
+# --------------------------------------------------------------------------
+LIGHTS = {
+    "A": ("Daylight, facing the window", "ir_off"),
+    "B": ("Daylight, back to the window", "ir_off"),
+    "C": ("Evening, all room lights on", "ir_off"),
+    "D": ("Lights off, headset infrared on", "ir_on"),
+}
+OWN = "about 40 centimetres in front of you, at chest height, a little to the {side}"
+# (key, column title, seconds, palm label, instruction after "<Side> hand, ", side check possible, extra labels)
+ONE_HAND = [
+    ("palm", "Open, palm to you", 5, "cameras", OWN + ". Open hand, palm facing you. You see the inside of your hand.", True, {}),
+    ("back", "Open, back to you", 5, "away", OWN + ". Open hand, back of the hand facing you. You see your fingernails.", True, {}),
+    ("fist_back", "Fist, back to you", 5, "away", OWN + ". Make a fist, back of the hand facing you.", True, {"fingers_up": ""}),
+    ("pinch", "Pinch, palm to you", 5, "cameras", OWN + ". Palm facing you, thumb and index finger touching, other fingers up.", True,
+     {"fingers_up": "middle,ring,pinky"}),
+    ("middle", "Only middle finger", 5, "cameras", OWN + ". Palm facing you, only the middle finger up.", True, {"fingers_up": "middle"}),
+    ("two", "Two fingers up", 5, "cameras", OWN + ". Palm facing you, index and middle finger up, like a peace sign.", True,
+     {"fingers_up": "index,middle"}),
+    ("three", "Three fingers up", 5, "cameras", OWN + ". Palm facing you, index, middle and ring finger up, thumb and little finger folded.", True,
+     {"fingers_up": "index,middle,ring"}),
+    ("thumb_up", "Thumb up", 5, "sideways", OWN + ". Make a fist with the thumb pointing up.", True, {"fingers_up": "thumb"}),
+    ("half", "All half bent", 5, "cameras", OWN + ". Palm facing you, all fingers half bent, as if holding a ball.", True,
+     {"fingers_half": "thumb,index,middle,ring,pinky"}),
+    ("hook", "Index half bent", 5, "cameras", OWN + ". Palm facing you, a fist, with only the index finger half bent, like a hook.", True,
+     {"fingers_half": "index"}),
+    ("relaxed", "Relaxed hand", 5, "away", OWN + ". Back of the hand facing you, hand relaxed, fingers loose, as it rests by itself.", True,
+     {"fingers_half": "relaxed"}),
+    ("tips_away", "Fingertips away", 5, "sideways", OWN + ". Open hand, fingertips pointing straight ahead, away from you.", True,
+     {"fingertips": "away"}),
+    ("point", "Point ahead", 5, "sideways", "arm stretched out. Point straight ahead with the index finger.", False,
+     {"fingertips": "away", "fingers_up": "index", "distance": "far"}),
+    ("center", "In front of nose", 5, "cameras", "right in front of your nose. Open hand, palm facing you.", False, {"where": "center"}),
+    ("far", "Arm stretched", 5, "cameras", "arm stretched all the way out. Open hand, palm facing you.", False, {"distance": "far"}),
+    ("turn", "Turn over slowly", 8, "turning", OWN + ". Open hand. Slowly turn it over and back, again and again.", False,
+     {"motion": "turn_over"}),
+]
+TWO_HANDS = [
+    ("both_palms", "Both, palms", 6, {"left": "cameras", "right": "cameras"},
+     "Both hands up, side by side, a hand's width apart, palms facing you."),
+    ("both_backs", "Both, backs", 6, {"left": "away", "right": "away"},
+     "Both hands up, side by side, backs of the hands facing you."),
+    ("both_mixed", "Left palm, right back", 6, {"left": "cameras", "right": "away"},
+     "Both hands up, side by side. Left palm facing you, right hand with its back facing you."),
+    ("both_wide", "Both, wide apart", 6, {"left": "cameras", "right": "cameras"},
+     "Both hands up, far apart, arms open wide, palms facing you."),
+]
+REF = dict(id="ref", text="Both hands in your lap, out of view. Sit as you will for the recording and keep still.",
+           hands={}, seconds=3, title="No hands", side_check=False, extra={})
+FIRST_SET = ("ref", "r_palm", "l_palm", "r_back", "l_back", "both_palms", "both_backs")
+PHRASES = ("3, 2, 1.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
+           "That was the last shot. Thank you.")
+
+
+def build_shots():
+    shots = [REF]
+    for key, title, sec, palm, text, side_check, extra in ONE_HAND:
+        for side in ("right", "left"):
+            shots.append(dict(id=f"{side[0]}_{key}", title=title, seconds=sec, hands={side: palm},
+                              text=f"{side.capitalize()} hand, " + text.format(side=side), side_check=side_check,
+                              extra=dict(extra)))
+    for key, title, sec, hands, text in TWO_HANDS:
+        shots.append(dict(id=key, title=title, seconds=sec, hands=hands, text=text, side_check=False, extra={}))
+    return shots
+
+
+SHOTS = build_shots()
+
+
+def all_phrases():
+    return sorted({s["text"] for s in SHOTS} | set(PHRASES))
+
+
+def sheet_markdown():
+    cols = [(t, f"R {s} s, L {s} s") for _, t, s, *_ in ONE_HAND] + [(t, f"{s} s") for _, t, s, *_ in TWO_HANDS]
+    cols.append((REF["title"], f"{REF['seconds']} s"))
+    total = sum(s["seconds"] for s in SHOTS)
+    out = ["| Lighting | " + " | ".join(t for t, _ in cols) + " | Recorded |",
+           "| --- |" + " --- |" * (len(cols) + 1)]
+    for k, (name, _) in LIGHTS.items():
+        out.append(f"| {k}: {name} | " + " | ".join(c for _, c in cols) + f" | {total} s in {len(SHOTS)} shots |")
+    return "\n".join(out)
+
+
+# --------------------------------------------------------------------------
+# Image checks (plain Python, no numpy on the headset)
+# --------------------------------------------------------------------------
+def grid_of(img, w, h, gx=GX, gy=GY, step=8):
+    """Mean brightness of a gx x gy grid, from every `step`-th pixel."""
+    g = []
+    for cy in range(gy):
+        y0, y1 = cy * h // gy, (cy + 1) * h // gy
+        row = [0] * gx
+        n = [0] * gx
+        for y in range(y0, y1, step):
+            base = y * w
+            for cx in range(gx):
+                seg = img[base + cx * w // gx:base + (cx + 1) * w // gx:step]
+                row[cx] += sum(seg)
+                n[cx] += len(seg)
+        g += [row[i] / max(n[i], 1) for i in range(gx)]
+    return g
+
+
+def mean(v):
+    return sum(v) / len(v) if v else 0.0
+
+
+def clip_frames(pdir, pairs=4):
+    """node -> (width, height, [frame bytes]): for a few moments of the clip, the brighter of two consecutive frames
+    (the cameras alternate a normal and a very short exposure)."""
+    rows = {}
+    with open(os.path.join(pdir, "frames.csv")) as f:
+        for r in csv.DictReader(f):
+            rows.setdefault(r["node"], []).append((int(r["width"]), int(r["height"]), int(r["file_offset"])))
+    out = {}
+    for node, rs in rows.items():
+        raw, z = os.path.join(pdir, f"cam{node}.raw"), os.path.join(pdir, f"cam{node}.raw.z")
+        data = open(raw, "rb").read() if os.path.exists(raw) else zlib.decompress(open(z, "rb").read())
+        frames = []
+        for k in range(pairs):
+            i = min(len(rs) - 1, (2 * k + 1) * len(rs) // (2 * pairs))
+            cand = []
+            for j in (i, min(i + 1, len(rs) - 1)):
+                w, h, off = rs[j]
+                img = data[off:off + w * h]
+                if len(img) == w * h:
+                    cand.append((sum(img[::997]), img))
+            if cand:
+                frames.append(max(cand, key=lambda c: c[0])[1])
+        if frames:
+            out[node] = (rs[0][0], rs[0][1], frames)
+    return out
+
+
+def clip_grids(frames):
+    """node -> mean grid over the sampled frames."""
+    out = {}
+    for node, (w, h, imgs) in frames.items():
+        gs = [grid_of(i, w, h) for i in imgs]
+        out[node] = [mean([g[c] for g in gs]) for c in range(GX * GY)]
+    return out
+
+
+def activity(grids, ref):
+    """Cells that differ from the no-hands reference, as one 0/1 vector over all cameras (sorted by node)."""
+    v = []
+    for node in sorted(ref):
+        g, r = grids.get(node), ref[node]
+        if g is None:
+            v += [0] * len(r)
+            continue
+        v += [1 if abs(a - b) > max(10.0, 0.18 * b) else 0 for a, b in zip(g, r)]
+    return v
+
+
+def overlap(a, b):
+    """Jaccard overlap of two 0/1 vectors."""
+    inter = sum(1 for x, y in zip(a, b) if x and y)
+    union = sum(1 for x, y in zip(a, b) if x or y)
+    return inter / union if union else 0.0
+
+
+def check_shot(shot, counts, grids, ref, templates, ir, light):
+    """[(name, ok, text)]: ok None = information only. `ref` and `templates` may be missing early in a session."""
+    res = []
+    n = [v for v in counts.values()]
+    ok = len(n) >= 2 and min(n) > 0 and min(n) >= 0.8 * max(n)
+    res.append(("cameras", ok, f"{len(n)} cameras, {min(n) if n else 0}-{max(n) if n else 0} frames each"))
+    bright = mean([mean(g) for g in grids.values()])
+    if ir is not None:
+        want_on = LIGHTS[light][1] == "ir_on"
+        res.append(("infrared", (ir > 0) == want_on, f"headset infrared light {'on' if ir > 0 else 'off'} ({ir}); "
+                    f"lighting {light} expects it {'on' if want_on else 'off'}"))
+    if shot["id"] == "ref" or ref is None:
+        res.append(("light", None, f"brightness {bright:.0f} of 255"))
+        return res
+    ref_b = mean([mean(g) for g in ref.values()])
+    ratio = bright / max(ref_b, 1.0)
+    res.append(("light", 0.7 <= ratio <= 1.45, f"brightness {bright:.0f}, {ratio * 100:.0f}% of this session's start"))
+    act = activity(grids, ref)
+    frac = mean(act)
+    if frac > 0.6:
+        res.append(("view", False, f"{frac * 100:.0f}% of the picture changed since the no-hands shot: the head moved "
+                    "or the light changed. Record the no-hands shot again (command: ref)"))
+        return res
+    tfrac = [mean(t) for t in templates.values()]
+    need = max(0.01, 0.3 * min(tfrac)) if tfrac else 0.01
+    if shot["hands"]:
+        res.append(("hand seen", frac >= need, f"{frac * 100:.1f}% of the picture differs from no hands (needs {need * 100:.1f}%)"))
+    else:
+        res.append(("no hands", frac < need, f"{frac * 100:.1f}% of the picture differs from no hands"))
+    if shot["side_check"] and len(shot["hands"]) == 1 and len(templates) == 2:
+        side = next(iter(shot["hands"]))
+        other = "left" if side == "right" else "right"
+        s, o = overlap(act, templates[side]), overlap(act, templates[other])
+        res.append(("side", s > o, f"looks like the {side if s > o else other} hand's place "
+                    f"(match {s:.2f} {side}, {o:.2f} {other})"))
+    return res
+
+
+def write_png(path, w, h, gray):
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    raw = b"".join(b"\x00" + gray[y * w:(y + 1) * w] for y in range(h))
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0)) +
+                chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+
+
+def write_preview(path, frames, scale=4):
+    """All cameras side by side at 1/scale size, from the middle of the clip."""
+    tiles = []
+    for node in sorted(frames):
+        w, h, imgs = frames[node]
+        img = imgs[len(imgs) // 2]
+        tw, th = len(range(0, w, scale)), len(range(0, h, scale))
+        tiles.append((tw, th, [img[y * w:y * w + w:scale] for y in range(0, h, scale)]))
+    if not tiles:
+        return
+    H = max(t[1] for t in tiles)
+    rows = []
+    for y in range(H):
+        rows.append(b"".join(t[2][y] if y < t[1] else bytes(t[0]) for t in tiles))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    write_png(path, sum(t[0] for t in tiles), H, b"".join(rows))
+
+
+def read_ir():
+    try:
+        return int(open(os.environ.get("FHT_IR_LED", IR_LED)).read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+# --------------------------------------------------------------------------
+# Session
+# --------------------------------------------------------------------------
+class Session:
+    def __init__(self, sdir, light, shots, recv, comp, roles, quiet=False):
+        self.sdir, self.light, self.shots, self.recv, self.comp, self.roles = sdir, light, shots, recv, comp, roles
+        self.i, self.phase, self.done, self.quiet = 0, "ready", 0, quiet
+        self.ref, self.templates, self.last = None, {}, None
+        self.kept, self.retakes = [], 0
+        self.manifest = dict(tool="record_shots.py", version=VERSION, light=light, light_name=LIGHTS[light][0],
+                             started=datetime.now().isoformat(timespec="seconds"), cameras={}, poses=[])
+
+    def say(self, text):
+        print("   " + text, flush=True)
+        if not self.quiet:
+            rp.speak(text)
+
+    def status(self, text):
+        self.done += 1
+        s = self.shots[self.i] if self.i < len(self.shots) else None
+        st = dict(done=self.done, index=self.i + 1, total=len(self.shots), shot=s and s["id"], phase=self.phase,
+                  instruction=s and s["text"], kept=len(self.kept), text=text)
+        tmp = os.path.join(self.sdir, "status.json.tmp")
+        with open(tmp, "w") as f:
+            json.dump(st, f, indent=1)
+        os.replace(tmp, os.path.join(self.sdir, "status.json"))
+        print(text, flush=True)
+
+    def announce(self):
+        if self.i >= len(self.shots):
+            self.phase = "finished"
+            self.say("That was the last shot. Thank you.")
+            return "All shots done."
+        s = self.shots[self.i]
+        self.phase = "ready"
+        print("\n" + "=" * 70 + f"\n  [{self.i + 1}/{len(self.shots)}] {s['id']}: {s['text']}\n" + "=" * 70, flush=True)
+        if not self.quiet:
+            rp.speak(s["text"])
+        return f"Shot {self.i + 1}/{len(self.shots)} {s['id']} ({s['seconds']} s): {s['text']}  -> go when in position"
+
+    def record(self):
+        s = self.shots[self.i]
+        pdir = os.path.join(self.sdir, s["id"])
+        shutil.rmtree(pdir, ignore_errors=True)
+        if not self.quiet:
+            if not rp.speak("3, 2, 1."):
+                time.sleep(3)
+            rp.tone(990, 300)
+        self.recv.start_recording(pdir)
+        t0 = time.time()
+        try:
+            while time.time() - t0 < s["seconds"] and not self.recv.closed.is_set():
+                time.sleep(0.02)
+        finally:
+            res = self.recv.stop_recording()
+        if not self.quiet:
+            rp.tone(660, 300)
+        frames = clip_frames(pdir) if sum(res["counts"].values()) else {}
+        grids = clip_grids(frames)
+        checks = check_shot(s, res["counts"], grids, self.ref, self.templates, read_ir(), self.light)
+        write_preview(os.path.join(self.sdir, "preview", s["id"] + ".png"), frames)
+        ok = all(c[1] is not False for c in checks)
+        self.last = dict(res=res, grids=grids, checks=checks, ok=ok)
+        self.phase = "recorded"
+        self.say("Check passed." if ok else "Please check this one.")
+        lines = [f"Shot {s['id']}: {'CHECK PASSED' if ok else 'PLEASE CHECK'}"]
+        lines += [f"   [{'ok' if c[1] else 'info' if c[1] is None else 'CHECK'}] {c[0]}: {c[2]}" for c in checks]
+        lines.append("   -> keep or retake (the automatic check cannot see palm/back or fingers: preview/"
+                     f"{s['id']}.png shows the clip)")
+        return "\n".join(lines)
+
+    def keep(self):
+        s, L = self.shots[self.i], self.last
+        if s["id"] == "ref":
+            self.ref = L["grids"]
+        elif self.ref is not None and len(s["hands"]) == 1 and s["id"] in ("r_palm", "l_palm"):
+            self.templates[next(iter(s["hands"]))] = activity(L["grids"], self.ref)
+        hand = "both" if len(s["hands"]) == 2 else (next(iter(s["hands"])) if s["hands"] else "none")
+        palms = set(s["hands"].values())
+        res = L["res"]
+        self.manifest["poses"] = [p for p in self.manifest["poses"] if p["id"] != s["id"]]
+        self.manifest["poses"].append(dict(
+            id=s["id"], instruction=s["text"], hand=hand, palm=palms.pop() if len(palms) == 1 else "mixed" if palms else "none",
+            fingers={}, extra=dict(s["extra"], hands=s["hands"], seconds=s["seconds"], light=self.light),
+            pose_set="shots", frames=res["counts"], total_frames=sum(res["counts"].values()),
+            start_timestamp_ns=res["start_ts_ns"], end_timestamp_ns=res["end_ts_ns"],
+            checks=[dict(name=c[0], ok=c[1], text=c[2]) for c in L["checks"]], check_passed=L["ok"]))
+        self.manifest["cameras"] = {str(k): dict(v, role=self.roles.get(str(k), "")) for k, v in sorted(self.recv.nodes.items())}
+        self.manifest["retakes"] = self.retakes
+        rp.write_manifest(self.sdir, self.manifest)
+        self.comp.q.put(os.path.join(self.sdir, s["id"]))
+        self.kept.append(s["id"])
+        self.i += 1
+
+    def command(self, cmd):
+        """Runs one command, returns the text for the status file. False ends the session."""
+        cmd = cmd.strip().lower()
+        cmd = {"": "go" if self.phase == "ready" else "keep", "r": "retake", "s": "skip", "q": "quit", "k": "keep",
+               "g": "go", "next": "keep", "redo": "retake"}.get(cmd, cmd)
+        if cmd == "quit":
+            return False
+        if cmd == "status":
+            return f"phase {self.phase}, kept {len(self.kept)}: {', '.join(self.kept)}"
+        if self.phase == "finished":
+            return "All shots done. quit ends the session."
+        s = self.shots[self.i]
+        if cmd == "say":
+            return self.announce()
+        if cmd == "ref":
+            self.shots.insert(self.i, REF)
+            return "A new no-hands shot comes first.\n" + self.announce()
+        if cmd == "skip":
+            shutil.rmtree(os.path.join(self.sdir, s["id"]), ignore_errors=True)
+            self.i += 1
+            self.say("Skipped.")
+            return self.announce()
+        if cmd == "go" and self.phase == "ready":
+            return self.record()
+        if cmd == "keep" and self.phase == "recorded":
+            self.keep()
+            self.say("Kept.")
+            return self.announce()
+        if cmd in ("retake", "go") and self.phase == "recorded":
+            shutil.rmtree(os.path.join(self.sdir, s["id"]), ignore_errors=True)
+            self.retakes += 1
+            self.say("Again.")
+            return self.announce()
+        return f"'{cmd}' does not fit here (phase {self.phase}). Commands: go, keep, retake, skip, say, ref, status, quit"
+
+
+def reader(q, f):
+    for line in f:
+        q.put(line)
+
+
+def fifo_reader(q, path, stop):
+    while not stop.is_set():
+        try:
+            with open(path) as f:  # blocks until a writer opens it
+                for line in f:
+                    q.put(line)
+        except OSError:
+            return
+
+
+def run(args):
+    ids = FIRST_SET if args.set == "first" else [s["id"] for s in SHOTS]
+    if args.only:
+        ids = [x.strip() for x in args.only.split(",") if x.strip()]
+        bad = [x for x in ids if x not in {s["id"] for s in SHOTS}]
+        if bad:
+            print("unknown shot ids: " + ", ".join(bad), file=sys.stderr)
+            return 2
+    shots = [s for i in ids for s in SHOTS if s["id"] == i]
+    root = os.path.expanduser("~/hand-shots")
+    sdir = args.out or os.path.join(root, datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + args.light +
+                                    ("_" + re.sub(r"[^A-Za-z0-9._-]+", "_", args.tag) if args.tag else ""))
+    os.makedirs(sdir, exist_ok=True)
+    secs = sum(s["seconds"] for s in shots)
+    free = shutil.disk_usage(sdir).free
+    est = secs * rp.EST_FPS_PER_NODE * rp.EST_NODES * rp.EST_BYTES_PER_FRAME
+    print(f"Lighting {args.light}: {LIGHTS[args.light][0]}. {len(shots)} shots, {secs} s of recording, up to "
+          f"{est / 1e9:.1f} GB before compression. Free: {free / 1e9:.1f} GB. Session: {sdir}")
+    if free < max(args.min_free_gb * 1e9, 1.2 * max(s["seconds"] for s in shots) * est / max(secs, 1)):
+        print("ERROR: not enough free space.", file=sys.stderr)
+        return 3
+    if not args.out:
+        link = os.path.join(root, "latest")
+        try:
+            if os.path.islink(link):
+                os.unlink(link)
+            os.symlink(sdir, link)
+        except OSError:
+            pass
+    if os.access(rp.CALIB, os.R_OK):
+        try:
+            shutil.copy(rp.CALIB, os.path.join(sdir, "xrservice.json"))
+        except OSError as e:
+            print(f"warning: could not copy {rp.CALIB}: {e}", file=sys.stderr)
+    roles = rp.camera_roles()
+    try:
+        rp.copy_device_files(sdir)
+    except OSError as e:
+        print(f"warning: could not copy settings/models: {e}", file=sys.stderr)
+    sock_path = os.environ.get("FHT_CAMTAP_SOCK") or f"/run/user/{os.getuid()}/fht-camtap.sock"
+    ctl = os.path.join(sdir, "ctl")
+    if not os.path.exists(ctl):
+        os.mkfifo(ctl)
+    comp = rp.Compressor()
+    comp.start()
+    q, stop, recv, rc, stopped, sess = queue.Queue(), threading.Event(), None, 0, False, None
+    old_term = signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(143)))
+    try:
+        rp.systemctl("stop")
+        stopped = True
+        recv = rp.Receiver(sock_path)
+        print(f"Waiting for the cameras on {sock_path} ...")
+        if not recv.wait_connection(args.connect_timeout):
+            print("ERROR: no camera connection (is the camtap shim loaded into XRService?).", file=sys.stderr)
+            return 1
+        recv.start()
+        time.sleep(0.5)
+        sess = Session(sdir, args.light, shots, recv, comp, roles, quiet=args.quiet)
+        threading.Thread(target=fifo_reader, args=(q, ctl, stop), daemon=True).start()
+        if not args.no_stdin:
+            threading.Thread(target=reader, args=(q, sys.stdin), daemon=True).start()
+        sess.status(sess.announce())
+        while True:
+            try:
+                cmd = q.get(timeout=0.5)
+            except queue.Empty:
+                if recv.closed.is_set():
+                    print("Camera connection lost.", file=sys.stderr)
+                    rc = 1
+                    break
+                continue
+            out = sess.command(cmd)
+            if out is False:
+                break
+            sess.status(out)
+    except KeyboardInterrupt:
+        rc = 130
+    except SystemExit as e:
+        rc = e.code if isinstance(e.code, int) else 1
+    finally:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        stop.set()
+        if recv is not None:
+            try:
+                recv.stop_recording()
+            except Exception:
+                pass
+            recv.close()
+        if stopped:
+            rp.systemctl("start")
+        comp.finish()
+        if sess is not None:
+            sess.manifest["finished"] = datetime.now().isoformat(timespec="seconds")
+            rp.write_manifest(sdir, sess.manifest)
+            sess.phase = "ended"
+            sess.status(f"Session ended. Kept {len(sess.kept)} shots: {', '.join(sess.kept)}. Tracker started again.")
+        try:
+            os.unlink(ctl)
+        except OSError:
+            pass
+        signal.signal(signal.SIGTERM, old_term)
+    print(f"Session saved in {sdir}")
+    return rc
+
+
+def send(args):
+    sdir = args.session or os.path.expanduser("~/hand-shots/latest")
+    spath, ctl = os.path.join(sdir, "status.json"), os.path.join(sdir, "ctl")
+    if not os.path.exists(ctl):
+        print(f"no running session in {sdir}", file=sys.stderr)
+        return 1
+    before = json.load(open(spath))["done"] if os.path.exists(spath) else 0
+    fd = os.open(ctl, os.O_WRONLY | os.O_NONBLOCK)
+    os.write(fd, (args.cmd + "\n").encode())
+    os.close(fd)
+    t0 = time.time()
+    while time.time() - t0 < args.wait:
+        try:
+            st = json.load(open(spath))
+            if st["done"] > before:
+                print(st["text"])
+                return 0
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.2)
+    print("no answer from the session", file=sys.stderr)
+    return 1
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="what", required=True)
+    sub.add_parser("sheet")
+    r = sub.add_parser("run")
+    r.add_argument("--light", choices=sorted(LIGHTS), required=True)
+    r.add_argument("--set", choices=("first", "full"), default="full", help="first = 7 shots to try the kit")
+    r.add_argument("--only", help="comma separated shot ids (retakes)")
+    r.add_argument("--out")
+    r.add_argument("--tag", help="free label, e.g. sleeves or the place in the room")
+    r.add_argument("--min-free-gb", type=float, default=3.0)
+    r.add_argument("--connect-timeout", type=float, default=5.0)
+    r.add_argument("--no-stdin", action="store_true", help="commands only through `send` (background run)")
+    r.add_argument("--quiet", action="store_true", help="no voice, beeps or countdown (tests)")
+    s = sub.add_parser("send")
+    s.add_argument("cmd")
+    s.add_argument("--session")
+    s.add_argument("--wait", type=float, default=60.0)
+    a = ap.parse_args(argv)
+    if a.what == "sheet":
+        print(sheet_markdown())
+        return 0
+    return run(a) if a.what == "run" else send(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
