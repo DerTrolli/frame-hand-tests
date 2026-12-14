@@ -20,7 +20,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import record_poses as rp  # noqa: E402
 
-VERSION = "0.9"
+VERSION = "0.10"
 IR_LED = "/sys/class/leds/mp3317-scene-illum-ir/brightness"
 GX, GY = 16, 12
 MIN_HAND = 0.04    # the two side-template shots (r_palm, l_palm)
@@ -63,6 +63,15 @@ ONE_HAND = [
     ("far", "Arm stretched", 5, "cameras", "arm fully stretched. Open hand, palm facing you.", False, {"distance": "far"}),
     ("turn", "Turn over slowly", 8, "turning", OWN + ". Open hand, slowly turn it over and back.", False,
      {"motion": "turn_over"}),
+    # Added Dec 14 (user's ask): a hand on the other side, and the two gestures that matter for menus.
+    ("cross", "On the other side", 5, "cameras", "{other} half of your view. Open hand, palm facing you.", False,
+     {"where": "other_half"}),
+    ("cross_back", "Other side, back", 5, "away", "{other} half of your view. Open hand, back of the hand facing you.", False,
+     {"where": "other_half"}),
+    ("pinch_back", "Pinch, back to you", 5, "away", OWN + ". Back of the hand facing you, pinch thumb and index.", True,
+     {"fingers_up": "middle,ring,pinky"}),
+    ("fist_face", "Fist at the face", 5, "away", "centre of your view, close to your face. Fist, back of the hand facing you.",
+     False, {"where": "center", "fingers_up": ""}),
 ]
 TWO_HANDS = [
     ("both_palms", "Both, palms", 6, {"left": "cameras", "right": "cameras"},
@@ -73,6 +82,37 @@ TWO_HANDS = [
      "Both hands. Left palm facing you, right back facing you."),
     ("both_wide", "Both, wide apart", 6, {"left": "cameras", "right": "cameras"},
      "Both hands, wide apart, palms facing you."),
+    # Hands close together, crossed or touching (user's ask, Dec 14): the hardest cases for telling left from right.
+    ("both_crossed", "Crossed, palms", 6, {"left": "cameras", "right": "cameras"},
+     "Both hands, arms crossed, palms facing you.", {"crossed": True}),
+    ("both_crossed_backs", "Crossed, backs", 6, {"left": "away", "right": "away"},
+     "Both hands, arms crossed, backs facing you.", {"crossed": True}),
+    ("both_overlap", "One in front", 6, {"left": "cameras", "right": "cameras"},
+     "Both hands, palms facing you, right hand in front of the left.", {"overlap": "right_in_front"}),
+    ("both_pray", "Palms together", 6, {"left": "sideways", "right": "sideways"},
+     "Both hands, palms pressed together, fingertips up, like praying.", {"touching": "palms"}),
+    ("both_folded", "Fingers interlocked", 6, {"left": "sideways", "right": "sideways"},
+     "Both hands folded, fingers interlocked, thumbs toward you.", {"touching": "interlocked"}),
+    ("both_fists", "Both fists", 6, {"left": "away", "right": "away"},
+     "Both hands, fists side by side, touching, backs facing you.", {"touching": "fists", "fingers_up": ""}),
+    ("both_tap_left", "Right finger on left palm", 6, {"left": "cameras", "right": "away"},
+     "Left palm facing you, right index finger touching it.", {"touching": "right_index_on_left_palm"}),
+    ("both_tap_right", "Left finger on right palm", 6, {"left": "away", "right": "cameras"},
+     "Right palm facing you, left index finger touching it.", {"touching": "left_index_on_right_palm"}),
+    ("both_cross_move", "Cross and uncross", 8, {"left": "cameras", "right": "cameras"},
+     "Both hands, palms facing you, slowly cross them and uncross them.", {"motion": "cross"}),
+    ("both_cover_left", "Right hand covers left", 6, {"left": "cameras", "right": "away"},
+     "Left palm facing you, right hand flat on top of it, back facing you.", {"overlap": "right_covers_left"}),
+    ("both_cover_right", "Left hand covers right", 6, {"left": "away", "right": "cameras"},
+     "Right palm facing you, left hand flat on top of it, back facing you.", {"overlap": "left_covers_right"}),
+    ("both_away_palms_in", "Pointing away, palms in", 6, {"left": "sideways", "right": "sideways"},
+     "Both hands pointing away from you, palms facing each other.", {"fingertips": "away", "facing": "palms_in"}),
+    ("both_away_backs_in", "Pointing away, backs in", 6, {"left": "sideways", "right": "sideways"},
+     "Both hands pointing away from you, backs facing each other.", {"fingertips": "away", "facing": "backs_in"}),
+    ("both_fists_face", "Both fists at the face", 6, {"left": "away", "right": "away"},
+     "Both fists close to your face, backs of the hands facing you.", {"where": "center", "fingers_up": ""}),
+    ("both_clap", "Slow clap", 8, {"left": "sideways", "right": "sideways"},
+     "Both hands, palms facing each other, clap slowly.", {"motion": "clap", "touching": "palms"}),
 ]
 REF = dict(id="ref", text="No hands. Both hands down and out of view, keep still.",
            hands={}, seconds=3, title="No hands", side_check=False, extra={})
@@ -86,10 +126,11 @@ def build_shots():
     for key, title, sec, palm, text, side_check, extra in ONE_HAND:
         for side in ("right", "left"):
             shots.append(dict(id=f"{side[0]}_{key}", title=title, seconds=sec, hands={side: palm},
-                              text=f"{side.capitalize()} hand, " + text.format(side=side), side_check=side_check,
+                              text=f"{side.capitalize()} hand, " + text.format(side=side, other="left" if side == "right" else "right"), side_check=side_check,
                               extra=dict(extra)))
-    for key, title, sec, hands, text in TWO_HANDS:
-        shots.append(dict(id=key, title=title, seconds=sec, hands=hands, text=text, side_check=False, extra={}))
+    for key, title, sec, hands, text, *extra in TWO_HANDS:
+        shots.append(dict(id=key, title=title, seconds=sec, hands=hands, text=text, side_check=False,
+                          extra=dict(extra[0]) if extra else {}))
     return shots
 
 

@@ -37,7 +37,7 @@ For training data the session is slower and checked shot by shot. One session is
 window, B back to it, C room lights, D dark with the headset's infrared); `record_shots.py sheet` prints the shot
 sheet (lighting x hand position, seconds per shot).
 
-    python3 recorder/record_shots.py run --light C --set first     # 7 shots to try the kit; without --set: all 37
+    python3 recorder/record_shots.py run --light C --set first     # 7 shots to try the kit; without --set: all 60
     python3 recorder/record_shots.py send go                       # from a second shell (SSH): also keep, retake,
                                                                    # skip, say, ref, status, quit
 
