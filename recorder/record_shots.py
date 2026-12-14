@@ -20,7 +20,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import record_poses as rp  # noqa: E402
 
-VERSION = "0.6"
+VERSION = "0.7"
 IR_LED = "/sys/class/leds/mp3317-scene-illum-ir/brightness"
 GX, GY = 16, 12
 MIN_HAND = 0.04
@@ -144,18 +144,27 @@ def clip_frames(pdir, pairs=4):
     out = {}
     for node, rs in rows.items():
         raw, z = os.path.join(pdir, f"cam{node}.raw"), os.path.join(pdir, f"cam{node}.raw.z")
-        data = open(raw, "rb").read() if os.path.exists(raw) else zlib.decompress(open(z, "rb").read())
+        try:  # a raw clip is read frame by frame (cheap on the headset); a packed one has to be unpacked whole
+            fh, data = open(raw, "rb"), None
+        except OSError:
+            fh, data = None, zlib.decompress(open(z, "rb").read())
         frames = []
         for k in range(pairs):
             i = min(len(rs) - 1, (2 * k + 1) * len(rs) // (2 * pairs))
             cand = []
             for j in (i, min(i + 1, len(rs) - 1)):
                 w, h, off = rs[j]
-                img = data[off:off + w * h]
+                if fh:
+                    fh.seek(off)
+                    img = fh.read(w * h)
+                else:
+                    img = data[off:off + w * h]
                 if len(img) == w * h:
                     cand.append((sum(img[::997]), img))
             if cand:
                 frames.append(max(cand, key=lambda c: c[0])[1])
+        if fh:
+            fh.close()
         if frames:
             out[node] = (rs[0][0], rs[0][1], frames)
     return out
@@ -504,7 +513,8 @@ def run(args):
     if not os.path.exists(ctl):
         os.mkfifo(ctl)
     comp = rp.Compressor()
-    comp.start()
+    if not args.no_compress:
+        comp.start()
     q, stop, recv, rc, stopped, sess = queue.Queue(), threading.Event(), None, 0, False, None
     old_term = signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(143)))
     try:
@@ -550,7 +560,8 @@ def run(args):
             recv.close()
         if stopped:
             rp.systemctl("start")
-        comp.finish()
+        if comp.is_alive():
+            comp.finish()
         if sess is not None:
             sess.manifest["finished"] = datetime.now().isoformat(timespec="seconds")
             rp.write_manifest(sdir, sess.manifest)
@@ -602,6 +613,8 @@ def main(argv=None):
     r.add_argument("--min-free-gb", type=float, default=3.0)
     r.add_argument("--connect-timeout", type=float, default=5.0)
     r.add_argument("--no-stdin", action="store_true", help="commands only through `send` (background run)")
+    r.add_argument("--no-compress", action="store_true",
+                   help="leave the clips unpacked (about 2x the space, far less work on the headset while it is worn)")
     r.add_argument("--quiet", action="store_true", help="no voice, beeps or countdown (tests)")
     s = sub.add_parser("send")
     s.add_argument("cmd")

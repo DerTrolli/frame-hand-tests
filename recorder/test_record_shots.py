@@ -159,6 +159,32 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("r_palm:", r.stdout)
 
+    def test_no_compress_keeps_raw(self):
+        with tempfile.TemporaryDirectory() as td:
+            sock, out = os.path.join(td, "camtap.sock"), os.path.join(td, "s")
+            fake = FakeXR(sock)
+            fake.start()
+            env = dict(os.environ, FHT_CAMTAP_SOCK=sock, FHT_NO_SYSTEMCTL="1", FHT_IR_LED=os.path.join(td, "none"))
+            me = os.path.join(HERE, "record_shots.py")
+            p = subprocess.Popen([sys.executable, me, "run", "--light", "C", "--only", "ref", "--out", out, "--quiet",
+                                  "--no-stdin", "--no-compress"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            try:
+                for _ in range(100):
+                    if os.path.exists(os.path.join(out, "status.json")):
+                        break
+                    time.sleep(0.1)
+                for cmd in ("go", "keep"):
+                    subprocess.run([sys.executable, me, "send", cmd, "--session", out], capture_output=True, timeout=90)
+                subprocess.run([sys.executable, me, "send", "quit", "--session", out, "--wait", "30"], capture_output=True)
+                self.assertEqual(p.wait(timeout=60), 0)
+            finally:
+                fake.stop = True
+                if p.poll() is None:
+                    p.kill()
+            self.assertTrue(os.path.exists(os.path.join(out, "ref", "cam0.raw")))
+            self.assertFalse(os.path.exists(os.path.join(out, "ref", "cam0.raw.z")))
+            self.assertTrue(rs.clip_frames(os.path.join(out, "ref")))
+
 
 if __name__ == "__main__":
     unittest.main()
