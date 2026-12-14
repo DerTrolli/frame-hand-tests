@@ -4,25 +4,32 @@
 // panel (any overlay: dashboard, browser window, keyboard, ...) under each fingertip with
 // IVROverlay::ComputeOverlayIntersection, and publishes that panel's plane (/dev/shm/fht-touch-planes).
 // It also shows a small dot on the panel under the fingertip that shrinks as the finger gets closer.
+// The maths lives in touch_geom.h (unit-tested); this file is the OpenVR glue.
 //
 //   touchd                         run (about 120 Hz); status on stderr every 10 s
 //   touchd --verbose               ... and print every plane change
 //   touchd --list [--watch N]      probe: list every overlay found and whether intersection works, then exit
-//                                  (--watch N repeats every second for N seconds)
+//                                  (--watch N repeats every second for N seconds; exit 2 if SteamVR isn't running)
 //
 // Config ~/.config/fht-touch/touchd.conf, "key = value" lines, '#' comments:
 //   overlays = key1,key2   extra overlay keys to track
 //   exclude  = key3,key4   overlay keys never to touch
 //   candidates = 0|1       use the built-in guess list of keys (default 1)
 //   dot = 0|1              show the fingertip dot (default 1)
-//   v_sign = 1|-1          1: vUVs.v grows toward the top of the panel (GL convention); -1 if "up" is flipped
+//   v_sign = 1|-1          1: vUVs.v grows toward the top of the panel; -1 if "up" is flipped
 //   hz = 120
 //
+// Lifecycle (run mode): touchd never exits because SteamVR is missing. It retries VR_Init every 3 s (quietly,
+// one log line per distinct error and one per 30 s), and when SteamVR quits (VREvent_Quit /
+// DriverRequestedQuit, or our own overlay handle stops answering) it tears down, publishes "no panel" and goes
+// back to retrying. Exit codes: 0 after SIGINT/SIGTERM; 1 usage; 2 --list without SteamVR. So systemd's
+// Restart=on-failure never has to cycle it. While SteamVR isn't up, planes are published invalid.
+//
 // Safety, learned on the device: never SetOverlayRaw (crashed vrcompositor). The dot picture is written to a
-// file at start and loaded with SetOverlayFromFile. Teardown on SIGINT/SIGTERM: hide, destroy, VR_Shutdown.
+// file (atomically, absolute path) and loaded with SetOverlayFromFile. Teardown: hide, destroy, VR_Shutdown.
 #include <openvr.h>
 
-#include "touch_logic.h"
+#include "touch_geom.h"
 #include "touch_shm.h"
 
 #include <signal.h>
@@ -36,6 +43,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <sstream>
@@ -45,23 +53,16 @@
 
 namespace {
 
+namespace geom = touch::geom;
+using V3 = touch::Vec3;
+using geom::Hit;
+using touch::cross;
+using touch::dot;
+using touch::normalized;
+
 volatile sig_atomic_t g_stop = 0;
 void on_signal(int) { g_stop = 1; }
 
-// ---------------------------------------------------------------- small vector math
-struct V3 {
-    float x = 0, y = 0, z = 0;
-};
-V3 operator+(V3 a, V3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
-V3 operator-(V3 a, V3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
-V3 operator*(V3 a, float s) { return {a.x * s, a.y * s, a.z * s}; }
-float dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-V3 cross(V3 a, V3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
-float len(V3 a) { return std::sqrt(dot(a, a)); }
-V3 norm(V3 a) {
-    const float l = len(a);
-    return l > 1e-9f ? a * (1.f / l) : V3{};
-}
 V3 from3(const float* p) { return {p[0], p[1], p[2]}; }
 void to3(float* p, V3 v) { p[0] = v.x; p[1] = v.y; p[2] = v.z; }
 V3 hv(vr::HmdVector3_t v) { return {v.v[0], v.v[1], v.v[2]}; }
@@ -71,54 +72,19 @@ vr::HmdVector3_t tv(V3 v) {
     return r;
 }
 
+// Sleeps up to `s` seconds, in short slices so a signal ends it early.
+void interruptible_sleep(double s) {
+    for (int i = 0; i < int(s * 10) && !g_stop; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+}
+
 // ---------------------------------------------------------------- config
-struct Config {
-    std::set<std::string> extra_keys, exclude;
-    bool use_candidates = true;
-    bool dot = true;
-    float v_sign = 1.f;
-    double hz = 120;
-};
-
-std::string trim(std::string s) {
-    const char* ws = " \t\r\n";
-    s.erase(0, s.find_first_not_of(ws));
-    s.erase(s.find_last_not_of(ws) + 1);
-    return s;
-}
-std::vector<std::string> split_commas(const std::string& s) {
-    std::vector<std::string> out;
-    std::stringstream ss(s);
-    std::string item;
-    while (std::getline(ss, item, ',')) {
-        item = trim(item);
-        if (!item.empty()) out.push_back(item);
-    }
-    return out;
-}
-
-Config load_config() {
-    Config c;
+geom::Config load_config() {
     const char* home = std::getenv("HOME");
     const char* xdg = std::getenv("XDG_CONFIG_HOME");
     const std::string path = (xdg && *xdg ? std::string(xdg) : std::string(home ? home : "") + "/.config") +
                              "/fht-touch/touchd.conf";
     std::ifstream f(path);
-    std::string line;
-    while (std::getline(f, line)) {
-        const size_t hash = line.find('#');
-        if (hash != std::string::npos) line.erase(hash);
-        const size_t eq = line.find('=');
-        if (eq == std::string::npos) continue;
-        const std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
-        if (k == "overlays") for (auto& s : split_commas(v)) c.extra_keys.insert(s);
-        else if (k == "exclude") for (auto& s : split_commas(v)) c.exclude.insert(s);
-        else if (k == "candidates") c.use_candidates = std::atoi(v.c_str()) != 0;
-        else if (k == "dot") c.dot = std::atoi(v.c_str()) != 0;
-        else if (k == "v_sign") c.v_sign = std::atof(v.c_str()) < 0 ? -1.f : 1.f;
-        else if (k == "hz") c.hz = std::clamp(std::atof(v.c_str()), 10.0, 500.0);
-    }
-    return c;
+    return geom::parse_config(std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()));
 }
 
 // GUESSES, to be confirmed with `touchd --list --watch 20` on the device: likely overlay keys of other apps.
@@ -128,154 +94,139 @@ const char* const kCandidateKeys[] = {
     "framekeyboard", "fullkeyboard", "frame.keyboard", "framecord", "frame.cord", "valve.steam.vrmanager",
 };
 
-// ---------------------------------------------------------------- dot picture (dependency-free PNG)
-uint32_t crc32_of(const uint8_t* p, size_t n, uint32_t crc = 0) {
-    static uint32_t table[256];
-    static bool init = false;
-    if (!init) {
-        for (uint32_t i = 0; i < 256; ++i) {
-            uint32_t c = i;
-            for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-            table[i] = c;
-        }
-        init = true;
-    }
-    crc = ~crc;
-    for (size_t i = 0; i < n; ++i) crc = table[(crc ^ p[i]) & 0xff] ^ (crc >> 8);
-    return ~crc;
-}
-void put32(std::vector<uint8_t>& v, uint32_t x) {
-    for (int s = 24; s >= 0; s -= 8) v.push_back(uint8_t(x >> s));
-}
-void chunk(std::vector<uint8_t>& png, const char* type, const std::vector<uint8_t>& data) {
-    put32(png, uint32_t(data.size()));
-    std::vector<uint8_t> td(type, type + 4);
-    td.insert(td.end(), data.begin(), data.end());
-    png.insert(png.end(), td.begin(), td.end());
-    put32(png, crc32_of(td.data(), td.size()));
-}
-// 64x64 RGBA: white soft disc (solid core, feathered rim), alpha only varies. PNG with a stored (uncompressed) deflate block.
-std::vector<uint8_t> make_dot_png() {
-    constexpr int N = 64;
-    std::vector<uint8_t> raw;
-    for (int y = 0; y < N; ++y) {
-        raw.push_back(0);  // filter none
-        for (int x = 0; x < N; ++x) {
-            const float dx = (x + 0.5f - N / 2) / (N / 2), dy = (y + 0.5f - N / 2) / (N / 2);
-            const float r = std::sqrt(dx * dx + dy * dy);
-            const float a = std::clamp((1.f - r) / 0.25f, 0.f, 1.f);
-            raw.push_back(255); raw.push_back(255); raw.push_back(255);
-            raw.push_back(uint8_t(a * 255 + 0.5f));
-        }
-    }
-    std::vector<uint8_t> z = {0x78, 0x01};
-    size_t pos = 0;
-    while (pos < raw.size()) {  // stored blocks of at most 65535 bytes
-        const size_t n = std::min<size_t>(65535, raw.size() - pos);
-        const bool last = pos + n == raw.size();
-        z.push_back(last ? 1 : 0);
-        z.push_back(uint8_t(n)); z.push_back(uint8_t(n >> 8));
-        z.push_back(uint8_t(~n)); z.push_back(uint8_t((~n) >> 8));
-        z.insert(z.end(), raw.begin() + pos, raw.begin() + pos + n);
-        pos += n;
-    }
-    uint32_t a = 1, b = 0;
-    for (uint8_t c : raw) { a = (a + c) % 65521; b = (b + a) % 65521; }
-    put32(z, (b << 16) | a);
-    std::vector<uint8_t> png = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
-    std::vector<uint8_t> ihdr;
-    put32(ihdr, N); put32(ihdr, N);
-    ihdr.insert(ihdr.end(), {8, 6, 0, 0, 0});  // 8 bit RGBA
-    chunk(png, "IHDR", ihdr);
-    chunk(png, "IDAT", z);
-    chunk(png, "IEND", {});
-    return png;
-}
+// The dot picture, written atomically (temp file + rename) to an ABSOLUTE path (SetOverlayFromFile needs one).
 std::string write_dot_png() {
     const char* rt = std::getenv("XDG_RUNTIME_DIR");
-    const std::string path = std::string(rt && *rt ? rt : "/tmp") + "/touchd-dot.png";
-    const auto png = make_dot_png();
-    if (FILE* f = std::fopen(path.c_str(), "wb")) {
-        std::fwrite(png.data(), 1, png.size(), f);
-        std::fclose(f);
-        return path;
+    const std::string dir = (rt && rt[0] == '/') ? rt : "/tmp";
+    const std::string path = dir + "/touchd-dot.png", tmp = path + ".tmp." + std::to_string(getpid());
+    const auto png = geom::make_dot_png();
+    FILE* f = std::fopen(tmp.c_str(), "wb");
+    if (!f) return {};
+    const bool ok = std::fwrite(png.data(), 1, png.size(), f) == png.size();
+    const bool closed = std::fclose(f) == 0;
+    if (!ok || !closed || std::rename(tmp.c_str(), path.c_str()) != 0) {
+        std::remove(tmp.c_str());
+        return {};
     }
-    return {};
+    return path;
 }
 
 // ---------------------------------------------------------------- overlays
 struct Ov {
     vr::VROverlayHandle_t h = 0;
     std::string key, name, via;
-    bool alive = true, visible = false;
+    bool alive = false, visible = false;
 };
 
 struct Overlays {
-    vr::IVROverlay* ov;
-    const Config& cfg;
-    std::vector<Ov> list;  // append-only: the index is what we publish as PlaneHand::overlay
+    vr::IVROverlay* ov = nullptr;
+    const geom::Config& cfg;
+    // Append-only, keyed by overlay key: the index is what we publish as PlaneHand::overlay, so it stays the same for
+    // the same overlay across rediscovery, handle changes (overlay recreated) and SteamVR restarts.
+    std::vector<Ov> list;
+    std::map<std::string, size_t> by_key;
     std::map<vr::VROverlayHandle_t, size_t> index;
-    std::set<vr::VROverlayHandle_t> own;
-    vr::VROverlayHandle_t anchor = 0;  // an own handle: the handle scan runs around it
+    std::set<vr::VROverlayHandle_t> own, skip;  // skip: handles that are excluded keys / ours
+    vr::VROverlayHandle_t anchor = 0;           // an own handle: the handle scan runs around it
 
-    Overlays(vr::IVROverlay* o, const Config& c) : ov(o), cfg(c) {}
+    explicit Overlays(const geom::Config& c) : cfg(c) {}
 
-    std::string key_of(vr::VROverlayHandle_t h) {
-        char buf[256] = {};
-        vr::EVROverlayError e = vr::VROverlayError_None;
-        const uint32_t n = ov->GetOverlayKey(h, buf, sizeof buf, &e);
-        return (n > 1 && e == vr::VROverlayError_None) ? std::string(buf) : std::string();
+    // New SteamVR session: handles from the old one are void, the indices are kept.
+    void begin_session(vr::IVROverlay* o) {
+        ov = o;
+        index.clear(); own.clear(); skip.clear();
+        anchor = 0;
+        for (auto& e : list) { e.h = 0; e.alive = false; e.visible = false; }
     }
-    std::string name_of(vr::VROverlayHandle_t h) {
-        char buf[256] = {};
+
+    std::string text_of(vr::VROverlayHandle_t h, bool name) {
+        char buf[256] = {};  // > k_unVROverlayMaxKeyLength / MaxNameLength (128)
         vr::EVROverlayError e = vr::VROverlayError_None;
-        const uint32_t n = ov->GetOverlayName(h, buf, sizeof buf, &e);
-        return (n > 1 && e == vr::VROverlayError_None) ? std::string(buf) : std::string();
+        const uint32_t n = name ? ov->GetOverlayName(h, buf, sizeof buf, &e) : ov->GetOverlayKey(h, buf, sizeof buf, &e);
+        if (n <= 1 || n > sizeof buf || e != vr::VROverlayError_None) return {};
+        buf[sizeof buf - 1] = 0;
+        return buf;
     }
+    std::string key_of(vr::VROverlayHandle_t h) { return text_of(h, false); }
+
+    // Returns true when this handle is new to us (a new overlay, or a known key with a new handle).
     bool add(vr::VROverlayHandle_t h, const char* via) {
-        if (!h || own.count(h)) return false;
+        if (!h || own.count(h) || skip.count(h)) return false;
         auto it = index.find(h);
         if (it != index.end()) {
             list[it->second].alive = true;
             return false;
         }
         const std::string key = key_of(h);
-        if (key.empty() || cfg.exclude.count(key) || key.rfind("fht.touchd.", 0) == 0) return false;
-        Ov o;
-        o.h = h; o.key = key; o.name = name_of(h); o.via = via;
-        index[h] = list.size();
-        list.push_back(o);
+        if (key.empty()) return false;  // not an overlay (or gone): not remembered, a scan will ask again
+        if (cfg.exclude.count(key) || key.rfind("fht.touchd.", 0) == 0) {
+            skip.insert(h);
+            return false;
+        }
+        auto k = by_key.find(key);
+        size_t i;
+        if (k != by_key.end()) {
+            i = k->second;
+        } else {
+            i = list.size();
+            Ov o;
+            o.key = key; o.via = via;
+            list.push_back(o);
+            by_key[key] = i;
+        }
+        list[i].h = h;
+        list[i].alive = true;
+        list[i].name = text_of(h, true);
+        index[h] = i;
         return true;
     }
-    void by_key_lists() {
+    bool by_key_lists() {
         std::set<std::string> keys = cfg.extra_keys;
         if (cfg.use_candidates) keys.insert(std::begin(kCandidateKeys), std::end(kCandidateKeys));
+        bool found = false;
         for (const auto& k : keys) {
+            auto it = by_key.find(k);
+            if (it != by_key.end() && list[it->second].alive) continue;  // known and alive: no IPC
             vr::VROverlayHandle_t h = 0;
             if (ov->FindOverlay(k.c_str(), &h) == vr::VROverlayError_None && h)
-                add(h, cfg.extra_keys.count(k) ? "config" : "candidate");
+                found |= add(h, cfg.extra_keys.count(k) ? "config" : "candidate");
         }
+        return found;
     }
-    // Handle scan candidates around our own handle: low 32 bits +-1024 under our high 32 bits, and under high bits 0.
-    std::vector<vr::VROverlayHandle_t> scan_handles() const {
+    // Handle scan candidates around our own handle (the handle layout is a guess, the probe tells): the low 32 bits
+    // within [lo_from, lo_to] under our high 32 bits, and under high bits 0.
+    std::vector<vr::VROverlayHandle_t> scan_range(int64_t lo_from, int64_t lo_to) const {
         std::vector<vr::VROverlayHandle_t> v;
         if (!anchor) return v;
-        const uint64_t hi = anchor & 0xffffffff00000000ull, lo = anchor & 0xffffffffull;
-        for (int d = -1024; d <= 1024; ++d) {
-            const int64_t l = int64_t(lo) + d;
-            if (l <= 0 || l > 0xffffffffll) continue;
+        const uint64_t hi = anchor & 0xffffffff00000000ull;
+        for (int64_t l = std::max<int64_t>(1, lo_from); l <= std::min<int64_t>(0xffffffffll, lo_to); ++l) {
             v.push_back(hi | uint64_t(l));
             if (hi) v.push_back(uint64_t(l));
         }
         return v;
     }
-    void update_state() {
+    std::vector<vr::VROverlayHandle_t> scan_full() const {
+        const int64_t lo = int64_t(anchor & 0xffffffffull);
+        return scan_range(lo - 1024, lo + 1024);
+    }
+    // Once stable: only just below/above the highest handle seen (new overlays get new, higher handles).
+    std::vector<vr::VROverlayHandle_t> scan_near() const {
+        int64_t mx = int64_t(anchor & 0xffffffffull);
+        for (const auto& e : list)
+            if (e.alive) mx = std::max<int64_t>(mx, int64_t(e.h & 0xffffffffull));
+        return scan_range(mx - 8, mx + 96);
+    }
+    // Liveness: one IPC per overlay (a destroyed overlay's key is gone).
+    void refresh_alive() {
         for (auto& o : list) {
-            if (key_of(o.h).empty()) { o.alive = false; o.visible = false; continue; }
-            o.alive = true;
-            o.visible = ov->IsOverlayVisible(o.h);
-            o.name = name_of(o.h);
+            if (!o.h) continue;
+            if (key_of(o.h).empty()) { o.alive = false; o.visible = false; }
+            else o.alive = true;
         }
+    }
+    // Visibility: one IPC per alive overlay.
+    void refresh_visible() {
+        for (auto& o : list) o.visible = o.alive && ov->IsOverlayVisible(o.h);
     }
     size_t alive_count() const {
         size_t n = 0;
@@ -284,84 +235,65 @@ struct Overlays {
     }
 };
 
-// Progressive discovery for the run loop: every 2 s a cycle starts (key lists, state refresh, scan in slices).
+// Progressive discovery for the run loop. A cycle every 2 s: key lists, liveness, then a scan in slices of 64 handles.
+// Full scans (+-1024) repeat every cycle until one finds nothing new; after that a full scan only every 30 s and
+// the other cycles scan a small window above the highest known handle.
 struct Discovery {
     Overlays& o;
     std::vector<vr::VROverlayHandle_t> pending;
     size_t cursor = 0;
-    double next_cycle = 0;
+    double next_cycle = 0, next_full = 0;
+    bool scanning = false, full_running = false;
+    int found_in_scan = 0;
     explicit Discovery(Overlays& ov) : o(ov) {}
-    void tick(double now) {
-        if (cursor >= pending.size() && now >= next_cycle) {
+    // Returns true when a new overlay appeared.
+    bool tick(double now) {
+        bool changed = false;
+        if (!scanning && now >= next_cycle) {
             next_cycle = now + 2.0;
-            o.by_key_lists();
-            o.update_state();
-            pending = o.scan_handles();
+            changed |= o.by_key_lists();
+            o.refresh_alive();
+            full_running = now >= next_full;
+            pending = full_running ? o.scan_full() : o.scan_near();
             cursor = 0;
+            found_in_scan = 0;
+            scanning = true;
         }
-        for (int i = 0; i < 128 && cursor < pending.size(); ++i) o.add(pending[cursor++], "scan");
+        for (int i = 0; i < 64 && cursor < pending.size(); ++i)
+            if (o.add(pending[cursor++], "scan")) { ++found_in_scan; changed = true; }
+        if (scanning && cursor >= pending.size()) {
+            scanning = false;
+            if (full_running) next_full = found_in_scan ? 0 : now + 30.0;
+        }
+        return changed;
     }
 };
 
 // ---------------------------------------------------------------- intersection
-struct Hit {
-    bool ok = false;
-    V3 point, normal;  // normal faces the ray origin
-    float u = 0, v = 0, dist = 0;
-};
 Hit intersect(vr::IVROverlay* ov, vr::VROverlayHandle_t h, V3 origin, V3 dir) {
     vr::VROverlayIntersectionParams_t p{};
     p.vSource = tv(origin);
     p.vDirection = tv(dir);
     p.eOrigin = vr::TrackingUniverseRawAndUncalibrated;
     vr::VROverlayIntersectionResults_t r{};
-    Hit hit;
-    if (!ov->ComputeOverlayIntersection(h, &p, &r)) return hit;
-    hit.ok = true;
-    hit.point = hv(r.vPoint);
-    hit.normal = norm(hv(r.vNormal));
-    if (dot(hit.normal, origin - hit.point) < 0) hit.normal = hit.normal * -1.f;
-    hit.u = r.vUVs.v[0];
-    hit.v = r.vUVs.v[1];
-    hit.dist = r.fDistance;
-    return hit;
-}
-
-// Panel "up" (the overlay's +v direction in the plane) from the UV gradient: three parallel rays (the winning
-// ray, and the same ray shifted 1 cm along a = world up projected on the plane, and along b = n x a). Shifting the
-// origin of a ray in the plane shifts its hit point by the same vector, so (dv_a, dv_b) are the v changes along
-// the in-plane orthonormal a,b, and the v gradient is dv_a*a + dv_b*b. Handles rotated/rolled panels.
-// Returns false (caller falls back to world-up projected on the plane) if the UVs don't change.
-V3 world_up_on_plane(V3 n) {
-    V3 a = V3{0, 1, 0} - n * n.y;
-    if (len(a) < 0.1f) a = V3{1, 0, 0} - n * n.x;  // panel lying flat: use +x as "up" reference
-    return norm(a);
-}
-bool uv_up(vr::IVROverlay* ov, vr::VROverlayHandle_t h, const Hit& h0, V3 origin, V3 dir, float v_sign, V3& up) {
-    const V3 a = world_up_on_plane(h0.normal), b = norm(cross(h0.normal, a));
-    constexpr float kStep = 0.01f;
-    const Hit ha = intersect(ov, h, origin + a * kStep, dir), hb = intersect(ov, h, origin + b * kStep, dir);
-    if (!ha.ok || !hb.ok) return false;
-    const V3 g = a * (ha.v - h0.v) + b * (hb.v - h0.v);
-    if (len(g) < 1e-6f) return false;
-    up = norm(g) * v_sign;
-    return true;
+    if (!ov->ComputeOverlayIntersection(h, &p, &r)) return {};
+    return geom::make_hit(hv(r.vPoint), hv(r.vNormal), r.vUVs.v[0], r.vUVs.v[1], r.fDistance, origin);
 }
 
 // ---------------------------------------------------------------- the dot
-// The dot's colour follows the driver's state machine (TipHand.state = touch::State).
-constexpr uint32_t kContact = uint32_t(touch::State::Contact), kScroll = uint32_t(touch::State::Scroll),
-                   kHold = uint32_t(touch::State::Hold), kFling = uint32_t(touch::State::Fling);
-
 struct Dot {
     vr::VROverlayHandle_t h = 0;
     bool shown = false;
     int color = -1;
+    bool has_pose = false;
+    geom::DotMatrix last_m{};
+    float last_w = 0;
 };
 
-bool make_dot(vr::IVROverlay* ov, const char* key, const char* name, const std::string& png, Dot& d, bool is_dot) {
-    if (ov->CreateOverlay(key, name, &d.h) != vr::VROverlayError_None) return false;
-    if (is_dot && !png.empty() && ov->SetOverlayFromFile(d.h, png.c_str()) != vr::VROverlayError_None)
+bool make_dot(vr::IVROverlay* ov, const char* key, const char* name, const std::string& png, Dot& d) {
+    d = Dot{};
+    if (ov->CreateOverlay(key, name, &d.h) != vr::VROverlayError_None || !d.h) { d.h = 0; return false; }
+    if (!png.empty() && ov->SetOverlayFromFile(d.h, png.c_str()) != vr::VROverlayError_None)
         std::fprintf(stderr, "touchd: can't load %s\n", png.c_str());
     ov->SetOverlayInputMethod(d.h, vr::VROverlayInputMethod_None);  // never a laser target
     ov->SetOverlayWidthInMeters(d.h, 0.01f);
@@ -369,33 +301,36 @@ bool make_dot(vr::IVROverlay* ov, const char* key, const char* name, const std::
     return true;
 }
 
+// Only talks to SteamVR when something changed by more than a fraction of a millimetre / colour class.
 void place_dot(vr::IVROverlay* ov, Dot& d, V3 point, V3 n, V3 up, float depth, uint32_t state) {
-    V3 x = norm(cross(up, n));
-    if (len(x) < 0.5f) x = norm(cross(world_up_on_plane(n), n));
-    const V3 y = cross(n, x);
-    const V3 p = point + n * 0.002f;
-    vr::HmdMatrix34_t m{};
-    const V3 cols[3] = {x, y, n};
-    for (int r = 0; r < 3; ++r) {
-        m.m[r][0] = (&cols[0].x)[r];
-        m.m[r][1] = (&cols[1].x)[r];
-        m.m[r][2] = (&cols[2].x)[r];
+    const geom::DotMatrix dm = geom::dot_matrix(point, n, up);
+    const float w = geom::dot_width(depth);
+    bool moved = !d.has_pose;
+    for (int r = 0; r < 3 && !moved; ++r)
+        for (int c = 0; c < 4; ++c)
+            if (std::fabs(dm.m[r][c] - d.last_m.m[r][c]) > 3e-4f) { moved = true; break; }
+    if (moved) {
+        vr::HmdMatrix34_t m{};
+        std::memcpy(m.m, dm.m, sizeof m.m);
+        ov->SetOverlayTransformAbsolute(d.h, vr::TrackingUniverseRawAndUncalibrated, &m);
+        d.last_m = dm;
+        d.has_pose = true;
     }
-    m.m[0][3] = p.x; m.m[1][3] = p.y; m.m[2][3] = p.z;
-    ov->SetOverlayTransformAbsolute(d.h, vr::TrackingUniverseRawAndUncalibrated, &m);
-    ov->SetOverlayWidthInMeters(d.h, std::clamp(depth, 0.006f, 0.04f));
-    const int c = (state == kContact || state == kHold) ? 1 : (state == kScroll || state == kFling) ? 2 : 0;
-    if (c != d.color) {
-        d.color = c;
-        if (c == 1) ov->SetOverlayColor(d.h, 0.2f, 0.9f, 1.0f);
-        else if (c == 2) ov->SetOverlayColor(d.h, 0.3f, 1.0f, 0.3f);
-        else ov->SetOverlayColor(d.h, 1.f, 1.f, 1.f);
-        ov->SetOverlayAlpha(d.h, c ? 0.95f : 0.75f);
+    if (!d.has_pose || std::fabs(w - d.last_w) > 3e-4f) {
+        ov->SetOverlayWidthInMeters(d.h, w);
+        d.last_w = w;
+    }
+    const geom::DotStyle st = geom::dot_style(state);
+    if (st.cls != d.color) {
+        d.color = st.cls;
+        ov->SetOverlayColor(d.h, st.r, st.g, st.b);
+        ov->SetOverlayAlpha(d.h, st.a);
     }
     if (!d.shown) { ov->ShowOverlay(d.h); d.shown = true; }
 }
 void hide_dot(vr::IVROverlay* ov, Dot& d) {
     if (d.shown) { ov->HideOverlay(d.h); d.shown = false; }
+    d.has_pose = false;
 }
 
 // ---------------------------------------------------------------- --list
@@ -424,8 +359,9 @@ void print_matrix(const vr::HmdMatrix34_t& m) {
 void list_once(vr::IVRSystem* sys, Overlays& ovs) {
     vr::IVROverlay* ov = ovs.ov;
     ovs.by_key_lists();
-    for (auto h : ovs.scan_handles()) ovs.add(h, "scan");
-    ovs.update_state();
+    for (auto h : ovs.scan_full()) ovs.add(h, "scan");
+    ovs.refresh_alive();
+    ovs.refresh_visible();
 
     // HMD ray: from the head position along its forward (-Z) in raw tracking space.
     vr::TrackedDevicePose_t pose[1];
@@ -435,7 +371,7 @@ void list_once(vr::IVRSystem* sys, Overlays& ovs) {
     if (pose_ok) {
         const auto& m = pose[0].mDeviceToAbsoluteTracking.m;
         origin = {m[0][3], m[1][3], m[2][3]};
-        dir = norm(V3{-m[0][2], -m[1][2], -m[2][2]});
+        dir = normalized(V3{-m[0][2], -m[1][2], -m[2][2]});
     }
     std::printf("hmd pose_valid=%d origin=%.3f,%.3f,%.3f forward=%.3f,%.3f,%.3f\n", pose_ok, origin.x, origin.y, origin.z,
                 dir.x, dir.y, dir.z);
@@ -480,6 +416,210 @@ void list_once(vr::IVRSystem* sys, Overlays& ovs) {
 
 }  // namespace
 
+namespace {
+
+enum class SessionEnd { Stop, Quit, Lost, Failed };
+
+// One SteamVR session: create the dots, run the loop until stop / SteamVR quits / the connection is lost, tear down.
+SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::string& png, bool verbose, Overlays& ovs,
+                       touch::TipsShm& tips_shm, touch::PlanesShm& planes_shm) {
+    vr::IVROverlay* ov = vr::VROverlay();
+    if (!ov) return SessionEnd::Failed;
+    ovs.begin_session(ov);
+    Dot dots[2];  // index = hand: 0 left, 1 right (same as the shm arrays)
+    if (!make_dot(ov, "fht.touchd.dot.left", "touchd dot L", png, dots[0]) ||
+        !make_dot(ov, "fht.touchd.dot.right", "touchd dot R", png, dots[1])) {
+        std::fprintf(stderr, "touchd: CreateOverlay failed\n");
+        for (auto& d : dots) if (d.h) ov->DestroyOverlay(d.h);
+        return SessionEnd::Failed;
+    }
+    for (auto& d : dots) ovs.own.insert(d.h);
+    ovs.anchor = dots[0].h;
+    Discovery disc(ovs);
+
+    struct HandState {
+        bool has_n = false;
+        V3 last_n, up, up_n;
+        bool has_up = false, up_computed = false;
+        double up_t = 0;
+        uint32_t ov_idx = ~0u;
+        bool was_valid = false;
+        uint64_t hits = 0, hits_last = 0;
+    } hs[2];
+    touch::Planes planes{};
+    planes.magic = touch::kPlanesMagic;
+    const auto period = std::chrono::duration<double>(1.0 / cfg.hz);
+    auto next = std::chrono::steady_clock::now();
+    double t_status = touch::now_s() + 10, t_last = touch::now_s(), next_vis = 0;
+    uint64_t loops = 0;
+    bool tips_active = false;
+    int dead_checks = 0;
+    double next_alive_check = touch::now_s() + 2;
+    SessionEnd end = SessionEnd::Stop;
+
+    while (!g_stop) {
+        const double now = touch::now_s();
+        disc.tick(now);
+        if (now >= next_alive_check) {  // our own overlay must still answer, else SteamVR is gone without a Quit event
+            next_alive_check = now + 2;
+            dead_checks = ovs.key_of(dots[0].h).empty() ? dead_checks + 1 : 0;
+            if (dead_checks >= 3) { end = SessionEnd::Lost; break; }
+        }
+        if (now >= next_vis) {  // visibility: faster while a finger could be touching
+            ovs.refresh_visible();
+            next_vis = now + (tips_active ? 0.25 : 1.0);
+        }
+
+        touch::Tips tips{};
+        const bool have_tips = tips_shm.read(tips) && tips.magic == touch::kTipsMagic;
+        tips_active = false;
+        for (int hand = 0; hand < 2; ++hand) {
+            touch::PlaneHand& out = planes.hand[hand];
+            out = touch::PlaneHand{};  // flags = 0: not valid, unless set below
+            out.t = now;
+            HandState& s = hs[hand];
+            bool valid = false;
+            const touch::TipHand& th = tips.hand[hand];
+            constexpr uint32_t need = touch::kTipTracked | touch::kTipExtended | touch::kTipEnabled;
+            if (have_tips && (th.flags & need) == need && std::fabs(now - th.t) < 0.2) {
+                const V3 tip = from3(th.tip), d = normalized(from3(th.dir));
+                geom::Best best;
+                if (touch::finite(tip) && touch::finite(d) && touch::length(d) > 0.5f) {
+                    tips_active = true;
+                    for (size_t i = 0; i < ovs.list.size(); ++i) {
+                        const Ov& o = ovs.list[i];
+                        if (!o.alive || !o.visible) continue;  // invisible overlays cost nothing
+                        const V3 org = tip - d * 0.15f;
+                        const bool got = geom::consider(best, i, intersect(ov, o.h, org, d), tip, org, d);
+                        if (!got && s.has_n && s.ov_idx == i) {  // the tracked panel: retry along its normal
+                            const V3 o2 = tip + s.last_n * 0.15f, d2 = s.last_n * -1.f;
+                            geom::consider(best, i, intersect(ov, o.h, o2, d2), tip, o2, d2);
+                        }
+                    }
+                }
+                if (best.ok) {
+                    valid = true;
+                    ++s.hits;
+                    const V3 n = best.hit.normal;
+                    const bool refresh = !s.up_computed || s.ov_idx != best.idx ||
+                                         now - s.up_t > (s.has_up ? 0.25 : 1.0) || dot(n, s.up_n) < 0.9998f;
+                    if (refresh) {
+                        V3 up;
+                        auto probe = [&](V3 o, V3 dd) { return intersect(ov, ovs.list[best.idx].h, o, dd); };
+                        if (geom::uv_up(probe, best.hit, best.org, best.dir, cfg.v_sign, up)) {
+                            s.up = up;
+                            s.has_up = true;
+                        } else {
+                            s.up = geom::world_up_on_plane(n);
+                            s.has_up = false;
+                        }
+                        s.up_computed = true;
+                        s.up_n = n;
+                        s.up_t = now;
+                    }
+                    const V3 up = geom::reproject_up(s.up, n);
+                    s.last_n = n;
+                    s.has_n = true;
+                    out.flags = touch::kPlaneValid;
+                    out.overlay = uint32_t(best.idx);
+                    to3(out.point, best.hit.point);
+                    to3(out.normal, n);
+                    to3(out.up, up);
+                    if (verbose && s.ov_idx != best.idx)
+                        std::fprintf(stderr, "touchd: hand %d -> overlay %zu %s depth=%.3f\n", hand, best.idx,
+                                     ovs.list[best.idx].key.c_str(), best.depth);
+                    s.ov_idx = uint32_t(best.idx);
+                    if (cfg.dot && geom::dot_visible(th.state, best.depth))
+                        place_dot(ov, dots[hand], best.hit.point, n, up, best.depth, th.state);
+                    else
+                        hide_dot(ov, dots[hand]);
+                }
+            }
+            if (!valid) {
+                if (verbose && s.was_valid) std::fprintf(stderr, "touchd: hand %d -> no panel\n", hand);
+                s.ov_idx = ~0u;
+                s.has_n = false;
+                s.up_computed = false;
+                hide_dot(ov, dots[hand]);
+            }
+            s.was_valid = valid;
+        }
+        planes_shm.write(planes);
+        ++loops;
+
+        vr::VREvent_t ev;
+        while (sys->PollNextEvent(&ev, sizeof ev)) {
+            if (ev.eventType == vr::VREvent_Quit) {
+                sys->AcknowledgeQuit_Exiting();  // we're leaving: don't make SteamVR wait for its timeout
+                end = SessionEnd::Quit;
+            } else if (ev.eventType == vr::VREvent_DriverRequestedQuit) {
+                end = SessionEnd::Quit;
+            }
+        }
+        if (end != SessionEnd::Stop) break;
+
+        if (now >= t_status) {
+            const double dt = now - t_last;
+            std::fprintf(stderr, "touchd: %.1f Hz overlays=%zu hits/s L=%.1f R=%.1f\n", loops / dt, ovs.alive_count(),
+                         (hs[0].hits - hs[0].hits_last) / dt, (hs[1].hits - hs[1].hits_last) / dt);
+            for (auto& s : hs) s.hits_last = s.hits;
+            loops = 0;
+            t_last = now;
+            t_status = now + 10;
+        }
+        next += std::chrono::duration_cast<std::chrono::steady_clock::duration>(period);
+        const auto nowc = std::chrono::steady_clock::now();
+        if (next < nowc) next = nowc;
+        std::this_thread::sleep_until(next);
+    }
+    // Planes off for the driver before we go.
+    planes = touch::Planes{};
+    planes.magic = touch::kPlanesMagic;
+    planes_shm.write(planes);
+
+    // Close gently: hide, let the compositor drop the layers, then destroy.
+    if (end != SessionEnd::Lost) {
+        for (auto& d : dots) ov->HideOverlay(d.h);
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        for (auto& d : dots) ov->DestroyOverlay(d.h);
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    }
+    return end;
+}
+
+int run_probe(const geom::Config& cfg, const std::string& png, int watch) {
+    vr::EVRInitError err = vr::VRInitError_None;
+    vr::IVRSystem* sys = vr::VR_Init(&err, vr::VRApplication_Overlay);
+    if (!sys) {
+        std::fprintf(stderr, "touchd: VR_Init failed: %s\n", vr::VR_GetVRInitErrorAsEnglishDescription(err));
+        return 2;
+    }
+    vr::IVROverlay* ov = vr::VROverlay();
+    Overlays ovs(cfg);
+    ovs.begin_session(ov);
+    Dot probe;
+    if (!ov || !make_dot(ov, "fht.touchd.probe", "touchd probe", png, probe)) {
+        std::fprintf(stderr, "touchd: CreateOverlay failed\n");
+        vr::VR_Shutdown();
+        return 3;
+    }
+    ovs.own.insert(probe.h);
+    ovs.anchor = probe.h;
+    for (int i = 0; i <= watch && !g_stop; ++i) {
+        if (watch) std::printf("--- t=%d\n", i);
+        list_once(sys, ovs);
+        if (i < watch) interruptible_sleep(1.0);
+    }
+    ov->HideOverlay(probe.h);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    ov->DestroyOverlay(probe.h);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    vr::VR_Shutdown();
+    return 0;
+}
+
+}  // namespace
+
 int main(int argc, char** argv) {
     bool list = false, verbose = false;
     int watch = 0;
@@ -493,171 +633,47 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    const Config cfg = load_config();
-    signal(SIGINT, on_signal);
-    signal(SIGTERM, on_signal);
-
-    vr::EVRInitError err = vr::VRInitError_None;
-    vr::IVRSystem* sys = vr::VR_Init(&err, vr::VRApplication_Overlay);
-    if (!sys) {
-        std::fprintf(stderr, "touchd: VR_Init failed: %s\n", vr::VR_GetVRInitErrorAsEnglishDescription(err));
-        return 2;
-    }
-    vr::IVROverlay* ov = vr::VROverlay();
+    const geom::Config cfg = load_config();
+    struct sigaction sa {};
+    sa.sa_handler = on_signal;  // no SA_RESTART: a signal interrupts sleeps
+    sigaction(SIGINT, &sa, nullptr);
+    sigaction(SIGTERM, &sa, nullptr);
     const std::string png = write_dot_png();
-    Overlays ovs(ov, cfg);
-    Dot dots[2];
-    int rc = 0;
+    if (png.empty()) std::fprintf(stderr, "touchd: can't write the dot picture, dots will be blank\n");
 
-    const bool probe = list;
-    if (probe) {
-        if (!make_dot(ov, "fht.touchd.probe", "touchd probe", png, dots[0], true)) {
-            std::fprintf(stderr, "touchd: CreateOverlay failed\n");
-            vr::VR_Shutdown();
-            return 3;
-        }
-        ovs.own.insert(dots[0].h);
-        ovs.anchor = dots[0].h;
-        for (int i = 0; i <= watch && !g_stop; ++i) {
-            if (watch) std::printf("--- t=%d\n", i);
-            list_once(sys, ovs);
-            if (i < watch) std::this_thread::sleep_for(std::chrono::seconds(1));
-        }
-    } else {
-        if (!make_dot(ov, "fht.touchd.dot.left", "touchd dot L", png, dots[0], true) ||
-            !make_dot(ov, "fht.touchd.dot.right", "touchd dot R", png, dots[1], true)) {
-            std::fprintf(stderr, "touchd: CreateOverlay failed\n");
-            for (auto& d : dots) if (d.h) ov->DestroyOverlay(d.h);
-            vr::VR_Shutdown();
-            return 3;
-        }
-        for (auto& d : dots) ovs.own.insert(d.h);
-        ovs.anchor = dots[0].h;
+    if (list) return run_probe(cfg, png, watch);
 
-        touch::TipsShm tips_shm(touch::kTipsPath);
-        touch::PlanesShm planes_shm(touch::kPlanesPath);
-        if (!planes_shm.open_writer()) std::fprintf(stderr, "touchd: can't open %s for writing\n", touch::kPlanesPath);
-        Discovery disc(ovs);
-
-        struct HandState {
-            bool has_n = false;
-            V3 last_n, up;
-            bool has_up = false;
-            double up_t = 0;
-            uint32_t ov_idx = ~0u;
-            bool was_valid = false;
-            uint64_t hits = 0, hits_last = 0;
-        } hs[2];
-        touch::Planes planes{};
-        planes.magic = touch::kPlanesMagic;
-        const auto period = std::chrono::duration<double>(1.0 / cfg.hz);
-        auto next = std::chrono::steady_clock::now();
-        double t_status = touch::now_s() + 10, t_last = touch::now_s();
-        uint64_t loops = 0;
-
-        while (!g_stop) {
+    touch::TipsShm tips_shm(touch::kTipsPath);
+    touch::PlanesShm planes_shm(touch::kPlanesPath);
+    if (!planes_shm.open_writer()) std::fprintf(stderr, "touchd: can't open %s for writing\n", touch::kPlanesPath);
+    touch::Planes none{};
+    none.magic = touch::kPlanesMagic;
+    Overlays ovs(cfg);
+    vr::EVRInitError last_err = vr::VRInitError_None;
+    double last_log = 0;
+    while (!g_stop) {
+        planes_shm.write(none);  // while SteamVR isn't up the driver sees no panel (and a fresh file after a restart)
+        vr::EVRInitError err = vr::VRInitError_None;
+        vr::IVRSystem* sys = vr::VR_Init(&err, vr::VRApplication_Overlay);
+        if (!sys) {
             const double now = touch::now_s();
-            disc.tick(now);
-
-            touch::Tips tips{};
-            const bool have_tips = tips_shm.read(tips);
-            for (int hand = 0; hand < 2; ++hand) {
-                touch::PlaneHand& out = planes.hand[hand];
-                out = touch::PlaneHand{};
-                out.t = now;
-                HandState& s = hs[hand];
-                bool valid = false;
-                const touch::TipHand& th = tips.hand[hand];
-                constexpr uint32_t need = touch::kTipTracked | touch::kTipExtended | touch::kTipEnabled;
-                if (have_tips && tips.magic == touch::kTipsMagic && (th.flags & need) == need && std::fabs(now - th.t) < 0.2) {
-                    const V3 tip = from3(th.tip), d = norm(from3(th.dir));
-                    struct Best { size_t idx = 0; Hit hit; float depth = 0, absd = 1e9f; V3 org, dir; bool ok = false; } best;
-                    auto consider = [&](size_t idx, V3 org, V3 dir) {
-                        const Hit h = intersect(ov, ovs.list[idx].h, org, dir);
-                        if (!h.ok) return false;
-                        const float depth = dot(tip - h.point, h.normal);
-                        if (depth < -0.05f || depth > 0.20f) return false;
-                        if (std::fabs(depth) < best.absd) best = {idx, h, depth, std::fabs(depth), org, dir, true};
-                        return true;
-                    };
-                    if (len(d) > 0.5f) {
-                        for (size_t i = 0; i < ovs.list.size(); ++i) {
-                            const Ov& o = ovs.list[i];
-                            if (!o.alive || !o.visible) continue;
-                            if (!consider(i, tip - d * 0.15f, d) && s.has_n) consider(i, tip + s.last_n * 0.15f, s.last_n * -1.f);
-                        }
-                    }
-                    if (best.ok) {
-                        valid = true;
-                        ++s.hits;
-                        const V3 n = best.hit.normal;
-                        if (!s.has_up || s.ov_idx != best.idx || now - s.up_t > 0.06) {
-                            V3 up;
-                            if (uv_up(ov, ovs.list[best.idx].h, best.hit, best.org, best.dir, cfg.v_sign, up)) {
-                                s.up = up;
-                                s.has_up = true;
-                            } else {
-                                s.up = world_up_on_plane(n);
-                                s.has_up = false;
-                            }
-                            s.up_t = now;
-                        }
-                        V3 up = s.up - n * dot(s.up, n);  // reproject the cached up on the current plane
-                        up = len(up) > 0.1f ? norm(up) : world_up_on_plane(n);
-                        s.last_n = n;
-                        s.has_n = true;
-                        out.flags = touch::kPlaneValid;
-                        out.overlay = uint32_t(best.idx);
-                        to3(out.point, best.hit.point);
-                        to3(out.normal, n);
-                        to3(out.up, up);
-                        if (verbose && s.ov_idx != best.idx)
-                            std::fprintf(stderr, "touchd: hand %d -> overlay %zu %s depth=%.3f\n", hand, best.idx,
-                                         ovs.list[best.idx].key.c_str(), best.depth);
-                        s.ov_idx = uint32_t(best.idx);
-                        if (cfg.dot) place_dot(ov, dots[hand], best.hit.point, n, up, best.depth, th.state);
-                    }
-                }
-                if (!valid) {
-                    if (verbose && s.was_valid) std::fprintf(stderr, "touchd: hand %d -> no panel\n", hand);
-                    s.ov_idx = ~0u;
-                    s.has_n = false;
-                    hide_dot(ov, dots[hand]);
-                }
-                s.was_valid = valid;
+            if (err != last_err || now - last_log > 30) {
+                std::fprintf(stderr, "touchd: waiting for SteamVR (VR_Init: %s)\n", vr::VR_GetVRInitErrorAsEnglishDescription(err));
+                last_err = err;
+                last_log = now;
             }
-            planes_shm.write(planes);
-            ++loops;
-
-            vr::VREvent_t ev;
-            while (sys->PollNextEvent(&ev, sizeof ev))
-                if (ev.eventType == vr::VREvent_Quit) g_stop = 1;
-
-            if (now >= t_status) {
-                const double dt = now - t_last;
-                std::fprintf(stderr, "touchd: %.1f Hz overlays=%zu hits/s L=%.1f R=%.1f\n", loops / dt, ovs.alive_count(),
-                             (hs[0].hits - hs[0].hits_last) / dt, (hs[1].hits - hs[1].hits_last) / dt);
-                for (auto& s : hs) s.hits_last = s.hits;
-                loops = 0;
-                t_last = now;
-                t_status = now + 10;
-            }
-            next += std::chrono::duration_cast<std::chrono::steady_clock::duration>(period);
-            const auto nowc = std::chrono::steady_clock::now();
-            if (next < nowc) next = nowc;
-            std::this_thread::sleep_until(next);
+            interruptible_sleep(3.0);
+            continue;
         }
-        // Planes off for the driver before we go.
-        planes = touch::Planes{};
-        planes.magic = touch::kPlanesMagic;
-        planes_shm.write(planes);
+        last_err = vr::VRInitError_None;
+        std::fprintf(stderr, "touchd: connected to SteamVR\n");
+        const SessionEnd end = run_session(sys, cfg, png, verbose, ovs, tips_shm, planes_shm);
+        vr::VR_Shutdown();
+        if (end == SessionEnd::Stop) break;
+        std::fprintf(stderr, "touchd: SteamVR %s, reconnecting\n",
+                     end == SessionEnd::Quit ? "is quitting" : end == SessionEnd::Lost ? "connection lost" : "session failed");
+        interruptible_sleep(3.0);
     }
-
-    // Close gently: hide, let the compositor drop the layers, then destroy and disconnect.
-    for (auto& d : dots) if (d.h) ov->HideOverlay(d.h);
-    std::this_thread::sleep_for(std::chrono::milliseconds(150));
-    for (auto& d : dots) if (d.h) ov->DestroyOverlay(d.h);
-    std::this_thread::sleep_for(std::chrono::milliseconds(150));
-    vr::VR_Shutdown();
-    return rc;
+    planes_shm.write(none);
+    return 0;
 }

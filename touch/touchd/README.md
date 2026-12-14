@@ -14,3 +14,9 @@ Install: copy `build/touchd` to `~/.local/bin/`, `touchd.service` to `~/.config/
    `systemctl --user daemon-reload && systemctl --user enable --now touchd.service`.
    Touch itself is switched on in the driver (`touch = right` in `~/.config/frame-hand-tracking/driver.txt`).
    Status on stderr every 10 s: `journalctl --user -u touchd -f`.
+
+Lifecycle: touchd keeps running when SteamVR isn't up. It retries `VR_Init` every 3 s (log line per new error and every 30 s),
+publishes "no panel" meanwhile, and reconnects after SteamVR quits or crashes (own overlay stops answering). Exit 0 on SIGTERM,
+2 for `--list` without SteamVR. Maths (hit depth, panel up, dot, config, PNG) is in `touch/touch_geom.h`, tested by
+`g++ -std=c++20 -Wall -Wextra -Werror -I touch touch/test_touch_geom.cpp -o /tmp/t && /tmp/t` (from the repo root).
+Config also accepts `dot = on/off/true/false`; unparsable values are ignored.

@@ -112,9 +112,22 @@ public:
             o.state = State::Off;
             return o;
         }
-        float dt = have_prev_ ? float(std::clamp(in.t - prev_t_, 0.0, 0.1)) : 0.0f;
+        // A clock that is not a number, or that went backwards, voids everything pending (timers would otherwise run
+        // negative: a click held until the clock catches up; a NaN in the fling decay never ends).
+        if (!std::isfinite(in.t) || (have_prev_ && in.t < prev_t_)) {
+            lose();
+            have_prev_ = false;
+            have_plane_ = false;
+            if (std::isfinite(in.t)) prev_t_ = in.t;
+            o.state = State::Idle;
+            return o;
+        }
+        const double raw_dt = have_prev_ ? in.t - prev_t_ : 0.0;
+        const bool gap = raw_dt > kMaxDt;  // a stall: the finger's velocity over it means nothing
+        float dt = float(std::clamp(raw_dt, 0.0, kMaxDt));
         prev_t_ = in.t;
         if (!in.tracked || !finite(in.tip)) {
+            have_plane_ = false;
             lose();
             have_prev_ = false;
             o.state = State::Idle;
@@ -134,8 +147,22 @@ public:
             proj = in.tip - n * depth;
             o.depth = depth;
         }
+        // The plane turned around (normal flipped) or another panel took over: depth means something else now. Pending
+        // contact is released (no click) and a new press needs a fresh approach (else a flip from +30 mm to -30 mm
+        // would "press").
+        bool plane_changed = false;
+        if (plane_ok) {
+            plane_changed = have_plane_ && (in.panel_id != last_panel_ || dot(n, prev_n_) < 0.5f);
+            prev_n_ = n;
+            last_panel_ = in.panel_id;
+            have_plane_ = true;
+        } else {
+            have_plane_ = false;
+        }
         // In-plane velocity of the finger (low-passed); primed from the second frame of a contact.
-        if (have_prev_ && dt > 1e-4f) {
+        if (gap) {
+            vel_x_ = vel_y_ = 0;
+        } else if (have_prev_ && dt > 1e-4f) {
             const Vec3 d = in.tip - prev_tip_;
             const float vx = dot(d, r) / dt, vy = dot(d, u) / dt;
             const float a = 1.0f - std::exp(-dt / std::max(p.vel_tau_s, 1e-4f));
@@ -175,7 +202,9 @@ public:
                 return o;
             }
             tap_active_ = false;
-            state_ = hover_zone(in, depth) ? State::Hover : State::Idle;
+            // Hover, also when the finger is already pressing again (a quick second tap): then Contact starts below.
+            const bool near = in.extended && depth >= -p.behind_max_m && depth < p.hover_m;
+            state_ = near ? State::Hover : State::Idle;
         }
 
         if (!plane_ok) {
@@ -190,6 +219,11 @@ public:
             lose();
             o.state = State::Idle;
             return o;
+        }
+        if (plane_changed) {
+            if (state_ == State::Contact || state_ == State::Scroll || state_ == State::Hold) lose();  // no click
+            armed_ = false;
+            if (state_ == State::Hover) state_ = State::Idle;
         }
         if ((state_ == State::Contact || state_ == State::Scroll || state_ == State::Hold) && in.panel_id != panel_id_) {
             lose();  // slid onto another panel: release, no click
@@ -257,7 +291,7 @@ public:
                     state_ = State::Hold;
                     o.state = State::Hold;
                     o.click = true;
-                    laser_at(proj);
+                    laser_at(p0_);  // the click goes down where the finger touched; the drag follows from the next frame
                     return o;
                 }
                 o.state = State::Contact;
@@ -333,7 +367,11 @@ private:
         vel_x_ = vel_y_ = stick_x_ = stick_y_ = 0;
     }
 
+    static constexpr double kMaxDt = 0.1;
     State state_ = State::Idle;
+    bool have_plane_ = false;
+    uint32_t last_panel_ = 0;
+    Vec3 prev_n_;
     bool tap_active_ = false, armed_ = false, have_prev_ = false;
     double t0_ = 0, tap_t0_ = 0, prev_t_ = 0;
     uint32_t panel_id_ = 0;

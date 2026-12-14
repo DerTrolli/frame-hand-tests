@@ -8,6 +8,8 @@ Design: [DESIGN.md](DESIGN.md). Status: built and tested offline only; not yet t
 - `touch_shm.h`: the two `/dev/shm` files between driver and touchd.
 - `umeframe/`: the UmeFrame v1.1.4 driver patch (on top of `gaze/umeframe/gaze_aim-v1.1.4.patch`) and
   `build.sh`, which cross-builds ONE `driver_fht.so` with both gaze aim and touch.
+- `device/`: `package.sh` (beta package: stripped driver, touchd, unit, scripts, SHA256SUMS, BETA.md), `install.sh` / `uninstall.sh`
+  (run on the Frame as `steamos`; `--dry-run`; back up and roll back the driver), `test_install.sh` (fake-HOME test).
 - `touchd/`: the overlay helper (finds the panel under each fingertip, shows the fingertip dot). See its README.
 
 Switch on in `~/.config/frame-hand-tracking/driver.txt` (reloaded live): `touch = right` (or `left`, `both`, `off`).
