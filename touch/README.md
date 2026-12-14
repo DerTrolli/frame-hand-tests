@@ -31,7 +31,7 @@ Known limits:
     Reach the handle from the window (the margin starts from the last point over the panel).
   - `pinch_only = key[@u0/v0/u1/v1]` in touchd.conf marks spots where a pinch may grab but a finger may not press.
   - More panels: Steam's gamepadui overlays (main, floatingfooter = the bar under a window, keyboard, ...), Full Keyboard
-    (`org.framekeyboard.panel`), and Steam's popups (`valve.steam.gamepadui.barpopup.<id>`, `.frame.menu.<id>`), whose keys
-    touchd reads from `~/.local/share/Steam/logs/vrcompositor.txt` as they open (no handle scanning).
+    (`org.framekeyboard.panel`), and Steam's menus (`valve.steam.gamepadui.barpopup.<N>0001`, `.frame.menu.<N>0005`),
+    whose session id <N> touchd reads from the floatingfooter's overlay name (no handle scanning).
   - touchd logs `overlay N = key` for every panel it finds; `--record FILE` also writes `FILE.keys`. The record's hit
     column holds the plane flags (1 valid, 2 pinch-only, 4 held, 8 margin).

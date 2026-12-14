@@ -143,9 +143,10 @@ Steam's popups). SteamVR does the hit test of the click itself: the driver only 
 - Pinch-only (kPlanePinchOnly): the state machine starts no press there (Input::pinch_only), hovers (so SteamVR's laser
   makes the handles appear) and lets a pinch grab. The user's rule: window grab and resize handles answer a pinch, never a
   touch. touchd.conf `pinch_only` adds known spots by key and uv box.
-- Popups: Steam's gamepadui creates `valve.steam.gamepadui.barpopup.<id>`, `.frame.menu.<id>`, `.tooltip.<id>` per open.
-  touchd follows vrcompositor.txt (geom::LogTail, 4 Hz, local file) and FindOverlay's each new key once (newest first,
-  24 per cycle at most).
+- Popups: Steam's gamepadui overlays carry a per-session id N: `valve.steam.gamepadui.barpopup.<N>0001`,
+  `.tooltip.<N>0002`, `.floatingfooter` (named "... (<N>0004)"), `.frame.menu.<N>0005`. They live for the whole Steam
+  session and are shown / hidden (the compositor log only lists them when they are destroyed). touchd reads N from the
+  floatingfooter's name and looks up barpopup / frame.menu suffixes 1..10 by key (tooltips are left out).
 
 ## Shared memory
 

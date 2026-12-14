@@ -19,7 +19,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <set>
-#include <sys/stat.h>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -203,7 +202,6 @@ struct Config {
     std::vector<PinchRule> pinch_only;
     float margin_m = 0.12f;     // the plane reaches this far past a panel's edge (pinch-only there); 0 = off
     double hold_max_s = 60;     // a held plane (press / scroll / hold / grab) is let go after this long
-    std::string log_path;       // compositor log to read new overlay keys from ("" = the default; "off" = don't)
 };
 
 // "key" or "key@u0/v0/u1/v1" (uv 0..1, OpenVR's v), key may end in '*'. Returns false for a malformed entry.
@@ -308,7 +306,6 @@ inline Config parse_config(const std::string& text) {
         }
         else if (k == "margin_m") { if (parse_double(v, d)) c.margin_m = float(std::clamp(d, 0.0, 0.3)); }
         else if (k == "hold_max_s") { if (parse_double(v, d)) c.hold_max_s = std::clamp(d, 1.0, 600.0); }
-        else if (k == "log") { if (!v.empty()) c.log_path = v; }
     }
     return c;
 }
@@ -328,84 +325,38 @@ inline bool in_margin(const Hit& h, Vec3 tip, float margin_m, Vec3& proj, float&
     return length(proj - h.point) <= margin_m;
 }
 
-// ---------------------------------------------------------------- overlay keys from the compositor log (beta 6)
-// Steam's popups (valve.steam.gamepadui.barpopup.<id>, .frame.menu.<id>, .tooltip.<id>) get a new key on every open;
-// vrcompositor logs each key. touchd reads new log lines (a local file: no IPC) and FindOverlay's each new key once.
-// Returns the dotted tokens of a line that start with one of the prefixes (letters, digits, '_', '-', '.').
-inline std::vector<std::string> keys_in_line(const std::string& line, const std::vector<std::string>& prefixes) {
-    std::vector<std::string> out;
-    auto keych = [](char c) { return std::isalnum((unsigned char)c) || c == '_' || c == '-' || c == '.'; };
-    size_t i = 0;
-    while (i < line.size()) {
-        if (!keych(line[i])) { ++i; continue; }
-        size_t j = i;
-        while (j < line.size() && keych(line[j])) ++j;
-        std::string tok = line.substr(i, j - i);
-        while (!tok.empty() && (tok.back() == '.' || tok.back() == '-')) tok.pop_back();
-        for (const auto& p : prefixes)
-            if (tok.size() > p.size() && tok.compare(0, p.size(), p) == 0) {
-                if (std::find(out.begin(), out.end(), tok) == out.end()) out.push_back(tok);
-                break;
-            }
-        i = j;
+// ---------------------------------------------------------------- Steam's popup keys (beta 6)
+// Steam's gamepadui overlays carry a per-session id: valve.steam.gamepadui.barpopup.<N>0001 (Steam-button menus),
+// .tooltip.<N>0002, .floatingfooter (named "SteamVR - valve.steam.gamepadui.floatingfooter (<N>0004)"),
+// .frame.menu.<N>0005 (a window's More Options menu); seen on the Frame: N = 2423, 2495, 2523, 2538, 2575 (2026-12-14
+// vrcompositor logs; barpopup.25380006 too). They live for the whole session and are shown / hidden. touchd reads the
+// id from the floatingfooter's NAME (one IPC) and looks these keys up by name: no handle scanning.
+// The id in a name ending in "(<digits>)"; 0 if none.
+inline uint64_t name_id(const std::string& name) {
+    size_t e = name.find_last_not_of(" \t");
+    if (e == std::string::npos || name[e] != ')') return 0;
+    const size_t open = name.rfind('(', e);
+    if (open == std::string::npos || e - open < 2 || e - open > 19) return 0;
+    uint64_t v = 0;
+    for (size_t i = open + 1; i < e; ++i) {
+        if (!std::isdigit((unsigned char)name[i])) return 0;
+        v = v * 10 + uint64_t(name[i] - '0');
     }
-    return out;
+    return v;
 }
-inline const std::vector<std::string>& log_key_prefixes() {
-    static const std::vector<std::string> p = {"valve.steam.", "system.", "org.framekeyboard."};
-    return p;
-}
-
-// Follows a growing text file: returns the complete new lines since the last call. Starts `tail_bytes` before the end
-// (keys of overlays already open). A shorter file (rotated / truncated) or a new inode starts over from its beginning.
-class LogTail {
-public:
-    LogTail(std::string path, long tail_bytes) : path_(std::move(path)), tail_(tail_bytes) {}
-    std::vector<std::string> poll() {
-        std::vector<std::string> lines;
-        FILE* f = std::fopen(path_.c_str(), "rb");
-        if (!f) { open_ = false; return lines; }
-        struct stat st {};
-        if (fstat(fileno(f), &st) != 0) { std::fclose(f); return lines; }
-        const long size = long(st.st_size);
-        if (!open_ || st.st_ino != ino_ || size < pos_) {
-            pos_ = (!open_ && tail_ >= 0) ? std::max(0L, size - tail_) : 0;  // first open: the tail; a new file: all
-            skip_partial_ = false;
-            if (!open_ && pos_ > 0 && std::fseek(f, pos_ - 1, SEEK_SET) == 0)  // starts mid-line unless after a '\n'
-                skip_partial_ = std::fgetc(f) != '\n';
-            partial_.clear();
-            ino_ = st.st_ino;
-            open_ = true;
-        }
-        if (size > pos_ && std::fseek(f, pos_, SEEK_SET) == 0) {
-            long want = std::min(size - pos_, kMaxRead);
-            std::string buf(size_t(want), '\0');
-            const size_t got = std::fread(&buf[0], 1, buf.size(), f);
-            buf.resize(got);
-            pos_ += long(got);
-            partial_ += buf;
-            size_t start = 0, nl;
-            while ((nl = partial_.find('\n', start)) != std::string::npos) {
-                if (skip_partial_) skip_partial_ = false;  // the first line after a mid-file start is cut: drop it
-                else lines.push_back(partial_.substr(start, nl - start));
-                start = nl + 1;
-            }
-            partial_.erase(0, start);
-            if (partial_.size() > 65536) partial_.clear();  // a runaway line
-        }
-        std::fclose(f);
-        return lines;
+// The popup keys of a session, from any of its ids (<N>xxxx): barpopup and frame.menu with suffixes 1..kPopupSuffixes.
+// Tooltips are left out: they are no touch targets and would sit in front of the button being touched.
+constexpr int kPopupSuffixes = 10;
+inline std::vector<std::string> steam_popup_keys(uint64_t any_id) {
+    std::vector<std::string> keys;
+    if (any_id < 10000) return keys;
+    const uint64_t base = any_id / 10000 * 10000;
+    for (int k = 1; k <= kPopupSuffixes; ++k) {
+        keys.push_back("valve.steam.gamepadui.barpopup." + std::to_string(base + uint64_t(k)));
+        keys.push_back("valve.steam.gamepadui.frame.menu." + std::to_string(base + uint64_t(k)));
     }
-    static constexpr long kMaxRead = 1 << 20;  // per poll
-
-private:
-    std::string path_;
-    long tail_;
-    bool open_ = false, skip_partial_ = false;
-    ino_t ino_ = 0;
-    long pos_ = 0;
-    std::string partial_;
-};
+    return keys;
+}
 
 // ---------------------------------------------------------------- IPC budget
 // Every IVROverlay / IVRSystem call touchd makes is counted here. Calls are counted in one-second windows (the

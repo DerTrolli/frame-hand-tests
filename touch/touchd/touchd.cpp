@@ -26,8 +26,6 @@
 //                          handles); key may end in '*'; the uv box is OpenVR's (v from the bottom)
 //   margin_m = 0.12        (beta 6) the plane reaches this far past a panel's edge, pinch-only there; 0 = off
 //   hold_max_s = 60        (beta 6) a press / scroll / hold / grab keeps its plane until it ends, at most this long
-//   log = PATH|off         (beta 6) compositor log to learn new overlay keys from (default
-//                          ~/.local/share/Steam/logs/vrcompositor.txt)
 //
 // Lifecycle (run mode): touchd never exits because SteamVR is missing. It retries VR_Init every 3 s (quietly,
 // one log line per distinct error and one per 30 s), and when SteamVR quits (VREvent_Quit /
@@ -37,8 +35,8 @@
 //
 // Overlays are found by KEY only (FindOverlay on the key list, every 2 s; system.systemui first). Never scan
 // handles: on the device a scan of ~30k handles (7,000 IPC calls/s) starved the headset's head tracking.
-// Steam's popups get a new key on every open (valve.steam.gamepadui.barpopup.<id>, .frame.menu.<id>): touchd reads
-// those keys from the compositor log as it grows (a local file, no IPC) and looks each new one up once.
+// Steam's popups have per-session keys (valve.steam.gamepadui.barpopup.<N>0001, .frame.menu.<N>0005): touchd reads <N>
+// from the floatingfooter overlay's name and looks those keys up (touch_geom.h steam_popup_keys).
 // Trolli Tools mode (/dev/shm/trolli-mode): Hand or Gaze -> touchd idles (dots hidden, invalid planes at 10 Hz);
 // Touch or no mode file -> it runs.
 //
@@ -63,7 +61,6 @@
 #include <fstream>
 #include <iterator>
 #include <map>
-#include <memory>
 #include <set>
 #include <sstream>
 #include <string>
@@ -226,6 +223,7 @@ struct Overlays {
         list[i].alive = true;
         list[i].name = text_of(h, true);
         index[h] = i;
+        learn_session(key, list[i].name);
         // Always logged (test 7 had no way to tell which overlay an index was).
         std::fprintf(stderr, "touchd: overlay %zu = %s \"%s\" (%s, transform %d)\n", i, key.c_str(), list[i].name.c_str(),
                      via, int(tt));
@@ -244,7 +242,20 @@ struct Overlays {
         if (cfg.use_candidates)
             for (const char* k : kCandidateKeys) push(k);
         for (const auto& k : cfg.extra_keys) push(k);
+        for (const auto& k : session_keys) push(k);
         return keys;
+    }
+    // (beta 6) Steam's per-session popup keys, from the id in an overlay's name (the floatingfooter's).
+    std::vector<std::string> session_keys;
+    uint64_t session_base = 0;
+    void learn_session(const std::string& key, const std::string& name) {
+        if (key.rfind("valve.steam.gamepadui.", 0) != 0) return;
+        const uint64_t id = geom::name_id(name);
+        if (id < 10000 || id / 10000 == session_base) return;
+        session_base = id / 10000;
+        session_keys = geom::steam_popup_keys(id);
+        std::fprintf(stderr, "touchd: Steam session id %llu (from %s): looking for its menus\n",
+                     (unsigned long long)session_base, key.c_str());
     }
     // Discovery: FindOverlay per key (one IPC each, skipped for keys known to be alive). Returns true when something new appeared.
     int key_cycle = 0;
@@ -260,31 +271,6 @@ struct Overlays {
             g_ipc.count();
             if (ov->FindOverlay(k.c_str(), &h) == vr::VROverlayError_None && h)
                 found |= add(h, cfg.extra_keys.count(k) ? "config" : "candidate");
-        }
-        return found;
-    }
-    // Keys learned from the compositor log (beta 6): each looked up once when first seen (and again if seen again in a
-    // later line, e.g. reopened), at most kLogLookups per cycle; the rest wait for the next cycle.
-    std::vector<std::string> log_queue;
-    static constexpr size_t kLogLookups = 24;
-    void queue_log_key(const std::string& k) {
-        if (excluded_key(k) || cfg.exclude.count(k)) return;
-        auto it = by_key.find(k);
-        if (it != by_key.end() && list[it->second].alive) return;
-        if (std::find(log_queue.begin(), log_queue.end(), k) == log_queue.end()) log_queue.push_back(k);
-        if (log_queue.size() > 256) log_queue.erase(log_queue.begin());  // oldest first: they are likely gone
-    }
-    bool by_log_queue() {
-        bool found = false;
-        size_t n = 0;
-        // Newest first: a popup that was just opened is the one the finger is going for.
-        while (!log_queue.empty() && n < kLogLookups && !g_ipc.exhausted()) {
-            const std::string k = log_queue.back();
-            log_queue.pop_back();
-            ++n;
-            vr::VROverlayHandle_t h = 0;
-            g_ipc.count();
-            if (ov->FindOverlay(k.c_str(), &h) == vr::VROverlayError_None && h) found |= add(h, "log");
         }
         return found;
     }
@@ -316,30 +302,16 @@ struct Overlays {
 
 // Discovery for the run loop: every 2 s, FindOverlay on the key list, then liveness (one GetOverlayKey per known
 // overlay). No handle scanning.
-std::string default_log_path() {
-    const char* home = std::getenv("HOME");
-    return std::string(home ? home : "") + "/.local/share/Steam/logs/vrcompositor.txt";
-}
 struct Discovery {
     Overlays& o;
-    double next_cycle = 0, next_log = 0;
-    std::unique_ptr<geom::LogTail> tail;
-    explicit Discovery(Overlays& ov) : o(ov) {
-        const std::string path = o.cfg.log_path.empty() ? default_log_path() : o.cfg.log_path;
-        if (path != "off") tail.reset(new geom::LogTail(path, 256 * 1024));
-    }
+    double next_cycle = 0;
+    explicit Discovery(Overlays& ov) : o(ov) {}
     // Returns true when a new overlay appeared.
     bool tick(double now) {
-        bool changed = false;
-        if (tail && now >= next_log) {  // the log: 4 Hz (a popup is found within ~0.3 s of opening)
-            next_log = now + 0.25;
-            for (const auto& line : tail->poll())
-                for (const auto& k : geom::keys_in_line(line, geom::log_key_prefixes())) o.queue_log_key(k);
-            changed |= o.by_log_queue();
-        }
-        if (now < next_cycle) return changed;
+        if (now < next_cycle) return false;
         next_cycle = now + 2.0;
-        changed |= o.by_key_lists();
+        bool changed = o.by_key_lists();
+        if (changed) changed |= o.by_key_lists();  // a new Steam session id adds keys: look them up right away
         o.refresh_alive();
         return changed;
     }
@@ -475,17 +447,7 @@ void print_matrix(const vr::HmdMatrix34_t& m) {
 
 void list_once(vr::IVRSystem* sys, Overlays& ovs) {
     vr::IVROverlay* ov = ovs.ov;
-    // Keys from the compositor log too (beta 6): Steam's popups, menus and anything else it logged.
-    static std::unique_ptr<geom::LogTail> tail;
-    if (!tail) {
-        const std::string path = ovs.cfg.log_path.empty() ? default_log_path() : ovs.cfg.log_path;
-        if (path != "off") tail.reset(new geom::LogTail(path, 512 * 1024));
-    }
-    if (tail)
-        for (const auto& line : tail->poll())
-            for (const auto& k : geom::keys_in_line(line, geom::log_key_prefixes())) ovs.queue_log_key(k);
-    for (int i = 0; i < 3 && !ovs.log_queue.empty(); ++i) ovs.by_log_queue();  // newest 72 keys per call at most
-    ovs.by_key_lists();
+    if (ovs.by_key_lists()) ovs.by_key_lists();  // twice: the Steam session id found on the first pass adds keys
     ovs.refresh_alive();
     ovs.refresh_visible();
 

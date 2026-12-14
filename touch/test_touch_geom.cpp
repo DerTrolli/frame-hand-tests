@@ -5,8 +5,8 @@
 #include <cstring>
 #include <functional>
 #include <string>
+#include <algorithm>
 #include <vector>
-#include <unistd.h>
 
 #include "touch_geom.h"
 
@@ -498,10 +498,10 @@ TEST(record_plane_flags) {  // (beta 6) the hit column carries the plane flags
 
 TEST(config_beta6) {
     const Config d = parse_config("");
-    CHECK(d.pinch_only.empty() && std::fabs(d.margin_m - 0.12f) < 1e-6f && d.hold_max_s == 60 && d.log_path.empty());
+    CHECK(d.pinch_only.empty() && std::fabs(d.margin_m - 0.12f) < 1e-6f && d.hold_max_s == 60);
     const Config c = parse_config(
         "pinch_only = valve.steam.gamepadui.floatingfooter@0.9/0/1/0.3, system.systemui*, bad@1/2/3, @0/0/1/1, x@a/b/c/d\n"
-        "margin_m = 0.5\nhold_max_s = 0.1\nlog = off\n");
+        "margin_m = 0.5\nhold_max_s = 0.1\n");
     CHECK(c.pinch_only.size() == 2);
     if (c.pinch_only.size() == 2) {
         CHECK(c.pinch_only[0].key == "valve.steam.gamepadui.floatingfooter" && !c.pinch_only[0].whole);
@@ -510,7 +510,6 @@ TEST(config_beta6) {
     }
     NEAR(c.margin_m, 0.3, 1e-6);   // clamped
     CHECK(c.hold_max_s == 1.0);    // clamped
-    CHECK(c.log_path == "off");
     // a reversed box is normalised
     Config::PinchRule r;
     CHECK(parse_pinch_rule("k@1/0.5/0.8/0.2", r) && !r.whole);
@@ -552,56 +551,21 @@ TEST(edge_margin) {
     CHECK(!in_margin(Hit{}, {0.35f, 1.2f, -0.95f}, 0.12f, proj, depth));
 }
 
-TEST(log_keys) {
-    const auto& P = log_key_prefixes();
-    // vrcompositor-like lines (format guessed; any dotted token with a known prefix counts)
-    auto k = keys_in_line("Mon Dec 14 2026 13:31:41.706 [Info] - CreateOverlay valve.steam.gamepadui.barpopup.25380001 (Steam) ok", P);
-    CHECK(k.size() == 1 && k[0] == "valve.steam.gamepadui.barpopup.25380001");
-    k = keys_in_line("overlay 'valve.steam.gamepadui.frame.menu.25750005', parent=system.systemui.", P);
-    CHECK(k.size() == 2 && k[0] == "valve.steam.gamepadui.frame.menu.25750005" && k[1] == "system.systemui");
-    k = keys_in_line("key=org.framekeyboard.curve-bar.1 key=org.framekeyboard.curve-bar.1", P);
-    CHECK(k.size() == 1 && k[0] == "org.framekeyboard.curve-bar.1");
-    CHECK(keys_in_line("/opt/steamvr/bin/linuxarm64/vrdashboard 2026.12.14 system. valve.steam fht.handview.left", P).empty());
-    CHECK(keys_in_line("", P).empty());
-}
-
-TEST(log_tail) {
-    char path[] = "/tmp/touchd-logtail-XXXXXX";
-    const int fd = mkstemp(path);
-    CHECK(fd >= 0);
-    if (fd < 0) return;
-    close(fd);
-    auto write = [&](const char* mode, const std::string& text) {
-        FILE* f = std::fopen(path, mode);
-        std::fputs(text.c_str(), f);
-        std::fclose(f);
-    };
-    write("w", "old line one\nold line two\n");
-    LogTail all(path, 0);  // tail 0: start at the end
-    CHECK(all.poll().empty());
-    write("a", "new A\nnew B (part");
-    auto l = all.poll();
-    CHECK(l.size() == 1 && l[0] == "new A");
-    write("a", "ial)\n");
-    l = all.poll();
-    CHECK(l.size() == 1 && l[0] == "new B (partial)");
-    CHECK(all.poll().empty());
-    // rotation: a new, shorter file is read from its start
-    write("w", "rotated\n");
-    l = all.poll();
-    CHECK(l.size() == 1 && l[0] == "rotated");
-    // a tail that starts mid-line drops the cut line
-    write("w", "aaaaaaaaaa\nbbb\n");
-    LogTail mid(path, 8);  // last 8 bytes: "aaaa\nbbb\n" cut -> only "bbb"
-    l = mid.poll();
-    CHECK(l.size() == 1 && l[0] == "bbb");
-    LogTail big(path, 1 << 20);  // tail longer than the file: from the start, nothing dropped
-    l = big.poll();
-    CHECK(l.size() == 2 && l[0] == "aaaaaaaaaa");
-    std::remove(path);
-    CHECK(big.poll().empty());  // gone: no crash
-    LogTail none("/nonexistent/touchd.log", 100);
-    CHECK(none.poll().empty());
+TEST(steam_session_keys) {
+    // Names as vrcompositor logged them on the Frame (2026-12-14)
+    CHECK(name_id("SteamVR - valve.steam.gamepadui.floatingfooter (24230004)") == 24230004ull);
+    CHECK(name_id("SteamVR - valve.steam.gamepadui.frame.menu.24230005 (24230005)  ") == 24230005ull);
+    CHECK(name_id("SteamVR") == 0 && name_id("") == 0 && name_id("x (12a4)") == 0 && name_id("x ()") == 0);
+    CHECK(name_id("x (123") == 0 && name_id("x 123)") == 0);
+    CHECK(name_id("x (99999999999999999999)") == 0);  // too long
+    const auto k = steam_popup_keys(24230004ull);
+    CHECK(k.size() == size_t(2 * kPopupSuffixes));
+    auto has = [&](const char* key) { return std::find(k.begin(), k.end(), std::string(key)) != k.end(); };
+    CHECK(has("valve.steam.gamepadui.barpopup.24230001"));    // the Steam-button menu
+    CHECK(has("valve.steam.gamepadui.frame.menu.24230005"));  // a window's More Options menu
+    CHECK(has("valve.steam.gamepadui.barpopup.24230006"));    // seen as barpopup.25380006
+    CHECK(!has("valve.steam.gamepadui.tooltip.24230002"));    // tooltips: no targets
+    CHECK(steam_popup_keys(123).empty());
 }
 
 int main() {
