@@ -19,7 +19,8 @@ case "$url" in
   https://raw.githubusercontent.com/*/frame-cord/main/tools/install.sh) src="$FAKE_NET/frame-cord-install.sh" ;;
   https://api.github.com/repos/*/frame-cord/releases/latest) src="$FAKE_NET/frame-cord-latest.json" ;;
   https://api.github.com/repos/*/frame-hand-tests/*)
-    if [ -f "$FAKE_NET/token" ] && [ "$auth" != "$(cat "$FAKE_NET/token")" ]; then code=401; src=/dev/null
+    if [ -f "$FAKE_NET/token" ] && [ -z "$auth" ]; then code=404; src=/dev/null
+    elif [ -f "$FAKE_NET/token" ] && [ "$auth" != "$(cat "$FAKE_NET/token")" ]; then code=401; src=/dev/null
     else
       case "$url" in
         */commits/main) src="$FAKE_NET/hub.sha" ;;

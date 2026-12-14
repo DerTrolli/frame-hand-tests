@@ -56,7 +56,7 @@ log()  { mkdir -p "$TT_HOME" && printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG
 ask() {  # ask PROMPT -> REPLY
   REPLY=""
   printf '%s' "$1"
-  if [ -r /dev/tty ] && [ -z "${TT_STDIN:-}" ]; then read -r REPLY </dev/tty || return 1
+  if [ -z "${TT_STDIN:-}" ] && { : </dev/tty; } 2>/dev/null; then read -r REPLY </dev/tty || return 1
   else read -r REPLY || return 1; fi
 }
 confirm() {

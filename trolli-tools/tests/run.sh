@@ -148,6 +148,8 @@ OUT="$(TT_TOKEN=wrongtoken bash "$T/root/get.sh" list 2>&1)"; RC=$?
 check "get.sh: wrong token gives a clear error" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "did not accept the token" && [ ! -e "$TT_HOME/token" ]'
 OUT="$(TT_TOKEN='bad token;' bash "$T/root/get.sh" list 2>&1)"; RC=$?
 check "get.sh: junk token refused before any request" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "does not look like"'
+OUT="$(setsid bash "$T/root/get.sh" list </dev/null 2>&1)"; RC=$?
+check "get.sh: private repo without token and no terminal asks for TT_TOKEN" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "set TT_TOKEN"'
 OUT="$(TT_TOKEN=goodtoken123 bash "$T/root/get.sh" list 2>&1)"; RC=$?
 check "get.sh installs hub, links command, runs it" '[ "$RC" = 0 ] && [ -L "$HOME/.local/bin/trolli-tools" ] && echo "$OUT" | grep -q "^frame-cord "'
 check "token saved with mode 600" '[ "$(cat "$TT_HOME/token")" = goodtoken123 ] && [ "$(stat -c %a "$TT_HOME/token")" = 600 ]'
@@ -167,6 +169,18 @@ check "broken upstream hub is not installed" '[ "$RC" = 0 ] && [ "$(cat "$TT_HOM
 echo other >"$FAKE_NET/token"; echo 8.8.8 >"$T/root/VERSION"; cp "$REPO/trolli-tools" "$T/root/"; mkhub "$(printf 'd%.0s' {1..40})"
 tt_inst list
 check "revoked token: keeps working offline-style" '[ "$RC" = 0 ] && [ "$(cat "$TT_HOME/hub/VERSION")" = 9.9.9 ]'
+teardown
+
+# 6b. public repo: no token needed, none saved
+setup
+mkhub "$(printf 'e%.0s' {1..40})"
+unset TT_ROOT
+OUT="$(bash "$T/root/get.sh" list 2>&1)"; RC=$?
+check "get.sh works without a token on a public repo" '[ "$RC" = 0 ] && echo "$OUT" | grep -q "^frame-cord " && [ ! -e "$TT_HOME/token" ]'
+unset TT_NO_SELF_UPDATE
+echo 7.7.7 >"$T/root/VERSION"; mkhub "$(printf 'f%.0s' {1..40})"
+OUT="$(bash "$HOME/.local/bin/trolli-tools" list 2>&1)"
+check "self-update works without a token" 'echo "$OUT" | grep -q "updated to 7.7.7"'
 teardown
 
 # 7. gaze select: install (off), timed trial, stop, remove

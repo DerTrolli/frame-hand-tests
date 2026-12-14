@@ -3,18 +3,24 @@
 One command to install, update and remove Trolli's Steam Frame tools. It opens a menu listing every tool
 with its status. After the first run, type `trolli-tools` to open it again.
 
-Trolli Tools lives in this private repository, so the Frame needs a **read-only GitHub token**:
+Paste this into Konsole on the Frame (or run it over SSH):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/DerTrolli/frame-hand-tests/main/trolli-tools/get.sh | bash
+```
+
+**While this repository is private** the Frame needs a read-only GitHub token instead:
 
 1. On github.com: Settings → Developer settings → Fine-grained tokens → Generate new token.
    Repository access: only `DerTrolli/frame-hand-tests`. Permissions: Contents → Read-only. Pick an expiry.
-2. In Konsole on the Frame (or over SSH), paste this with your token in place of `TOKEN` (both places):
+2. Paste this with your token in place of `TOKEN` (both places):
 
 ```sh
 curl -fsSL -H "Authorization: Bearer TOKEN" -H "Accept: application/vnd.github.raw" https://api.github.com/repos/DerTrolli/frame-hand-tests/contents/trolli-tools/get.sh | TT_TOKEN=TOKEN bash
 ```
 
 The token is saved in `~/.local/share/trolli-tools/token` (only you can read it) so updates keep working.
-When it expires, run the line again with a new token.
+Once the repository is public, no token is needed and the first command just works.
 
 | Tool | What it does | Status |
 |---|---|---|

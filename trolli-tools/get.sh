@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Trolli Tools bootstrap for the Steam Frame. Paste into Konsole (or run over SSH),
-# with your read-only GitHub token in place of TOKEN:
+# Trolli Tools bootstrap for the Steam Frame. Paste into Konsole (or run over SSH):
 #
+#   curl -fsSL https://raw.githubusercontent.com/DerTrolli/frame-hand-tests/main/trolli-tools/get.sh | bash
+#
+# While the repository is private, use a read-only GitHub token instead:
 #   curl -fsSL -H "Authorization: Bearer TOKEN" -H "Accept: application/vnd.github.raw" https://api.github.com/repos/DerTrolli/frame-hand-tests/contents/trolli-tools/get.sh | TT_TOKEN=TOKEN bash
-#
-# Without TT_TOKEN it asks for the token (input hidden). The token is saved in
-# ~/.local/share/trolli-tools/token (mode 600) so updates work later.
+# If the repository turns out to be private and no token is set, it asks for one
+# (input hidden). A token is saved in ~/.local/share/trolli-tools/token (mode 600).
 # Installs the menu into ~/.local/share/trolli-tools, adds the command
 # `trolli-tools` to ~/.local/bin, then opens the menu. No sudo.
 # Pass arguments through with: ... | bash -s -- install frame-cord --yes
@@ -26,39 +27,56 @@ command -v curl >/dev/null || die "curl is missing."
 command -v tar  >/dev/null || die "tar is missing."
 [ "$(id -u)" -ne 0 ] || [ "${TT_ALLOW_ROOT:-}" = 1 ] || die "Run this as your normal user (steamos), not with sudo."
 
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+# Asks GitHub for the newest commit; prints the HTTP status. Uses $token if set.
+probe() {
+  local a=()
+  [ -n "$token" ] && a=(-H "Authorization: Bearer $token")
+  curl -sS --retry 3 -o "$tmp/sha" -w '%{http_code}' "${a[@]}" -H "Accept: application/vnd.github.sha" \
+    "$API/repos/$REPO/commits/$REF" || echo 000
+}
+check_token() {
+  token="$(printf '%s' "$token" | tr -d '[:space:]')"
+  case "$token" in '') die "No token given." ;; *[!A-Za-z0-9_]*) die "That does not look like a GitHub token." ;; esac
+}
+
 token="${TT_TOKEN:-}"
 if [ -z "$token" ] && [ -r "$TT_HOME/token" ]; then token="$(head -n1 "$TT_HOME/token")"; fi
-if [ -z "$token" ]; then
-  [ -r /dev/tty ] || die "Set TT_TOKEN to your read-only GitHub token."
+[ -z "$token" ] || check_token
+
+say "Downloading Trolli Tools..."
+code="$(probe)"
+if [ "$code" = 404 ] && [ -z "$token" ]; then
+  # Not found without a token: the repository is private.
+  { : </dev/tty; } 2>/dev/null || die "$REPO is private: set TT_TOKEN to a read-only GitHub token."
   printf 'GitHub token (read-only, for %s; typing is hidden): ' "$REPO"
   IFS= read -rs token </dev/tty || true
   echo
+  check_token
+  code="$(probe)"
 fi
-token="$(printf '%s' "$token" | tr -d '[:space:]')"
-case "$token" in '') die "No token given." ;; *[!A-Za-z0-9_]*) die "That does not look like a GitHub token." ;; esac
-
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
-auth=(-H "Authorization: Bearer $token")
-
-say "Downloading Trolli Tools..."
-code="$(curl -sS --retry 3 -o "$tmp/sha" -w '%{http_code}' "${auth[@]}" -H "Accept: application/vnd.github.sha" \
-  "$API/repos/$REPO/commits/$REF")" || die "Could not reach GitHub. Check the network."
 case "$code" in
   200) ;;
+  000) die "Could not reach GitHub. Check the network." ;;
   401) die "GitHub did not accept the token (expired or mistyped?)." ;;
-  403|404) die "The token cannot read $REPO. Give it read access to Contents of that repository." ;;
+  403|404) die "Cannot read $REPO${token:+ with this token (give it read access to Contents)}." ;;
   *) die "GitHub answered $code." ;;
 esac
+auth=()
+[ -z "$token" ] || auth=(-H "Authorization: Bearer $token")
 sha="$(head -c 40 "$tmp/sha")"
-curl -fsSL --retry 3 "${auth[@]}" "$API/repos/$REPO/tarball/$sha" -o "$tmp/repo.tar.gz" || die "Download failed."
+curl -fsSL --retry 3 "${auth[@]+"${auth[@]}"}" "$API/repos/$REPO/tarball/$sha" -o "$tmp/repo.tar.gz" || die "Download failed."
 mkdir -p "$tmp/x"
 tar -xzf "$tmp/repo.tar.gz" -C "$tmp/x" --strip-components=1 --no-same-owner
 { [ -f "$tmp/x/$SUBDIR/trolli-tools" ] && bash -n "$tmp/x/$SUBDIR/trolli-tools"; } || die "Download looks incomplete."
 
 mkdir -p "$TT_HOME" "$BIN"
-( umask 077; printf '%s\n' "$token" >"$TT_HOME/token" )
-chmod 600 "$TT_HOME/token"
+if [ -n "$token" ]; then
+  ( umask 077; printf '%s\n' "$token" >"$TT_HOME/token" )
+  chmod 600 "$TT_HOME/token"
+fi
 rm -rf "$TT_HOME/hub.new"
 mv "$tmp/x/$SUBDIR" "$TT_HOME/hub.new"
 rm -rf "$TT_HOME/hub.old"
