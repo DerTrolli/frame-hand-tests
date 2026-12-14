@@ -12,3 +12,4 @@ bench/build/
 __pycache__/
 venv/
 gaze/gazedot/build/
+touch/touchd/build/
