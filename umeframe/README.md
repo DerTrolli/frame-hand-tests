@@ -25,8 +25,9 @@ side already followed elsewhere (> 15 cm away) while the other side is free goes
   frames are finds of both hands in one search, which the test doesn't cover).
 - Cost: one extra hand through the network for 2 frames per new hand.
 
-On the Frame (2026-12-14) the patched tracker ran from 12:40; its left/right tests fired and chose with clear
-margins (e.g. unc 0.0254 vs 0.0324).
+**On the Frame (2026-12-14) it made things worse; see 0003.** The test picked the right hand in 8 of 10 starts and
+at 13:28:53 overruled the finder's "left" into a right hand that then sat beside the head. The original tracker
+was put back at 13:30.
 
 ## 0002: a second hand isn't a duplicate of the first
 
@@ -52,3 +53,11 @@ new hands".
   never fired. UmeFrame's tests pass.
 
 Not yet run on a Frame.
+
+## 0003: left/right test off by default
+
+The uncertainty test from 0001 favours the right-hand model on the Frame's IR cameras (see above), unlike on
+UmeTrack's sample recording, so `umetrack_dual_start` now defaults to 0. The occupied-side rule from 0001 (a find
+guessed as a side already followed > 15 cm away, while the other side is free, is the other hand) stays on under its
+own key, `umetrack_occupied_side` (default 1). The test needs ground truth from the Frame (a guided run with known
+left/right steps) before it can come back.
