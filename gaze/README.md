@@ -15,7 +15,8 @@ Goal: look at something and pinch to select it, as a toggle next to UmeFrame's h
   `~/.config/gazepinch/calibration.json` and, with `--apply-babble`, writes the matching
   `yaw_offset`/`pitch_offset` into Babble Frame Runtime's settings (backup kept) so VRChat
   gets the corrected gaze too. `--check` measures the error with the saved calibration.
-- `gazedot/`: a tiny OpenVR overlay helper (C++, arm64) that shows the dot fixed to your view and
+- `gazedot/`: a tiny OpenVR overlay helper (C++, arm64) that shows the dot (a PNG, loaded once:
+  never SetOverlayRaw, whose buffer crashed vrcompositor with SIGBUS after the helper quit) fixed to your view and
   reports trigger presses (UmeFrame's index pinch). Build: `OPENVR=<sdk> gaze/gazedot/build.sh`.
 - `test_gaze.py`: offline tests (`python3 -m pytest gaze/`).
 

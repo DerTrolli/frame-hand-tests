@@ -95,6 +95,71 @@ def leave_one_out(pairs) -> list[float]:
     return out
 
 
-# Dot layout for the calibration: centre, a ring at 12 deg, corners at ~9 deg.
-DOTS_9 = [(0, 0), (12, 0), (-12, 0), (0, 9), (0, -9), (9, 7), (-9, 7), (9, -7), (-9, -7)]
-DOTS_5 = DOTS_9[:5]
+# Dot layouts (yaw +left, pitch +up, degrees). The user's eyes ranged about +-40 deg (2026-12-14
+# probe) and the first 12 deg layout felt far too narrow, so the outer dots sit at 24-30 deg.
+DOTS_13 = [(0, 0),
+           (12, 0), (-12, 0), (0, 9), (0, -9),            # inner ring
+           (30, 0), (-30, 0), (0, 20), (0, -24),          # outer axis
+           (24, 18), (-24, 18), (24, -18), (-24, -18)]    # outer corners
+DOTS_9 = [DOTS_13[0]] + DOTS_13[5:]
+DOTS_5 = DOTS_13[:1] + DOTS_13[5:9]
+
+
+def fit_offset(pairs) -> Correction:
+    n = len(pairs)
+    return Correction(b=[sum(t[0] - r[0] for r, t in pairs) / n, sum(t[1] - r[1] for r, t in pairs) / n])
+
+
+def _loo(pairs, fitter) -> list[float]:
+    out = []
+    for i in range(len(pairs)):
+        rest = pairs[:i] + pairs[i + 1:]
+        try:
+            out += errors_deg(fitter(rest), [pairs[i]])
+        except ValueError:
+            out.append(float("inf"))
+    return out
+
+
+def _median(x):
+    s = sorted(x)
+    n = len(s)
+    return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
+
+
+GROSS_DEG = 8.0  # a dot read this far off raw was almost certainly not looked at (hidden, missed, blink)
+
+
+def choose(pairs):
+    """Pick the correction that predicts unseen dots best, after dropping dots that weren't looked at.
+
+    Returns (name, Correction, report). name is "none", "offset" or "affine". A model is only used
+    if its leave-one-out median beats the raw gaze: the first live run (2026-12-14) had dots hidden
+    behind the Steam menu, and a plain affine fit through them made the gaze worse (2.0 -> 4.4 deg).
+    """
+    raw_err = errors_deg(Correction(), pairs)
+    # Gross outliers: far off raw AND far from what the other dots' offset predicts.
+    keep, dropped = [], []
+    for i, p in enumerate(pairs):
+        others = pairs[:i] + pairs[i + 1:]
+        pred = errors_deg(fit_offset(others), [p])[0] if others else raw_err[i]
+        (dropped if raw_err[i] > GROSS_DEG and pred > GROSS_DEG else keep).append(p)
+    report = {"dots": len(pairs), "dropped": len(dropped),
+              "raw_median_deg": round(_median(raw_err), 2), "raw_max_deg": round(max(raw_err), 2)}
+    cands = [("none", lambda ps: Correction())]
+    if len(keep) >= 3:
+        cands.append(("offset", fit_offset))
+    if len(keep) >= 6:  # affine has 6 parameters: fewer dots just fit noise
+        cands.append(("affine", fit))
+    best = None
+    for name, f in cands:
+        loo = _loo(keep, f) if keep else [float("inf")]
+        med = _median(loo)
+        report[f"{name}_loo_median_deg"] = round(med, 2)
+        if best is None or med < best[1] - 0.05:  # prefer the simpler model unless clearly better
+            best = (name, med, f)
+    name, med, f = best
+    corr = f(keep) if keep else Correction()
+    report["model"] = name
+    report["expected_median_deg"] = round(med, 2)
+    return name, corr, report

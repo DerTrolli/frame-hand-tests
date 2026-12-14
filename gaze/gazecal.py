@@ -3,8 +3,10 @@
 
 Run on the headset while wearing it (SteamVR running):
 
-  python3 -I gazecal.py                    # 9 dots; saves ~/.config/gazepinch/calibration.json
+  python3 -I gazecal.py                    # 13 dots out to ~30 deg; saves ~/.config/gazepinch/calibration.json
   python3 -I gazecal.py --dots 5 --dwell   # 5 dots; holding your gaze still also confirms
+
+Close the Steam menu first: SteamVR may draw it over the dots.
   python3 -I gazecal.py --check            # only measure the error with the saved calibration
   python3 -I gazecal.py --apply-babble     # also write the offsets into Babble's settings (backup kept)
 
@@ -27,21 +29,25 @@ import shutil
 import statistics
 import subprocess
 import sys
+import struct
+import tempfile
 import threading
 import time
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import eyemmap  # noqa: E402
 import gazefit  # noqa: E402
 
-CONFIG_DIR = os.path.expanduser("~/.config/gazepinch")
+CONFIG_DIR = os.environ.get("GAZEPINCH_CONFIG", os.path.expanduser("~/.config/gazepinch"))
 CALIB_PATH = os.path.join(CONFIG_DIR, "calibration.json")
 BABBLE_SETTINGS = os.path.expanduser("~/.config/babble-frame-runtime/settings.json")
 
 SETTLE_S = 0.45  # after a dot appears, eyes need this long to land on it
 WINDOW_S = 0.6  # gaze taken from this long before the confirm ...
 LEAD_S = 0.075  # ... up to this long before it (the eyes move on as the fingers close)
-DWELL_S = 0.8
+DWELL_S = 1.0  # 0.8 took 9 dots in 12 s on the first run: too quick to be sure the eyes had landed
+GATE_DEG = 10.0  # dwell only takes a look within this of the dot (raw error is ~2-3 deg, a missed dot 20+)
 STEADY_DEG = 2.5  # samples in a window must lie within this of their median
 MIN_SAMPLES = 3  # at 15 Hz a 0.525 s window holds ~8
 
@@ -81,7 +87,8 @@ def babble_offsets(pairs) -> tuple[float, float]:
     """Babble yaw_offset/pitch_offset that best map raw gaze to the dots (least squares, Gauss-Newton)."""
     if not pairs:
         return 0.0, 0.0
-    obs = [(eyemmap.from_yaw_pitch(*raw), (-t[0], t[1])) for raw, t in pairs]  # Babble: yaw right+
+    # Compare in Babble's own angles (atan2 of x and y over z), so corner dots aren't biased.
+    obs = [(eyemmap.from_yaw_pitch(*raw), babble_angles(eyemmap.from_yaw_pitch(*t), 0, 0)) for raw, t in pairs]
 
     def resid(yo, po):
         r = []
@@ -127,9 +134,33 @@ def apply_babble(yaw_off: float, pitch_off: float, path: str = BABBLE_SETTINGS) 
 
 # --- the dot helper ---
 
+def dot_png(path: str, size: int = 128) -> str:
+    """An orange dot with a white ring and a black centre to fixate on, as a PNG (stdlib only)."""
+    c, r = (size - 1) / 2, size / 2 - 1
+    rows = []
+    for y in range(size):
+        row = bytearray([0])
+        for x in range(size):
+            d = math.hypot(x - c, y - c)
+            a = max(0.0, min(1.0, r - d))
+            rgb = (0, 0, 0) if d < r * 0.18 else (255, 255, 255) if d < r * 0.7 else (255, 170, 30)
+            row += bytes(rgb) + bytes([int(a * 255)])
+        rows.append(bytes(row))
+
+    def chunk(t, data):
+        return struct.pack(">I", len(data)) + t + data + struct.pack(">I", zlib.crc32(t + data) & 0xFFFFFFFF)
+
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b""))
+    with open(path, "wb") as f:
+        f.write(png)
+    return path
+
 class Dot:
     def __init__(self, exe: str):
-        self.p = subprocess.Popen([exe], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+        self.png = dot_png(os.path.join(tempfile.mkdtemp(prefix="gazepinch-"), "dot.png"))
+        self.dashboard = False
+        self.p = subprocess.Popen([exe, self.png], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
         self.presses: list[float] = []
         self.state_ok = False
         self.ready = threading.Event()
@@ -144,6 +175,7 @@ class Dot:
                 continue
             if w[0] == "ready":
                 self.state_ok = w[1] == "1"
+                self.dashboard = len(w) > 2 and w[2] == "1"
                 self.ready.set()
             elif w[0] == "press":
                 self.presses.append(clock())
@@ -160,10 +192,12 @@ class Dot:
         try:
             self.p.wait(3)
         except subprocess.TimeoutExpired:
-            self.p.kill()
+            self.p.terminate()
 
 
 def find_gazedot() -> str:
+    if os.environ.get("GAZEPINCH_GAZEDOT"):
+        return os.environ["GAZEPINCH_GAZEDOT"]
     here = os.path.dirname(os.path.abspath(__file__))
     for c in (os.path.join(here, "gazedot", "build", "gazedot"), os.path.join(here, "gazedot")):
         if os.path.isfile(c) and os.access(c, os.X_OK):
@@ -198,7 +232,7 @@ def collect(ef: eyemmap.EyeFile, dot: Dot, target, dwell: bool, timeout: float =
         elif dwell and clock() - t_show > SETTLE_S + DWELL_S:
             now = clock()
             got, _ = _window(hist, now - DWELL_S, now)
-            if got:
+            if got and _ang(got["comb"], target) <= GATE_DEG:
                 dot.send("pulse")
                 return got, None
         time.sleep(0.005)
@@ -216,22 +250,15 @@ def _window(hist, t0, t1):
     return out, None
 
 
-def summarize(pairs, corr) -> dict:
-    raw = gazefit.errors_deg(gazefit.Correction(), pairs)
-    loo = gazefit.leave_one_out(pairs) if len(pairs) >= 4 else gazefit.errors_deg(corr, pairs)
-    return {"raw_median_deg": round(statistics.median(raw), 2), "raw_max_deg": round(max(raw), 2),
-            "fitted_median_deg": round(statistics.median(loo), 2), "fitted_max_deg": round(max(loo), 2)}
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--dots", type=int, choices=(5, 9), default=9)
+    ap.add_argument("--dots", type=int, choices=(5, 9, 13), default=13)
     ap.add_argument("--dwell", action="store_true", help="holding the gaze still also confirms a dot")
     ap.add_argument("--check", action="store_true", help="measure only; keep the saved calibration")
     ap.add_argument("--apply-babble", action="store_true", help="write the offsets into Babble's settings")
     a = ap.parse_args()
 
-    ef = eyemmap.EyeFile()
+    ef = eyemmap.EyeFile(os.environ.get("GAZEPINCH_EYE_FILE", eyemmap.EYE_SERVER))
     if ef.detect(timeout=1.5) is None:
         print("The eye tracker isn't sending (headset not on your head?), or its layout changed.")
         return 1
@@ -242,13 +269,17 @@ def main() -> int:
     if not dot.state_ok:
         print("  (pinch can't be read from here, so dwell confirm is on)", flush=True)
 
-    targets = gazefit.DOTS_9 if a.dots == 9 else gazefit.DOTS_5
+    if dot.dashboard:
+        print("  The Steam menu is open: close it, or it may cover the dots.", flush=True)
+    targets = {5: gazefit.DOTS_5, 9: gazefit.DOTS_9, 13: gazefit.DOTS_13}[a.dots]
     order = [targets[0]] + random.sample(targets[1:], len(targets) - 1)
     samples = []
     try:
         for i, t in enumerate(order, 1):
             for attempt in range(2):
                 got, why = collect(ef, dot, t, dwell)
+                dot.send("hide")
+                time.sleep(0.35)  # a gap between dots, so the next one is noticed as new
                 if got:
                     samples.append((t, got))
                     print(f"  dot {i}/{len(order)} ok", flush=True)
@@ -267,7 +298,7 @@ def main() -> int:
     if a.check and os.path.exists(CALIB_PATH):
         with open(CALIB_PATH) as f:
             saved = json.load(f)
-        corr = gazefit.Correction(**saved["comb"]["correction"])
+        corr = gazefit.Correction(**saved["comb"]["correction"])  # identity when the model was "none"
         errs = gazefit.errors_deg(corr, pairs["comb"])
         raw = gazefit.errors_deg(gazefit.Correction(), pairs["comb"])
         print(json.dumps({"check_raw_median_deg": round(statistics.median(raw), 2),
@@ -278,15 +309,16 @@ def main() -> int:
     for k, pr in pairs.items():
         if len(pr) < 3:
             continue
-        try:
-            corr = gazefit.fit(pr)
-        except ValueError as e:
-            print(f"{k}: {e}")
-            continue
-        result[k] = {"correction": {"a": corr.a, "b": corr.b}, **summarize(pr, corr),
+        name, corr, rep = gazefit.choose(pr)
+        result[k] = {"correction": {"a": corr.a, "b": corr.b}, **rep,
                      "points": [{"target": t, "raw": [round(x, 3) for x in r]} for r, t in pr]}
-    yo, po = babble_offsets(pairs["comb"])
-    result["babble"] = {"yaw_offset": yo, "pitch_offset": po}
+    comb_ok = result.get("comb", {}).get("model", "none") != "none"
+    # Babble gets an offset only when a correction actually helped, from the dots that were looked at.
+    kept = [p for p in pairs["comb"]
+            if gazefit.errors_deg(gazefit.Correction(**result["comb"]["correction"]), [p])[0] <= gazefit.GROSS_DEG] \
+        if comb_ok else []
+    yo, po = babble_offsets(kept) if kept else (0.0, 0.0)
+    result["babble"] = {"yaw_offset": yo, "pitch_offset": po, "useful": comb_ok}
     os.makedirs(CONFIG_DIR, exist_ok=True)
     with open(CALIB_PATH, "w") as f:
         json.dump(result, f, indent=2)
@@ -295,7 +327,9 @@ def main() -> int:
     print(json.dumps(short, indent=2))
     print(f"Saved {CALIB_PATH}")
     if a.apply_babble:
-        if not os.path.exists(BABBLE_SETTINGS):
+        if not comb_ok:
+            print("No correction beat the raw gaze, so Babble was left alone.")
+        elif not os.path.exists(BABBLE_SETTINGS):
             print(f"No Babble settings at {BABBLE_SETTINGS}; not applied.")
         else:
             backup = apply_babble(yo, po)

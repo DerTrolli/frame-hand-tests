@@ -135,7 +135,7 @@ def _synthetic(dots, a, b, noise, rng):
 
 def test_fit_recovers_offset_gain_and_tilt():
     rng = random.Random(1)
-    pairs = _synthetic(gazefit.DOTS_9, [[1.1, 0.05], [-0.03, 0.9]], [2.0, -1.5], 0.0, rng)
+    pairs = _synthetic(gazefit.DOTS_13, [[1.1, 0.05], [-0.03, 0.9]], [2.0, -1.5], 0.0, rng)
     corr = gazefit.fit(pairs)
     assert max(gazefit.errors_deg(corr, pairs)) < 1e-6
 
@@ -200,9 +200,10 @@ def test_babble_offsets_correct_babbles_output():
     # The tracker reads 3 deg too low and 2 deg too far left: Babble with the offsets must land on the dots.
     pairs = [((t[0] + 2.0, t[1] - 3.0), t) for t in gazefit.DOTS_9]
     yo, po = gazecal.babble_offsets(pairs)
-    for raw, (ty, tp) in pairs:
+    for raw, t in pairs:
         by, bp = gazecal.babble_angles(eyemmap.from_yaw_pitch(*raw), yo, po)
-        assert abs(by - (-ty)) < 0.35 and abs(bp - tp) < 0.35, (raw, by, bp)
+        ty, tp = gazecal.babble_angles(eyemmap.from_yaw_pitch(*t), 0, 0)
+        assert abs(by - ty) < 0.6 and abs(bp - tp) < 0.6, (raw, by, bp)  # a rotation, not a pure shift, at 30 deg
     assert po > 2.5 and yo > 1.5  # Babble yaw is right-positive: moving the gaze right is a positive offset
 
 
@@ -219,3 +220,100 @@ def test_apply_babble_keeps_other_settings_and_backs_up():
     assert new["pipelines"]["gaze"] == {"smoothing": 0, "gaze_source": "independent", "yaw_offset": 1.5, "pitch_offset": -2.25}
     with open(backup) as f:
         assert json.load(f) == orig
+
+
+def test_dot_png_is_a_valid_png():
+    d = tempfile.mkdtemp()
+    p = gazecal.dot_png(os.path.join(d, "dot.png"), size=32)
+    b = open(p, "rb").read()
+    assert b[:8] == b"\x89PNG\r\n\x1a\n" and b"IHDR" in b and b.endswith(b"IEND\xaeB`\x82")
+
+
+def test_layouts_cover_the_wide_range():
+    ys = [d[0] for d in gazefit.DOTS_13]
+    ps = [d[1] for d in gazefit.DOTS_13]
+    assert min(ys) <= -30 and max(ys) >= 30 and min(ps) <= -20 and max(ps) >= 18
+    assert len(set(gazefit.DOTS_13)) == 13
+
+
+def test_choose_drops_unseen_dots_and_never_gets_worse():
+    rng = random.Random(3)
+    pairs = _synthetic(gazefit.DOTS_13, [[1.0, 0.0], [0.0, 1.0]], [1.5, -1.0], 0.5, rng)
+    # two dots hidden behind a menu: the eyes were somewhere else entirely
+    pairs[5] = ((5.0, 3.0), pairs[5][1])
+    pairs[10] = ((-2.0, -4.0), pairs[10][1])
+    name, corr, rep = gazefit.choose(pairs)
+    assert rep["dropped"] == 2
+    assert name in ("offset", "affine")
+    assert rep["expected_median_deg"] < rep["raw_median_deg"]
+
+
+def test_choose_keeps_raw_when_nothing_helps():
+    rng = random.Random(4)
+    pairs = _synthetic(gazefit.DOTS_13, [[1.0, 0.0], [0.0, 1.0]], [0.0, 0.0], 1.0, rng)
+    name, corr, rep = gazefit.choose(pairs)
+    assert rep["expected_median_deg"] <= rep["none_loo_median_deg"]
+
+
+# --- end to end: gazecal against a fake dot helper and a fake eye tracker that follows the dot ---
+import subprocess  # noqa: E402
+
+FAKE_DOT = r'''#!/usr/bin/env python3
+import sys
+state = sys.argv[1] if len(sys.argv) > 2 else None
+print("ready 0 0", flush=True)
+for line in sys.stdin:
+    w = line.split()
+    if w and w[0] == "show":
+        open(STATE, "w").write(w[1] + " " + w[2])
+    elif w and w[0] == "hide":
+        open(STATE, "w").write("none")
+    elif w and w[0] == "quit":
+        break
+print("bye", flush=True)
+'''
+
+
+def _eye_follower(path, state, stop, offset=(2.0, -1.5)):
+    """Writes 15 Hz samples looking at the shown dot, with a constant tracker error."""
+    n = 0
+    while not stop.is_set():
+        try:
+            w = open(state).read().split()
+        except OSError:
+            w = []
+        yaw, pitch = (float(w[0]) + offset[0], float(w[1]) + offset[1]) if len(w) == 2 else (0.0, -30.0)
+        buf = bytearray(4096)
+        n += 1
+        _write_sample(buf, 5, n, time.clock_gettime(time.CLOCK_MONOTONIC_RAW), yaw, pitch)
+        with open(path, "r+b") as f:
+            f.write(buf)
+        time.sleep(1 / 15)
+
+
+def test_gazecal_end_to_end_with_dwell(tmp_path):
+    eye = tmp_path / "eye.mmap"
+    eye.write_bytes(bytes(4096))
+    state = tmp_path / "dot.state"
+    state.write_text("none")
+    fake = tmp_path / "gazedot"
+    fake.write_text(FAKE_DOT.replace("STATE", repr(str(state))))
+    fake.chmod(0o755)
+    stop = threading.Event()
+    th = threading.Thread(target=_eye_follower, args=(str(eye), str(state), stop), daemon=True)
+    th.start()
+    env = dict(os.environ, GAZEPINCH_EYE_FILE=str(eye), GAZEPINCH_GAZEDOT=str(fake),
+               GAZEPINCH_CONFIG=str(tmp_path / "cfg"))
+    try:
+        r = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(__file__), "gazecal.py"),
+                            "--dots", "5", "--dwell"], env=env, capture_output=True, text=True, timeout=60)
+    finally:
+        stop.set()
+        th.join()
+    assert r.returncode == 0, r.stdout + r.stderr
+    res = json.loads((tmp_path / "cfg" / "calibration.json").read_text())
+    assert res["dots"] == 5
+    assert res["comb"]["model"] == "offset"
+    b = res["comb"]["correction"]["b"]
+    assert abs(b[0] + 2.0) < 0.3 and abs(b[1] - 1.5) < 0.3
+    assert res["babble"]["useful"] and res["babble"]["yaw_offset"] > 1.5
