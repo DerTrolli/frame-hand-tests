@@ -193,28 +193,33 @@ struct Overlays {
         }
         return found;
     }
-    // Handle scan candidates around our own handle (the handle layout is a guess, the probe tells): the low 32 bits
-    // within [lo_from, lo_to] under our high 32 bits, and under high bits 0.
-    std::vector<vr::VROverlayHandle_t> scan_range(int64_t lo_from, int64_t lo_to) const {
+    // Handle scan. Device probe (2026-12-14): handles are (owner << 32) | index, e.g. system.systemui = 0x1c00000013,
+    // where the high half is per owning process (ours differs) and the low half a small index. So the scan walks a
+    // grid: every high half from 1 up to a bit past the largest seen (ours included), and low halves 0..lo_max.
+    std::vector<vr::VROverlayHandle_t> scan_grid(uint64_t hi_max, uint64_t lo_max) const {
         std::vector<vr::VROverlayHandle_t> v;
-        if (!anchor) return v;
-        const uint64_t hi = anchor & 0xffffffff00000000ull;
-        for (int64_t l = std::max<int64_t>(1, lo_from); l <= std::min<int64_t>(0xffffffffll, lo_to); ++l) {
-            v.push_back(hi | uint64_t(l));
-            if (hi) v.push_back(uint64_t(l));
-        }
+        for (uint64_t hi = 1; hi <= hi_max; ++hi)
+            for (uint64_t lo = 0; lo <= lo_max; ++lo) v.push_back((hi << 32) | lo);
         return v;
     }
-    std::vector<vr::VROverlayHandle_t> scan_full() const {
-        const int64_t lo = int64_t(anchor & 0xffffffffull);
-        return scan_range(lo - 1024, lo + 1024);
-    }
-    // Once stable: only just below/above the highest handle seen (new overlays get new, higher handles).
-    std::vector<vr::VROverlayHandle_t> scan_near() const {
-        int64_t mx = int64_t(anchor & 0xffffffffull);
+    uint64_t max_hi() const {
+        uint64_t m = anchor >> 32;
         for (const auto& e : list)
-            if (e.alive) mx = std::max<int64_t>(mx, int64_t(e.h & 0xffffffffull));
-        return scan_range(mx - 8, mx + 96);
+            if (e.alive) m = std::max<uint64_t>(m, e.h >> 32);
+        return m;
+    }
+    uint64_t max_lo() const {
+        uint64_t m = anchor & 0xffffffffull;
+        for (const auto& e : list)
+            if (e.alive) m = std::max<uint64_t>(m, e.h & 0xffffffffull);
+        return m;
+    }
+    std::vector<vr::VROverlayHandle_t> scan_full() const {
+        return scan_grid(std::max<uint64_t>(max_hi() + 64, 0x100), std::max<uint64_t>(max_lo() + 32, 0x60));
+    }
+    // Once stable: new apps get the next high halves, new overlays of known apps small low halves.
+    std::vector<vr::VROverlayHandle_t> scan_near() const {
+        return scan_grid(max_hi() + 16, std::max<uint64_t>(max_lo() + 8, 0x30));
     }
     // Liveness: one IPC per overlay (a destroyed overlay's key is gone).
     void refresh_alive() {
@@ -269,15 +274,44 @@ struct Discovery {
     }
 };
 
+// ---------------------------------------------------------------- tracking spaces
+// The driver's fingertips are in SteamVR's raw space; ComputeOverlayIntersection and SetOverlayTransformAbsolute
+// work in Standing (device test 2026-12-14: with RawAndUncalibrated every intersection missed, the panel sat
+// ~1.2 m above the raw fingertip). touchd keeps raw space inside and converts at those two calls.
+struct RawToStanding {
+    float r[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    V3 t{0, 0, 0};
+    void set(const vr::HmdMatrix34_t& m) {
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j) r[i][j] = m.m[i][j];
+        t = {m.m[0][3], m.m[1][3], m.m[2][3]};
+    }
+    V3 dir(V3 v) const {
+        return {r[0][0] * v.x + r[0][1] * v.y + r[0][2] * v.z, r[1][0] * v.x + r[1][1] * v.y + r[1][2] * v.z,
+                r[2][0] * v.x + r[2][1] * v.y + r[2][2] * v.z};
+    }
+    V3 point(V3 v) const { return dir(v) + t; }
+    V3 inv_dir(V3 v) const {  // R^T v
+        return {r[0][0] * v.x + r[1][0] * v.y + r[2][0] * v.z, r[0][1] * v.x + r[1][1] * v.y + r[2][1] * v.z,
+                r[0][2] * v.x + r[1][2] * v.y + r[2][2] * v.z};
+    }
+    V3 inv_point(V3 v) const { return inv_dir(v - t); }
+};
+RawToStanding g_r2s;
+void refresh_r2s(vr::IVRSystem* sys) {
+    if (sys) g_r2s.set(sys->GetRawZeroPoseToStandingAbsoluteTrackingPose());
+}
+
 // ---------------------------------------------------------------- intersection
 Hit intersect(vr::IVROverlay* ov, vr::VROverlayHandle_t h, V3 origin, V3 dir) {
     vr::VROverlayIntersectionParams_t p{};
-    p.vSource = tv(origin);
-    p.vDirection = tv(dir);
-    p.eOrigin = vr::TrackingUniverseRawAndUncalibrated;
+    p.vSource = tv(g_r2s.point(origin));
+    p.vDirection = tv(g_r2s.dir(dir));
+    p.eOrigin = vr::TrackingUniverseStanding;
     vr::VROverlayIntersectionResults_t r{};
     if (!ov->ComputeOverlayIntersection(h, &p, &r)) return {};
-    return geom::make_hit(hv(r.vPoint), hv(r.vNormal), r.vUVs.v[0], r.vUVs.v[1], r.fDistance, origin);
+    return geom::make_hit(g_r2s.inv_point(hv(r.vPoint)), g_r2s.inv_dir(hv(r.vNormal)), r.vUVs.v[0], r.vUVs.v[1],
+                          r.fDistance, origin);
 }
 
 // ---------------------------------------------------------------- the dot
@@ -310,9 +344,14 @@ void place_dot(vr::IVROverlay* ov, Dot& d, V3 point, V3 n, V3 up, float depth, u
         for (int c = 0; c < 4; ++c)
             if (std::fabs(dm.m[r][c] - d.last_m.m[r][c]) > 3e-4f) { moved = true; break; }
     if (moved) {
-        vr::HmdMatrix34_t m{};
-        std::memcpy(m.m, dm.m, sizeof m.m);
-        ov->SetOverlayTransformAbsolute(d.h, vr::TrackingUniverseRawAndUncalibrated, &m);
+        vr::HmdMatrix34_t m{};  // raw -> Standing: rotate the axes, move the origin
+        for (int c = 0; c < 3; ++c) {
+            const V3 a = g_r2s.dir(V3{dm.m[0][c], dm.m[1][c], dm.m[2][c]});
+            m.m[0][c] = a.x; m.m[1][c] = a.y; m.m[2][c] = a.z;
+        }
+        const V3 o = g_r2s.point(V3{dm.m[0][3], dm.m[1][3], dm.m[2][3]});
+        m.m[0][3] = o.x; m.m[1][3] = o.y; m.m[2][3] = o.z;
+        ov->SetOverlayTransformAbsolute(d.h, vr::TrackingUniverseStanding, &m);
         d.last_m = dm;
         d.has_pose = true;
     }
@@ -363,6 +402,13 @@ void list_once(vr::IVRSystem* sys, Overlays& ovs) {
     ovs.refresh_alive();
     ovs.refresh_visible();
 
+    refresh_r2s(sys);
+    {
+        vr::HmdMatrix34_t m = sys->GetRawZeroPoseToStandingAbsoluteTrackingPose();
+        std::printf("raw_to_standing");
+        print_matrix(m);
+        std::printf("\n");
+    }
     // HMD ray: from the head position along its forward (-Z) in raw tracking space.
     vr::TrackedDevicePose_t pose[1];
     sys->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseRawAndUncalibrated, 0, pose, 1);
@@ -457,8 +503,13 @@ SessionEnd run_session(vr::IVRSystem* sys, const geom::Config& cfg, const std::s
     double next_alive_check = touch::now_s() + 2;
     SessionEnd end = SessionEnd::Stop;
 
+    double next_r2s = 0;
     while (!g_stop) {
         const double now = touch::now_s();
+        if (now >= next_r2s) {  // raw -> Standing changes on a recenter / room setup
+            refresh_r2s(sys);
+            next_r2s = now + 0.5;
+        }
         disc.tick(now);
         if (now >= next_alive_check) {  // our own overlay must still answer, else SteamVR is gone without a Quit event
             next_alive_check = now + 2;
