@@ -13,3 +13,5 @@ __pycache__/
 venv/
 gaze/gazedot/build/
 gaze/trolli-tools/build/
+gaze/gazehit/build/
+gaze/dist/

@@ -1,15 +1,16 @@
 --- a/drivers/steamvr/driver_fht.cpp
 +++ b/drivers/steamvr/driver_fht.cpp
-@@ -33,6 +33,8 @@
+@@ -33,6 +33,9 @@
  #include "common/pacing.h"
  #include "common/udp.h"
  #include "fht/debug_view.h"
 +#include "gaze_ray.h"  // gazepinch: gaze_aim
 +#include "trolli_mode.h"  // Trolli Tools: hand / gaze / touch
++#include "gaze_hit.h"     // distance to the gazed panel (gazehit), to hide the beam
  #include "gestures/angular_velocity.h"
  #include "output/controller_handover.h"
  #include "output/packet.h"
-@@ -472,6 +474,101 @@
+@@ -472,6 +475,106 @@
              // around that moment, so it moves at an even pace every display frame. (The older prediction + glide,
              // motion = predict, was removed 2026-11-23: it left 3-5 visible copies of a moving hand.)
              interpolate(hs, aim, ts, use_ahead ? &next : nullptr);
@@ -101,7 +102,12 @@
 +                    // from the face "is horrible").
 +                    gaze_last_look_ = look;
 +                    const Vec3 fwd = rotate(look, Vec3{0, 0, -1});
-+                    aim = Pose{Vec3{hm[0][3], hm[1][3], hm[2][3]} + fwd * gaze_start_m_, look};
++                    // With gazehit running, start just in front of the panel instead, so no beam shows (user:
++                    // only the dot, no laser). gaze_hide_beam_frac = 0 turns that off.
++                    float hit_m = 0;
++                    const bool have_hit = gaze_hide_frac_ > 0 && hit_reader_.distance(hit_m);
++                    const float start_m = gazepinch::beam_start(gaze_start_m_, have_hit, hit_m, gaze_hide_frac_);
++                    aim = Pose{Vec3{hm[0][3], hm[1][3], hm[2][3]} + fwd * start_m, look};
 +                }
 +                if (ok != gaze_active_) {
 +                    log("%s gaze aim %s", serial(), ok ? "on: the laser follows the eyes" : "waiting for gazed (hand laser)");
@@ -111,7 +117,7 @@
              // The device pose: where an Index controller held in this hand would be (games built for Index place their
              // hand from it; skeleton-driven games don't mind, since the skeleton is given relative to it). The
              // dashboard's laser is Meta's pointer ray (aim) on /pose/tip while the dashboard is open or no game runs
-@@ -533,6 +630,13 @@
+@@ -533,6 +636,13 @@
                  bool looking = last_look_ns_ != 0 && nn - last_look_ns_ < 150'000'000;
                  p.poseTimeOffset = looking ? 0.0 : -interp_predict_ms_ * 1e-3;
              }
@@ -125,11 +131,12 @@
              {   // Motion evenness (logged every 10 s): how fast the shown hand moves in each third of the time between
                  // camera frames, and how often a SteamVR frame's step jumps or stalls against the one before.
                  // Even motion = similar speeds and few jumps/stalls; bursty motion = fast early, slow late.
-@@ -786,6 +890,16 @@
+@@ -786,6 +896,17 @@
          index_turn_deg_ = turn_deg;
      }
      void set_game_laser(bool pointer) { game_laser_aim_ = pointer; }
 +    void set_gaze_start(float m) { gaze_start_m_ = std::clamp(m, 0.0f, 3.0f); }
++    void set_gaze_hide_beam(float f) { gaze_hide_frac_ = std::clamp(f, 0.0f, 0.98f); }
 +    void set_gaze_drag(float gain, float deadzone_deg) {
 +        gaze_drag_gain_ = std::clamp(gain, 0.0f, 5.0f);
 +        gaze_drag_deadzone_deg_ = std::clamp(deadzone_deg, 0.0f, 20.0f);
@@ -142,7 +149,7 @@
      void set_grip(Vec3 offset_mm, Vec3 turn_deg) {
          grip_offset_mm_ = offset_mm;
          grip_turn_deg_ = turn_deg;
-@@ -1184,6 +1298,15 @@
+@@ -1184,6 +1305,17 @@
      std::string render_model_ = "{fht}fht_hand_invisible";
      bool last_system_ = false, system_button_ = true;
      vr::VRInputComponentHandle_t tip_ = vr::k_ulInvalidInputComponentHandle;  // /pose/tip: the laser
@@ -152,13 +159,15 @@
 +    std::chrono::steady_clock::time_point gaze_hold_until_{};
 +    gazepinch::LessonWriter gaze_lessons_;
 +    trolli::ModeReader mode_reader_;
++    gazepinch::HitReader hit_reader_;
++    float gaze_hide_frac_ = 0.9f;
 +    std::deque<std::pair<std::chrono::steady_clock::time_point, Quat>> gaze_hist_;
 +    bool gaze_aim_ = false, gaze_active_ = false;  // gazepinch: gaze_aim for this hand, and a fresh ray in use
 +    gazepinch::RayReader gaze_reader_;
      bool game_laser_aim_ = true;  // game_laser: in a game /pose/tip = Meta's pointer ray (else the device pose)
      bool point_click_ = false;    // pointing_click: pointing also presses the thumbstick (else only touches it)
      bool tip_ok_ = false;
-@@ -1935,6 +2058,13 @@
+@@ -1935,6 +2067,14 @@
              hands_[s]->set_render_model(cfg_.get_string(std::string("render_model_") + (s ? "right" : "left"), model));
              std::string dp = cfg_.get_string("device_pose", "auto");
              hands_[s]->set_game_laser(cfg_.get_string("game_laser", "pointer") != "hand");
@@ -166,6 +175,7 @@
 +                const std::string ga = cfg_.get_string("gaze_aim", "off");
 +                hands_[s]->set_gaze_aim(ga == "both" || ga == (s ? "right" : "left"));
 +                hands_[s]->set_gaze_start(static_cast<float>(cfg_.get_double("gaze_aim_start_m", 0.5)));
++                hands_[s]->set_gaze_hide_beam(static_cast<float>(cfg_.get_double("gaze_hide_beam_frac", 0.9)));
 +                hands_[s]->set_gaze_drag(static_cast<float>(cfg_.get_double("gaze_drag_gain", 1.0)),
 +                                         static_cast<float>(cfg_.get_double("gaze_drag_deadzone_deg", 2.0)));
 +            }
