@@ -125,88 +125,82 @@ TWO_HANDS = [
 # and starts with only the "first" hand in view (the other hidden behind the back) so training knows which is which
 # until the hands first touch (finder.py reads extra.first). A hand on the other side and crossed hands get their own
 # takes: without them the model reads left or right from the picture half.
-PATH_EDGES = ("Slowly move both hands up, to the top edge of your view.",
-              "Now move them apart, out to the left and right edges.",
-              "Now slowly down, to the bottom edge.",
-              "Bring them back to the middle, in front of you.",
-              "Push both hands away from you, as far as is comfortable.",
-              "Now pull them in, close to your face, without touching it.")
-PATH_BEYOND = ("Lower both hands down into your lap.",
-               "Now move them out to the sides, just past the edges of your view.",
-               "Raise them up beside your head.",
-               "Stretch both arms forward.",
-               "Lower them down to your knees.",
-               "Bring them back up to the middle.")
-PATH_USE = ("Point with both index fingers at something ahead of you.",
-            "Now pinch thumb and index finger together, and let go.",
-            "Turn both palms up.",
-            "Turn them face down again.",
-            "Reach forward, as if to grab something.",
-            "Bring them back to the middle.")
-PATH_CROSS_ONE = ("Across to the other edge.", "Up to the top edge there.", "Down to the bottom edge there.",
-                  "Further, past the edge.", "Close to your face, that side.", "Back to the middle.")
-
-
-SWEEP_STEP_S = 6.0      # user (Dec 15 20:09): 3 s per cue was far too fast; a spoken cue takes 3-4 s at speed 0.85
-BOTH_SWEEP_S = 42
-
-
-def both_cues(path, first="right", pose="palm facing you"):
-    """Two-hand sweep: the first hand alone, the other joins at 1.5 s, then a full-sentence cue every 6 s (42 s)."""
-    other = "left" if first == "right" else "right"
-    join = f"Now bring your {other} hand in too, {pose}, in the {other} half of your view."
-    return [(1.5, join)] + [(7.5 + SWEEP_STEP_S * i, t) for i, t in enumerate(path)]
-
-
-def sweep_intro(n, first, pose, extra=""):
-    """Said before the clip: where to start, how far away, which hand, which way the palm faces, what comes next."""
-    other = "left" if first == "right" else "right"
-    return (f"Sweep {n}. Start with only your {first} hand. Hold it up in the {first} half of your view, "
-            f"{pose}, about a forearm's length from your face, elbow bent. Keep your {other} hand behind your back "
-            f"for now. Keep your head still the whole time. {extra}After the countdown I'll tell you each move. "
-            "Move slowly, and keep moving until the next instruction.")
-
-
-def crossed_cues(first):
-    a, b = ("Right", "Left") if first == "right" else ("Left", "Right")
-    return [(0.0, "Hold."), (3.0, f"{b} hand in from the {b.lower()}, stay apart."), (6.0, f"{a} up, {b.lower()} down."),
-            (9.0, f"Swap sides, {a.lower()} above {b.lower()}, don't touch."), (12.0, "Stay crossed, both up."),
-            (15.0, "Both down."), (18.0, "Uncross.")]
-
-
-def one_cues(path):
-    return [(3.0 * i, t) for i, t in enumerate(path)]
-
 
 # Staged sweeps (user's script, Dec 15 20:16 CET): both hands start behind the back; one hand comes in at half arm's
 # length and holds; a countdown; the other hand joins at the same height and distance and holds; a countdown; then one
 # move per instruction, each said in full and given time; a final hold. Every step waits until its sentence has been
 # said, so nothing is rushed; the manifest keeps the real time of every instruction (extra.cues).
-EDGE_MOVES = ("Now move both of your hands up, to the top edge of your view.",
-              "Now move both hands out, to the left and right edges of your view.",
-              "Now move both hands down, to the bottom edge of your view.",
-              "Now move both hands back up to the center.")
+EDGE = "until your fingertips touch the {e} of your view. Only the fingertips, not the whole hand."
+TRIANGLE = (f"Now move both hands up, {EDGE.format(e='top edge')}",
+            "Now apart, fingertips at the left and right edges.",
+            "Now down, fingertips at the bottom edge.",
+            "Back to the center.")
+TRIANGLE_AGAIN = ("Up, fingertips at the top edge.", "Apart, fingertips at the side edges.",
+                  "Down, fingertips at the bottom edge.", "Back to the center.")
+# User (Dec 15 20:41): near and stretched arms in one take, so there is no doubt how far to reach.
+EDGE_MOVES = TRIANGLE + ("Now stretch your arms out, almost straight. Same hand shape.",) + TRIANGLE_AGAIN + (
+    "Now bring your hands back in, to half arm's length.",)
+# User (Dec 15 20:39-20:41): "relaxed" and "to the sides" were unclear (read as beside the head), and the loose-hand
+# takes were too long. Short, simple moves; "outside your view" only where the hands really leave it.
+BEYOND_MOVES = ("Now reach both hands forward, arms almost straight. Palms still facing down.",
+                "Now bring them back, to half arm's length.",
+                "Now move both hands outwards, to your left and right, at the same height, until they are just "
+                "outside your view. Not further.",
+                "Bring them back in, to the center.")
+USE_MOVES = ("Now point straight ahead with both index fingers. Curl the other fingers in.",
+             "Now open your hands, and pinch thumb and index finger together. Then let go.",
+             "Now turn both hands over, so your palms face up.",
+             "Now turn them back, so your palms face down.")
+
+
+
+def cross_one_moves(hand):
+    other = "left" if hand == "right" else "right"
+    return (f"Now move your {hand} hand across, past the middle, until your fingertips touch the {other} edge of "
+            "your view. Only the fingertips, not the whole hand.",
+            f"Keep it on the {other} side. Move it up, until your fingertips touch the top edge.",
+            f"Still on the {other} side, move it down, until your fingertips touch the bottom edge.",
+            f"Now move it further to the {other}, until it is just outside your view.",
+            f"Bring it back in, close to your face on the {other} side, about a hand's length away.",
+            "Now bring it back to the center, at half arm's length.")
+
+
+def crossed_moves(first):
+    a, b = first, "left" if first == "right" else "right"
+    return (f"Now slowly cross your hands. Move your {a} hand over to the {b} side, above your {b} hand, "
+            "without touching it.",
+            f"Now your {a} hand goes below. Move it down under your {b} hand, still crossed, still not touching.",
+            "Stay crossed. Move both hands up, until your fingertips touch the top edge of your view.",
+            "Stay crossed. Move both hands down, until your fingertips touch the bottom edge of your view.",
+            "Now slowly uncross them. Each hand goes back to its own side.")
+
+
 MOVE_S = 4.0         # time to do a move after its sentence
 HOLD_S = 1.5
 
 
-def staged(first, pose, moves):
+def staged(first, pose, moves, one_hand=False, where=None):
     """Steps: ("say", text) | ("wait", s) | ("count",) three-two-one, one a second | ("beep",)."""
     other = "left" if first == "right" else "right"
+    where = where or f"the center {first} of your view"
     st = [("wait", 1.5), ("beep",),
-          ("say", f"Now move your {first} hand into the center {first} of your view, {pose}, at half arm's length "
-                  "from the headset, not fully stretched out. Keep it there and hold still."),
-          ("wait", HOLD_S), ("count",), ("beep",),
-          ("say", f"Great. Now bring your {other} hand into the center {other} of your view, {pose}, at the same "
-                  f"height and the same distance from the headset as your {first} hand. Hold still."),
+          ("say", f"Now move your {first} hand into {where}, {pose}, at half arm's length from the headset, not "
+                  "fully stretched out. Keep it there and hold still."),
           ("wait", HOLD_S), ("count",), ("beep",)]
+    if one_hand:
+        st[2] = ("say", st[2][1] + f" Your {other} hand stays behind your back. Keep this hand shape the whole time.")
+    else:
+        st += [("say", f"Great. Now bring your {other} hand into the center {other} of your view, {pose}, at the "
+                       f"same height and the same distance from the headset as your {first} hand. Hold still. "
+                       "Keep this hand shape the whole time, unless I ask for another."),
+               ("wait", HOLD_S), ("count",), ("beep",)]
     for m in moves:
         st += [("say", m), ("wait", MOVE_S), ("beep",)]
-    return st + [("say", "Hold still for a second."), ("wait", HOLD_S), ("beep",)]
+    return st + [("say", "Hold still for a second."), ("wait", HOLD_S)]   # then the two low beeps: take done
 
 
-def staged_intro(n, what):
-    return f"Sweep {n}, {what}. Get ready. Please keep both of your hands behind your back. Keep your head still."
+def staged_intro(n, what, kind="Sweep"):
+    return f"{kind} {n}, {what}. Get ready. Please keep both of your hands behind your back. Keep your head still."
 
 
 def script_texts(script):
@@ -229,29 +223,35 @@ SWEEPS = [  # (id, title, seconds, hands, first, intro (spoken before the clip),
      staged_intro(3, "fists"), staged("right", "in a loose fist, thumb towards you", EDGE_MOVES),
      {"motion": "sweep_edges", "fingers_up": ""}),
     ("both_sweep_beyond", "Past the edges", 0, {"left": "down", "right": "down"}, "left",
-     staged_intro(4, "past the edges"), staged("left", "relaxed, palm facing down", PATH_BEYOND),
+     staged_intro(4, "past the edges"), staged("left", "palm facing down, fingers pointing forward, away from you", BEYOND_MOVES),
      {"motion": "sweep_beyond"}),
     ("both_sweep_use", "Using the hands", 0, {"left": "away", "right": "away"}, "right",
-     staged_intro(5, "using your hands"), staged("right", "relaxed, palm facing down", PATH_USE),
+     staged_intro(5, "using your hands"), staged("right", "palm facing down, fingers pointing forward, away from you", USE_MOVES),
      {"motion": "sweep_use"}),
-    ("r_cross_palm", "Right hand, other side", 18, {"right": "cameras"}, None,
-     "Right hand only, open, palm facing you, middle of your view. Left hand hidden behind your back.",
-     one_cues(PATH_CROSS_ONE), {"motion": "sweep_cross_one", "where": "other_half"}),
-    ("l_cross_palm", "Left hand, other side", 18, {"left": "cameras"}, None,
-     "Left hand only, open, palm facing you, middle of your view. Right hand hidden behind your back.",
-     one_cues(PATH_CROSS_ONE), {"motion": "sweep_cross_one", "where": "other_half"}),
-    ("r_cross_back_sweep", "Right back, other side", 18, {"right": "away"}, None,
-     "Right hand only, back of the hand facing you, middle of your view. Left hand hidden behind your back.",
-     one_cues(PATH_CROSS_ONE), {"motion": "sweep_cross_one", "where": "other_half"}),
-    ("l_cross_back_sweep", "Left back, other side", 18, {"left": "away"}, None,
-     "Left hand only, back of the hand facing you, middle of your view. Right hand hidden behind your back.",
-     one_cues(PATH_CROSS_ONE), {"motion": "sweep_cross_one", "where": "other_half"}),
-    ("both_cross_right_first", "Crossing, right first", 21, BOTH, "right",
-     "Right hand only, palm facing you, middle of your view. Left hand hidden behind your back.",
-     crossed_cues("right"), {"motion": "sweep_crossed", "crossed": True}),
-    ("both_cross_left_first", "Crossing, left first", 21, {"left": "away", "right": "away"}, "left",
-     "Left hand only, back of the hand facing you, middle of your view. Right hand hidden behind your back.",
-     crossed_cues("left"), {"motion": "sweep_crossed", "crossed": True}),
+    ("r_cross_palm", "Right hand, other side", 0, {"right": "cameras"}, None,
+     staged_intro(1, "right hand on the other side", "One-hand sweep"),
+     staged("right", "open, palm facing you, fingers pointing up", cross_one_moves("right"), True,
+            "the center of your view"), {"motion": "sweep_cross_one", "where": "other_half"}),
+    ("l_cross_palm", "Left hand, other side", 0, {"left": "cameras"}, None,
+     staged_intro(2, "left hand on the other side", "One-hand sweep"),
+     staged("left", "open, palm facing you, fingers pointing up", cross_one_moves("left"), True,
+            "the center of your view"), {"motion": "sweep_cross_one", "where": "other_half"}),
+    ("r_cross_back_sweep", "Right back, other side", 0, {"right": "away"}, None,
+     staged_intro(3, "back of the right hand", "One-hand sweep"),
+     staged("right", "open, back of the hand facing you, fingers pointing up", cross_one_moves("right"), True,
+            "the center of your view"), {"motion": "sweep_cross_one", "where": "other_half"}),
+    ("l_cross_back_sweep", "Left back, other side", 0, {"left": "away"}, None,
+     staged_intro(4, "back of the left hand", "One-hand sweep"),
+     staged("left", "open, back of the hand facing you, fingers pointing up", cross_one_moves("left"), True,
+            "the center of your view"), {"motion": "sweep_cross_one", "where": "other_half"}),
+    ("both_cross_right_first", "Crossing, right first", 0, BOTH, "right",
+     staged_intro(1, "crossing hands, palms", "Crossing sweep"),
+     staged("right", "open, palm facing you, fingers pointing up", crossed_moves("right")),
+     {"motion": "sweep_crossed", "crossed": True}),
+    ("both_cross_left_first", "Crossing, left first", 0, {"left": "away", "right": "away"}, "left",
+     staged_intro(2, "crossing hands, backs", "Crossing sweep"),
+     staged("left", "open, back of the hand facing you, fingers pointing up", crossed_moves("left")),
+     {"motion": "sweep_crossed", "crossed": True}),
 ]
 SWEEP_MIN_SEEN = 0.30   # a sweep passes "hand seen" when one slam camera sees a hand in 30% of its sampled frames
 
@@ -710,8 +710,8 @@ class Session:
             self.cue = None
         self.shots[self.i] = s = dict(s, extra=dict(s["extra"], cues=done, planned_cues=s["extra"]["cues"]))
         if not self.quiet:
-            rp.tone(660, 300)
-            rp.tone(660, 300)
+            rp.tone(660, 250)
+            rp.tone(660, 250)
         return self.after_clip(s, pdir, res, auto)
 
     def after_clip(self, s, pdir, res, auto):
@@ -864,9 +864,7 @@ class Session:
         self.phase = "kept"
         self.i -= 1                     # status() shows the shot that was just kept
         self.status(f"{s['id']}: kept" + (f" with failed checks ({', '.join(sorted(failed))})" if failed else ""))
-        self.i += 1
-        if not self.quiet:
-            rp.tone(1320, 120)
+        self.i += 1                     # no extra beep here: "Check passed." says it, and beeps mean steps (user)
         sleep(0.8)
         if self.no_hand_streak >= 2:
             return "paused"
@@ -1088,12 +1086,12 @@ def run(args):
             recv.close()
         if stopped and not args.leave_tracker_stopped:
             rp.systemctl("start")
-        if comp.is_alive():
-            comp.finish()
-        if sess is not None:
+        if sess is not None:          # before the compression wait, so a stop during it loses nothing
             sess.manifest["finished"] = datetime.now().isoformat(timespec="seconds")
             sess.manifest["outcome"] = outcome
             rp.write_manifest(sdir, sess.manifest)
+        if comp.is_alive():
+            comp.finish()
             sess.phase = "ended"
             sess.i = min(sess.i, len(sess.shots))
             sess.status(f"Session ended ({outcome}). Kept {len(sess.kept)} shots: {', '.join(sess.kept)}."

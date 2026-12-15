@@ -409,6 +409,10 @@ class Compressor(threading.Thread):
         self.q = queue.Queue()
 
     def run(self):
+        try:                     # low priority: never compete with the cameras or the hand tracker
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 15)
+        except (AttributeError, OSError):
+            pass
         while True:
             d = self.q.get()
             if d is None:
@@ -418,13 +422,14 @@ class Compressor(threading.Thread):
                     p = os.path.join(d, name)
                     try:
                         co = zlib.compressobj(1)
-                        with open(p, "rb") as src, open(p + ".z", "wb") as dst:
+                        with open(p, "rb") as src, open(p + ".z.part", "wb") as dst:
                             while True:
                                 chunk = src.read(4 << 20)
                                 if not chunk:
                                     break
                                 dst.write(co.compress(chunk))
                             dst.write(co.flush())
+                        os.replace(p + ".z.part", p + ".z")   # a stopped run leaves only .part, never a cut .z
                         os.remove(p)
                     except Exception as e:  # keep raw if anything fails
                         print(f"warning: compressing {p} failed: {e}", file=sys.stderr)
@@ -530,10 +535,11 @@ def tone(freq=880, ms=150):
         with wave.open(path, "wb") as w:
             w.setnchannels(1), w.setsampwidth(2), w.setframerate(rate), w.writeframes(bytes(frames))
         _TONES[key] = path
-    try:
-        subprocess.Popen([player, _TONES[key]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except OSError:
+    try:   # waits until played, plus a short gap: two beeps in a row must never sound on top of each other (user)
+        subprocess.run([player, _TONES[key]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
         pass
+    time.sleep(0.12)
 
 
 HAND_BREAK_S = 4.0
