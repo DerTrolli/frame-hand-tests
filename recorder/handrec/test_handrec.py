@@ -305,6 +305,19 @@ class Flow(unittest.TestCase):
         self.assertEqual(a.screen, "home")
 
 
+    def test_staged_sweeps_store_the_real_cue_times(self):
+        dirs = self.record(["9"], seconds="0.15")
+        man = json.load(open(os.path.join(dirs[0], "manifest.json")))
+        poses = {p["id"]: p for p in man["poses"]}
+        self.assertEqual([p["id"] for p in man["poses"]][0], "ref")
+        ex = poses["both_sweep_backs"]["extra"]
+        self.assertEqual(ex["first"], "left")
+        self.assertEqual(len(ex["cues"]), 7)
+        self.assertTrue(ex["cues"][0][1].startswith("Now move your left hand"))
+        self.assertEqual([c[1] for c in ex["cues"]], [c[1] for c in ex["planned_cues"]])
+        times = [c[0] for c in ex["cues"]]
+        self.assertEqual(times, sorted(times))
+
     def test_sweep_group_keeps_cues_and_first_hand(self):
         dirs = self.record(["11"], seconds="0.15")
         self.assertEqual(len(dirs), 1)
@@ -410,6 +423,31 @@ class SelfTest(unittest.TestCase):
             self.assertEqual(len(pics), len(set(pics)))      # SteamVR shows a cached picture for a reused path
             left = [f for f in os.listdir(app.rt) if f.startswith("menu-")]
             self.assertLessEqual(len(left), 6)                # old pictures are cleaned up
+
+
+class SelfTestRealPanel(unittest.TestCase):
+    def test_selftest_command_with_the_real_panel_class_and_a_stub_helper(self):
+        """The on-device path: `handrec.py selftest` starts the helper process and talks to it over stdin/stdout."""
+        with tempfile.TemporaryDirectory() as td:
+            got = os.path.join(td, "got.txt")
+            stub = os.path.join(td, "stub-panel")
+            with open(stub, "w") as f:
+                f.write("#!/usr/bin/env python3\nimport sys\nprint('ready', flush=True)\nprint('worn 1', flush=True)\n"
+                        f"out = open({got!r}, 'w')\n"
+                        "for line in sys.stdin:\n    out.write(line); out.flush()\n"
+                        "    if line.strip() == 'quit':\n        break\nprint('bye', flush=True)\n")
+            os.chmod(stub, 0o755)
+            env = dict(os.environ, HANDREC_PANEL=stub, XDG_RUNTIME_DIR=td)
+            r = subprocess.run([sys.executable, os.path.join(HERE, "handrec.py"), "selftest", "--open"], env=env,
+                               capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
+            self.assertIn("PASSED", r.stdout)
+            lines = open(got).read().split("\n")
+            self.assertEqual(lines[0], "open")
+            menus = [x[5:] for x in lines if x.startswith("menu ")]
+            self.assertGreater(len(menus), 50)
+            self.assertEqual(len(menus), len(set(menus)))
+            self.assertIn("quit", lines)
 
 
 class Launcher(unittest.TestCase):

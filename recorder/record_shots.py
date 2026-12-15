@@ -177,23 +177,62 @@ def one_cues(path):
     return [(3.0 * i, t) for i, t in enumerate(path)]
 
 
+# Staged sweeps (user's script, Dec 15 20:16 CET): both hands start behind the back; one hand comes in at half arm's
+# length and holds; a countdown; the other hand joins at the same height and distance and holds; a countdown; then one
+# move per instruction, each said in full and given time; a final hold. Every step waits until its sentence has been
+# said, so nothing is rushed; the manifest keeps the real time of every instruction (extra.cues).
+EDGE_MOVES = ("Now move both of your hands up, to the top edge of your view.",
+              "Now move both hands out, to the left and right edges of your view.",
+              "Now move both hands down, to the bottom edge of your view.",
+              "Now move both hands back up to the center.")
+MOVE_S = 4.0         # time to do a move after its sentence
+HOLD_S = 1.5
+
+
+def staged(first, pose, moves):
+    """Steps: ("say", text) | ("wait", s) | ("count",) three-two-one, one a second | ("beep",)."""
+    other = "left" if first == "right" else "right"
+    st = [("wait", 1.5), ("beep",),
+          ("say", f"Now move your {first} hand into the center {first} of your view, {pose}, at half arm's length "
+                  "from the headset, not fully stretched out. Keep it there and hold still."),
+          ("wait", HOLD_S), ("count",), ("beep",),
+          ("say", f"Great. Now bring your {other} hand into the center {other} of your view, {pose}, at the same "
+                  f"height and the same distance from the headset as your {first} hand. Hold still."),
+          ("wait", HOLD_S), ("count",), ("beep",)]
+    for m in moves:
+        st += [("say", m), ("wait", MOVE_S), ("beep",)]
+    return st + [("say", "Hold still for a second."), ("wait", HOLD_S), ("beep",)]
+
+
+def staged_intro(n, what):
+    return f"Sweep {n}, {what}. Get ready. Please keep both of your hands behind your back. Keep your head still."
+
+
+def script_texts(script):
+    return [x[1] for x in script if x[0] == "say"]
+
+
+def script_seconds(script, say_s=4.0):
+    """Rough length for the disk estimate: each sentence about 4 s, a countdown 3 s."""
+    return round(sum(say_s if x[0] == "say" else 3.0 if x[0] == "count" else x[1] if x[0] == "wait" else 0.3
+                     for x in script))
+
+
 BOTH = {"left": "cameras", "right": "cameras"}
 SWEEPS = [  # (id, title, seconds, hands, first, intro (spoken before the clip), cues, extra)
-    ("both_sweep_palms", "Both palms", BOTH_SWEEP_S, BOTH, "right",
-     sweep_intro(1, "right", "open, palm facing you"),
-     both_cues(PATH_EDGES, "right", "open, palm facing you"), {"motion": "sweep_edges"}),
-    ("both_sweep_backs", "Both backs", BOTH_SWEEP_S, {"left": "away", "right": "away"}, "left",
-     sweep_intro(2, "left", "open, back of the hand facing you"),
-     both_cues(PATH_EDGES, "left", "open, back of the hand facing you"), {"motion": "sweep_edges"}),
-    ("both_sweep_fists", "Both fists", BOTH_SWEEP_S, {"left": "sideways", "right": "sideways"}, "right",
-     sweep_intro(3, "right", "in a loose fist, thumb towards you"),
-     both_cues(PATH_EDGES, "right", "in a loose fist, thumb towards you"), {"motion": "sweep_edges", "fingers_up": ""}),
-    ("both_sweep_beyond", "Past the edges", BOTH_SWEEP_S, {"left": "down", "right": "down"}, "left",
-     sweep_intro(4, "left", "relaxed, palm facing down", "Some moves take your hands out of view; that is fine. "),
-     both_cues(PATH_BEYOND, "left", "relaxed, palm facing down"), {"motion": "sweep_beyond"}),
-    ("both_sweep_use", "Using the hands", BOTH_SWEEP_S, {"left": "away", "right": "away"}, "right",
-     sweep_intro(5, "right", "relaxed, palm facing down, as if about to press a button"),
-     both_cues(PATH_USE, "right", "relaxed, palm facing down"), {"motion": "sweep_use"}),
+    ("both_sweep_palms", "Both palms", 0, BOTH, "right", staged_intro(1, "palms"),
+     staged("right", "open, palm facing you", EDGE_MOVES), {"motion": "sweep_edges"}),
+    ("both_sweep_backs", "Both backs", 0, {"left": "away", "right": "away"}, "left", staged_intro(2, "backs"),
+     staged("left", "open, back of the hand facing you", EDGE_MOVES), {"motion": "sweep_edges"}),
+    ("both_sweep_fists", "Both fists", 0, {"left": "sideways", "right": "sideways"}, "right",
+     staged_intro(3, "fists"), staged("right", "in a loose fist, thumb towards you", EDGE_MOVES),
+     {"motion": "sweep_edges", "fingers_up": ""}),
+    ("both_sweep_beyond", "Past the edges", 0, {"left": "down", "right": "down"}, "left",
+     staged_intro(4, "past the edges"), staged("left", "relaxed, palm facing down", PATH_BEYOND),
+     {"motion": "sweep_beyond"}),
+    ("both_sweep_use", "Using the hands", 0, {"left": "away", "right": "away"}, "right",
+     staged_intro(5, "using your hands"), staged("right", "relaxed, palm facing down", PATH_USE),
+     {"motion": "sweep_use"}),
     ("r_cross_palm", "Right hand, other side", 18, {"right": "cameras"}, None,
      "Right hand only, open, palm facing you, middle of your view. Left hand hidden behind your back.",
      one_cues(PATH_CROSS_ONE), {"motion": "sweep_cross_one", "where": "other_half"}),
@@ -251,7 +290,7 @@ SHORT_SET = ("1", "2", "3", "4", "5")
 GUEST_ROLES = ("slam_left", "slam_right")   # the two lower cameras; the upper ones see the room and people
 GUEST_NODES = ("0", "3")                    # their nodes on the Frame, used when the tracker log names no roles
 GUEST_FPS = 30                              # one lit frame per group of three (HANDOVER.md, frame timing)
-PHRASES = ("3, 2, 1.", "Three.", "Two.", "One.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
+PHRASES = ("3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
            "That was the last shot. Thank you.", "Once more, please.", "Look straight ahead. Both hands down, out of view.",
            "Group done.")
 AUTO_PAUSE_S = 4.0   # after the spoken instruction, time to get into position (user rule: no per-shot "ready")
@@ -270,9 +309,17 @@ def build_shots():
         shots.append(dict(id=key, title=title, seconds=sec, hands=hands, text=text, side_check=False,
                           extra=dict(extra[0]) if extra else {}))
     for key, title, sec, hands, first, text, cues, extra in SWEEPS:
+        script = None
+        if cues and isinstance(cues[0][0], str):          # a staged script: times come from the recording
+            script, sec = cues, script_seconds(cues)
+            cues, t = [], 0.0
+            for x in script:
+                if x[0] == "say":
+                    cues.append((round(t, 1), x[1]))
+                t += 4.0 if x[0] == "say" else 3.0 if x[0] == "count" else x[1] if x[0] == "wait" else 0.3
         ex = dict(extra, cues=[[t, c] for t, c in cues], **({"first": first} if first else {}))
         shots.append(dict(id=key, title=title, seconds=sec, hands=hands, text=text, side_check=False, extra=ex,
-                          cues=[dict(t=t, text=c) for t, c in cues]))
+                          cues=[dict(t=t, text=c) for t, c in cues], **({"script": script} if script else {})))
     return shots
 
 
@@ -280,7 +327,8 @@ SHOTS = build_shots()
 
 
 def all_phrases():
-    return sorted({s["text"] for s in SHOTS} | set(PHRASES) | {c["text"] for s in SHOTS for c in s.get("cues", [])})
+    return sorted({s["text"] for s in SHOTS} | set(PHRASES) | {c["text"] for s in SHOTS for c in s.get("cues", [])}
+                  | {t for s in SHOTS for t in script_texts(s.get("script") or [])})
 
 
 def sheet_markdown():
@@ -595,11 +643,12 @@ class Session:
         self.phase = "countdown"
         self.status(f"{s['id']}: 3, 2, 1", final=False)
         if not self.quiet:
-            for w in ("Three.", "Two.", "One."):         # one a second (user: "3, 2, 1" was far too quick)
-                t = time.time()
-                rp.speak(w)
-                time.sleep(max(0.0, 1.0 - (time.time() - t)))
+            self.count()
+            if s.get("script"):
+                rp.speak("Go.")
             rp.tone(990, 300)
+        if s.get("script"):
+            return self.record_staged(s, pdir, auto)
         self.recv.start_recording(pdir)
         self.phase = "recording"
         self.status(f"{s['id']}: recording {s['seconds']} s", final=False)
@@ -619,6 +668,52 @@ class Session:
             self.cue = None
         if not self.quiet:
             rp.tone(660, 300)
+        return self.after_clip(s, pdir, res, auto)
+
+    def count(self):
+        """Three, two, one: three recordings, one a second (user: "3, 2, 1" in one breath was far too quick)."""
+        for w in ("Three.", "Two.", "One."):
+            t = time.time()
+            if not rp.speak(w):
+                print("   " + w, flush=True)
+            time.sleep(max(0.0, 1.0 - (time.time() - t)))
+
+    def record_staged(self, s, pdir, auto):
+        """A staged sweep: the clip runs while the steps are said one after the other, each waiting for the last."""
+        scale = 1.0
+        if os.environ.get("FHT_TEST_SECONDS"):
+            scale = 0.02
+        self.recv.start_recording(pdir)
+        self.phase = "recording"
+        self.status(f"{s['id']}: recording, staged", final=False)
+        t0, done, k = time.time(), [], 0
+        try:
+            for step in s["script"]:
+                if self.recv.closed.is_set():
+                    break
+                if step[0] == "say":
+                    self.cue = k
+                    done.append([round(time.time() - t0, 2), step[1]])
+                    self.status(f"{s['id']}: cue {k}", final=False)
+                    k += 1
+                    if not self.quiet:
+                        rp.speak(step[1])
+                elif step[0] == "wait":
+                    time.sleep(step[1] * scale)
+                elif step[0] == "count" and not self.quiet:
+                    self.count()
+                elif step[0] == "beep" and not self.quiet:
+                    rp.tone(1100, 120)
+        finally:
+            res = self.recv.stop_recording()
+            self.cue = None
+        self.shots[self.i] = s = dict(s, extra=dict(s["extra"], cues=done, planned_cues=s["extra"]["cues"]))
+        if not self.quiet:
+            rp.tone(660, 300)
+            rp.tone(660, 300)
+        return self.after_clip(s, pdir, res, auto)
+
+    def after_clip(self, s, pdir, res, auto):
         frames = clip_frames(pdir, pairs=12 if is_sweep(s) else 4) if sum(res["counts"].values()) else {}
         grids = clip_grids(frames)
         checks = check_shot(s, res["counts"], grids, self.ref, self.templates, read_ir(), self.light,

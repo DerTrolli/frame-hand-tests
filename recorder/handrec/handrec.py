@@ -19,6 +19,7 @@ Between people, finished sessions can be moved to the SD card (verified, and onl
 Files: sessions in ~/hand-shots (HANDREC_ROOT), pictures in $XDG_RUNTIME_DIR/handrec, kit assets in assets/.
 """
 import argparse
+import collections
 import hashlib
 import json
 import os
@@ -42,7 +43,7 @@ from canvas import Canvas, Font, Image  # noqa: E402
 import record_poses as rp  # noqa: E402
 import record_shots as rs  # noqa: E402
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 PERSONS = [f"p{i}" for i in range(1, 11)]
 PLACES = [f"room{i}" for i in range(1, 7)]
 LIGHTS = [("C", "Lights on, room lights"), ("E", "Dim, one lamp"), ("A", "Daylight, facing window"),
@@ -323,6 +324,7 @@ class Panel:
 
     def __init__(self, exe, icon, w, h):
         self.events = queue.Queue()
+        self.sent = collections.deque(maxlen=64)        # the last commands (the self-test checks pictures with it)
         self.p = subprocess.Popen([exe, str(w), str(h), icon], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   text=True, bufsize=1)
         threading.Thread(target=self._read, daemon=True).start()
@@ -333,6 +335,7 @@ class Panel:
         self.events.put(["bye"])
 
     def send(self, line):
+        self.sent.append(line)
         try:
             self.p.stdin.write(line + "\n")
             self.p.stdin.flush()
@@ -1049,10 +1052,15 @@ def assets_dir():
     return os.environ.get("HANDREC_ASSETS") or os.path.join(HERE, "assets")
 
 
-def cmd_run(args):
-    exe = os.path.join(HERE, "handrec-panel")
+def panel_exe():
+    exe = os.environ.get("HANDREC_PANEL") or os.path.join(HERE, "handrec-panel")
     if not os.path.exists(exe):
         exe = os.path.join(HERE, "panel", "build", "handrec-panel")
+    return exe
+
+
+def cmd_run(args):
+    exe = panel_exe()
     ctl_path = os.path.join(runtime_dir(), "ctl")
     if not os.path.exists(ctl_path):
         os.mkfifo(ctl_path)
@@ -1083,10 +1091,7 @@ def cmd_selftest(args):
     if args.fake:
         panel = FakePanel()
     else:
-        exe = os.path.join(HERE, "handrec-panel")
-        if not os.path.exists(exe):
-            exe = os.path.join(HERE, "panel", "build", "handrec-panel")
-        panel = Panel(exe, os.path.join(assets_dir(), "icon.png"), theme.MENU_W, theme.MENU_H)
+        panel = Panel(panel_exe(), os.path.join(assets_dir(), "icon.png"), theme.MENU_W, theme.MENU_H)
         first = panel.events.get(timeout=30)
         if first[:1] != ["ready"]:
             print("handrec-panel did not start: " + " ".join(first), file=sys.stderr)
