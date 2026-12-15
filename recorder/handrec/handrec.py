@@ -304,6 +304,28 @@ class Assets:
                     pass
         return self.pics[shot_id]
 
+    def pose_frames(self, shot_id):
+        """A moving pose (clap, crossing, ...) as up to 5 pictures, <id>.rgb then <id>.1.rgb .. <id>.4.rgb, played in
+        turn on the card like a GIF (Trolli, Dec 16: one still picture of a moving pose was confusing)."""
+        key = shot_id + "#frames"
+        if key not in self.pics:
+            first = self.pose(shot_id)
+            frames = [first] if first else []
+            for root in (self.private, self.folder):
+                if not root or not frames:
+                    continue
+                more = []
+                for k in range(1, 5):
+                    try:
+                        more.append(Image(os.path.join(root, "poses", f"{shot_id}.{k}.rgb")))
+                    except (OSError, ValueError):
+                        break
+                if more:
+                    frames += more
+                    break
+            self.pics[key] = frames
+        return self.pics[key]
+
 
 class Button:
     KINDS = {"normal": ("btn", "btn_sub", theme.CARD), "on": ("btn_on", "btn_on_sub", theme.ACCENT),
@@ -785,7 +807,8 @@ class App:
             alert = ("Cameras stopped", rs.CAMERA_LOST, "Waiting for the cameras")
         piece = st.get("piece") and phase in ("ready", "recording", "saving")
         more = st.get("more") and phase in ("saving", "recorded", "kept")      # another piece follows at once
-        img = None if (st.get("targets") or st.get("staged") or shot == "ref") else self.a.pose(shot)
+        frames = [] if (st.get("targets") or st.get("staged") or shot == "ref") else self.a.pose_frames(shot)
+        img = frames[int((now or 0) / self.FRAME_S) % len(frames)] if frames else None
         if img:
             cv.image(img, 40, 46)
         else:
@@ -1120,6 +1143,7 @@ class App:
                      {"finished": texts.ALL_DONE, "no hands": texts.PAUSED}.get(self.last_outcome, texts.BREAK))
 
     ASK_AFTER_S, STOP_AFTER_S, MOVING_S = 60.0, 120.0, 10.0
+    FRAME_S = 0.8     # a moving pose's pictures change this often on the card
     CLOCK_S = 5.0     # clock redraw between status changes (B3: one new picture a second was wasteful)
 
     def presence_check(self, now=None):
@@ -1210,7 +1234,9 @@ class App:
                     self.panel.send("place")        # each take's card in front of where the head looks now
                 self.show_card(st, pos)
                 shown = time.time()
-            elif self.presence_check() or time.time() - shown >= self.CLOCK_S:   # the clock ticks: never looks frozen
+            elif (self.presence_check() or time.time() - shown >= self.CLOCK_S or     # the clock ticks: never frozen
+                  (len(self.a.pose_frames(self.card_state.get("shot") or "ref")) > 1 and
+                   time.time() - shown >= self.FRAME_S)):                          # a moving pose plays
                 self.show_card(self.card_state, pos)
                 shown = time.time()
             time.sleep(0.1)

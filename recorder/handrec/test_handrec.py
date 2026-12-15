@@ -654,6 +654,31 @@ class Names(unittest.TestCase):
             self.assertIn("p1", a.recorder_cmd("1", td, "c.json"))
             self.assertNotIn("Trolli", " ".join(a.recorder_cmd("1", td, "c.json")))
 
+
+BOTH_HANDS = {"left": "cameras", "right": "cameras"}
+
+
+class MovingPose(unittest.TestCase):
+    """A moving pose plays up to 5 pictures on the card (Trolli, Dec 16)."""
+
+    def test_frames_play_in_turn(self):
+        with tempfile.TemporaryDirectory() as td:
+            os.makedirs(os.path.join(td, "poses"))
+            for k, name in enumerate(["both_clap.rgb", "both_clap.1.rgb", "both_clap.2.rgb"]):
+                with open(os.path.join(td, "poses", name), "wb") as f:
+                    f.write(struct.pack("<II", 4, 4) + bytes([k * 80]) * 48)
+            a = handrec.Assets(ASSETS, td)
+            fr = a.pose_frames("both_clap")
+            self.assertEqual([x.data[0] for x in fr], [0, 80, 160])
+            self.assertEqual(len(a.pose_frames("r_palm")) <= 1, True)
+            os.environ["HANDREC_RUNTIME"] = td
+            app = handrec.App(a, handrec.FakePanel(), td, voice=False,
+                              settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
+                              tracker=lambda *_: None, tracker_on=True, is_installed=lambda t: False)
+            st = dict(group="6", phase="ready", shot="both_clap", total=3, index=2, hands=BOTH_HANDS)
+            pics = {bytes(app.draw_card(st, None, now=t * handrec.App.FRAME_S).px) for t in range(3)}
+            self.assertEqual(len(pics), 3)
+
 if __name__ == "__main__":
     unittest.main()
 
