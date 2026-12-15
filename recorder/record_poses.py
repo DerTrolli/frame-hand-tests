@@ -618,7 +618,7 @@ def speak(text):
     """Spoken prompt, waiting until it has been said (so beeps never talk over it). A pre-recorded WAV first (the Frame
     has no speech tool), then spd-say, espeak-ng or espeak, slowed down and at full volume. Without any of them the
     printed text is all there is."""
-    if os.environ.get("FHT_NO_SYSTEMCTL"):
+    if os.environ.get("FHT_NO_SYSTEMCTL") or not (text or "").strip():
         return False
     wav = voice_file(text)
     if os.path.exists(wav):

@@ -715,6 +715,7 @@ class Voice(unittest.TestCase):
         sys.path.insert(0, os.path.dirname(HERE))
         import make_voice
         have = set(make_voice.all_texts())
+        self.assertFalse([t for t in have if not t.strip()])          # Kokoro answers 400 to an empty sentence
         shots = {s["id"]: s for s in rs.SHOTS}
         for g, title, ids in rs.GROUPS:
             for person in ("p1", "p2"):
