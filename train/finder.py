@@ -13,6 +13,7 @@ boxes, not against hand-checked truth. Left/right is scored on one-hand shots on
 """
 import argparse
 import json
+import re
 import math
 import os
 import sys
@@ -30,6 +31,7 @@ SIDES = {"left": 0, "right": 1}
 # --------------------------------------------------------------------------
 # prepare
 # --------------------------------------------------------------------------
+FIRST_LEAD = 8       # labelled frames the first hand must be in view before the other one (about half a second)
 REST_DIST = 0.12     # of the picture: a box this close to where a hand rested in the no-hands shot is that resting hand
 
 
@@ -48,7 +50,7 @@ def track_centres(lines):
     return out
 
 
-def take_plan(lines, hands, rest_spots):
+def take_plan(lines, hands, rest_spots, first=None):
     """Decides for one camera of one take what each lasting box is. Returns {(role, track): side} with side
     0 left, 1 right, -1 a hand of unknown side, None = do not judge (ignore), and the key of the box every usable frame
     must have (or None).
@@ -63,7 +65,20 @@ def take_plan(lines, hands, rest_spots):
     if want == 0:
         return {k: -1 for k in tr}, None                     # hands resting in a no-hands shot: hands, side unknown
     if want >= 2:
-        return {k: (-1 if k[0] == "hand" else None) for k in tr}, "all"
+        plan = {k: (-1 if k[0] == "hand" else None) for k in tr}
+        # "First hand" takes: the shot tells one hand to be in view alone and the other to come in later. The box that
+        # is there first is that hand, the later one is the other. This is the only way a two-hand take gives sides:
+        # the teacher does not know left from right, and guessing from the picture half would teach exactly the
+        # "left side of the picture = left hand" shortcut.
+        if first in SIDES and want == 2 and ("hand", 0) in tr and ("hand", 1) in tr:
+            start = {}
+            for n, ln in enumerate(lines):
+                for b in ln["boxes"]:
+                    start.setdefault((b["role"], b["track"]), n)
+            a, b = sorted([("hand", 0), ("hand", 1)], key=lambda k: start[k])
+            if start[b] - start[a] >= FIRST_LEAD:
+                plan[a], plan[b] = SIDES[first], 1 - SIDES[first]
+        return plan, "all"
     side = SIDES[next(iter(hands))]
     if len(tr) == 1 and ("hand", 0) in tr and not any(math.dist(tr[("hand", 0)][0], r) < REST_DIST for r in rest_spots):
         return {("hand", 0): side}, ("hand", 0)
@@ -87,6 +102,33 @@ def take_plan(lines, hands, rest_spots):
     for k in tr:
         plan[k] = -1 if k == ("hand", 0) else None
     return plan, (("hand", 0) if ("hand", 0) in tr else None)
+
+
+def side_cutoff(lines, margin=0.02):
+    """Frame number from which a two-hand take's sides are no longer trusted: the first frame in which the two hand
+    boxes touch (with a small margin). From there the teacher's box-following may have swapped the hands."""
+    for ln in lines:
+        hb = [b["box"] for b in ln["boxes"] if b["role"] == "hand"]
+        if len(hb) == 2:
+            mx, my = margin * ln["width"], margin * ln["height"]
+            (a0, b0, a1, b1), (c0, d0, c1, d1) = hb
+            if a0 - mx < c1 and c0 - mx < a1 and b0 - my < d1 and d0 - my < b1:
+                return ln["frame"]
+    return None
+
+
+def first_hand(shots, session, take):
+    """The hand a two-hand shot asks to be in view first ("right"/"left"), from the session's shot list, or None."""
+    try:
+        with open(os.path.join(shots, session, "manifest.json")) as f:
+            man = json.load(f)
+    except (OSError, ValueError):
+        return None
+    pid = re.sub(r"_take\d+$", "", take.split("/")[-1])
+    for p in man.get("poses", []):
+        if p.get("id") == pid:
+            return (p.get("extra") or {}).get("first")
+    return None
 
 
 def frame_labels(line, plan, must, want, medians):
@@ -140,7 +182,7 @@ def prepare(a):
         if r["take"] == "ref" and os.path.isfile(jp(r)):
             for role, lines in read_lines(jp(r)).items():
                 rest[(r["session"], role)] = [c for c, _ in track_centres(lines).values()]
-    index, total, skipped, stats = [], 0, 0, dict(side_known=0, side_open=0, rest_hands=0)
+    index, total, skipped, stats = [], 0, 0, dict(side_known=0, side_open=0, rest_hands=0, two_side_known=0, two_side_open=0)
     for n, r in enumerate(sorted(rows, key=lambda r: (r["session"], r["take"])), 1):
         tdir = os.path.join(a.shots, r["session"], r["take"])
         if not (os.path.isfile(jp(r)) and os.path.isfile(os.path.join(tdir, "frames.csv"))):
@@ -157,7 +199,11 @@ def prepare(a):
                 if want == 0 and st.get("other_tracks", 0) == 0 and st.get("raw_any", 0) > 0.3 * max(1, st.get("frames", 0)):
                     skipped += len(lines)
                     continue
-                plan, must = take_plan(lines, r["hands"], rest.get((r["session"], role), []))
+                plan, must = take_plan(lines, r["hands"], rest.get((r["session"], role), []),
+                                       first_hand(a.shots, r["session"], r["take"]) if want == 2 else None)
+                cut = side_cutoff(lines) if want == 2 and any(s in (0, 1) for s in plan.values()) else None
+                if want == 2:
+                    stats["two_side_known" if any(s in (0, 1) for s in plan.values()) else "two_side_open"] += 1
                 medians = track_centres(lines)
                 if want == 1:
                     first = must[0] if isinstance(must, tuple) and must and not isinstance(must[0], str) else must
@@ -168,6 +214,8 @@ def prepare(a):
                     if lab is None:
                         skipped += 1
                         continue
+                    if cut is not None and line["frame"] >= cut:
+                        lab = ([p[:4] + [-1] for p in lab[0]], lab[1])
                     node = line["node"]
                     if node not in clips:
                         clips[node] = al.Clip(tdir, node)
@@ -193,7 +241,8 @@ def prepare(a):
         json.dump(dict(size=a.size, takes=index, stats=stats), f, indent=1)
     print(f"done: {total} frames from {len(index)} takes in {a.out} ({skipped} frames skipped: a hand without a box). "
           f"One-hand shots per camera: side known {stats['side_known']}, side left open {stats['side_open']}, "
-          f"resting hands used {stats['rest_hands']}")
+          f"resting hands used {stats['rest_hands']}. Two-hand shots per camera: sides known "
+          f"{stats['two_side_known']}, open {stats['two_side_open']}")
     return 0 if total else 1
 
 
@@ -206,6 +255,15 @@ def is_val(session, take):
 
 
 def load_cache(cache, only=None, holdout=None):
+    """One cache folder or a list of them (same picture size), e.g. the first recordings plus a later set."""
+    if not isinstance(cache, str):
+        size, items = None, []
+        for c in cache:
+            s, it = load_cache(c, only, holdout)
+            if size not in (None, s):
+                raise SystemExit(f"{c}: picture size {s} differs from {size}")
+            size, items = s, items + it
+        return size, items
     with open(os.path.join(cache, "index.json")) as f:
         index = json.load(f)
     items = []
@@ -690,7 +748,7 @@ def main(argv=None):
     p.add_argument("--size", type=int, default=384)
     p.set_defaults(fn=prepare)
     t = sub.add_parser("train")
-    t.add_argument("cache")
+    t.add_argument("cache", nargs="+", help="one or more prepare folders")
     t.add_argument("--out", required=True)
     t.add_argument("--sessions", nargs="*", help="only sessions whose name contains one of these")
     t.add_argument("--holdout", nargs="*", help="check on these whole sessions (name contains) instead of every fifth take")

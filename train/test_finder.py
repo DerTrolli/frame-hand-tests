@@ -96,6 +96,32 @@ class Pieces(unittest.TestCase):
         plan, must = fd.take_plan(ref, {}, [])
         self.assertEqual((plan, must), ({("other", 0): -1}, None))
 
+    def test_two_hand_take_gets_sides_only_from_the_first_hand_rule(self):
+        def line(n, boxes):
+            return dict(width=100, height=100, raw=[], frame=n, boxes=[dict(box=b, role="hand", track=t) for b, t in boxes])
+        both = {"left": "a", "right": "a"}
+        # track 1 is alone for 10 frames, then track 0 comes in; from frame 16 the boxes touch
+        lines = [line(n, [([60, 40, 75, 55], 1)]) for n in range(10)] + \
+                [line(n, [([60, 40, 75, 55], 1), ([10, 40, 25, 55], 0)]) for n in range(10, 16)] + \
+                [line(n, [([60, 40, 75, 55], 1), ([50, 40, 65, 55], 0)]) for n in range(16, 20)]
+        plan, must = fd.take_plan(lines, both, [], "right")
+        self.assertEqual((plan, must), ({("hand", 1): 1, ("hand", 0): 0}, "all"))
+        self.assertEqual(fd.side_cutoff(lines), 16)
+        self.assertIsNone(fd.side_cutoff(lines[:16]))
+        # no hint, or both hands there from the start: sides stay open
+        self.assertEqual(set(fd.take_plan(lines, both, [])[0].values()), {-1})
+        self.assertEqual(set(fd.take_plan(lines[10:], both, [], "right")[0].values()), {-1})
+
+    def test_first_hand_comes_from_the_shot_list(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "s1"))
+            with open(os.path.join(d, "s1", "manifest.json"), "w") as f:
+                json.dump({"poses": [{"id": "both_enter_cross", "extra": {"first": "left"}}, {"id": "both_wide"}]}, f)
+            self.assertEqual(fd.first_hand(d, "s1", "both_enter_cross"), "left")
+            self.assertEqual(fd.first_hand(d, "s1", "rejected/both_enter_cross_take1"), "left")
+            self.assertIsNone(fd.first_hand(d, "s1", "both_wide"))
+            self.assertIsNone(fd.first_hand(d, "nope", "both_wide"))
+
     def test_split_is_stable(self):
         v = [fd.is_val("20261214_214317_C_sitting-g1", t) for t in ("r_palm", "l_palm", "both_wide", "ref", "r_back")]
         self.assertEqual(v, [fd.is_val("20261214_214317_C_sitting-g1", t) for t in ("r_palm", "l_palm", "both_wide", "ref", "r_back")])
