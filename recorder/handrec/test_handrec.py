@@ -214,8 +214,12 @@ class Flow(unittest.TestCase):
         self.assertEqual((a.screen, a.person), ("place", "p3"))
         click_id(a, "consent")
         self.assertEqual(a.screen, "place")                     # no room picked yet
-        click_id(a, "place:room2")
-        click_id(a, "light:D")
+        click_id(a, "room:new")
+        click_id(a, "sun:no")
+        click_id(a, "consent")
+        self.assertEqual(a.screen, "place")                     # the room lights question is not answered yet
+        click_id(a, "lamps:no")
+        self.assertEqual((a.place, a.light), ("room1", "D"))    # first room ever; no sun, no lights = dark
         click_id(a, "pos:standing")
         click_id(a, "consent")
         self.assertEqual(a.screen, "consent")
@@ -407,6 +411,30 @@ class Mode(unittest.TestCase):
                 self.assertEqual(struct.unpack_from("<II", data, 0)[0], 0x314D5254)
                 self.assertEqual(struct.unpack_from("<I", data, 8)[0], want)
             self.assertEqual(open(os.path.join(td, "cfg", "mode")).read().strip(), "touch")
+
+
+class Place(unittest.TestCase):
+    def test_rooms_are_counted_and_light_is_two_questions(self):
+        with tempfile.TemporaryDirectory() as td:
+            st = handrec.Settings(os.path.join(td, "s.json"))
+            st.set("room", 3)
+            app = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False, settings=st,
+                              mode=handrec.FakeMode(), tracker_on=True)
+            app.new_visit()
+            app.person = "p1"
+            app.go("place")
+            self.assertEqual(app.place, "room3")                  # same room as last time by default
+            click_id(app, "room:new")
+            self.assertEqual(app.place, "room4")
+            click_id(app, "room:new")
+            self.assertEqual(app.place, "room4")                  # only one new room per visit
+            click_id(app, "room:same")
+            self.assertEqual(app.place, "room3")
+            for sun, lamps, want in (("yes", "yes", "S"), ("yes", "no", "A"), ("no", "yes", "C"), ("no", "no", "D")):
+                click_id(app, "sun:" + sun)
+                click_id(app, "lamps:" + lamps)
+                self.assertEqual(app.light, want)
+                self.assertIn(want, rs.LIGHTS)
 
 
 class SelfTest(unittest.TestCase):

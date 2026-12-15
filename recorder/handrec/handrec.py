@@ -43,11 +43,17 @@ from canvas import Canvas, Font, Image  # noqa: E402
 import record_poses as rp  # noqa: E402
 import record_shots as rs  # noqa: E402
 
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 PERSONS = [f"p{i}" for i in range(1, 11)]
-PLACES = [f"room{i}" for i in range(1, 7)]
-LIGHTS = [("C", "Lights on, room lights"), ("E", "Dim, one lamp"), ("A", "Daylight, facing window"),
-          ("B", "Daylight, back to window"), ("D", "Dark, headset infrared")]
+# User (Dec 15 20:28 CET): no numbered room picker and no window-direction question. The app counts rooms itself
+# (same room / new room), and light is two yes/no questions. Training only reads the session name; the measured
+# brightness and infrared value of every take are in the manifest.
+LIGHTS = [("C", "Room lights, no sunlight"), ("A", "Sunlight, room lights off"), ("S", "Sunlight and room lights"),
+          ("D", "Dark, headset infrared"), ("E", "Dim, one lamp"), ("B", "Daylight, back to window")]
+
+
+def light_key(sun, lamps):
+    return ("S" if lamps else "A") if sun else ("C" if lamps else "D")
 POSITIONS = ("sitting", "standing")
 GROUP_TITLE = {k: t for k, t, _ in rs.GROUPS}
 BYTES_PER_S = rs.GUEST_FPS * 2 * rp.EST_BYTES_PER_FRAME     # guest capture, about 65 MB/s
@@ -56,7 +62,7 @@ PROMPT_S = 6.0                                               # per shot on top o
 
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
-    DEFAULTS = dict(start="hand", pause=2.0, voice=True)
+    DEFAULTS = dict(start="hand", pause=2.0, voice=True, room=0)
 
     def __init__(self, path=None):
         self.path = path or os.environ.get("HANDREC_CONFIG") or os.path.expanduser("~/.config/trolli-tools/handrec.json")
@@ -415,6 +421,10 @@ class App:
     # ---- state
     def new_visit(self):
         self.person, self.place, self.light, self.position = None, None, "C", "sitting"
+        self.sun = self.lamps = None       # the two light questions, unanswered until pressed
+        last = int(self.settings["room"] or 0)
+        self.room_n = last or 1
+        self.place = f"room{self.room_n}"
         self.selected = set(getattr(self, "focus", None) or rs.SHORT_SET)
         self.consent = None
         self.visit_sessions = []          # session folders recorded for this person in this visit
@@ -562,24 +572,36 @@ class App:
         return out
 
     def screen_place(self, cv):
-        y = self.header(cv, "Where are you?", self.person.upper() + ". Pick the room, the light and how you sit.")
+        y = self.header(cv, "Where are you?", self.person.upper() + ". A few quick questions about the room.")
         out = []
+        last = int(self.settings["room"] or 0)
         cv.text(self.a.font("dim"), 60, y, "Room")
-        for b in row([f"place:{p}" for p in PLACES], 60, y + 34, 1160, 80):
-            out.append(b + (b[0][6:].replace("room", "Room "), "", "on" if b[0][6:] == self.place else "normal"))
-        y += 140
-        cv.text(self.a.font("dim"), 60, y, "Light")
-        for (bid, x, yy, w, h), (k, name) in zip(row([f"light:{k}" for k, _ in LIGHTS], 60, y + 34, 1160, 100),
-                                                 LIGHTS):
-            out.append((bid, x, yy, w, h, name.split(",")[0], name.split(", ")[1] if ", " in name else "",
-                        "on" if k == self.light else "normal"))
-        y += 160
-        cv.text(self.a.font("dim"), 60, y, "Position")
-        for bid, x, yy, w, h in row([f"pos:{p}" for p in POSITIONS], 60, y + 34, 560, 80):
+        if last:
+            same, new = f"room{last}", f"room{last + 1}"
+            for (bid, x, yy, w, h), (lab, sub, val) in zip(row(["room:same", "room:new"], 60, y + 34, 1160, 90),
+                                                         (("Same room", f"as last time (Room {last})", same),
+                                                          ("New room", f"becomes Room {last + 1}", new))):
+                out.append((bid, x, yy, w, h, lab, sub, "on" if self.place == val else "normal"))
+        else:
+            out.append(("room:new", 60, y + 34, 560, 90, "This room", "becomes Room 1",
+                        "on" if self.place == "room1" else "normal"))
+        y += 145
+        for key, q, val in (("sun", "Is there sunlight in the room?", self.sun),
+                            ("lamps", "Are the room lights on?", self.lamps)):
+            cv.text(self.a.font("dim"), 60, y, q)
+            for bid, x, yy, w, h in row([f"{key}:yes", f"{key}:no"], 60, y + 34, 560, 80):
+                out.append((bid, x, yy, w, h, bid.split(":")[1].capitalize(), "",
+                            "on" if val is not None and val == (bid.endswith("yes")) else "normal"))
+            y += 130
+        cv.text(self.a.font("dim"), 640, y - 260, "Position")
+        for bid, x, yy, w, h in row([f"pos:{p}" for p in POSITIONS], 640, y - 226, 580, 80):
             out.append((bid, x, yy, w, h, bid[4:].capitalize(), "", "on" if bid[4:] == self.position else "normal"))
         out.append(("person", 60, 680, 300, 90, "Back"))
-        out.append(("consent", 920, 680, 300, 90, "Next", "", "on" if self.place else "normal"))
+        out.append(("consent", 920, 680, 300, 90, "Next", "", "on" if self.place_ready() else "normal"))
         return out
+
+    def place_ready(self):
+        return bool(self.place) and self.sun is not None and self.lamps is not None
 
     def screen_consent(self, cv):
         y = self.header(cv, "Before we start")
@@ -784,8 +806,14 @@ class App:
                 self.go("place")
             else:
                 self.go("person")
-        elif kind == "place" and arg:
-            self.place = arg
+        elif kind == "room":
+            last = int(self.settings["room"] or 0)
+            self.place = f"room{last if arg == 'same' and last else last + 1}"
+            self.show()
+        elif kind in ("sun", "lamps"):
+            setattr(self, kind, arg == "yes")
+            if self.sun is not None and self.lamps is not None:
+                self.light = light_key(self.sun, self.lamps)
             self.show()
         elif bid == "place":
             self.go("place")
@@ -796,7 +824,7 @@ class App:
             self.position = arg
             self.show()
         elif bid == "consent":
-            if self.place:
+            if self.place_ready():
                 self.go("consent", texts.CONSENT_ASK + " " + texts.CONSENT)
         elif bid == "agree":
             self.consent = dict(version=texts.CONSENT_VERSION, text=texts.CONSENT, person=self.person,
@@ -861,8 +889,11 @@ class App:
 
     def run_groups(self, groups):
         os.makedirs(self.root, exist_ok=True)
+        self.turned = False
         consent_file = os.path.join(self.rt, f"consent-{self.person}.json")
         json.dump(self.consent, open(consent_file, "w"), indent=1)
+        if self.place and self.place.startswith("room") and self.place[4:].isdigit():
+            self.settings.set("room", int(self.place[4:]))
         self.say(texts.START)
         self.voice_wait()
         was_on = self.tracker_on
@@ -874,6 +905,12 @@ class App:
                 if self.stop_requested:
                     self.last_outcome = "stopped"
                     break
+                if self.sun and len(groups) >= 2 and k == len(groups) // 2 and not self.turned:
+                    self.turned = True          # facing and back to the window, without asking about it
+                    self.show_card(dict(group=g, phase="intro", shot="ref", total=1, index=0, kept=0, hands={},
+                                        instruction=texts.TURN), (k + 1, len(groups)))
+                    self.say(texts.TURN)
+                    self.voice_wait()
                 ids = rs.group_ids(g)
                 intro = texts.group_intro(g, GROUP_TITLE[g], len(ids) - 1, texts.group_is_sweep(ids))
                 self.show_card(dict(group=g, phase="intro", shot=ids[1], total=len(ids), index=0, kept=0,
@@ -882,7 +919,7 @@ class App:
                 self.voice_wait()
                 sweep = any(rs.is_sweep(sh) for sh in rs.SHOTS if sh["id"] in ids)
                 name = "_".join((datetime.now().strftime("%Y%m%d_%H%M%S"), self.light, self.person, self.place,
-                                 f"g{g}") + (("sweep",) if sweep else ()))
+                                 f"g{g}") + (("sweep",) if sweep else ()) + (("turned",) if self.turned else ()))
                 out = os.path.join(self.root, name)
                 outcome = self.run_one(g, out, consent_file, (k + 1, len(groups)))
                 if os.path.isdir(out):
@@ -1002,6 +1039,7 @@ def self_test(app, dwell=0.0, say=print):
 
     def setup(screen):
         app.screen, app.person, app.place, app.light = screen, "p1", "room1", "C"
+        app.sun, app.lamps = False, True
         app.consent = dict(version=texts.CONSENT_VERSION, text=texts.CONSENT, person="p1", agreed_at="test", how="test")
         app.selected = {"1"}
         app.tracker_on = True
@@ -1022,6 +1060,7 @@ def self_test(app, dwell=0.0, say=print):
                 say(f"ok   {screen:15} {bid:22} (hit only)")
                 continue
             before_pic = app.panel.sent[-1] if app.panel.sent else ""
+            already = next(b.kind for b in app.buttons if b.id == bid) == "on"   # pressing what is already chosen
             before = (app.screen, app.mode(), json.dumps(app.settings.v, sort_keys=True), sorted(app.selected),
                       app.person, app.place, app.light, app.position)
             app.handle(["click", str(cx), str(cy)])
@@ -1033,7 +1072,6 @@ def self_test(app, dwell=0.0, say=print):
                 problems.append("no new picture sent")
             elif not os.path.exists(pic[5:]):
                 problems.append("picture file missing")
-            already = bid in ("place:" + str(before[5]), "light:" + str(before[6]), "pos:" + str(before[7]))
             changes = before != after or bid.startswith(("set:", "mode:")) or already
             if not changes:
                 problems.append("nothing changed")

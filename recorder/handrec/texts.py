@@ -39,7 +39,9 @@ def group_intros():
     return tuple(group_intro(k, t, len(ids), group_is_sweep(ids)) for k, t, ids in rs.GROUPS)
 
 
-ALL = (CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, START, FIRST_REF, BREAK, PAUSED, ALL_DONE, DELETED)
+TURN = ("Halfway there. Please turn your chair around, so the window is on the other side of you. Sit the same way "
+        "as before. The next group starts in a moment.")
+ALL = (TURN, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, START, FIRST_REF, BREAK, PAUSED, ALL_DONE, DELETED)
 
 
 def all_sentences():

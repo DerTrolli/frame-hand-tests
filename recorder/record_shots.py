@@ -38,6 +38,7 @@ LIGHTS = {
     "C": ("Evening, all room lights on", "ir_off"),
     "D": ("Lights off, headset infrared on", "ir_on"),
     "E": ("Dim, one lamp only", "ir_off"),
+    "S": ("Sunlight and room lights", "ir_off"),
 }
 OWN = "{side} half of your view"
 # (key, column title, seconds, palm label, instruction after "<Side> hand, ", side check possible, extra labels)
@@ -748,7 +749,8 @@ class Session:
         res = L["res"]
         rej.append(dict(id=s["id"], dir="rejected/" + name, why=why, instruction=s["text"], hands=s["hands"],
                         frames=res["counts"], dropped=res.get("dropped", {}), start_timestamp_ns=res["start_ts_ns"], end_timestamp_ns=res["end_ts_ns"],
-                        checks=[dict(name=c[0], ok=c[1], text=c[2]) for c in L["checks"]], check_passed=L["ok"]))
+                        checks=[dict(name=c[0], ok=c[1], text=c[2]) for c in L["checks"]], check_passed=L["ok"],
+            measured=dict(brightness={str(n): round(mean(g), 1) for n, g in L["grids"].items()}, ir=read_ir())))
         rp.write_manifest(self.sdir, self.manifest)
         self.comp.q.put(os.path.join(self.sdir, "rejected", name))
 
@@ -768,7 +770,8 @@ class Session:
             pose_set="shots", frames=res["counts"], total_frames=sum(res["counts"].values()),
             dropped=res.get("dropped", {}), attempt=self.attempt + 1,
             start_timestamp_ns=res["start_ts_ns"], end_timestamp_ns=res["end_ts_ns"],
-            checks=[dict(name=c[0], ok=c[1], text=c[2]) for c in L["checks"]], check_passed=L["ok"]))
+            checks=[dict(name=c[0], ok=c[1], text=c[2]) for c in L["checks"]], check_passed=L["ok"],
+            measured=dict(brightness={str(n): round(mean(g), 1) for n, g in L["grids"].items()}, ir=read_ir())))
         self.manifest["cameras"] = {str(k): dict(v, role=self.roles.get(str(k), "")) for k, v in sorted(self.recv.nodes.items())}
         self.manifest["retakes"] = self.retakes
         rp.write_manifest(self.sdir, self.manifest)
