@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,6 +44,36 @@ def kokoro(url, text, path, voice, speed, timeout=120):
     os.replace(tmp, path)
 
 
+INDEX = "index.json"      # in the cache: file -> text, engine (voice, speed), when it was made; readable by people
+
+
+def load_index(cache):
+    try:
+        return json.load(open(os.path.join(cache, INDEX)))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_index(cache, index):
+    p = os.path.join(cache, INDEX)
+    with open(p + ".tmp", "w") as f:
+        json.dump(index, f, indent=1, sort_keys=True, ensure_ascii=False)
+    os.replace(p + ".tmp", p)
+
+
+def prune(cache, texts):
+    """Cache files that no current line uses (any engine). Only listed: delete them by hand if wanted. A kit only ever
+    gets the lines the current build uses, so old lines never reach the headset either way."""
+    index, used = load_index(cache), set(texts)
+    files = sorted(f for f in os.listdir(cache) if f.endswith(".wav")) if os.path.isdir(cache) else []
+    old = [f for f in files if index.get(f, {}).get("text") not in used]
+    for f in old:
+        e = index.get(f, {})
+        print(f"{os.path.join(cache, f)}\t{e.get('made', '?')}\t{e.get('engine', '?')}\t{e.get('text', '(not in index)')[:70]}")
+    print(f"{len(old)} of {len(files)} cached lines are not used by the current build (nothing deleted)")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default=os.path.join(HERE, "voice"))
@@ -53,6 +84,7 @@ def main():
     ap.add_argument("--cache", default=os.environ.get("HANDREC_VOICE_CACHE") or os.path.expanduser("~/.cache/handrec-voice"),
                     help="WAVs already made, keyed by voice + speed + text; only new lines go to the TTS server "
                          "('' = no cache)")
+    ap.add_argument("--prune", action="store_true", help="list cache entries no current line uses (deletes nothing)")
     ap.add_argument("--group", help="only this recorder group's sentences plus the fixed phrases (quick re-render)")
     a = ap.parse_args()
     texts = all_texts()
@@ -63,10 +95,13 @@ def main():
     if a.list:
         print("\n".join(texts))
         return 0
+    if a.prune:
+        return prune(a.cache, texts)
     os.makedirs(a.out, exist_ok=True)
     if not a.kokoro:
         tts = shutil.which("espeak-ng") or sys.exit("espeak-ng is needed (or pass --kokoro URL)")
     engine = f"kokoro|{a.voice}|{a.speed}" if a.kokoro else "espeak-ng|en-us+f3|130"
+    index = load_index(a.cache) if a.cache else {}
     if a.cache:
         os.makedirs(a.cache, exist_ok=True)
     reused = 0
@@ -84,6 +119,9 @@ def main():
             if cached:
                 shutil.copyfile(path, cached + ".tmp")
                 os.replace(cached + ".tmp", cached)
+                index[os.path.basename(cached)] = dict(text=t, engine=engine,
+                                                       made=time.strftime("%Y-%m-%d %H:%M:%S"))
+                save_index(a.cache, index)
             print(f"[{i}/{len(texts)}] {t[:70]}", flush=True)
     print(f"{len(texts)} prompts in {a.out}, {reused} from the cache"
           + (f" (Kokoro, voice {a.voice})" if a.kokoro else " (espeak-ng)"))

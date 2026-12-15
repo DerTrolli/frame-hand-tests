@@ -810,6 +810,16 @@ class VoiceCache(unittest.TestCase):
                 self.assertEqual(len(hits), first)                         # all from the cache
                 self.assertEqual(sorted(os.listdir(os.path.join(td, "a"))), sorted(os.listdir(os.path.join(td, "b"))))
                 self.assertIn(f"{first} from the cache", r.stdout)
+                idx = json.load(open(os.path.join(td, "cache", "index.json")))
+                self.assertEqual(len(idx), first)
+                self.assertTrue(all(e["text"] and e["engine"].startswith("kokoro|") and e["made"] for e in idx.values()))
+                idx["stale.wav"] = dict(text="An old line nobody says any more.", engine="kokoro|x|1", made="then")
+                json.dump(idx, open(os.path.join(td, "cache", "index.json"), "w"))
+                open(os.path.join(td, "cache", "stale.wav"), "wb").write(b"RIFF")
+                pr = subprocess.run(cmd + ["--prune"], check=True, capture_output=True, text=True, timeout=60)
+                self.assertIn("stale.wav", pr.stdout)
+                self.assertIn("nothing deleted", pr.stdout)
+                self.assertTrue(os.path.exists(os.path.join(td, "cache", "stale.wav")))
         finally:
             srv.shutdown()
 
