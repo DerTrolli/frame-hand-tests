@@ -42,7 +42,7 @@ from canvas import Canvas, Font, Image  # noqa: E402
 import record_poses as rp  # noqa: E402
 import record_shots as rs  # noqa: E402
 
-VERSION = "0.3"
+VERSION = "0.3.1"
 PERSONS = [f"p{i}" for i in range(1, 11)]
 PLACES = [f"room{i}" for i in range(1, 7)]
 LIGHTS = [("C", "Lights on, room lights"), ("E", "Dim, one lamp"), ("A", "Daylight, facing window"),

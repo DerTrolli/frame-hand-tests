@@ -396,6 +396,31 @@ class Mode(unittest.TestCase):
             self.assertEqual(open(os.path.join(td, "cfg", "mode")).read().strip(), "touch")
 
 
+class Launcher(unittest.TestCase):
+    def test_install_adds_and_uninstall_removes_the_program_entry(self):
+        with tempfile.TemporaryDirectory() as td:
+            kit = os.path.join(td, "kit")
+            os.makedirs(os.path.join(kit, "handrec"))
+            for f in ("trolli-tab", "install.sh", "uninstall.sh"):
+                shutil.copy(os.path.join(HERE, f), kit)
+            for f in ("start.sh", "handrec.py", "handrec-panel"):
+                open(os.path.join(kit, "handrec", f), "w").write("#!/bin/sh\nexit 0\n")
+            env = dict(os.environ, XDG_DATA_HOME=os.path.join(td, "data"), TROLLI_CONFIG=os.path.join(td, "cfg"),
+                       PATH="/usr/bin:/bin")
+            r = subprocess.run(["bash", os.path.join(kit, "install.sh")], env=env, capture_output=True, text=True,
+                               timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            desk = os.path.join(td, "data", "applications", "trolli-tools.desktop")
+            entry = open(desk).read()
+            self.assertIn("Name=Trolli Tools", entry)
+            self.assertIn(f'Exec="{kit}/trolli-tab" open', entry)
+            self.assertIn(f"Icon={kit}/handrec/assets/icon.png", entry)
+            r = subprocess.run(["bash", os.path.join(kit, "uninstall.sh")], env=env, capture_output=True, text=True,
+                               timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse(os.path.exists(desk))
+
+
 class Storage(unittest.TestCase):
     def test_move_to_sd_verifies_and_waits_while_worn(self):
         with tempfile.TemporaryDirectory() as td:
