@@ -327,6 +327,13 @@ class Receiver(threading.Thread):
             rec_now = self.rec
             if rec_now is None:
                 return
+            if os.environ.get("FHT_DISCARD_FRAMES"):   # load test: everything up to the disk write, then nothing is written
+                c = rec_now["counts"]
+                c[node] = c.get(node, 0) + 1
+                tr = rec_now["ts"]
+                tr[0] = ts if tr[0] is None else min(tr[0], ts)
+                tr[1] = ts if tr[1] is None else max(tr[1], ts)
+                return
             f = rec_now["files"].get(node)
             if f is None:
                 f = open(os.path.join(rec_now["dir"], f"cam{node}.raw"), "wb")
@@ -438,6 +445,8 @@ class Receiver(threading.Thread):
             os.unlink(self.path)
         except OSError:
             pass
+
+
 
 
 class Compressor(threading.Thread):

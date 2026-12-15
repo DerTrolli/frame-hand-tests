@@ -309,6 +309,18 @@ class Flow(unittest.TestCase):
         self.assertEqual(a.screen, "home")
 
 
+    def test_discard_mode_grabs_frames_but_writes_none(self):
+        os.environ["FHT_DISCARD_FRAMES"] = "1"
+        try:
+            dirs = self.record(["1"], seconds="0.5")
+        finally:
+            os.environ.pop("FHT_DISCARD_FRAMES", None)
+        man = json.load(open(os.path.join(dirs[0], "manifest.json")))
+        self.assertTrue(man["poses"])
+        for p in man["poses"]:
+            self.assertGreater(sum(p["frames"].values()), 0)
+            self.assertFalse([f for f in os.listdir(os.path.join(dirs[0], p["id"])) if f.startswith("cam")])
+
     def test_staged_sweeps_store_the_real_cue_times(self):
         dirs = self.record(["9"], seconds="0.15")
         man = json.load(open(os.path.join(dirs[0], "manifest.json")))
