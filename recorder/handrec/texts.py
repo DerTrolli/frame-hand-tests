@@ -44,7 +44,11 @@ def group_intros():
 TURN = ("Halfway there. Please turn your chair around, so the window is on the other side of you. Sit the same way "
         "as before. The next group starts in a moment.")
 NOTHING = "Nothing was recorded this time. Hand tracking is back on."
-ALL = (TURN, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, START, FIRST_REF, BREAK, PAUSED, ALL_DONE, DELETED, NOTHING)
+STILL_THERE = ("The headset thinks nobody is wearing it. If you are still here, move your head a little, or open "
+               "the menu for a moment.")
+TAKEN_OFF = "The headset was taken off, so the recording stops here. What was recorded is kept."
+ALL = (TURN, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, START, FIRST_REF, BREAK, PAUSED, ALL_DONE, DELETED, NOTHING,
+       STILL_THERE, TAKEN_OFF)
 
 
 def all_sentences():

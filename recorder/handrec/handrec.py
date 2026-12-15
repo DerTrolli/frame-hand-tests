@@ -64,7 +64,7 @@ PROMPT_S = 6.0                                               # per shot on top o
 
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
-    DEFAULTS = dict(start="hand", pause=2.0, voice=True, room=0, keepawake=False)
+    DEFAULTS = dict(start="hand", pause=2.0, voice=True, room=0, keepawake=True)   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
         self.path = path or os.environ.get("HANDREC_CONFIG") or os.path.expanduser("~/.config/trolli-tools/handrec.json")
@@ -875,6 +875,8 @@ class App:
 
     def show_card(self, st, group_pos=None):
         with self.lock:
+            if getattr(self, "presence_alert", None) and not st.get("alert"):
+                st = dict(st, alert=self.presence_alert)
             p = self._png(self.draw_card(st, group_pos, now=time.time()), "card")
             self.panel.send("card " + p)
             if self.dash_open:
@@ -1032,6 +1034,7 @@ class App:
         was_on = self.tracker_on
         self.panel.send("place")
         awake = bool(self.settings["keepawake"])    # changes a SteamVR setting for the run: only when switched on
+        self.awake, self.off_since, self.presence_alert = awake, None, None
         if awake:
             self.panel.send("keepawake on")
         self.last_outcome = "finished"
@@ -1064,8 +1067,9 @@ class App:
                     break
                 self.selected.discard(g)
         finally:
-            if awake:
+            if self.awake:
                 self.panel.send("keepawake off")
+            self.awake, self.presence_alert = False, None
             if was_on and not tracker_active_or_test():
                 self.tracker("start")           # the recorder normally did this already
             self.tracker_on = was_on or self.tracker_on
@@ -1076,6 +1080,41 @@ class App:
             nothing = not sum(r[0] for r in self.results.values())
             self.say(texts.NOTHING if nothing and self.last_outcome != "finished" else
                      {"finished": texts.ALL_DONE, "no hands": texts.PAUSED}.get(self.last_outcome, texts.BREAK))
+
+    ASK_AFTER_S, STOP_AFTER_S = 60.0, 120.0
+
+    def presence_check(self, now=None):
+        """Keep-awake keeps the screens on even without anyone wearing the headset (burn-in, user's worry). SteamVR's
+        presence ("worn", from the headset's presence sensor) can also drop for a moment while worn (Dec 15 run B).
+        So: after a minute without presence ask aloud; after two minutes stop the run and let the headset sleep.
+        Returns True when the card needs redrawing."""
+        if not getattr(self, "awake", False):
+            return False
+        now = time.time() if now is None else now
+        if self.worn is not False:
+            self.off_since = None
+            if self.presence_alert:
+                self.presence_alert = None
+                log("presence back")
+                return True
+            return False
+        if self.off_since is None:
+            self.off_since = now
+        gone = now - self.off_since
+        if gone >= self.STOP_AFTER_S and not self.stop_requested:
+            log(f"nobody wearing the headset for {int(gone)} s: keep-awake off, stopping after this take")
+            self.panel.send("keepawake off")
+            self.awake = False
+            self.stop_requested = True
+            self.presence_alert = ("Headset taken off?", texts.TAKEN_OFF, "Stopping")
+            self.say(texts.TAKEN_OFF)
+            return True
+        if gone >= self.ASK_AFTER_S and not self.presence_alert:
+            log(f"no presence for {int(gone)} s: asking")
+            self.presence_alert = ("Still there?", texts.STILL_THERE, "Move your head to go on")
+            self.say(texts.STILL_THERE)
+            return True
+        return False
 
     def _recorder_log(self, proc):
         """The recorder's messages with a time, in recorder.log and in the app's journal."""
@@ -1131,7 +1170,7 @@ class App:
                     self.panel.send("place")        # each take's card in front of where the head looks now
                 self.show_card(st, pos)
                 shown = time.time()
-            elif time.time() - shown >= 1.0:        # the clock ticks: the card never looks frozen
+            elif self.presence_check() or time.time() - shown >= 1.0:   # the clock ticks: never looks frozen
                 self.show_card(self.card_state, pos)
                 shown = time.time()
             time.sleep(0.1)
@@ -1159,6 +1198,7 @@ class App:
             self.click(int(ev[1]), int(ev[2]))
         elif ev[0] == "worn" and len(ev) == 2:
             self.worn = ev[1] == "1"
+            log(f"worn {ev[1]}")
         elif ev[0] == "standby" and len(ev) == 2:
             # Logged only. Dec 15 run B: SteamVR sent "not worn" and "enter standby" while Trolli wore the headset
             # and used the menu, and the card showed a false alarm. Whether the cameras deliver is decided by the

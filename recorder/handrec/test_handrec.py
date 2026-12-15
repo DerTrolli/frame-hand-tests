@@ -812,3 +812,51 @@ class VoiceCache(unittest.TestCase):
                 self.assertIn(f"{first} from the cache", r.stdout)
         finally:
             srv.shutdown()
+
+
+class Presence(unittest.TestCase):
+    """Keep-awake must not leave the screens on for half an hour on a desk (burn-in): ask after 1 min without
+    presence, stop and let the headset sleep after 2 min; presence back = carry on."""
+
+    def app(self, td):
+        os.environ["HANDREC_RUNTIME"] = td
+        a = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False,
+                        settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
+                        tracker=lambda *_: None, tracker_on=True, is_installed=lambda t: False)
+        a.awake, a.off_since, a.presence_alert, a.worn = True, None, None, True
+        return a
+
+    def test_ask_then_stop(self):
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            self.assertFalse(a.presence_check(100.0))
+            a.handle(["worn", "0"])
+            a.presence_check(100.0)
+            self.assertFalse(a.presence_check(130.0))
+            self.assertTrue(a.presence_check(161.0))
+            self.assertEqual(a.presence_alert[0], "Still there?")
+            self.assertFalse(a.stop_requested)
+            self.assertTrue(a.presence_check(221.0))
+            self.assertTrue(a.stop_requested)
+            self.assertIn("keepawake off", a.panel.sent)
+            self.assertFalse(a.awake)
+
+    def test_presence_back_clears_the_question(self):
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            a.handle(["worn", "0"])
+            a.presence_check(0.0)
+            a.presence_check(70.0)
+            a.handle(["worn", "1"])
+            self.assertTrue(a.presence_check(75.0))
+            self.assertIsNone(a.presence_alert)
+            self.assertFalse(a.stop_requested)
+            self.assertNotIn("keepawake off", a.panel.sent)
+
+    def test_no_keepawake_no_watch(self):
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            a.awake = False
+            a.handle(["worn", "0"])
+            self.assertFalse(a.presence_check(0.0))
+            self.assertFalse(a.presence_check(500.0))
