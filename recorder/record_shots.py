@@ -124,19 +124,46 @@ TWO_HANDS = [
 # and starts with only the "first" hand in view (the other hidden behind the back) so training knows which is which
 # until the hands first touch (finder.py reads extra.first). A hand on the other side and crossed hands get their own
 # takes: without them the model reads left or right from the picture half.
-PATH_EDGES = ("Both up to the top edge.", "Apart, to the side edges.", "Down to the bottom edge.", "Back to the middle.",
-              "Push both away from you.", "Pull both close to your face.")
-PATH_BEYOND = ("Both down into your lap.", "Out to the sides, past the edge.", "Up beside your head.",
-               "Forward, arms stretched.", "Down to your knees.", "Back to the middle.")
-PATH_USE = ("Point at something ahead.", "Pinch thumb and finger.", "Turn your palms up.", "Turn them down.",
-            "Reach forward to grab.", "Back.")
+PATH_EDGES = ("Slowly move both hands up, to the top edge of your view.",
+              "Now move them apart, out to the left and right edges.",
+              "Now slowly down, to the bottom edge.",
+              "Bring them back to the middle, in front of you.",
+              "Push both hands away from you, as far as is comfortable.",
+              "Now pull them in, close to your face, without touching it.")
+PATH_BEYOND = ("Lower both hands down into your lap.",
+               "Now move them out to the sides, just past the edges of your view.",
+               "Raise them up beside your head.",
+               "Stretch both arms forward.",
+               "Lower them down to your knees.",
+               "Bring them back up to the middle.")
+PATH_USE = ("Point with both index fingers at something ahead of you.",
+            "Now pinch thumb and index finger together, and let go.",
+            "Turn both palms up.",
+            "Turn them face down again.",
+            "Reach forward, as if to grab something.",
+            "Bring them back to the middle.")
 PATH_CROSS_ONE = ("Across to the other edge.", "Up to the top edge there.", "Down to the bottom edge there.",
                   "Further, past the edge.", "Close to your face, that side.", "Back to the middle.")
 
 
-def both_cues(path):
-    """Two-hand sweep: the first hand alone, the other comes in at 2 s, a path cue every 3 s from 3 s (21 s)."""
-    return [(0.0, "Hold."), (2.0, "Other hand in, from its side.")] + [(3.0 + 3 * i, t) for i, t in enumerate(path)]
+SWEEP_STEP_S = 6.0      # user (Dec 15 20:09): 3 s per cue was far too fast; a spoken cue takes 3-4 s at speed 0.85
+BOTH_SWEEP_S = 42
+
+
+def both_cues(path, first="right", pose="palm facing you"):
+    """Two-hand sweep: the first hand alone, the other joins at 1.5 s, then a full-sentence cue every 6 s (42 s)."""
+    other = "left" if first == "right" else "right"
+    join = f"Now bring your {other} hand in too, {pose}, in the {other} half of your view."
+    return [(1.5, join)] + [(7.5 + SWEEP_STEP_S * i, t) for i, t in enumerate(path)]
+
+
+def sweep_intro(n, first, pose, extra=""):
+    """Said before the clip: where to start, how far away, which hand, which way the palm faces, what comes next."""
+    other = "left" if first == "right" else "right"
+    return (f"Sweep {n}. Start with only your {first} hand. Hold it up in the {first} half of your view, "
+            f"{pose}, about a forearm's length from your face, elbow bent. Keep your {other} hand behind your back "
+            f"for now. Keep your head still the whole time. {extra}After the countdown I'll tell you each move. "
+            "Move slowly, and keep moving until the next instruction.")
 
 
 def crossed_cues(first):
@@ -152,21 +179,21 @@ def one_cues(path):
 
 BOTH = {"left": "cameras", "right": "cameras"}
 SWEEPS = [  # (id, title, seconds, hands, first, intro (spoken before the clip), cues, extra)
-    ("both_sweep_palms", "Both palms", 21, BOTH, "right",
-     "Right hand, open, palm facing you, right half of your view. Left hand hidden behind your back.",
-     both_cues(PATH_EDGES), {"motion": "sweep_edges"}),
-    ("both_sweep_backs", "Both backs", 21, {"left": "away", "right": "away"}, "left",
-     "Left hand, open, back of the hand facing you, left half of your view. Right hand hidden behind your back.",
-     both_cues(PATH_EDGES), {"motion": "sweep_edges"}),
-    ("both_sweep_fists", "Both fists", 21, {"left": "sideways", "right": "sideways"}, "right",
-     "Right hand, loose fist, thumb towards you, right half of your view. Left hand hidden behind your back.",
-     both_cues(PATH_EDGES), {"motion": "sweep_edges", "fingers_up": ""}),
-    ("both_sweep_beyond", "Past the edges", 21, {"left": "down", "right": "down"}, "left",
-     "Left hand, relaxed, palm facing down, left half of your view. Right hand hidden behind your back. "
-     "Keep looking straight ahead.", both_cues(PATH_BEYOND), {"motion": "sweep_beyond"}),
-    ("both_sweep_use", "Using the hands", 21, {"left": "away", "right": "away"}, "right",
-     "Right hand, relaxed, palm facing down, as if about to press a button, right half of your view. "
-     "Left hand hidden behind your back.", both_cues(PATH_USE), {"motion": "sweep_use"}),
+    ("both_sweep_palms", "Both palms", BOTH_SWEEP_S, BOTH, "right",
+     sweep_intro(1, "right", "open, palm facing you"),
+     both_cues(PATH_EDGES, "right", "open, palm facing you"), {"motion": "sweep_edges"}),
+    ("both_sweep_backs", "Both backs", BOTH_SWEEP_S, {"left": "away", "right": "away"}, "left",
+     sweep_intro(2, "left", "open, back of the hand facing you"),
+     both_cues(PATH_EDGES, "left", "open, back of the hand facing you"), {"motion": "sweep_edges"}),
+    ("both_sweep_fists", "Both fists", BOTH_SWEEP_S, {"left": "sideways", "right": "sideways"}, "right",
+     sweep_intro(3, "right", "in a loose fist, thumb towards you"),
+     both_cues(PATH_EDGES, "right", "in a loose fist, thumb towards you"), {"motion": "sweep_edges", "fingers_up": ""}),
+    ("both_sweep_beyond", "Past the edges", BOTH_SWEEP_S, {"left": "down", "right": "down"}, "left",
+     sweep_intro(4, "left", "relaxed, palm facing down", "Some moves take your hands out of view; that is fine. "),
+     both_cues(PATH_BEYOND, "left", "relaxed, palm facing down"), {"motion": "sweep_beyond"}),
+    ("both_sweep_use", "Using the hands", BOTH_SWEEP_S, {"left": "away", "right": "away"}, "right",
+     sweep_intro(5, "right", "relaxed, palm facing down, as if about to press a button"),
+     both_cues(PATH_USE, "right", "relaxed, palm facing down"), {"motion": "sweep_use"}),
     ("r_cross_palm", "Right hand, other side", 18, {"right": "cameras"}, None,
      "Right hand only, open, palm facing you, middle of your view. Left hand hidden behind your back.",
      one_cues(PATH_CROSS_ONE), {"motion": "sweep_cross_one", "where": "other_half"}),
@@ -224,7 +251,7 @@ SHORT_SET = ("1", "2", "3", "4", "5")
 GUEST_ROLES = ("slam_left", "slam_right")   # the two lower cameras; the upper ones see the room and people
 GUEST_NODES = ("0", "3")                    # their nodes on the Frame, used when the tracker log names no roles
 GUEST_FPS = 30                              # one lit frame per group of three (HANDOVER.md, frame timing)
-PHRASES = ("3, 2, 1.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
+PHRASES = ("3, 2, 1.", "Three.", "Two.", "One.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
            "That was the last shot. Thank you.", "Once more, please.", "Look straight ahead. Both hands down, out of view.",
            "Group done.")
 AUTO_PAUSE_S = 4.0   # after the spoken instruction, time to get into position (user rule: no per-shot "ready")
@@ -568,8 +595,10 @@ class Session:
         self.phase = "countdown"
         self.status(f"{s['id']}: 3, 2, 1", final=False)
         if not self.quiet:
-            if not rp.speak("3, 2, 1."):
-                time.sleep(3)
+            for w in ("Three.", "Two.", "One."):         # one a second (user: "3, 2, 1" was far too quick)
+                t = time.time()
+                rp.speak(w)
+                time.sleep(max(0.0, 1.0 - (time.time() - t)))
             rp.tone(990, 300)
         self.recv.start_recording(pdir)
         self.phase = "recording"

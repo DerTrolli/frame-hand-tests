@@ -46,10 +46,15 @@ def main():
     ap.add_argument("--out", default=os.path.join(HERE, "voice"))
     ap.add_argument("--kokoro", help="base URL of a Kokoro TTS server, e.g. http://192.168.178.125:8880")
     ap.add_argument("--voice", default="bm_fable")
-    ap.add_argument("--speed", type=float, default=0.95, help="Kokoro: a little slower than normal is clearer")
+    ap.add_argument("--speed", type=float, default=0.85, help="Kokoro: slower than normal is clearer (user: 0.95 was too fast)")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--group", help="only this recorder group's sentences plus the fixed phrases (quick re-render)")
     a = ap.parse_args()
     texts = all_texts()
+    if a.group:
+        shots = [s for i in rs.group_ids(a.group) for s in rs.SHOTS if s["id"] == i]
+        texts = sorted({s["text"] for s in shots} | {c["text"] for s in shots for c in s.get("cues", [])}
+                       | set(rs.PHRASES))
     if a.list:
         print("\n".join(texts))
         return 0
