@@ -71,6 +71,15 @@ class EndToEnd(unittest.TestCase):
             st = {r["take"]: r["cameras"]["slam_left"] for r in rows}
             self.assertEqual((st["r_palm"]["all_hands"], st["r_palm"]["frames"], st["ref"]["raw_any"]), (10, 10, 0))
             self.assertTrue(os.listdir(os.path.join(out, "20261214_000000_C_test", "overlay")))
+            # the same work split in two parts gives the same summary, whichever part finishes last
+            out2 = os.path.join(td, "boxes2")
+            for part in ("2/2", "1/2"):
+                self.assertEqual(ol.main([os.path.join(td, "shots"), "--out", out2, "--part", part], det=det), 0)
+            with open(os.path.join(out2, "summary.json")) as f:
+                rows2 = json.load(f)
+            strip = lambda rs: sorted((r["take"], json.dumps(r["cameras"], sort_keys=True)) for r in rs)
+            self.assertEqual(strip(rows2), strip(rows))
+            self.assertEqual(len(os.listdir(os.path.join(out2, "parts"))), 2)
 
 
 if __name__ == "__main__":
