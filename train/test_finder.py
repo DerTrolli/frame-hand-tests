@@ -114,6 +114,12 @@ class EndToEnd(unittest.TestCase):
             self.assertGreater(c["side_acc"], 0.8, c)
             self.assertTrue(os.path.exists(os.path.join(run, "best.pt")))
             self.assertTrue(os.path.exists(os.path.join(run, "check_0.jpg")))
+            with open(os.path.join(run, "progress.html")) as f:
+                page = f.read()
+            self.assertIn("finished, best epoch", page)
+            self.assertIn("<polyline", page)
+            self.assertIn("live_0.jpg", page)
+            self.assertNotIn("http-equiv=refresh", page)
 
 
 if __name__ == "__main__":

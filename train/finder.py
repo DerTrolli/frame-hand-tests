@@ -382,6 +382,53 @@ def sheets(path, items, out, thr, size, n=48, seed=0):
 
 
 # --------------------------------------------------------------------------
+# progress page
+# --------------------------------------------------------------------------
+def svg_chart(title, series, width=560, height=220, ymax=None):
+    """series: {name: [(x, y)]}. A small line chart as inline SVG, no libraries."""
+    pts = [p for v in series.values() for p in v]
+    if not pts:
+        return ""
+    x1 = max(1, max(p[0] for p in pts))
+    y1 = ymax or max(1e-6, max(p[1] for p in pts))
+    cols = ["#2563eb", "#dc2626", "#059669", "#d97706"]
+    out = [f'<svg viewBox="0 0 {width} {height}" width="{width}" height="{height}">',
+           f'<text x="40" y="16" font-size="14" font-weight="600">{title}</text>',
+           f'<rect x="40" y="24" width="{width - 50}" height="{height - 50}" fill="none" stroke="#bbb"/>',
+           f'<text x="4" y="32" font-size="11">{y1:.2f}</text><text x="4" y="{height - 26}" font-size="11">0</text>',
+           f'<text x="{width - 40}" y="{height - 8}" font-size="11">epoch {x1}</text>']
+    for k, (name, v) in enumerate(series.items()):
+        if not v:
+            continue
+        xy = " ".join(f"{40 + (x / x1) * (width - 50):.1f},{24 + (1 - min(y, y1) / y1) * (height - 50):.1f}" for x, y in v)
+        out.append(f'<polyline points="{xy}" fill="none" stroke="{cols[k % 4]}" stroke-width="2"/>')
+        out.append(f'<text x="{50 + 130 * k}" y="{height - 8}" font-size="12" fill="{cols[k % 4]}">{name}: {v[-1][1]:.3f}</text>')
+    return "".join(out) + "</svg>"
+
+
+def write_progress(out, history, epochs, info, done=None):
+    """progress.html in the run folder: reloads itself every 10 s while training runs."""
+    ev = [r for r in history if "recall" in r]
+    last = history[-1] if history else {}
+    charts = svg_chart("Training error (lower is better)", {k: [(r["epoch"], r[k]) for r in history] for k in ("heat", "reg", "side")})
+    charts += svg_chart("Check on unseen takes (higher is better)",
+                        {n: [(r["epoch"], r[k]) for r in ev] for n, k in (("hands found", "recall"), ("boxes correct", "precision"),
+                                                                          ("side right", "side_acc"))}, ymax=1.0)
+    pics = "".join(f'<img src="{n}?e={len(ev)}" style="max-width:100%;margin-top:8px">'
+                   for n in sorted(os.listdir(out)) if n.startswith("live_") and n.endswith(".jpg"))
+    state = done or f"epoch {last.get('epoch', 0)} of {epochs}, {last.get('minutes', 0)} min so far"
+    html = (f'<!doctype html><meta charset="utf-8">{"" if done else "<meta http-equiv=refresh content=10>"}'
+            f'<title>Hand finder training</title><body style="font-family:sans-serif;margin:16px;background:#fafafa">'
+            f'<h2 style="margin:0">Hand finder training: {state}</h2><p style="color:#555">{info}</p>{charts}'
+            f'<p style="color:#555">Pictures from takes the model never trained on. White box = teacher, blue = model says '
+            f'right hand, yellow = model says left hand, grey = area not judged.</p>{pics}</body>')
+    tmp = os.path.join(out, "progress.html.tmp")
+    with open(tmp, "w") as f:
+        f.write(html)
+    os.replace(tmp, os.path.join(out, "progress.html"))
+
+
+# --------------------------------------------------------------------------
 # train
 # --------------------------------------------------------------------------
 def train(a):
@@ -405,6 +452,8 @@ def train(a):
     params = sum(p.numel() for p in model.parameters())
     print(f"{len(tr)} training pictures, {len(va)} check pictures (takes never trained on), picture {size} px, "
           f"{params / 1e3:.0f}k weights, {device}", flush=True)
+    info = f"{len(tr)} training pictures, {len(va)} check pictures, {params / 1e3:.0f}k weights, on {device}"
+    write_progress(a.out, [], a.epochs, info)
     dl = torch.utils.data.DataLoader(make_dataset(tr, size, True, a.seed), batch_size=a.batch, shuffle=True, drop_last=len(tr) > a.batch,
                                      num_workers=a.workers, persistent_workers=a.workers > 0, pin_memory=device == "cuda")
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
@@ -433,8 +482,9 @@ def train(a):
             nb += 1
         row = dict(epoch=ep, **{k: round(v / max(1, nb), 4) for k, v in agg.items()}, minutes=round((time.time() - t0) / 60, 1))
         if ep % a.eval_every == 0 or ep == a.epochs:
-            table, _ = evaluate(model, va, size, device, thrs)
+            table, vout = evaluate(model, va, size, device, thrs)
             thr, m = max(table.items(), key=lambda kv: kv[1]["f1"])
+            sheets(os.path.join(a.out, "live"), va, vout, float(thr), size, n=24, seed=a.seed)
             # one number to pick the epoch: finding hands counts fully, naming the side half (later epoch wins a tie)
             row.update(thr=float(thr), recall=m["recall"], precision=m["precision"], side_acc=m["side_acc"], f1=m["f1"],
                        pick=round(m["f1"] + 0.5 * m["side_acc"], 4))
@@ -445,6 +495,7 @@ def train(a):
         print(json.dumps(row), flush=True)
         with open(os.path.join(a.out, "history.json"), "w") as f:
             json.dump(history, f, indent=1)
+        write_progress(a.out, history, a.epochs, info)
     ck = torch.load(os.path.join(a.out, "best.pt"), map_location=device)
     model.load_state_dict(ck["model"])
     table, out = evaluate(model, va, size, device, thrs)
@@ -473,6 +524,8 @@ def train(a):
     with open(os.path.join(a.out, "metrics.json"), "w") as f:
         json.dump(metrics, f, indent=1)
     m = metrics["check"]
+    write_progress(a.out, history, a.epochs, info, done=f"finished, best epoch {best['epoch']}: finds {m['recall'] * 100:.1f}% of hands, "
+                   f"side right {m['side_acc'] * 100:.1f}%")
     print(f"done: best epoch {best['epoch']}, threshold {ck['thr']}: finds {m['recall'] * 100:.1f}% of the teacher's hands, "
           f"{m['precision'] * 100:.1f}% of its boxes are hands, side right in {m['side_acc'] * 100:.1f}% of one-hand shots, "
           f"false alarm in {m['empty_alarm']}/{m['empty_frames']} no-hands pictures. {params / 1e3:.0f}k weights, "
