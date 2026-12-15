@@ -87,3 +87,27 @@ The gesture itself, its angle (35 deg), openness and hold time are unchanged.
 - Cost: a little more deliberate: turn the palm, then pinch about a third of a second later.
 
 Not yet run on a Frame.
+
+## 0005: both hands in one picture where they meet (hand model view)
+
+**Problem.** In the SteamVR menu (and with no game running) the hands are drawn by `fht_handview`: each hand is a
+real 3D mesh rendered with depth, per eye, but onto its *own* overlay. SteamVR stacks overlays with no depth between
+them (same sort order: back to front by distance to the headset, `openvr.h` `SetOverlaySortOrder`), so when the hands
+fold, touch palm to palm or interlock, the nearer hand's whole picture covers the other hand. They look like two flat
+images sliding over each other.
+
+**Fix.** While the two hands' pictures would overlap (margins included; apart again only once 2 cm clear, so it
+doesn't flicker), both hands are drawn into the left overlay with one shared depth buffer (all depth first, then
+color, so only the nearest surface of either hand shows) and the right overlay is hidden. Only when the pair fits the
+largest picture (30 cm); otherwise it stays as before. A second bones buffer per left-overlay slot holds the right
+hand. `hand_model_merge = 0` in driver.txt turns it off (applies live; the driver may log the key as unknown, as
+only `fht_handview` reads it). No driver or tracker change, no extra cost while the hands are apart.
+
+**Evidence (offline).** Builds with UmeFrame's CMake target, no warnings at `-Wall -Wextra`.
+`umeframe/tests/test_handview_merge.cpp` checks the geometry with synthetic hands 40 cm in front: 40 cm apart stays
+two pictures (gap 27.6 cm), palm to palm merges (16.6 cm picture), one hand 3 cm behind the other merges (17.5 cm),
+a single hand's picture is 16 cm. CI (`build-handview.yml`) builds the Frame binary and runs the check.
+
+**On the Frame.** Not tried yet. To try: replace `~/.local/share/frame-hand-tracking/bin/fht_handview` (keep the
+`.orig`) and `pkill -x fht_handview`; the driver starts the new one within a few seconds, no SteamVR restart. Its
+log (`fht_handview.log` next to it) prints "hands together: both in one picture" when it merges.

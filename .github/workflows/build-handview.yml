@@ -1,0 +1,38 @@
+# Builds UmeFrame's hand model view (fht_handview) for the Frame (aarch64) with our patches, runs the two-hand merge
+# check (patch 0005), and uploads the binary. It replaces ~/.local/share/frame-hand-tracking/bin/fht_handview; the
+# Frame's driver restarts it by itself, no SteamVR restart.
+name: Build patched hand view
+on:
+  push:
+    paths: ['umeframe/**', '.github/workflows/build-handview.yml']
+  workflow_dispatch:
+jobs:
+  frame:
+    runs-on: ubuntu-22.04-arm   # glibc 2.35, older than the Frame's
+    steps:
+      - uses: actions/checkout@v4
+      - name: UmeFrame at the pinned commit, with our patches
+        run: |
+          git clone https://github.com/Minty245/UmeFrame ume
+          git -C ume checkout "$(cat umeframe/UPSTREAM)"
+          for p in umeframe/patches/*.patch; do git -C ume apply --index "$PWD/$p"; done
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ file
+      - name: Build
+        run: |
+          cmake -S ume -B build -DCMAKE_BUILD_TYPE=Release -DFHT_BUILD_STEAMVR_DRIVER=ON -DFHT_BUILD_SETTINGS=OFF \
+            -DFHT_BUILD_TESTS=OFF
+          cmake --build build -j$(nproc) --target fht_handview fht_core
+      - name: Two-hand merge check
+        run: |
+          cd ume && g++ -std=c++17 -O1 -Wall -Wextra -I../build/openvr_client -I../build/vulkan_headers \
+            -I. -Isrc -Iinclude -Itools ../umeframe/tests/test_handview_merge.cpp ../umeframe/tests/openvr_stub.cpp \
+            ../build/libfht_core.a -ldl -o ../build/test_handview_merge
+          ../build/test_handview_merge
+      - name: Package
+        run: |
+          mkdir -p dist && cp build/fht_handview dist/
+          cp umeframe/UPSTREAM dist/ && git rev-parse --short HEAD > dist/PATCHES_REV
+          file dist/fht_handview
+      - uses: actions/upload-artifact@v4
+        with: { name: fht_handview-patched, path: dist/ }
