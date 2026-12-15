@@ -1,12 +1,28 @@
-# Hand Recording (in-headset app)
+# Trolli Tools tab and Hand Recording
 
-Records training clips of hands on the Steam Frame without a PC or SSH: a dashboard tab walks a person through the
+One SteamVR dashboard tab, **Trolli Tools**, for the Frame's hand tools:
+
+- **Input**: hand laser, gaze select, touch (the shared mode file `/dev/shm/trolli-mode`, same format as
+  `gaze/trollimode.py`; a double blink changes it too and the tab follows). Gaze and touch show "not installed"
+  until the installer has put them on the headset.
+- **Hand tracking** on or off (`fht-trackerd`), with a confirm page before switching off.
+- **Settings**: how shots start (when the pose is held still, or after a pause), the pause, voice on or off.
+- **Record hand training data**: the recorder below. Works offline: every spoken line is a bundled WAV.
+
+`trolli-tab run|try N|stop|mode X|status` drives it (the Trolli Tools installer calls these). `install.sh` copies
+only; `install.sh --autostart` also registers the tab with SteamVR (app key `trolli.tools`, which replaces the
+older gaze tab). `uninstall.sh` stops it and removes the registration, keeping recordings and settings.
+
+## Hand Recording
+
+Records training clips of hands on the Steam Frame without a PC or SSH: the tab walks a person through the
 recording, and a card floats in front of them while the hand tracking is off. Built for recording several people in
-several rooms (guest mode), and fine for the owner too.
+several rooms (guest mode), and fine for the owner too. Each shot waits until the pose is held up and still (the
+hand tracker is off while recording, so the cameras' picture against the no-hands shot decides), then counts down.
 
 ## What a person sees
 
-1. **Hand Recording** tab in the SteamVR dashboard: *Start a recording*.
+1. **Trolli Tools** tab in the SteamVR dashboard: *Record hand training data*.
 2. **Who is recording?** A number (P1 to P10). No names are stored.
 3. **Where are you?** Room 1 to 6, the light (room lights, dim lamp, daylight facing or with the back to the window,
    dark with the headset's infrared light) and sitting or standing.
@@ -56,12 +72,13 @@ Guests' recordings stay on the headset, the SD card, the PC and the NAS. They ne
 
 ```
 OPENVR=~/openvr recorder/handrec/package.sh /tmp/out          # cross-builds the helper, fonts, stand-in pictures
-cd /tmp/out/hand-rec-kit && ./finish-on-pc.sh ~/hand-shots http://<tts-host>:8880   # pose pictures + voice
-rsync -a /tmp/out/hand-rec-kit/ frame:hand-rec-kit/
-ssh frame hand-rec-kit/handrec/start.sh --minutes 15            # first trial: closes itself after 15 minutes
+cd /tmp/out/hand-rec-kit-<ver> && ./finish-on-pc.sh ~/hand-shots http://<tts-host>:8880 ~/hand-boxes-large
+                                                               # pose pictures + voice, then SHA256SUMS + tarball
+rsync -a /tmp/out/hand-rec-kit-<ver>/ frame:hand-rec-kit/
+ssh frame hand-rec-kit/trolli-tab try 15                       # first trial: closes itself after 15 minutes
 ```
 
-`start.sh` runs the app as the user unit `handrec`, which starts the hand tracker again however the app ends.
+`trolli-tab run` (start.sh) runs the app as the user unit `handrec`, which starts the hand tracker again however the app ends.
 `handrec.py stop` (over SSH) stops a recording after its current shot and keeps what was recorded.
 
 ## Tests
