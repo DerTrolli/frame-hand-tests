@@ -1479,6 +1479,8 @@ def cmd_record(args):
     app = App(Assets(assets_dir(), private_dir()), panel, args.root, recorder_args=extra, voice=not args.no_voice)
     if args.keepawake:
         app.settings.override("keepawake", True)       # this run only, not saved
+    if args.start:
+        app.settings.override("start", args.start)
     if args.no_voice:
         app.settings.override("voice", False)          # the recorder too (--quiet), this run only, not saved
     app.person, app.place, app.light, app.position = args.person, args.place, args.light, "sitting"
@@ -1678,6 +1680,7 @@ def main(argv=None):
     rc.add_argument("--keep-all", action="store_true", help="dry run: keep every take, never stop for missing hands")
     rc.add_argument("--keepawake", action="store_true", help="raise SteamVR's standby timeout for this run")
     rc.add_argument("--no-voice", action="store_true")
+    rc.add_argument("--start", choices=("voice", "hand", "timer"), help="how takes start, this run only")
     rc.add_argument("--fake", action="store_true", help="no SteamVR panel (tests)")
     rc.add_argument("--minutes", type=float, default=0, help="stop after the current take once this long")
     ka = sub.add_parser("keepawake", help="put SteamVR's screen-off timeout back (after a hard stop)")
