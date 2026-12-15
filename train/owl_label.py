@@ -101,7 +101,8 @@ def label_take(job, det, a):
                 continue
             h, w = frames[0][1].shape
             raw = [clean(det(im, a.thr), w, h) for _, im in frames]
-            hand_tr, other_tr = choose(link(raw), len(frames), want) if want else ([], choose(link(raw), len(frames), 9)[0])
+            hand_tr, other_tr = (choose(link(raw), len(frames), want, a.min_cover) if want
+                                 else ([], choose(link(raw), len(frames), 9, a.min_cover)[0]))
             kept = [[] for _ in frames]
             for kind, trs in (("hand", hand_tr), ("other", other_tr)):
                 for k, tr in enumerate(trs):
@@ -164,6 +165,9 @@ def main(argv=None, det=None):
     ap.add_argument("--cameras", nargs="*", default=["slam"])
     ap.add_argument("--stride", type=int, default=3)
     ap.add_argument("--thr", type=float, default=0.12)
+    ap.add_argument("--min-cover", type=float, default=0.4,
+                    help="a box must last this share of a take's frames; use about 0.15 for sweep takes, where the hand "
+                         "leaves a camera's view for part of the take")
     ap.add_argument("--overlays", type=int, default=3)
     ap.add_argument("--model", default=None, help="another OWLv2 checkpoint, e.g. google/owlv2-large-patch14-ensemble")
     ap.add_argument("--device", default=None)
