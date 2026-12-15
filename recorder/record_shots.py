@@ -608,8 +608,10 @@ def check_shot(shot, counts, grids, ref, templates, ir, light, expect_cameras=2,
     bright = mean([mean(g) for g in grids.values()])
     if ir is not None:
         want_on = LIGHTS[light][1] == "ir_on"
-        res.append(("infrared", (ir > 0) == want_on, f"headset infrared light {'on' if ir > 0 else 'off'} ({ir}); "
-                    f"lighting {light} expects it {'on' if want_on else 'off'}"))
+        # Information only: the headset switches its infrared light itself (B3, Dec 15: on at 1279 in lighting C,
+        # room lights on). It is stored per take (measured.ir), so the trainer can sort by it; never a failed take.
+        res.append(("infrared", None, f"headset infrared light {'on' if ir > 0 else 'off'} ({ir}); "
+                    f"lighting {light} usually has it {'on' if want_on else 'off'}"))
     if shot["id"] == "ref" or ref is None:
         res.append(("light", None, f"brightness {bright:.0f} of 255"))
         return res

@@ -48,7 +48,7 @@ class Checks(unittest.TestCase):
 
     def test_right_hand_passes(self):
         r = result(rs.check_shot(shot("r_back"), COUNTS, grids({"0": RIGHT, "1": RIGHT}), REF, TPL, 0, "C"))
-        self.assertEqual(r, {"cameras": True, "infrared": True, "light": True, "hand seen": True, "side": True})
+        self.assertEqual(r, {"cameras": True, "infrared": None, "light": True, "hand seen": True, "side": True})
 
     def test_wrong_hand_is_flagged(self):
         r = result(rs.check_shot(shot("r_back"), COUNTS, grids({"0": LEFT, "1": LEFT}), REF, TPL, 0, "C"))
@@ -72,9 +72,8 @@ class Checks(unittest.TestCase):
         self.assertTrue(r.get("light") is False or r.get("view") is False)
 
     def test_infrared_expectation(self):
-        self.assertIs(result(rs.check_shot(rs.REF, COUNTS, REF, None, {}, 0, "D"))["infrared"], False)
-        self.assertIs(result(rs.check_shot(rs.REF, COUNTS, REF, None, {}, 900, "D"))["infrared"], True)
-        self.assertIs(result(rs.check_shot(rs.REF, COUNTS, REF, None, {}, 900, "A"))["infrared"], False)
+        for ir, light in ((0, "D"), (900, "D"), (900, "A"), (1279, "C")):    # information only (B3)
+            self.assertIsNone(result(rs.check_shot(rs.REF, COUNTS, REF, None, {}, ir, light))["infrared"])
 
     def test_missing_camera(self):
         self.assertIs(result(rs.check_shot(rs.REF, {"0": 300, "1": 40}, REF, None, {}, None, "C"))["cameras"], False)
