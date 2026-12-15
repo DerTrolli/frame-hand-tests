@@ -24,6 +24,18 @@ inline void place_card(const float head[3][4], float dist, float up, float out[3
     out[2][3] = head[2][3] + fz * dist;
 }
 
+// Degrees between where the head looks (its -Z) and the direction to a point: the dry run checks with this that the
+// card is in front of the head (under ~35 degrees = in view).
+inline float view_angle(const float head[3][4], const float point[3]) {
+    const float fx = -head[0][2], fy = -head[1][2], fz = -head[2][2];
+    float dx = point[0] - head[0][3], dy = point[1] - head[1][3], dz = point[2] - head[2][3];
+    const float nf = std::sqrt(fx * fx + fy * fy + fz * fz), nd = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (nf < 1e-6f || nd < 1e-6f) return 180.f;
+    float c = (fx * dx + fy * dy + fz * dz) / (nf * nd);
+    c = c > 1.f ? 1.f : c < -1.f ? -1.f : c;
+    return std::acos(c) * 57.29578f;
+}
+
 // OpenVR counts mouse y from the bottom of the overlay; the app's layouts count from the top.
 inline int top_y(float mouse_y, int height) { return int(std::lround(float(height) - mouse_y)); }
 

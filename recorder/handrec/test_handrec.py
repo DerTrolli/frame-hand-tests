@@ -330,10 +330,13 @@ class Flow(unittest.TestCase):
         man = json.load(open(os.path.join(dirs[0], "manifest.json")))
         poses = {p["id"]: p for p in man["poses"]}
         self.assertEqual([p["id"] for p in man["poses"]][0], "ref")
-        ex = poses["both_sweep_backs"]["extra"]
+        ex = poses["both_sweep_backs_1"]["extra"]
         self.assertEqual(ex["first"], "left")
-        self.assertEqual(len(ex["cues"]), len(rs.script_texts(next(s for s in rs.SHOTS if s["id"] == "both_sweep_backs")["script"])))
-        self.assertTrue(ex["cues"][0][1].startswith("Now move your left hand"))
+        self.assertEqual(len(ex["cues"]), len(rs.script_texts(next(s for s in rs.SHOTS if s["id"] == "both_sweep_backs_1")["script"])))
+        self.assertTrue(ex["cues"][0][1].startswith("Left hand in"))
+        ex2 = poses["both_sweep_backs_2"]["extra"]                     # the next piece: its own file, chained
+        self.assertEqual(ex2["continues"], "both_sweep_backs_1")
+        self.assertNotIn("first", ex2)
         self.assertEqual([c[1] for c in ex["cues"]], [c[1] for c in ex["planned_cues"]])
         times = [c[0] for c in ex["cues"]]
         self.assertEqual(times, sorted(times))
@@ -346,14 +349,50 @@ class Flow(unittest.TestCase):
         poses = {p["id"]: p for p in man["poses"]}
         self.assertEqual(man["poses"][0]["id"], "ref")
         # p2 is an even person number: group 2's crossing take comes right hand first (left first for odd numbers)
-        self.assertNotIn("both_cross_left_first", poses)
-        for sid, first in (("both_cross_right_first", "right"),):
+        self.assertNotIn("both_cross_left_first_1", poses)
+        self.assertIn("both_cross_right_first_2", poses)
+        for sid, first in (("both_cross_right_first_1", "right"),):
             self.assertIn(sid, poses)
             extra = poses[sid]["extra"]
             self.assertEqual(extra["first"], first)
             self.assertTrue(extra["motion"].startswith("sweep"))
             self.assertTrue(extra["cues"] and all(len(c) == 2 for c in extra["cues"]))
         self.assertIn("2", self.app.results)
+
+    def test_record_command_dry_run(self):
+        """`handrec.py record --keep-all` (the dry run with nobody in the headset): every take kept, the tracker
+        stopped and started again, ends "finished"."""
+        sock = os.path.join(self.td, "camtap.sock")
+        os.environ.update(FHT_CAMTAP_SOCK=sock, FHT_NO_SYSTEMCTL="1", FHT_IR_LED=os.path.join(self.td, "none"),
+                          FHT_TEST_SECONDS="0.15", HANDREC_CONFIG=os.path.join(self.td, "cfg.json"))
+        done, fakes = threading.Event(), []
+
+        def feed():
+            while not done.is_set():
+                if os.path.exists(sock) and (not fakes or not fakes[-1].is_alive()):
+                    f = FakeXR(sock)
+                    f.start()
+                    fakes.append(f)
+                time.sleep(0.2)
+        threading.Thread(target=feed, daemon=True).start()
+        calls = []
+        old = handrec.rp.systemctl
+        handrec.rp.systemctl = calls.append
+        try:
+            rc = handrec.main(["record", "--fake", "--group", "3", "--keep-all", "--no-voice", "--person", "p1",
+                               "--root", self.root])
+        finally:
+            handrec.rp.systemctl = old
+            done.set()
+            for f in fakes:
+                f.stop = True
+            os.environ.pop("HANDREC_CONFIG", None)
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, ["stop", "start"])
+        (d,) = os.listdir(self.root)
+        man = json.load(open(os.path.join(self.root, d, "manifest.json")))
+        self.assertEqual(man["outcome"], "finished")
+        self.assertEqual([p["id"] for p in man["poses"]][1:], rs.group_ids("3", "p1")[1:])
 
     def test_stop_keeps_what_was_recorded(self):
         a = self.app
@@ -582,3 +621,89 @@ class Voice(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Card(unittest.TestCase):
+    """The floating card during a run (user, Dec 15 21:37: nothing was visible): explanation text, progress bar,
+    status bar with a running clock, hand dots; never text running into the bar."""
+
+    def app(self, td):
+        os.environ["HANDREC_RUNTIME"] = td
+        return handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False,
+                           settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
+                           tracker=lambda *_: None, tracker_on=True, is_installed=lambda t: False)
+
+    def state(self, sid, phase, cue=None, **kw):
+        sh = next(s for s in rs.SHOTS if s["id"] == sid)
+        ids = rs.group_ids("1", "p1")
+        return dict(dict(group="1", phase=phase, shot=sid, total=len(ids), index=ids.index(sid) + 1, staged=True,
+                         title=sh["title"], hands=sh["hands"], instruction=sh["text"], cue=cue,
+                         cues=[c["text"] for c in sh["cues"]], says=len(sh["cues"]), part=sh["extra"].get("part"),
+                         parts=sh["extra"].get("parts"), piece=rs.continues(sh), more=rs.more_follow(sh),
+                         since=time.time() - 5,
+                         targets=sh["targets"][cue] if cue is not None else sh.get("start_targets")), **kw)
+
+    def gap_is_empty(self, cv):
+        """The rows just above the status bar are background: no text ran into it."""
+        by = theme.CARD_H - 120
+        row = lambda y: bytes(cv.px[y * cv.w * 3:(y + 1) * cv.w * 3])  # noqa: E731
+        bg = bytes(theme.BG) * cv.w
+        return all(row(y) == bg for y in range(by - 6, by))
+
+    def test_long_spoken_texts_stay_out_of_the_bar(self):
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            for s in rs.SHOTS:
+                if s.get("script") and s["text"]:
+                    self.assertTrue(self.gap_is_empty(a.draw_card(self.state(s["id"], "ready") if s["id"] in
+                                                                  rs.group_ids("1", "p1") else
+                                                                  dict(phase="ready", shot=s["id"], staged=True,
+                                                                       instruction=s["text"], total=5, index=2),
+                                                                  (1, 1), now=time.time())), s["id"])
+            self.assertTrue(self.gap_is_empty(a.draw_card(dict(group="1", phase="brief", shot="ref", total=7,
+                                                               index=1, text=rs.BRIEF), (1, 1))))
+
+    def test_progress_moves_forward_through_a_take(self):
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            seq = [self.state("quick_palms_1", "ready")] + \
+                [self.state("quick_palms_1", "recording", k) for k in range(len(shot_cues("quick_palms_1")))] + \
+                [self.state("quick_palms_1", "saving", 6), self.state("quick_palms_2", "ready"),
+                 self.state("quick_palms_2", "recording", 0)]
+            runs = [a.progress(st)[0] for st in seq]
+            self.assertEqual(runs, sorted(runs))
+            self.assertGreater(runs[-1], runs[0])
+
+    def test_between_pieces_says_hold_still_and_keeps_the_dots(self):
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            st = self.state("quick_palms_2", "ready")
+            self.assertEqual(set(st["targets"]), {"left", "right"})        # hands stay up: dots stay
+            a.draw_card(st, (1, 1), now=time.time())
+            self.assertTrue(a.draw_card(self.state("quick_palms_1", "saving", 6), (1, 1)))
+
+    def test_standby_event_puts_an_alert_on_the_card(self):
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            a.screen, a.card_state, a.card_pos = "running", self.state("quick_palms_1", "recording", 2), (1, 1)
+            n = len(a.panel.sent)
+            a.handle(["standby", "1"])
+            self.assertTrue(a.standby)
+            self.assertTrue(any(x.startswith("card ") for x in a.panel.sent[n:]))
+            a.handle(["standby", "0"])
+            self.assertFalse(a.standby)
+
+    def test_dashboard_copy_only_while_open(self):
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            st = self.state("quick_palms_1", "recording", 2)
+            n = len(a.panel.sent)
+            a.show_card(st, (1, 1))
+            self.assertFalse(any(x.startswith("menu ") for x in a.panel.sent[n:]))
+            a.screen, a.card_state, a.card_pos = "running", st, (1, 1)
+            a.handle(["dashboard", "1"])
+            self.assertTrue(any(x.startswith("menu ") for x in a.panel.sent[n:]))
+
+
+def shot_cues(sid):
+    return next(s for s in rs.SHOTS if s["id"] == sid)["cues"]

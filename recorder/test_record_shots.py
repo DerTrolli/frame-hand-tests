@@ -249,3 +249,103 @@ class Ready(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Pieces(unittest.TestCase):
+    """Takes are cut into pieces, one file each (user, Dec 15 21:45 CET): short files, a pause in the writing."""
+
+    def test_every_staged_clip_is_short(self):
+        for s in rs.SHOTS:
+            if s.get("script"):
+                self.assertLessEqual(rs.real_seconds(s["script"]), rs.PIECE_MAX_S, s["id"])
+
+    def test_pieces_chain_and_only_the_first_has_the_hands_in_start(self):
+        for tid, ids in rs.PARTS.items():
+            ss = [shot(i) for i in ids]
+            self.assertFalse(rs.continues(ss[0]), tid)
+            self.assertIn("hand in", rs.script_texts(ss[0]["script"])[0], tid)
+            self.assertTrue(ss[0]["text"], tid)                      # the setup is said before piece 1
+            for a, b in zip(ss, ss[1:]):
+                self.assertEqual(b["extra"]["continues"], a["id"])
+                self.assertEqual(b["text"], "")                       # later pieces start at once
+                self.assertNotIn("count", [x[0] for x in b["script"]])
+                self.assertEqual(b["start_targets"], a["targets"][-1])  # the dots start where the hands are
+            self.assertFalse(rs.more_follow(ss[-1]))
+            if len(ss) > 1:
+                self.assertTrue(rs.more_follow(ss[0]))
+
+    def test_group_ids_expand_pieces(self):
+        ids = rs.group_ids("1", "p1")
+        self.assertEqual(ids[0], "ref")
+        self.assertIn("quick_palms_1", ids)
+        self.assertIn("quick_palms_2", ids)
+        self.assertLess(ids.index("quick_palms_1"), ids.index("quick_palms_2"))
+        self.assertIn("both_cross_left_first_1", rs.group_ids("1", "p2"))   # even person: left first
+
+    def test_two_hand_targets_name_both_hands_after_the_start(self):
+        s = shot("quick_palms_1")
+        self.assertEqual(set(s["targets"][0]), {"right"})
+        self.assertEqual(set(s["targets"][1]), {"left", "right"})
+
+
+class CameraLoss(unittest.TestCase):
+    """Dec 15: SteamVR standby switched the cameras off and the run went on without a word."""
+
+    class Recv:
+        def __init__(self):
+            import threading
+            self.closed = threading.Event()
+            self.last_frame_t = time.monotonic()
+            self.img = picture(60)
+            self.recent = {0: [0], 1: [0]}
+
+        def snapshot(self, node):
+            return W, H, self.img
+
+    def session(self, recv):
+        td = tempfile.mkdtemp()
+        sess = rs.Session(td, "C", [shot("quick_palms_1"), shot("quick_palms_2"), shot("quick_backs_1")], recv, None,
+                          {}, quiet=True)
+        sess.watch = ["0", "1"]
+        return sess
+
+    def test_frames_stop(self):
+        recv = self.Recv()
+        sess = self.session(recv)
+        self.assertIsNone(sess.cams_problem())
+        recv.last_frame_t = time.monotonic() - 5
+        self.assertEqual(sess.cams_problem(), "no frames")
+
+    def test_black_frames(self):
+        recv = self.Recv()
+        recv.img = bytes(W * H)
+        sess = self.session(recv)
+        for _ in range(rs.Session.DARK_CHECKS):
+            sess._dark_t = 0
+            r = sess.cams_problem()
+        self.assertEqual(r, "dark")
+
+    def test_wait_says_it_and_skips_the_rest_of_a_cut_take(self):
+        recv = self.Recv()
+        sess = self.session(recv)
+        sess.i = 1                                  # lost during the second piece of a take
+        recv.last_frame_t = time.monotonic() - 5
+        said = []
+        sess.say = said.append
+
+        def sleep(_):
+            recv.last_frame_t = time.monotonic()    # the cameras come back
+        self.assertTrue(sess.wait_cameras(limit=5, sleep=sleep))
+        self.assertEqual(said[0], rs.CAMERA_LOST)
+        self.assertEqual(said[-1], rs.CAMERA_BACK)
+        self.assertEqual(sess.shots[sess.i]["id"], "quick_backs_1")
+        self.assertEqual(sess.manifest["skipped"], [dict(id="quick_palms_2", why="camera")])
+        st = json.load(open(os.path.join(sess.sdir, "status.json")))
+        self.assertEqual(st["phase"], "camera_lost")
+
+    def test_gives_up(self):
+        recv = self.Recv()
+        sess = self.session(recv)
+        recv.last_frame_t = time.monotonic() - 5
+        sess.say = lambda t: None
+        self.assertFalse(sess.wait_cameras(limit=0.2, sleep=lambda d: time.sleep(0.05)))

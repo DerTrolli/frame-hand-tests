@@ -24,9 +24,10 @@ NUMBERS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight
 def group_intro(key, title, shots, sweep=False):
     """Spoken before a group; the card shows the same."""
     n = NUMBERS[int(key)] if key.isdigit() and int(key) < len(NUMBERS) else key
-    how = ("Keep your head still. Start as the voice says, then follow the beeps and keep moving slowly." if sweep
+    how = ("Each take starts with your hands behind your back. Follow the voice; the card in front of you shows "
+           "where your hands go." if sweep
            else "For each one, copy the picture and hold still.")
-    return f"Group {n}: {title.lower()}. {shots} shots. {how}"
+    return f"Group {n}: {title.lower()}. {shots} {'takes' if sweep else 'shots'}. {how}"
 
 
 def group_is_sweep(ids):

@@ -43,7 +43,7 @@ from canvas import Canvas, Font, Image  # noqa: E402
 import record_poses as rp  # noqa: E402
 import record_shots as rs  # noqa: E402
 
-VERSION = "0.3.4"
+VERSION = "0.4.0"
 PERSONS = [f"p{i}" for i in range(1, 11)]
 # User (Dec 15 20:28 CET): no numbered room picker and no window-direction question. The app counts rooms itself
 # (same room / new room), and light is two yes/no questions. Training only reads the session name; the measured
@@ -56,6 +56,7 @@ def light_key(sun, lamps):
     return ("S" if lamps else "A") if sun else ("C" if lamps else "D")
 POSITIONS = ("sitting", "standing")
 GROUP_TITLE = {k: t for k, t, _ in rs.GROUPS}
+GROUP_IDS = {k: ids for k, _, ids in rs.GROUPS}
 APP_FRAMES = "lit15"    # Dec 15: 30 a second plus writing made SteamVR's compositor miss deadlines; 15 is plenty
 BYTES_PER_S = 15 * 2 * rp.EST_BYTES_PER_FRAME               # guest capture at lit15, about 32 MB/s
 PROMPT_S = 6.0                                               # per shot on top of the clip: voice, pause, check
@@ -63,7 +64,7 @@ PROMPT_S = 6.0                                               # per shot on top o
 
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
-    DEFAULTS = dict(start="hand", pause=2.0, voice=True, room=0)
+    DEFAULTS = dict(start="hand", pause=2.0, voice=True, room=0, keepawake=False)
 
     def __init__(self, path=None):
         self.path = path or os.environ.get("HANDREC_CONFIG") or os.path.expanduser("~/.config/trolli-tools/handrec.json")
@@ -126,12 +127,16 @@ def load_focus(path=None):
 
 
 def group_seconds(g):
+    """Seconds recorded (what goes to disk)."""
     ids = rs.group_ids(g)
-    return sum(s["seconds"] for s in rs.SHOTS if s["id"] in ids)
+    return sum(rs.real_seconds(s["script"]) if s.get("script") else s["seconds"] for s in rs.SHOTS if s["id"] in ids)
 
 
 def group_minutes(g):
-    return (group_seconds(g) + PROMPT_S * len(rs.group_ids(g))) / 60
+    """Whole group with the spoken setup of each take and the pauses."""
+    ids = rs.group_ids(g)
+    talk = sum(len(s["text"].split()) / rs.SPEECH_WPS for s in rs.SHOTS if s["id"] in ids)
+    return (group_seconds(g) + talk + PROMPT_S * len(ids)) / 60
 
 
 def group_gb(g):
@@ -409,12 +414,14 @@ class App:
                     pass
         self.screen, self.buttons, self.voice_on = "home", [], voice
         self.voice_q = queue.Queue()
+        self.speaking = False
         self.worn = None
         self.mover = None
         self.confirm = None
         self.new_visit()
         self.run_thread, self.proc, self.stop_requested = None, None, False
-        self.card_state = None
+        self.card_state, self.card_pos = None, None
+        self.standby, self.activity, self.dash_open = False, None, False
         self.lock = threading.RLock()
         if voice:
             threading.Thread(target=self._voice, daemon=True).start()
@@ -447,10 +454,13 @@ class App:
     def _voice(self):
         while True:
             t = self.voice_q.get()
+            self.speaking = True
             try:
                 self.speak_fn(t)
             except Exception:
                 pass
+            finally:
+                self.speaking = self.voice_q.qsize() > 0
 
     # ---- drawing
     def _png(self, cv, kind):
@@ -689,69 +699,181 @@ class App:
         return out
 
     # ---- the card while recording
-    def draw_card(self, st, group_pos):
+    def draw_view(self, cv, st, x, y, size):
+        """The view as a box, with a dot where each hand should be now (blue L, orange R), like the eye calibration.
+        A hand the step does not name stays behind the back. Dots past the edge sit on the edge, half outside."""
+        cv.rect(x, y, size, size, theme.PANEL, radius=12)
+        m = 30
+        fx, fy, fs = x + m, y + m, size - 2 * m
+        for (rx, ry, rw, rh) in ((fx, fy, fs, 3), (fx, fy + fs - 3, fs, 3), (fx, fy, 3, fs), (fx + fs - 3, fy, 3, fs)):
+            cv.rect(rx, ry, rw, rh, theme.LINE)
+        cv.rect(fx + fs // 2 - 1, fy + fs // 2 - 14, 2, 28, theme.LINE)
+        cv.rect(fx + fs // 2 - 14, fy + fs // 2 - 1, 28, 2, theme.LINE)
+        targets = st.get("targets") or {}
+        hidden = [h for h in ("left", "right") if h not in targets and h in (st.get("hands") or {})]
+        d = 54
+        for hand, (tx, ty) in sorted(targets.items()):
+            px = fx + min(max(tx, -0.02), 1.02) * fs
+            py = fy + min(max(ty, -0.02), 1.02) * fs
+            px, py = int(min(max(px, x + d // 2), x + size - d // 2)), int(min(max(py, y + d // 2), y + size - d // 2))
+            col, style = (theme.BLUE, "dot_l") if hand == "left" else (theme.ACCENT, "dot_r")
+            cv.rect(px - d // 2, py - d // 2, d, d, col, radius=d // 2)
+            f = self.a.font(style)
+            cv.text(f, px, py - f.h // 2, "L" if hand == "left" else "R", anchor="c")
+        if hidden:
+            cv.text(self.a.font("pic"), x + size // 2, y + size - 26, "Both hands behind your back" if len(hidden) == 2
+                    else f"{hidden[0].capitalize()} hand behind your back", anchor="c")
+        elif st.get("shot") == "ref" or not st.get("hands"):
+            cv.text(self.a.font("pic"), x + size // 2, y + size - 26, "No hands in view", anchor="c")
+
+    @staticmethod
+    def progress(st):
+        """(whole run 0..1, this take 0..1 or None): the top bar and the thin bar under the status."""
+        total, i = max(st.get("total") or 1, 1), max((st.get("index") or 1) - 1, 0)
+        take = None
+        says, cue = st.get("says") or 0, st.get("cue")
+        if st.get("phase") == "recording" and says and cue is not None:
+            take = min(1.0, (cue + 1) / says)
+        elif st.get("phase") in ("saving", "recorded", "kept"):
+            take = 1.0
+        done = i + (take or 0.0)
+        if st.get("phase") in ("finished", "ended"):
+            done = total
+        return min(1.0, done / total), take
+
+    def draw_card(self, st, group_pos, now=None):
         cv = Canvas(theme.CARD_W, theme.CARD_H, theme.BG)
-        W, pic = theme.CARD_W, theme.PICTURE
-        total, kept = st.get("total") or 1, st.get("kept") or 0
-        cv.rect(0, 0, W, 10, theme.CARD)
-        cv.rect(0, 0, int(W * kept / total), 10, theme.ACCENT)
+        W, H, pic = theme.CARD_W, theme.CARD_H, theme.PICTURE
+        total = st.get("total") or 1
+        run_p, take_p = self.progress(st)
+        cv.rect(0, 0, W, 16, theme.CARD)                        # progress of the whole group
+        cv.rect(0, 0, int(W * run_p), 16, theme.ACCENT)
         shot = st.get("shot") or "ref"
-        img = self.a.pose(shot)
+        phase = st.get("phase")
+        alert = st.get("alert")
+        if phase == "camera_lost" and not alert:
+            alert = ("Cameras stopped", rs.CAMERA_LOST, "Waiting for the cameras")
+        piece = st.get("piece") and phase in ("ready", "recording", "saving")
+        more = st.get("more") and phase in ("saving", "recorded", "kept")      # another piece follows at once
+        img = None if (st.get("targets") or st.get("staged")) else self.a.pose(shot)
         if img:
-            cv.image(img, 40, 50)
+            cv.image(img, 40, 46)
         else:
-            cv.rect(40, 50, pic, pic, theme.PANEL, radius=12)
+            self.draw_view(cv, st, 40 + 15, 60, pic - 30)
         g = st.get("group") or ""
-        meta = f"Group {g} · {GROUP_TITLE.get(g, '')}" if g else "Recording"
-        if group_pos:
+        meta = f"Group {g} · {GROUP_TITLE.get(g, '')}" if g in GROUP_TITLE else (st.get("title_meta") or "Recording")
+        if group_pos and group_pos[1] > 1:
             meta += f" ({group_pos[0]} of {group_pos[1]})"
         x, mw = 40 + pic + 40, W - (40 + pic + 40) - 40
-        cv.text(self.a.font("card_meta"), x, 50, meta, max_w=mw)
-        if st.get("phase") != "intro":
-            cv.text(self.a.font("card_meta"), x, 50 + self.a.font("card_meta").h + 4,
-                    f"Shot {min(st.get('index') or 1, total)} of {total}", max_w=mw)
+        mf = self.a.font("card_meta")
+        cv.text(mf, x, 34, meta, max_w=mw)
+        if phase not in ("intro", "brief", "note", "starting") and not alert:
+            cv.text(mf, x, 34 + mf.h + 4, f"Step {min(st.get('index') or 1, total)} of {total} · "
+                    f"{int(round(run_p * 100))}% done", max_w=mw)
         hands = st.get("hands") or {}
-        head = "Both hands" if len(hands) == 2 else f"{next(iter(hands)).capitalize()} hand" if hands else "No hands"
-        if st.get("phase") == "intro":
+        head = st.get("title") or ("Both hands" if len(hands) == 2 else
+                                   f"{next(iter(hands)).capitalize()} hand" if hands else "No hands")
+        if shot == "ref":
+            head = "No hands"
+        if phase == "intro":
             head = GROUP_TITLE.get(g, "")
-        cv.text(self.a.font("card_head"), x, 130, head, max_w=mw)
-        text = st.get("instruction") or ""
+        elif phase == "starting":
+            head = "Starting the cameras"
+        elif phase == "brief":
+            head = "Before we start"
+        elif phase == "note":
+            head = st.get("head") or "Please wait"
+        elif piece and phase == "ready" or more:
+            head = "Keep your hands up"
+        if alert:
+            head = alert[0]
+        hy = 34 + 2 * (mf.h + 4) + 16
+        cv.text(self.a.font("card_head"), x, hy, head, max_w=mw)
+        text = alert[1] if alert else st.get("instruction") or ""
+        if phase == "recording" and st.get("cues") and st.get("cue") is not None and not alert:
+            text = st["cues"][st["cue"]] if st["cue"] < len(st["cues"]) else text   # the subtitle of what was said
+        elif (piece and phase == "ready" or more) and not alert:
+            text = "Hold still where you are. The next part starts in a moment."
+        elif phase in ("saving", "kept") and st.get("staged") and not alert:
+            text = "Well done. Hands down and relax for a moment."
+        elif phase == "starting" and not alert:
+            text = "The hand tracking is off while we record. This takes a few seconds."
+        if phase in ("brief", "note") and not alert:
+            text = st.get("text") or text
         for p in ("Right hand, ", "Left hand, "):
             if text.startswith(p):
                 text = text[len(p)].upper() + text[len(p) + 1:]
-        cv.paragraph(self.a.font("card_text"), x, 200, text, mw, gap=1.25)
-        phase = st.get("phase")
-        bar = {"ready": ("bar_wait", theme.CARD, "Hands down, look ahead" if shot == "ref" else "Get into position"),
-               "intro": ("bar_wait", theme.CARD, "Starting…"),
+        ty = hy + self.a.font("card_head").h + 20
+        bx, by, bw, bh = 40, H - 120, W - 80, 80
+        room = by - 16 - ty
+        for style in ("card_text", "body", "card_small"):                   # long texts (setup, brief): smaller
+            font = self.a.font(style)
+            if len(font.wrap(text, mw)) * font.h * 1.25 <= room:
+                break
+        lines = font.wrap(text, mw)
+        fit = max(1, int(room // (font.h * 1.25)))
+        if len(lines) > fit:                    # never into the bar: the rest is spoken anyway
+            lines = lines[:fit - 1] + [lines[fit - 1].rstrip(" .,") + " …"]
+        for k, ln in enumerate(lines):
+            cv.text(font, x, ty + int(k * font.h * 1.25), ln, max_w=mw)
+        step = st.get("step")
+        bar = {"ready": ("bar_wait", theme.CARD, "Hold still · next part" if piece else
+                         "Hands down, look ahead" if shot == "ref" else "Listen, then get ready"),
+               "starting": ("bar_wait", theme.CARD, "Please wait"),
+               "intro": ("bar_wait", theme.CARD, "Listen"),
+               "brief": ("bar_wait", theme.CARD, "Listen · the recording starts after this"),
+               "note": ("bar_wait", theme.CARD, st.get("bar") or "Working…"),
                "waiting": {"show": ("bar_wait", theme.CARD, "Hands down, out of view" if shot == "ref"
                                     else "Copy the picture and hold still"),
                            }.get(st.get("hint"), ("bar_count", theme.ACCENT, "Hold still…")),
                "countdown": ("bar_count", theme.ACCENT, "3 · 2 · 1"),
-               "recording": ("bar_rec", theme.RED, self.cue_text(st)),
+               "recording": ("bar_count", theme.ACCENT, "Hold still · 3 · 2 · 1") if step == "count"
+               else ("bar_rec", theme.RED, self.cue_text(st)),
+               "saving": ("bar_wait", theme.CARD, "Hold still · saving" if more else "Saving…"),
                "recorded": ("bar_ok", theme.GREEN, "Good") if st.get("ok") else ("bar_wait", theme.CARD, "Checking…"),
                "again": ("bar_count", theme.ACCENT, "Once more, please"),
-               "kept": ("bar_ok", theme.GREEN, "Kept ✓"),
+               "kept": ("bar_wait", theme.CARD, "Hold still · next part") if more else ("bar_ok", theme.GREEN, "Saved ✓"),
                "finished": ("bar_ok", theme.GREEN, "Group done"),
                "ended": ("bar_ok", theme.GREEN, "Group done"),
-               }.get(phase, ("bar_wait", theme.CARD, "Starting…"))
-        cv.rect(40, theme.CARD_H - 110, W - 80, 80, bar[1], radius=16)
+               }.get(phase, ("bar_wait", theme.CARD, "Please wait"))
+        if alert:
+            bar = ("bar_rec", theme.RED, alert[2] if len(alert) > 2 else "Paused")
+        cv.rect(bx, by, bw, bh, bar[1], radius=16)
         f = self.a.font(bar[0])
-        cv.text(f, W // 2, theme.CARD_H - 110 + (80 - f.h) // 2, bar[2], anchor="c")
+        clock = None
+        if now is not None and st.get("since"):
+            el = max(0, int(now - st["since"]))
+            clock = f"{el // 60}:{el % 60:02d}"
+        cf = self.a.font("clock_" + bar[0][4:])
+        cv.text(f, bx + (bw - (cf.width(clock) + 30 if clock else 0)) // 2, by + (bh - f.h) // 2, bar[2], anchor="c",
+                max_w=bw - 60 - (2 * cf.width(clock) + 40 if clock else 0))
+        if clock:   # a running clock: something is happening, nothing hangs
+            cv.text(cf, bx + bw - 24, by + (bh - cf.h) // 2, clock, anchor="r")
+        if take_p is not None:                                   # how far this take is
+            cv.rect(bx, by + bh + 12, bw, 10, theme.CARD, radius=5)
+            cv.rect(bx, by + bh + 12, max(10, int(bw * take_p)), 10, theme.RED if phase == "recording"
+                    else theme.GREEN, radius=5)
         return cv
 
     @staticmethod
     def cue_text(st):
-        """The recording bar: a sweep's current cue word, else hold still."""
-        cues, k = st.get("cues") or [], st.get("cue")
-        if cues:
-            return cues[k].rstrip(".") if k is not None and k < len(cues) else "Recording · keep moving"
+        """The recording bar. The spoken words are the big text above it, so the bar only says that it records."""
+        if st.get("cues") or st.get("staged"):
+            p = st.get("part"), st.get("parts")
+            return "Recording" + (f" · part {p[0]} of {p[1]}" if p[0] and p[1] else "")
         return f"Recording · hold still · {st.get('seconds')} s"
+
+    STANDBY_ALERT = ("Headset in standby", "The headset went to sleep, so the cameras are off. Move your head a "
+                     "little and look around to wake it.", "Waiting for the headset")
 
     def show_card(self, st, group_pos=None):
         with self.lock:
-            p = self._png(self.draw_card(st, group_pos), "card")
+            if self.standby and not st.get("alert"):
+                st = dict(st, alert=self.STANDBY_ALERT)
+            p = self._png(self.draw_card(st, group_pos, now=time.time()), "card")
             self.panel.send("card " + p)
-            self.panel.send("menu " + p)    # an open dashboard shows the same card
+            if self.dash_open:
+                self.panel.send("menu " + p)    # an open dashboard shows the same card
 
     # ---- input
     def click(self, x, y):
@@ -901,7 +1023,11 @@ class App:
         self.voice_wait()
         was_on = self.tracker_on
         self.tracker("stop")
+        self.tracker_on = False
         self.panel.send("place")
+        awake = bool(self.settings["keepawake"])    # changes a SteamVR setting for the run: only when switched on
+        if awake:
+            self.panel.send("keepawake on")
         self.last_outcome = "finished"
         try:
             for k, g in enumerate(groups):
@@ -914,8 +1040,8 @@ class App:
                                         instruction=texts.TURN), (k + 1, len(groups)))
                     self.say(texts.TURN)
                     self.voice_wait()
-                ids = rs.group_ids(g)
-                intro = texts.group_intro(g, GROUP_TITLE[g], len(ids) - 1, texts.group_is_sweep(ids))
+                ids = rs.group_ids(g, self.person)
+                intro = texts.group_intro(g, GROUP_TITLE[g], len(GROUP_IDS[g]), texts.group_is_sweep(ids))
                 self.show_card(dict(group=g, phase="intro", shot=ids[1], total=len(ids), index=0, kept=0,
                                     hands={}, instruction=intro), (k + 1, len(groups)))
                 self.say(intro)
@@ -932,17 +1058,22 @@ class App:
                     break
                 self.selected.discard(g)
         finally:
+            if awake:
+                self.panel.send("keepawake off")
             if was_on:
                 self.tracker("start")
+                self.tracker_on = True
             self.panel.send("card-hide")
             self.screen = "done"
             self.show()
             self.panel.send("open")
             self.say({"finished": texts.ALL_DONE, "no hands": texts.PAUSED}.get(self.last_outcome, texts.BREAK))
 
-    def voice_wait(self, limit=30):
+    def voice_wait(self, limit=60):
+        """Until the app's voice has finished speaking (not only taken the sentence off the queue: Dec 15 the
+        group intro still played when the recorder started speaking)."""
         t0 = time.time()
-        while not self.voice_q.empty() and time.time() - t0 < limit:
+        while (not self.voice_q.empty() or self.speaking) and time.time() - t0 < limit:
             time.sleep(0.1)
 
     def run_one(self, g, out, consent_file, pos):
@@ -950,8 +1081,12 @@ class App:
         self.proc = subprocess.Popen(self.recorder_cmd(g, out, consent_file), stdout=subprocess.DEVNULL,
                                      stderr=open(os.path.join(self.rt, "recorder.log"), "a"))
         self.briefed = True
-        seq, stop_sent = None, False
-        self.show_card(dict(group=g, phase="starting", shot="ref", total=len(rs.group_ids(g)), index=1), pos)
+        seq, stop_sent, shown, take = None, False, 0.0, None
+        self.card_pos = pos
+        self.card_state = dict(group=g, phase="starting", shot="ref", total=len(rs.group_ids(g, self.person)),
+                               index=1, since=time.time())
+        self.show_card(self.card_state, pos)
+        shown = time.time()
         while self.proc.poll() is None:
             if self.stop_requested and not stop_sent and os.path.exists(os.path.join(out, "ctl")):
                 try:
@@ -968,7 +1103,14 @@ class App:
             if st and st.get("seq") != seq:
                 seq = st.get("seq")
                 self.card_state = st
+                if st.get("phase") == "ready" and not st.get("piece") and st.get("shot") != take:
+                    take = st.get("shot")
+                    self.panel.send("place")        # each take's card in front of where the head looks now
                 self.show_card(st, pos)
+                shown = time.time()
+            elif time.time() - shown >= 1.0:        # the clock ticks: the card never looks frozen
+                self.show_card(self.card_state, pos)
+                shown = time.time()
             time.sleep(0.1)
         try:
             man = json.load(open(os.path.join(out, "manifest.json")))
@@ -987,6 +1129,19 @@ class App:
             self.click(int(ev[1]), int(ev[2]))
         elif ev[0] == "worn" and len(ev) == 2:
             self.worn = ev[1] == "1"
+        elif ev[0] == "standby" and len(ev) == 2:
+            self.standby = ev[1] == "1"
+            log(f"standby {ev[1]}")
+            if self.screen == "running" and self.card_state is not None:
+                self.show_card(self.card_state, self.card_pos)
+        elif ev[0] == "dashboard" and len(ev) == 2:
+            self.dash_open = ev[1] == "1"
+            if self.dash_open and self.screen == "running" and self.card_state is not None:
+                self.show_card(self.card_state, self.card_pos)
+        elif ev[0] == "activity" and len(ev) == 2:
+            self.activity = ev[1]
+        elif ev[0] in ("keepawake", "card"):
+            log(" ".join(ev))
         elif ev[0] in ("bye", "error"):
             return False
         return True
@@ -1126,6 +1281,53 @@ def cmd_run(args):
     return 0
 
 
+def cmd_record(args):
+    """A run without the menu, for checks over SSH: the same run path as the Start button, with the floating card,
+    voice, tracker off and back on. --keep-all for a dry run with nobody in the headset."""
+    exe = panel_exe()
+    if args.fake:
+        panel = FakePanel()
+    else:
+        panel = Panel(exe, os.path.join(assets_dir(), "icon.png"), theme.MENU_W, theme.MENU_H)
+        first = panel.events.get(timeout=30)
+        if first[:1] != ["ready"]:
+            print("handrec-panel did not start: " + " ".join(first), file=sys.stderr)
+            panel.close()
+            return 1
+    extra = (["--keep-all"] if args.keep_all else [])
+    app = App(Assets(assets_dir(), private_dir()), panel, args.root, recorder_args=extra, voice=not args.no_voice)
+    if args.keepawake:
+        app.settings.v["keepawake"] = True       # this run only, not saved
+    app.person, app.place, app.light, app.position = args.person, args.place, args.light, "sitting"
+    app.consent = dict(spoken=False, how="command line run", time=datetime.now().isoformat(timespec="seconds"))
+    app.screen = "running"
+    log(f"Trolli Tools {VERSION}: record groups {','.join(args.group)} as {args.person}"
+        + (" (dry run, keep all)" if args.keep_all else ""))
+    done = threading.Event()
+
+    def pump():
+        while not done.is_set():
+            try:
+                ev = panel.events.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            log("panel: " + " ".join(ev))
+            if not app.handle(ev):
+                app.stop_requested = True
+    threading.Thread(target=pump, daemon=True).start()
+    if args.minutes:
+        threading.Timer(args.minutes * 60, lambda: setattr(app, "stop_requested", True)).start()
+    signal.signal(signal.SIGTERM, lambda *_: setattr(app, "stop_requested", True))
+    try:
+        app.run_groups(list(args.group))
+        app.voice_wait()
+    finally:
+        done.set()
+        panel.close()
+    log(f"run ended: {app.last_outcome}; results {app.results}")
+    return 0 if app.last_outcome == "finished" else 1
+
+
 def cmd_selftest(args):
     """On the headset: the real dashboard tab, a scratch mode file and scratch settings, no tracker changes."""
     import tempfile
@@ -1195,13 +1397,39 @@ def cmd_render(args):
     for hint in ("show", "still"):
         app.draw_card(dict(st, phase="waiting", hint=hint), (1, 5)).png(
             os.path.join(args.out, f"card_waiting_{hint}.png"), level=6)
-    sw = next(s for s in rs.SHOTS if s["id"] == "both_sweep_palms")
-    app.draw_card(dict(group="1", phase="recording", shot=sw["id"], total=6, index=2, kept=1, seconds=sw["seconds"],
-                       hands=sw["hands"], instruction=sw["text"], cue=2, cues=[c["text"] for c in sw["cues"]]),
-                  (1, 1)).png(os.path.join(args.out, "card_sweep.png"), level=6)
+    shots = {s["id"]: s for s in rs.SHOTS}
+    ids1 = rs.group_ids("1", "p1")
+
+    def staged_state(sid, phase, cue=None, **kw):
+        sh = shots[sid]
+        return dict(dict(group="1", phase=phase, shot=sid, total=len(ids1), index=ids1.index(sid) + 1,
+                         kept=ids1.index(sid), staged=True, title=sh["title"], hands=sh["hands"],
+                         instruction=sh["text"], cue=cue, cues=[c["text"] for c in sh["cues"]],
+                         says=len(sh["cues"]), part=sh["extra"].get("part"), parts=sh["extra"].get("parts"),
+                         piece=rs.continues(sh), since=now - 7,
+                         more=rs.more_follow(sh) and phase in ("saving", "kept"),
+                         targets=sh["targets"][cue] if cue is not None else sh.get("start_targets")), **kw)
+    now = time.time()
+    for name, st in (("take_intro", staged_state("quick_palms_1", "ready")),
+                     ("take_first_hand", staged_state("quick_palms_1", "recording", 0)),
+                     ("take_count", staged_state("quick_palms_1", "recording", 0, step="count")),
+                     ("take_both_hands", staged_state("quick_palms_1", "recording", 1)),
+                     ("take_edges", staged_state("quick_palms_1", "recording", 3)),
+                     ("take_saving_between", staged_state("quick_palms_1", "saving", 6)),
+                     ("take_next_part", staged_state("quick_palms_2", "ready")),
+                     ("take_far", staged_state("quick_palms_2", "recording", 2)),
+                     ("take_crossed", staged_state("both_cross_right_first_1", "recording", 2)),
+                     ("take_kept", staged_state("quick_palms_2", "kept", 5)),
+                     ("camera_lost", staged_state("quick_backs_1", "camera_lost")),
+                     ("standby", dict(staged_state("quick_backs_1", "recording", 3), alert=App.STANDBY_ALERT)),
+                     ("starting", dict(group="1", phase="starting", shot="ref", total=len(ids1), index=1,
+                                       since=now - 3)),
+                     ("brief", dict(group="1", phase="brief", shot="ref", total=len(ids1), index=1, text=rs.BRIEF,
+                                    since=now - 20))):
+        app.draw_card(st, (1, 1), now=now).png(os.path.join(args.out, f"card_{name}.png"), level=6)
     ids = rs.group_ids("2")
     app.draw_card(dict(group="2", phase="intro", shot=ids[1], total=len(ids), index=0, kept=0, hands={},
-                       instruction=texts.group_intro("2", GROUP_TITLE["2"], len(ids) - 1)), (2, 5)).png(
+                       instruction=texts.group_intro("2", GROUP_TITLE["2"], len(GROUP_IDS["2"]), True)), (2, 5)).png(
         os.path.join(args.out, "card_intro.png"), level=6)
     app.draw_card(dict(st, phase="ready", shot="ref", hands={}, index=1, kept=0, instruction=rs.REF["text"]),
                   (1, 5)).png(os.path.join(args.out, "card_ref.png"), level=6)
@@ -1243,14 +1471,24 @@ def main(argv=None):
     st.add_argument("--fake", action="store_true", help="no SteamVR: check the app side only")
     st.add_argument("--open", action="store_true", help="open the dashboard on the tab first")
     st.add_argument("--dwell", type=float, default=0.0, help="seconds to show each result in the dashboard")
+    rc = sub.add_parser("record", help="run groups with the card, no menu (checks over SSH, dry runs)")
+    rc.add_argument("--group", action="append", required=True, choices=[k for k, _, _ in rs.GROUPS])
+    rc.add_argument("--person", default="p0")
+    rc.add_argument("--place", default="room1")
+    rc.add_argument("--light", default="C", choices=sorted(rs.LIGHTS))
+    rc.add_argument("--keep-all", action="store_true", help="dry run: keep every take, never stop for missing hands")
+    rc.add_argument("--keepawake", action="store_true", help="raise SteamVR's standby timeout for this run")
+    rc.add_argument("--no-voice", action="store_true")
+    rc.add_argument("--fake", action="store_true", help="no SteamVR panel (tests)")
+    rc.add_argument("--minutes", type=float, default=0, help="stop after the current take once this long")
     mv = sub.add_parser("move-to-sd")
     mv.add_argument("--sd")
     mv.add_argument("--yes", action="store_true")
-    for p in (r, rd, mv):
+    for p in (r, rd, mv, rc):
         p.add_argument("--root", default=default_root())
     a = ap.parse_args(argv)
     return {"run": cmd_run, "stop": cmd_stop, "render": cmd_render, "move-to-sd": cmd_move, "mode": cmd_mode,
-            "selftest": cmd_selftest}[a.what](a)
+            "selftest": cmd_selftest, "record": cmd_record}[a.what](a)
 
 
 if __name__ == "__main__":

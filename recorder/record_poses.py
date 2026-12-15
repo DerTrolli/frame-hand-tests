@@ -197,6 +197,7 @@ class Receiver(threading.Thread):
         self.conn = None
         self.connected = threading.Event()
         self.closed = threading.Event()
+        self.last_frame_t = None
         self.bufs = {}
         self.nodes = {}       # node -> dict(width,height,stride,pixelformat,num_planes)
         self.lock = threading.Lock()
@@ -299,6 +300,7 @@ class Receiver(threading.Thread):
 
     def _on_frame(self, m):
         node, index, seq, ts = m[2], m[3], m[4], m[6]
+        self.last_frame_t = time.monotonic()      # camera-loss check (record_shots Session.cams_problem)
         r3 = self.recent.setdefault(node, [])
         r3.append(index)
         del r3[:-3]

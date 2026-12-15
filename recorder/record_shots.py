@@ -23,7 +23,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import record_poses as rp  # noqa: E402
 
-VERSION = "0.11"
+VERSION = "0.12"
 IR_LED = "/sys/class/leds/mp3317-scene-illum-ir/brightness"
 GX, GY = 16, 12
 MIN_HAND = 0.04    # the two side-template shots (r_palm, l_palm)
@@ -139,23 +139,25 @@ TRIANGLE_AGAIN = ("Up, hands at the top edge.", "Apart, hands at the side edges.
                   "Down, hands at the bottom edge.", "Back to the center.")
 
 
+# A take's moves come in PIECES (user, Dec 15 21:45 CET): each piece is its own file. Between pieces the recording
+# stops for a moment while the hands stay where they are ("Hold still"), then the next piece starts, e.g. palms near,
+# then palms far. Smaller files, a pause in the writing, and training data split by distance.
 def edge_moves(stretch="Now stretch your arms out, almost straight. Same hand shape."):
-    """Near and stretched arms in one take (user, Dec 15 20:41)."""
-    return TRIANGLE + (stretch,) + TRIANGLE_AGAIN + ("Now bring your hands back in, to half arm's length.",)
+    """Near, then stretched arms (user, Dec 15 20:41 and 21:45)."""
+    return (TRIANGLE, (stretch,) + TRIANGLE_AGAIN)
 
 
 EDGE_MOVES = edge_moves()
 # Stretched fists cannot tilt up: they face forward, as in a punch (user, Dec 15 21:09).
 FIST_MOVES = edge_moves("Now stretch your arms out, almost straight, fists facing forward, like a slow punch.")
 # Quick session (user, Dec 15 21:17): one triangle near, then stretched out and back. About a minute a take.
-QUICK_MOVES = TRIANGLE + ("Now stretch your arms out, almost straight. Same hand shape.",
-                          "Now bring your hands back in, to half arm's length.")
-SHAPE_MOVES = ("Now make a fist with both hands, backs of the hands facing you.",
-               "Now open them, and tap thumb and index finger together, a few times.",
-               "Now point up with both index fingers.",
-               "Now show both middle fingers.",
-               "Now thumbs up with both hands.",
-               "Now open your hands again, palms facing you.")
+QUICK_MOVES = EDGE_MOVES
+SHAPE_MOVES = (("Now make a fist with both hands, backs of the hands facing you.",
+                "Now open them, and tap thumb and index finger together, a few times.",
+                "Now point up with both index fingers."),
+               ("Now show both middle fingers.",
+                "Now thumbs up with both hands.",
+                "Now open your hands again, palms facing you."))
 BRIEF = ("Before we start, a few rules for every take. Each take starts with both hands hidden behind your back. I'll "
          "bring in one hand, then the other. Keep the hand shape I name until I name a new one. Keep your head still "
          "and look straight ahead, except when I ask you to look around. Hands at the edge means your hand touches "
@@ -163,69 +165,165 @@ BRIEF = ("Before we start, a few rules for every take. Each take starts with bot
          "step. Two low beeps mean the take is done.")
 # User (Dec 15 20:39-20:41): "relaxed" and "to the sides" were unclear (read as beside the head), and the loose-hand
 # takes were too long. Short, simple moves; "outside your view" only where the hands really leave it.
-BEYOND_MOVES = ("Now reach both hands forward, arms almost straight. Palms still facing down.",
-                "Now bring them back, to half arm's length.",
-                "Now move both hands outwards, to your left and right, at the same height, until they are just "
+BEYOND_MOVES = (("Now reach both hands forward, arms almost straight. Palms still facing down.",
+                "Now bring them back, to half arm's length."),
+                ("Now move both hands outwards, to your left and right, at the same height, until they are just "
                 "outside your view. Not further.",
-                "Bring them back in, to the center.")
-USE_MOVES = ("Now point straight ahead with both index fingers. Curl the other fingers in.",
-             "Now open your hands, and pinch thumb and index finger together. Then let go.",
-             "Now turn both hands over, so your palms face up.",
-             "Now turn them back, so your palms face down.")
+                "Bring them back in, to the center."))
+USE_MOVES = (("Now point straight ahead with both index fingers. Curl the other fingers in.",
+              "Now open your hands, and pinch thumb and index finger together. Then let go."),
+             ("Now turn both hands over, so your palms face up.",
+              "Now turn them back, so your palms face down."))
 
 
 
 def cross_one_moves(hand):
     other = "left" if hand == "right" else "right"
-    return (f"Now move your {hand} hand across, past the middle, until your hand is at the {other} edge of your view. "
-            "Not past it.",
-            f"Keep it on the {other} side. Move it up, to the top edge.",
-            f"Still on the {other} side, move it down, to the bottom edge.",
-            f"Now move it further to the {other}, until it is just outside your view.",
-            f"Bring it back in, close to your face on the {other} side, about a hand's length away.",
-            "Now bring it back to the center, at half arm's length.")
+    across = f"Now move your {hand} hand across, to the {other} edge of your view. Not past it."
+    return ((across,
+             "Stay on that side. Move it up, to the top edge.",
+             "Still on that side, down to the bottom edge.",
+             "Now bring it back to the center, at half arm's length."),
+            (across,
+             "Now a little further, until it is just outside your view.",
+             "Bring it back in, close to your face, a hand's length away.",
+             "Now bring it back to the center, at half arm's length."))
 
 
 def crossed_moves(first):
     a, b = first, "left" if first == "right" else "right"
-    return (f"Now slowly cross your hands. Move your {a} hand over to the {b} side, above your {b} hand, "
-            "without touching it.",
-            f"Now your {a} hand goes below. Move it down under your {b} hand, still crossed, still not touching.",
-            "Stay crossed. Move both hands up, to the top edge of your view.",
-            "Stay crossed. Move both hands down, to the bottom edge of your view.",
-            "Now slowly uncross them. Each hand goes back to its own side.")
+    cross = (f"Now slowly cross your hands. Move your {a} hand over to the {b} side, above your {b} hand, "
+             "without touching it.")
+    return ((cross,
+             f"Now your {a} hand goes below. Move it down under your {b} hand, still crossed, still not touching.",
+             "Now slowly uncross them. Each hand goes back to its own side."),
+            (f"Cross them again, {a} hand above.",
+             "Stay crossed. Move both hands up, to the top edge.",
+             "Stay crossed. Now down, to the bottom edge.",
+             "Uncross them, each hand to its own side."))
 
 
 MOVE_S = 4.0         # time to do a move after its sentence
 HOLD_S = 1.5
 
 
-def staged(first, pose, moves, one_hand=False, where=None):
-    """Steps: ("say", text) | ("wait", s) | ("count",) three-two-one, one a second | ("beep",)."""
+def staged(first, pose, moves, one_hand=False, where=None, header=True):
+    """The recorded part of a staged take. Steps: ("say", text) | ("wait", s) | ("count",) three-two-one, one a
+    second | ("beep",). The long explanation (staged_setup) is said BEFORE the recording starts, so the clip holds
+    only short cues and the moves: Dec 15 the full sentences inside the clip made takes 2 minutes long."""
+    other = "left" if first == "right" else "right"
+    where = "center" if one_hand else f"center {first}"
+    if not header:          # a later piece: the hands are already up
+        st = [("wait", 0.3)]
+        for m in flat(moves):
+            st += [("say", m), ("wait", MOVE_S), ("beep",)]
+        return st + [("say", "Hold still."), ("wait", 1.0)]
+    st = [("wait", 1.0), ("beep",), ("say", f"{first.capitalize()} hand in, {where}. Hold still."),
+          ("wait", HOLD_S), ("count",), ("beep",)]
+    if not one_hand:
+        st += [("say", f"{other.capitalize()} hand in, center {other}, same height."), ("wait", 2.0), ("beep",)]
+    for m in flat(moves):
+        st += [("say", m), ("wait", MOVE_S), ("beep",)]
+    return st + [("say", "Hold still."), ("wait", 1.0)]   # then the two low beeps: take done
+
+
+def staged_setup(first, pose, one_hand=False, where=None):
     other = "left" if first == "right" else "right"
     where = where or f"the center {first} of your view"
-    st = [("wait", 1.5), ("beep",),
-          ("say", f"Now move your {first} hand into {where}, {pose}, at half arm's length from the headset, not "
-                  "fully stretched out. Keep it there and hold still."),
-          ("wait", HOLD_S), ("count",), ("beep",)]
+    t = (f"Hands behind your back. When the recording starts, bring your {first} hand into {where}, {pose}, at half "
+         "arm's length, not fully stretched out, and hold it still for a count of three.")
     if one_hand:
-        st[2] = ("say", st[2][1] + f" Your {other} hand stays behind your back.")
-    else:
-        st += [("say", f"Great. Now bring your {other} hand into the center {other} of your view, {pose}, at the "
-                       f"same height and the same distance from the headset as your {first} hand. Hold still."),
-               ("wait", HOLD_S), ("count",), ("beep",)]
-    for m in moves:
-        st += [("say", m), ("wait", MOVE_S), ("beep",)]
-    return st + [("say", "Hold still for a second."), ("wait", HOLD_S)]   # then the two low beeps: take done
+        return t + f" Your {other} hand stays behind your back the whole time."
+    return t + f" Then bring your {other} hand in, center {other}, at the same height and distance."
+
+
+def flat(moves):
+    return [x for m in moves for x in ((m,) if isinstance(m, str) else m)]
+
+
+PIECE_MAX_S = 60.0   # no piece is longer than this (tests): Dec 15 the 2-minute takes overloaded the headset
+
+
+PARTS = {}   # take id -> ids of its parts (filled by take())
+
+
+def take(tid, title, hands, first, intro, pose, moves, extra, one_hand=False, where=None):
+    """SWEEPS rows for one staged take, one row per part (ids tid_1, tid_2, ... when cut, else tid)."""
+    pieces = [[m] if isinstance(m, str) else list(m) for m in moves]
+    n, rows = len(pieces), []
+    for k, ms in enumerate(pieces, 1):
+        pid = tid if n == 1 else f"{tid}_{k}"
+        sc = staged(first, pose, ms, one_hand, where, header=k == 1)
+        say = f"{intro} {staged_setup(first, pose, one_hand, where)}" if k == 1 else ""
+        ex = dict(extra, **({"part": k, "parts": n, "take": tid} if n > 1 else {}))
+        if k > 1:       # hands already up: training carries each hand's side over from the piece before
+            ex["continues"] = rows[-1][0]
+        rows.append((pid, title + (f" ({k}/{n})" if n > 1 else ""), 0, hands,
+                     None if one_hand or k > 1 else first, say, sc, ex))
+    PARTS[tid] = [r[0] for r in rows]
+    return rows
+
+
+CENTER = {"left": (0.33, 0.5), "right": (0.67, 0.5)}
+
+
+def step_targets(script, first, one_hand=False, start=None):
+    """Where the hands should be after each spoken step, as (x, y) in the view (0..1, outside = beyond): the card
+    draws them as dots, like the eye calibration. A hand that is not listed is hidden behind the back."""
+    other = "left" if first == "right" else "right"
+    pos, out = {k: tuple(v) for k, v in (start or {}).items()}, []
+    for st in script:
+        if st[0] != "say":
+            continue
+        t = st[1].lower()
+        if not pos:
+            pos = {first: (0.5, 0.5) if one_hand else CENTER[first]}
+        elif t.startswith(other) and " hand in" in t and not one_hand:
+            pos = dict(pos, **{other: CENTER[other]})
+        elif "cross your hands" in t or "over to the" in t or "cross them again" in t:
+            pos = {first: (CENTER[other][0], 0.42), other: (CENTER[first][0], 0.58)}
+        elif "goes below" in t:
+            pos = {first: (pos[first][0], 0.58), other: (pos[other][0], 0.42)}
+        elif "uncross" in t:
+            pos = dict(CENTER)
+        elif "above the top edge" in t:
+            pos = {k: (x, -0.04) for k, (x, _) in pos.items()}
+        elif "top edge" in t:
+            pos = {k: (x, 0.08) for k, (x, _) in pos.items()}
+        elif "bottom edge" in t:
+            pos = {k: (x, 0.92) for k, (x, _) in pos.items()}
+        elif "lap" in t or "knees" in t:
+            pos = {k: (x, 1.06) for k, (x, _) in pos.items()}
+        elif "outside your view" in t and len(pos) == 2:
+            pos = {"left": (-0.05, 0.5), "right": (1.05, 0.5)}
+        elif "outside your view" in t:
+            pos = {k: (-0.05 if x < 0.5 else 1.05, y) for k, (x, y) in pos.items()}
+        elif "left and right edges" in t or "side edges" in t:
+            pos = {k: (0.06 if k == "left" else 0.94, y) for k, (_, y) in pos.items()}
+        elif one_hand and "edge of your view" in t:
+            pos = {first: (0.94 if other == "right" else 0.06, 0.5)}
+        elif "center" in t or "middle" in t or "back in" in t or "bring them back" in t:
+            pos = {k: ((0.5, 0.5) if one_hand else CENTER[k]) for k in pos}
+        out.append({k: [round(x, 2), round(y, 2)] for k, (x, y) in pos.items()})
+    return out
 
 
 def staged_intro(n, what, kind="Sweep"):
     """Starts with a short look around: minutes of a still head sent SteamVR to standby (Dec 15)."""
-    return f"{kind} {n}, {what}. Look around for a moment, then face forward. Hands behind your back."
+    return f"{kind} {n}, {what}. Look around for a moment, then face forward."
 
 
 def script_texts(script):
     return [x[1] for x in script if x[0] == "say"]
+
+
+SPEECH_WPS = 2.1     # words a second at Kokoro speed 0.85 (bm_fable)
+
+
+def real_seconds(script):
+    """Expected length with the real speech time (each step waits for its sentence)."""
+    return sum(len(x[1].split()) / SPEECH_WPS + 0.4 if x[0] == "say" else 3.2 if x[0] == "count"
+               else x[1] if x[0] == "wait" else 0.45 for x in script)
 
 
 def script_seconds(script, say_s=4.0):
@@ -235,56 +333,62 @@ def script_seconds(script, say_s=4.0):
 
 
 BOTH = {"left": "cameras", "right": "cameras"}
-SWEEPS = [  # (id, title, seconds, hands, first, intro (spoken before the clip), cues, extra)
-    ("quick_palms", "Palms", 0, BOTH, "right", staged_intro(1, "palms"),
-     staged("right", "open, palm facing you", QUICK_MOVES), {"motion": "sweep_quick"}),
-    ("quick_backs", "Backs", 0, {"left": "away", "right": "away"}, "left", staged_intro(2, "backs"),
-     staged("left", "open, back of the hand facing you", QUICK_MOVES), {"motion": "sweep_quick"}),
-    ("both_shapes", "Hand shapes", 0, BOTH, "right", staged_intro(2, "hand shapes"),
-     staged("right", "open, palm facing you", SHAPE_MOVES), {"motion": "sweep_shapes"}),
-    ("both_sweep_palms", "Both palms", 0, BOTH, "right", staged_intro(1, "palms"),
-     staged("right", "open, palm facing you", EDGE_MOVES), {"motion": "sweep_edges"}),
-    ("both_sweep_backs", "Both backs", 0, {"left": "away", "right": "away"}, "left", staged_intro(2, "backs"),
-     staged("left", "open, back of the hand facing you", EDGE_MOVES), {"motion": "sweep_edges"}),
-    ("both_sweep_fists", "Both fists", 0, {"left": "sideways", "right": "sideways"}, "right",
-     staged_intro(3, "fists"), staged("right", "making a fist, thumb towards you", FIST_MOVES),
-     {"motion": "sweep_edges", "fingers_up": ""}),
-    ("both_sweep_beyond", "Past the edges", 0, {"left": "down", "right": "down"}, "left",
-     staged_intro(4, "past the edges"), staged("left", "palm facing down, fingers pointing forward, away from you", BEYOND_MOVES),
-     {"motion": "sweep_beyond"}),
-    ("both_sweep_use", "Using the hands", 0, {"left": "away", "right": "away"}, "right",
-     staged_intro(5, "using your hands"), staged("right", "palm facing down, fingers pointing forward, away from you", USE_MOVES),
-     {"motion": "sweep_use"}),
-    ("r_cross_palm", "Right hand, other side", 0, {"right": "cameras"}, None,
-     staged_intro(1, "right hand on the other side", "One-hand sweep"),
-     staged("right", "open, palm facing you, fingers pointing up", cross_one_moves("right"), True,
-            "the center of your view"), {"motion": "sweep_cross_one", "where": "other_half"}),
-    ("l_cross_palm", "Left hand, other side", 0, {"left": "cameras"}, None,
-     staged_intro(2, "left hand on the other side", "One-hand sweep"),
-     staged("left", "open, palm facing you, fingers pointing up", cross_one_moves("left"), True,
-            "the center of your view"), {"motion": "sweep_cross_one", "where": "other_half"}),
-    ("r_cross_back_sweep", "Right back, other side", 0, {"right": "away"}, None,
-     staged_intro(3, "back of the right hand", "One-hand sweep"),
-     staged("right", "open, back of the hand facing you, fingers pointing up", cross_one_moves("right"), True,
-            "the center of your view"), {"motion": "sweep_cross_one", "where": "other_half"}),
-    ("l_cross_back_sweep", "Left back, other side", 0, {"left": "away"}, None,
-     staged_intro(4, "back of the left hand", "One-hand sweep"),
-     staged("left", "open, back of the hand facing you, fingers pointing up", cross_one_moves("left"), True,
-            "the center of your view"), {"motion": "sweep_cross_one", "where": "other_half"}),
-    ("both_cross_right_first", "Crossing, right first", 0, BOTH, "right",
-     staged_intro(1, "crossing hands, palms", "Crossing sweep"),
-     staged("right", "open, palm facing you, fingers pointing up", crossed_moves("right")),
-     {"motion": "sweep_crossed", "crossed": True}),
-    ("both_cross_left_first", "Crossing, left first", 0, {"left": "away", "right": "away"}, "left",
-     staged_intro(2, "crossing hands, backs", "Crossing sweep"),
-     staged("left", "open, back of the hand facing you, fingers pointing up", crossed_moves("left")),
-     {"motion": "sweep_crossed", "crossed": True}),
+BACKS = {"left": "away", "right": "away"}
+PALM, BACK = "open, palm facing you", "open, back of the hand facing you"
+UP = ", fingers pointing up"
+SWEEPS = [  # (id, title, seconds, hands, first, intro (spoken before the clip), clip script, extra); see take()
+    *take("quick_palms", "Palms", BOTH, "right", staged_intro(1, "palms"), PALM, QUICK_MOVES,
+          {"motion": "sweep_quick"}),
+    *take("quick_backs", "Backs", BACKS, "left", staged_intro(2, "backs"), BACK, QUICK_MOVES,
+          {"motion": "sweep_quick"}),
+    *take("both_shapes", "Hand shapes", BOTH, "right", staged_intro(2, "hand shapes"), PALM, SHAPE_MOVES,
+          {"motion": "sweep_shapes"}),
+    *take("both_sweep_palms", "Both palms", BOTH, "right", staged_intro(1, "palms"), PALM, EDGE_MOVES,
+          {"motion": "sweep_edges"}),
+    *take("both_sweep_backs", "Both backs", BACKS, "left", staged_intro(2, "backs"), BACK, EDGE_MOVES,
+          {"motion": "sweep_edges"}),
+    *take("both_sweep_fists", "Both fists", {"left": "sideways", "right": "sideways"}, "right",
+          staged_intro(3, "fists"), "making a fist, thumb towards you", FIST_MOVES,
+          {"motion": "sweep_edges", "fingers_up": ""}),
+    *take("both_sweep_beyond", "Past the edges", {"left": "down", "right": "down"}, "left",
+          staged_intro(4, "past the edges"), "palm facing down, fingers pointing forward, away from you",
+          BEYOND_MOVES, {"motion": "sweep_beyond"}),
+    *take("both_sweep_use", "Using the hands", BACKS, "right", staged_intro(5, "using your hands"),
+          "palm facing down, fingers pointing forward, away from you", USE_MOVES, {"motion": "sweep_use"}),
+    *take("r_cross_palm", "Right hand, other side", {"right": "cameras"}, "right",
+          staged_intro(1, "right hand on the other side", "One-hand sweep"), PALM + UP, cross_one_moves("right"),
+          {"motion": "sweep_cross_one", "where": "other_half"}, True, "the center of your view"),
+    *take("l_cross_palm", "Left hand, other side", {"left": "cameras"}, "left",
+          staged_intro(2, "left hand on the other side", "One-hand sweep"), PALM + UP, cross_one_moves("left"),
+          {"motion": "sweep_cross_one", "where": "other_half"}, True, "the center of your view"),
+    *take("r_cross_back_sweep", "Right back, other side", {"right": "away"}, "right",
+          staged_intro(3, "back of the right hand", "One-hand sweep"), BACK + UP, cross_one_moves("right"),
+          {"motion": "sweep_cross_one", "where": "other_half"}, True, "the center of your view"),
+    *take("l_cross_back_sweep", "Left back, other side", {"left": "away"}, "left",
+          staged_intro(4, "back of the left hand", "One-hand sweep"), BACK + UP, cross_one_moves("left"),
+          {"motion": "sweep_cross_one", "where": "other_half"}, True, "the center of your view"),
+    *take("both_cross_right_first", "Crossing, right first", BOTH, "right",
+          staged_intro(1, "crossing hands, palms", "Crossing sweep"), PALM + UP, crossed_moves("right"),
+          {"motion": "sweep_crossed", "crossed": True}),
+    *take("both_cross_left_first", "Crossing, left first", BACKS, "left",
+          staged_intro(2, "crossing hands, backs", "Crossing sweep"), BACK + UP, crossed_moves("left"),
+          {"motion": "sweep_crossed", "crossed": True}),
 ]
 SWEEP_MIN_SEEN = 0.30   # a sweep passes "hand seen" when one slam camera sees a hand in 30% of its sampled frames
 
 
 def is_sweep(shot):
     return str(shot.get("extra", {}).get("motion", "")).startswith("sweep")
+
+
+def continues(shot):
+    """A later piece of a take: the hands are already up, it starts right after the piece before."""
+    return bool(shot.get("extra", {}).get("continues"))
+
+
+def more_follow(shot):
+    ex = shot.get("extra", {})
+    return ex.get("part", 1) < ex.get("parts", 1)
 
 
 REF = dict(id="ref", text="No hands. Both hands down and out of view, keep still.",
@@ -326,9 +430,14 @@ GUEST_NODES = ("0", "3")                    # their nodes on the Frame, used whe
 GUEST_FPS = 30                              # one lit frame per group of three (HANDOVER.md, frame timing)
 BUSY_PHRASE = ("Another app is using a lot of the headset's power. Please close it, for a smooth recording and a "
                "steady picture.")
+CAMERA_LOST = ("The cameras stopped, maybe the headset went to standby. Move your head a little and look around. "
+               "I'll wait.")
+CAMERA_BACK = "The cameras are back. We'll do that take again."
 PHRASES = (BRIEF, BUSY_PHRASE, "3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
            "That was the last shot. Thank you.", "Once more, please.", "Look straight ahead. Both hands down, out of view.",
-           "Group done.")
+           "Group done.", "Hold still.", CAMERA_LOST, CAMERA_BACK,
+           "The cameras did not come back. The recording stops here. What was recorded is kept.",
+           "The camera connection was lost. The recording stops here. What was recorded is kept.")
 AUTO_PAUSE_S = 4.0   # after the spoken instruction, time to get into position (user rule: no per-shot "ready")
 READY_TIMEOUT_S = 20.0   # --start hand: the countdown starts anyway after this long
 READY_SAMPLES = 3        # --start hand: this many still looks in a row (4 a second) start the countdown
@@ -354,8 +463,17 @@ def build_shots():
                     cues.append((round(t, 1), x[1]))
                 t += 4.0 if x[0] == "say" else 3.0 if x[0] == "count" else x[1] if x[0] == "wait" else 0.3
         ex = dict(extra, cues=[[t, c] for t, c in cues], **({"first": first} if first else {}))
+        prev = ex.get("continues")
+        start = next((s["targets"][-1] for s in shots if s["id"] == prev and s.get("targets")), None) if prev else None
+        if prev and not script_texts(script):
+            start = None
+        tg = step_targets(script, first or next(iter(hands)), len(hands) == 1, start) if script else None
+        if start:
+            ex_start = {k: list(v) for k, v in start.items()}
         shots.append(dict(id=key, title=title, seconds=sec, hands=hands, text=text, side_check=False, extra=ex,
-                          cues=[dict(t=t, text=c) for t, c in cues], **({"script": script} if script else {})))
+                          cues=[dict(t=t, text=c) for t, c in cues],
+                          **({"script": script, "targets": tg} if script else {}),
+                          **({"start_targets": ex_start} if script and start else {})))
     return shots
 
 
@@ -618,6 +736,7 @@ class Session:
         self.kept, self.retakes = [], 0
         self.expect_cameras, self.group, self.attempt, self.no_hand_streak = expect_cameras, group, 0, 0
         self.view_resets = 0
+        self.keep_all = False
         self.start_mode, self.ready_timeout, self.watch = "timer", READY_TIMEOUT_S, None
         self.cue = None
         self.hint = None
@@ -634,6 +753,54 @@ class Session:
             rp.tone(1100, 80)
             rp.speak(t)
 
+    STALL_S = 3.0      # no frame for this long: cameras lost (standby turns them off)
+    DARK_CHECKS = 3    # this many black looks in a row (one a second): cameras off
+
+    def cams_problem(self):
+        """None while the cameras deliver, else why not: "closed", "no frames", "dark". Dec 15: in SteamVR standby
+        the cameras stopped and the run went on without a word."""
+        if self.recv.closed.is_set():
+            return "closed"
+        t = getattr(self.recv, "last_frame_t", None)
+        if t is not None and time.monotonic() - t > self.STALL_S:
+            return "no frames"
+        now = time.monotonic()
+        if now - getattr(self, "_dark_t", 0) >= 1.0 and hasattr(self.recv, "snapshot"):
+            self._dark_t = now
+            dark = True
+            for n in (self.watch or list(getattr(self.recv, "recent", {}))[:2]):
+                try:
+                    snap = self.recv.snapshot(int(n))
+                except Exception:
+                    snap = None
+                if snap is None or any(snap[2][::4099]):
+                    dark = False
+                    break
+            self._dark_n = getattr(self, "_dark_n", 0) + 1 if dark else 0
+        return "dark" if getattr(self, "_dark_n", 0) >= self.DARK_CHECKS else None
+
+
+    def wait_cameras(self, limit=60.0, sleep=time.sleep):
+        """Says what happened, shows it, and waits for frames to come back. True when they did."""
+        self.phase = "camera_lost"
+        self.status("Cameras stopped: waiting for them", final=False)
+        self.say(CAMERA_LOST)
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if self.recv.closed.is_set():
+                return False
+            if not self.cams_problem():
+                s = self.shots[self.i] if self.i < len(self.shots) else None
+                if s is not None and continues(s):       # hands came down: the rest of that take is skipped
+                    while self.i < len(self.shots) and continues(self.shots[self.i]):
+                        self.manifest.setdefault("skipped", []).append(dict(id=self.shots[self.i]["id"],
+                                                                            why="camera"))
+                        self.i += 1
+                self.say(CAMERA_BACK)
+                return True
+            sleep(0.5)
+        return False
+
     def say(self, text):
         print("   " + text, flush=True)
         if not self.quiet:
@@ -647,18 +814,35 @@ class Session:
         s = self.shots[self.i] if self.i < len(self.shots) else None
         L = self.last if self.phase in ("recorded", "kept", "again") else None
         hint = self.hint if self.phase == "waiting" else None
-        st = dict(done=self.done, seq=self.seq, index=self.i + 1, total=len(self.shots), shot=s and s["id"], phase=self.phase,
+        key = (self.phase, self.i, self.cue, getattr(self, "step", None))
+        if key != getattr(self, "since_key", None):
+            self.since_key, self.since = key, time.time()
+        st = dict(since=self.since, staged=bool(s and s.get("script")), done=self.done, seq=self.seq, index=self.i + 1, total=len(self.shots), shot=s and s["id"], phase=self.phase,
                   instruction=s and s["text"], title=s and s["title"], seconds=s and s["seconds"],
                   hands=s and s["hands"], group=self.group, cue=self.cue,
                   cues=[c["text"] for c in s.get("cues", [])] if s else [], attempt=self.attempt, kept=len(self.kept),
                   kept_ids=list(self.kept), ok=L and L["ok"],
                   failed=[c[0] for c in L["checks"] if c[1] is False] if L else [], hint=hint, time=time.time(),
-                  text=text)
+                  text=text, step=getattr(self, "step", None),
+                  part=s and s.get("extra", {}).get("part"), parts=s and s.get("extra", {}).get("parts"),
+                  piece=bool(s and continues(s)), says=len(script_texts(s.get("script") or [])) if s else 0,
+                  more=bool(s and more_follow(s)), targets=self.targets_now(s))
         tmp = os.path.join(self.sdir, "status.json.tmp")
         with open(tmp, "w") as f:
             json.dump(st, f, indent=1)
         os.replace(tmp, os.path.join(self.sdir, "status.json"))
         print(text, flush=True)
+
+    def targets_now(self, s):
+        """Where the card's dots are: the current cue's, the last one while saving, the hands' place before a later
+        piece starts; None = hands behind the back."""
+        if not s or not s.get("targets"):
+            return None
+        if self.cue is not None and self.cue < len(s["targets"]):
+            return s["targets"][self.cue]
+        if self.phase in ("saving", "recorded", "kept"):
+            return s["targets"][-1]
+        return s.get("start_targets")
 
     def announce(self):
         if self.i >= len(self.shots):
@@ -667,8 +851,9 @@ class Session:
             return "All shots done."
         s = self.shots[self.i]
         self.phase = "ready"
+        self.status(f"{s['id']}: listen", final=False)      # the card shows the text WHILE it is said
         print("\n" + "=" * 70 + f"\n  [{self.i + 1}/{len(self.shots)}] {s['id']}: {s['text']}\n" + "=" * 70, flush=True)
-        if not self.quiet:
+        if not self.quiet and s["text"]:
             rp.speak(s["text"])
         return f"Shot {self.i + 1}/{len(self.shots)} {s['id']} ({s['seconds']} s): {s['text']}  -> go when in position"
 
@@ -676,6 +861,8 @@ class Session:
         s = self.shots[self.i]
         pdir = os.path.join(self.sdir, s["id"])
         shutil.rmtree(pdir, ignore_errors=True)
+        if continues(s):
+            return self.record_staged(s, pdir, auto)
         self.phase = "countdown"
         self.status(f"{s['id']}: 3, 2, 1", final=False)
         if not self.quiet:
@@ -691,7 +878,7 @@ class Session:
         t0 = time.time()
         cues, k = s.get("cues") or [], 0
         try:
-            while time.time() - t0 < s["seconds"] and not self.recv.closed.is_set():
+            while time.time() - t0 < s["seconds"] and not self.cams_problem():
                 while k < len(cues) and time.time() - t0 >= cues[k]["t"]:
                     self.cue = k
                     self.status(f"{s['id']}: cue {k}", final=False)
@@ -725,10 +912,11 @@ class Session:
         t0, done, k = time.time(), [], 0
         try:
             for step in s["script"]:
-                if self.recv.closed.is_set():
+                if self.cams_problem():
                     break
                 if step[0] == "say":
                     self.cue = k
+                    self.step = "listen"
                     done.append([round(time.time() - t0, 2), step[1]])
                     self.status(f"{s['id']}: cue {k}", final=False)
                     k += 1
@@ -736,20 +924,30 @@ class Session:
                         rp.speak(step[1])
                 elif step[0] == "wait":
                     time.sleep(step[1] * scale)
-                elif step[0] == "count" and not self.quiet:
-                    self.count()
+                elif step[0] == "count":
+                    self.step = "count"
+                    self.status(f"{s['id']}: hold, 3 2 1", final=False)
+                    if not self.quiet:
+                        self.count()
+                    self.step = "move"
                 elif step[0] == "beep" and not self.quiet:
                     rp.tone(1100, 120)
         finally:
             res = self.recv.stop_recording()
             self.cue = None
+            self.step = None
         self.shots[self.i] = s = dict(s, extra=dict(s["extra"], cues=done, planned_cues=s["extra"]["cues"]))
-        if not self.quiet:
+        self.phase = "saving"
+        self.status(f"{s['id']}: saving", final=False)
+        if not self.quiet and not more_follow(s):    # two low beeps: the take is done (not between pieces)
             rp.tone(660, 250)
             rp.tone(660, 250)
         return self.after_clip(s, pdir, res, auto)
 
     def after_clip(self, s, pdir, res, auto):
+        if self.phase != "saving":
+            self.phase = "saving"
+            self.status(f"{s['id']}: saving", final=False)
         frames = clip_frames(pdir, pairs=12 if is_sweep(s) else 4) if sum(res["counts"].values()) else {}
         grids = clip_grids(frames)
         checks = check_shot(s, res["counts"], grids, self.ref, self.templates, read_ir(), self.light,
@@ -760,7 +958,7 @@ class Session:
         ok = all(c[1] is not False for c in checks)
         self.last = dict(res=res, grids=grids, checks=checks, ok=ok)
         self.phase = "recorded"
-        if ok:
+        if ok and not more_follow(s):
             self.say("Check passed.")
         elif not auto:
             self.say("Please check this one.")
@@ -869,14 +1067,27 @@ class Session:
         if self.i >= len(self.shots):
             self.status(self.announce())
             return "finished"
+        piece = continues(self.shots[self.i])
         self.status(self.announce())
-        sleep(pause)
-        if self.start_mode == "hand":
-            self.hint = None
-            self.last_ready = self.wait_ready(self.shots[self.i], sleep=sleep)
+        if not piece:                   # a later piece starts at once: the hands are up and holding still
+            sleep(pause)
+            # Not for staged takes: they start with the hands behind the back, so "wait for the hand" would only
+            # stand still for 20 seconds (found Dec 15 evening).
+            if self.start_mode == "hand" and not self.shots[self.i].get("script"):
+                self.hint = None
+                self.last_ready = self.wait_ready(self.shots[self.i], sleep=sleep)
         self.status(self.record(auto=True))
         s, L = self.shots[self.i], self.last
+        why = self.cams_problem()
+        if why:                         # standby or lost cameras: the take is set aside and done again
+            self.set_aside("camera: " + why)
+            return "camera"
         failed = {c[0] for c in L["checks"] if c[1] is False}
+        if piece or self.keep_all:
+            failed_ = failed
+            failed = set()              # no retake in the middle of a take: kept with its checks
+        else:
+            failed_ = failed
         if "view" in failed and s["id"] != "ref" and self.view_resets < 2:
             self.set_aside("auto-view")
             self.retakes += 1
@@ -894,6 +1105,7 @@ class Session:
             self.status(f"{s['id']}: once more ({', '.join(sorted(failed))})")
             self.say("Once more, please.")
             return "next"
+        failed = failed_
         self.no_hand_streak = self.no_hand_streak + 1 if "hand seen" in failed else 0
         self.keep()
         self.phase = "kept"
@@ -901,7 +1113,7 @@ class Session:
         self.status(f"{s['id']}: kept" + (f" with failed checks ({', '.join(sorted(failed))})" if failed else ""))
         self.i += 1                     # no extra beep here: "Check passed." says it, and beeps mean steps (user)
         sleep(0.8)
-        if self.no_hand_streak >= 2:
+        if self.no_hand_streak >= 2 and not self.keep_all:
             return "paused"
         return "finished" if self.i >= len(self.shots) else "next"
 
@@ -970,7 +1182,7 @@ def group_ids(key, person=None):
             m = re.match(r"p(\d+)$", person or "")
             if m and int(m.group(1)) % 2 == 0:
                 ids = [SWAP_FIRST.get(i, i) for i in ids]
-            return ["ref"] + ids
+            return ["ref"] + [p for i in ids for p in PARTS.get(i, [i])]
     raise KeyError(key)
 
 
@@ -1115,12 +1327,15 @@ def run(args):
         sess = Session(sdir, args.light, shots, recv, comp, roles, quiet=args.quiet, tags=tags,
                        expect_cameras=len(nodes) if nodes else None, group=args.group)
         sess.start_mode, sess.ready_timeout, sess.watch = args.start, args.ready_timeout, nodes
+        sess.keep_all = args.keep_all
         threading.Thread(target=fifo_reader, args=(q, ctl, stop), daemon=True).start()
         if not args.no_stdin:
             threading.Thread(target=reader, args=(q, sys.stdin), daemon=True).start()
-        if args.brief and not args.quiet:
-            print("   " + BRIEF, flush=True)
-            rp.speak(BRIEF)
+        if args.brief:
+            sess.phase = "brief"
+            sess.status(BRIEF, final=False)
+            if not args.quiet:
+                rp.speak(BRIEF)
         while args.auto:
             try:
                 cmd = q.get_nowait().strip().lower()
@@ -1132,11 +1347,18 @@ def run(args):
             if recv.closed.is_set():
                 print("Camera connection lost.", file=sys.stderr)
                 outcome, rc = "camera lost", 1
+                sess.say("The camera connection was lost. The recording stops here. What was recorded is kept.")
                 break
             if shutil.disk_usage(sdir).free < args.min_free_gb * 1e9:
                 outcome, rc = "disk full", 3
                 break
             r = sess.auto_shot(pause=args.pause)
+            if r == "camera":
+                if not sess.wait_cameras():
+                    outcome, rc = "camera lost", 1
+                    sess.say("The cameras did not come back. The recording stops here. What was recorded is kept.")
+                    break
+                continue
             if r == "finished":
                 outcome = "finished"
                 sess.say("Group done.")
@@ -1236,6 +1458,8 @@ def main(argv=None):
     r.add_argument("--group", choices=[g[0] for g in GROUPS + LEGACY_GROUPS],
                    help="one shot group (the app's groups 1-6, or the old hold groups h1-h8), ref first")
     r.add_argument("--brief", action="store_true", help="say the rules for every take once, before the first take")
+    r.add_argument("--keep-all", action="store_true", help="dry run with nobody in the headset: keep every take, no "
+                   "retakes, no stop when no hand is seen")
     r.add_argument("--auto", action="store_true", help="hands-free: instruction, pause, 3-2-1, clip, check, next")
     r.add_argument("--pause", type=float, default=AUTO_PAUSE_S, help="--auto: seconds to get into position")
     r.add_argument("--start", choices=("timer", "hand"), default="timer",

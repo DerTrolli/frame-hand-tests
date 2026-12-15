@@ -41,6 +41,21 @@ Storage: *Storage and SD card* shows the free space (about 8 GB per person for g
 sessions to the SD card: copy, sha256 check of every file, then delete on the headset. It waits while the headset is
 worn (proximity sensor), so press *Move* and take the headset off.
 
+## Takes, pieces and the card (0.4.0)
+
+- A take's setup is said before its recording starts; the recording holds only short cues and the moves.
+- Each take is cut into pieces, one file each (for example palms near, then palms far). Between pieces the hands stay
+  up and hold still for a moment, the file closes, and the next piece starts at once (`extra.continues` names the
+  piece before; only the first piece has `extra.first`). No piece is longer than a minute.
+- The floating card shows, for every step: a progress bar for the group, the spoken text, where the hands go (blue L,
+  orange R dots), a status bar with a running clock, and a bar for how far the take is.
+- Camera loss or SteamVR standby is said aloud and shown on the card. The run waits up to a minute for the cameras;
+  a cut take whose cameras stopped skips its remaining pieces. The standby timeout is raised only with the
+  `keepawake` setting or `record --keepawake`.
+- `handrec.py record --group 1 [--keep-all] [--keepawake] [--minutes N]` runs groups with the card and voice but no
+  menu (checks over SSH). `--keep-all` is the dry run with nobody in the headset: every take is kept, no retakes.
+  The panel helper logs `card <shown> <degrees from the gaze>` once a second into the journal.
+
 ## Data
 
 Every group is one session, in the layout training reads (`record_shots.py`, see
