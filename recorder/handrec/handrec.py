@@ -661,9 +661,16 @@ class App:
     def screen_done(self, cv):
         kept = sum(r[0] for r in self.results.values())
         why = {"no hands": "Paused: no hands were seen in two shots in a row.",
+               "standby": "Stopped: the headset went to standby, so the cameras were off. Put it on and try again.",
+               "cameras off": "Stopped: the cameras did not start. Put the headset on, look around, and try again.",
                "stopped": "Stopped.", "disk full": "Stopped: the headset is full. Move recordings to the SD card.",
                "camera lost": "Stopped: the cameras went away. Try again.",
                "failed": "Stopped: the recorder did not start. Try again."}.get(self.last_outcome, "")
+        if not kept:
+            y = self.header(cv, "Nothing recorded" if self.last_outcome != "stopped" else "Stopped",
+                            f"{self.who()}. Nothing was saved. {why}")
+            return [("groups", 60, 420, 560, 130, "Try again", "same person and room"),
+                    ("finish", 660, 420, 560, 130, "Finish", "next person or room", "on")]
         y = self.header(cv, "Saved", f"{self.who()}. {kept} shots in {len(self.results)} group{'s' if len(self.results) != 1 else ''} are saved. {why}")
         line = ", ".join(f"group {g}: {r[0]} of {r[1]}" for g, r in sorted(self.results.items()))
         cv.paragraph(self.a.font("dim"), 60, y, line, theme.MENU_W - 120)
@@ -868,8 +875,6 @@ class App:
 
     def show_card(self, st, group_pos=None):
         with self.lock:
-            if self.standby and not st.get("alert"):
-                st = dict(st, alert=self.STANDBY_ALERT)
             p = self._png(self.draw_card(st, group_pos, now=time.time()), "card")
             self.panel.send("card " + p)
             if self.dash_open:
@@ -1067,7 +1072,9 @@ class App:
             self.screen = "done"
             self.show()
             self.panel.send("open")
-            self.say({"finished": texts.ALL_DONE, "no hands": texts.PAUSED}.get(self.last_outcome, texts.BREAK))
+            nothing = not sum(r[0] for r in self.results.values())
+            self.say(texts.NOTHING if nothing and self.last_outcome != "finished" else
+                     {"finished": texts.ALL_DONE, "no hands": texts.PAUSED}.get(self.last_outcome, texts.BREAK))
 
     def voice_wait(self, limit=60):
         """Until the app's voice has finished speaking (not only taken the sentence off the queue: Dec 15 the
@@ -1116,8 +1123,14 @@ class App:
         try:
             man = json.load(open(os.path.join(out, "manifest.json")))
         except (OSError, ValueError):
-            self.results[g] = (0, len(rs.group_ids(g)), "failed")
-            return "failed"
+            try:
+                tail = open(os.path.join(self.rt, "recorder.log")).read()[-2000:]
+            except OSError:
+                tail = ""
+            why = ("standby" if self.standby else "cameras off" if "no camera connection" in tail else "failed")
+            log(f"recorder ended without a manifest: {why}")
+            self.results[g] = (0, len(rs.group_ids(g)), why)
+            return why
         kept = len([p for p in man.get("poses", []) if p["id"] != "ref"])
         self.results[g] = (kept, len(rs.group_ids(g)) - 1, man.get("outcome", "quit"))
         return man.get("outcome", "quit")
@@ -1131,10 +1144,11 @@ class App:
         elif ev[0] == "worn" and len(ev) == 2:
             self.worn = ev[1] == "1"
         elif ev[0] == "standby" and len(ev) == 2:
+            # Logged only. Dec 15 run B: SteamVR sent "not worn" and "enter standby" while Trolli wore the headset
+            # and used the menu, and the card showed a false alarm. Whether the cameras deliver is decided by the
+            # recorder itself (frames and brightness), which puts its own alert on the card.
             self.standby = ev[1] == "1"
-            log(f"standby {ev[1]}")
-            if self.screen == "running" and self.card_state is not None:
-                self.show_card(self.card_state, self.card_pos)
+            log(f"standby {ev[1]} (SteamVR event; not shown)")
         elif ev[0] == "dashboard" and len(ev) == 2:
             self.dash_open = ev[1] == "1"
             if self.dash_open and self.screen == "running" and self.card_state is not None:
@@ -1340,14 +1354,19 @@ def cmd_record(args):
             if not app.handle(ev):
                 app.stop_requested = True
     threading.Thread(target=pump, daemon=True).start()
-    if args.minutes:
-        threading.Timer(args.minutes * 60, lambda: setattr(app, "stop_requested", True)).start()
+    timer = None
+    if args.minutes:          # a daemon timer: the command ends with the run, not when the time box runs out
+        timer = threading.Timer(args.minutes * 60, lambda: setattr(app, "stop_requested", True))
+        timer.daemon = True
+        timer.start()
     signal.signal(signal.SIGTERM, lambda *_: setattr(app, "stop_requested", True))
     try:
         app.run_groups(list(args.group))
         app.voice_wait()
     finally:
         done.set()
+        if timer:
+            timer.cancel()
         panel.close()
     log(f"run ended: {app.last_outcome}; results {app.results}")
     return 0 if app.last_outcome == "finished" else 1

@@ -1201,6 +1201,25 @@ CALM = {"vrcompositor", "vrserver", "vrmonitor", "vrwebhelper", "vrdashboard", "
         "steamwebhelper", "handrec-panel"}
 
 
+STEAMVR_PARTS = ("xrservice", "vrserver", "vrcompositor", "vrmonitor", "vrdashboard", "vrstartup", "steamvr",
+                 "fht_", "handrec")
+
+
+def calm_process(proc, pid, name):
+    """SteamVR's own processes (their main thread can carry a thread name such as XRServiceLoopTh, Dec 15 dry run),
+    the hand tracker and our tools never count as "another app"."""
+    if name in CALM or name.startswith("kworker"):
+        return True
+    low = name.lower()
+    if any(p in low for p in STEAMVR_PARTS):
+        return True
+    try:
+        exe = open(os.path.join(proc, pid, "cmdline"), "rb").read().split(b"\0")[0].decode(errors="replace").lower()
+    except OSError:
+        return False
+    return any(p in os.path.basename(exe) for p in STEAMVR_PARTS)
+
+
 def busy_apps(seconds=1.0, limit=15.0, proc="/proc", sleep=time.sleep):
     """[(name, percent of one core)] of other programs busy right now (Dec 15: a Firefox tab using 60% of a core plus a
     recording made SteamVR's compositor miss its deadline). SteamVR, audio and our own tools are not counted."""
@@ -1213,6 +1232,8 @@ def busy_apps(seconds=1.0, limit=15.0, proc="/proc", sleep=time.sleep):
                 raw = open(os.path.join(proc, pid, "stat")).read()
                 name = raw[raw.index("(") + 1:raw.rindex(")")]
                 f = raw[raw.rindex(")") + 2:].split()
+                if calm_process(proc, pid, name):
+                    continue
                 out[pid] = (name, int(f[11]) + int(f[12]))
             except (OSError, ValueError, IndexError):
                 pass

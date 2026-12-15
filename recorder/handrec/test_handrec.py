@@ -686,16 +686,17 @@ class Card(unittest.TestCase):
             a.draw_card(st, (1, 1), now=time.time())
             self.assertTrue(a.draw_card(self.state("quick_palms_1", "saving", 6), (1, 1)))
 
-    def test_standby_event_puts_an_alert_on_the_card(self):
+    def test_standby_event_alone_does_not_alarm(self):
+        """A SteamVR standby event while worn was a false alarm (Dec 15 run B): the card follows the recorder."""
         with tempfile.TemporaryDirectory() as td:
             a = self.app(td)
             a.screen, a.card_state, a.card_pos = "running", self.state("quick_palms_1", "recording", 2), (1, 1)
-            n = len(a.panel.sent)
             a.handle(["standby", "1"])
             self.assertTrue(a.standby)
-            self.assertTrue(any(x.startswith("card ") for x in a.panel.sent[n:]))
-            a.handle(["standby", "0"])
-            self.assertFalse(a.standby)
+            seen = []
+            a.draw_card = lambda st, pos, now=None: seen.append(st) or handrec.App.draw_card(a, st, pos, now)
+            a.show_card(a.card_state, (1, 1))
+            self.assertFalse(seen[-1].get("alert"))
 
     def test_dashboard_copy_only_while_open(self):
         with tempfile.TemporaryDirectory() as td:
@@ -734,3 +735,16 @@ class Voice(unittest.TestCase):
                   rs.CAMERA_BACK, "Three.", "Two.", "One.", "Go.", "Check passed.", "Group done.",
                   "Once more, please."):
             self.assertIn(t, have)
+
+
+class DoneScreen(unittest.TestCase):
+    def test_nothing_recorded_says_so_and_why(self):
+        with tempfile.TemporaryDirectory() as td:
+            os.environ["HANDREC_RUNTIME"] = td
+            a = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False,
+                            settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
+                            tracker=lambda *_: None, tracker_on=True, is_installed=lambda t: False)
+            a.person, a.results, a.last_outcome = "p0", {"6": (0, 6, "standby")}, "standby"
+            a.screen = "done"
+            a.show()
+            self.assertEqual({b.id for b in a.buttons}, {"groups", "finish"})     # no "Saved", nothing to delete

@@ -191,7 +191,8 @@ class EndToEnd(unittest.TestCase):
 class Busy(unittest.TestCase):
     def test_busy_apps_ignores_steamvr_and_counts_others(self):
         with tempfile.TemporaryDirectory() as td:
-            ticks = {"1": ["vrcompositor", 0], "2": ["firefox", 0], "3": ["Isolated Web Co", 0], "4": ["sleepy", 0]}
+            ticks = {"1": ["vrcompositor", 0], "2": ["firefox", 0], "3": ["Isolated Web Co", 0], "4": ["sleepy", 0],
+                     "5": ["XRServiceLoopTh", 0]}
 
             def write():
                 for pid, (name, t) in ticks.items():
@@ -203,6 +204,7 @@ class Busy(unittest.TestCase):
 
             def advance(_):
                 ticks["1"][1] += hz          # 100% but SteamVR
+                ticks["5"][1] += hz // 2     # SteamVR's XRService main thread name (Dec 15 dry run)
                 ticks["2"][1] += hz // 2     # 50%
                 ticks["3"][1] += hz // 4     # 25%
                 ticks["4"][1] += 1           # ~1%
