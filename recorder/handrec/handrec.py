@@ -64,7 +64,7 @@ PROMPT_S = 6.0                                               # per shot on top o
 
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
-    DEFAULTS = dict(start="hand", pause=2.0, voice=True, room=0, keepawake=True)   # keepawake: user OK Dec 15 22:59 CET, runs only
+    DEFAULTS = dict(start="hand", pause=2.0, voice=True, room=0, keepawake=True, card="near")   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
         self.path = path or os.environ.get("HANDREC_CONFIG") or os.path.expanduser("~/.config/trolli-tools/handrec.json")
@@ -569,6 +569,11 @@ class App:
         for bid, x, yy, w, h in row(["set:voice:on", "set:voice:off"], 60, y + 34, 560, 90):
             on = bid.endswith("on")
             out.append((bid, x, yy, w, h, "On" if on else "Off", "", "on" if self.settings["voice"] == on else "normal"))
+        cv.text(f, 660, y, "Recording card")      # Trolli (B3): farther is nicer, but small rooms would clip walls
+        for bid, x, yy, w, h in row(["set:card:near", "set:card:far"], 660, y + 34, 560, 90):
+            k = bid.rsplit(":", 1)[1]
+            out.append((bid, x, yy, w, h, "Near" if k == "near" else "Far", "1.3 m" if k == "near" else "1.8 m",
+                        "on" if self.settings["card"] == k else "normal"))
         out.append(("home", 60, 680, 300, 90, "Back"))
         out.append(("quit_app", 920, 680, 300, 90, "Close the tab"))
         return out
@@ -936,7 +941,7 @@ class App:
         elif kind == "set":
             key, _, val = arg.partition(":")
             self.settings.set(key, {"start": val, "pause": float(val) if key == "pause" else val,
-                                    "voice": val == "on"}[key])
+                                    "voice": val == "on", "card": val}[key])
             self.show()
         elif bid == "start":
             self.new_visit()
@@ -1045,6 +1050,7 @@ class App:
         # it ends (the Dec 14 path that worked). Dec 15 the app stopped the tracker 20+ s before the recorder
         # listened: the camera connection never came and SteamVR went to standby soon after.
         was_on = self.tracker_on
+        self.panel.send("distance " + ("1.8" if self.settings["card"] == "far" else "1.3"))
         self.panel.send("place")
         awake = bool(self.settings["keepawake"])    # changes a SteamVR setting for the run: only when switched on
         self.awake, self.off_since, self.presence_alert = awake, None, None
@@ -1095,6 +1101,7 @@ class App:
                      {"finished": texts.ALL_DONE, "no hands": texts.PAUSED}.get(self.last_outcome, texts.BREAK))
 
     ASK_AFTER_S, STOP_AFTER_S, MOVING_S = 60.0, 120.0, 10.0
+    CLOCK_S = 5.0     # clock redraw between status changes (B3: one new picture a second was wasteful)
 
     def presence_check(self, now=None):
         """Keep-awake keeps the screens on even without anyone wearing the headset (burn-in, user's worry). SteamVR's
@@ -1184,7 +1191,7 @@ class App:
                     self.panel.send("place")        # each take's card in front of where the head looks now
                 self.show_card(st, pos)
                 shown = time.time()
-            elif self.presence_check() or time.time() - shown >= 1.0:   # the clock ticks: never looks frozen
+            elif self.presence_check() or time.time() - shown >= self.CLOCK_S:   # the clock ticks: never looks frozen
                 self.show_card(self.card_state, pos)
                 shown = time.time()
             time.sleep(0.1)

@@ -2,7 +2,7 @@
 //   - the dashboard tab "Trolli Tools" (menus; clicked with the hand laser while the tracker runs),
 //   - a floating card in front of the head (the current shot while recording, when there is no hand laser).
 // The app draws every picture as a PNG and sends one command per line on stdin; this helper answers on stdout.
-//   stdin:  menu <png> | card <png> | card-hide | place | open | keepawake on|off | quit
+//   stdin:  menu <png> | card <png> | card-hide | place | distance <m> | open | keepawake on|off | quit
 //   stdout: ready | click <x> <y> (pixels, origin top left) | dashboard 1|0 | worn 1|0 | standby 1|0 |
 //           activity <0-4> | moving | keepawake <seconds before> <seconds now> | card <shown 0|1> <degrees from gaze, -1> |
 //           error ... | bye
@@ -115,7 +115,8 @@ int restore_only() {
 }
 
 constexpr const char* kKey = "trolli.tools";
-constexpr float kDashWidthM = 2.0f, kCardWidthM = 1.0f, kCardDistM = 1.3f, kCardUpM = 0.08f;
+constexpr float kDashWidthM = 2.0f, kCardWidthM = 1.0f, kCardDistM = 1.3f, kCardUpM = 0.22f, kCardAlpha = 0.82f;
+// Up 0.22 m (was 0.08) and a little see-through: at the old height it covered half the hands (Trolli, B3).
 
 void say(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 void say(const char* fmt, ...) {
@@ -255,6 +256,7 @@ int main(int argc, char** argv) {
         if (oe == vr::VROverlayError_None) {
             ov->SetOverlayWidthInMeters(cards[i], kCardWidthM);
             ov->SetOverlaySortOrder(cards[i], 10);
+            ov->SetOverlayAlpha(cards[i], kCardAlpha);
         } else {
             say("error no card overlay: %s", ov->GetOverlayErrorNameFromEnum(oe));
             cards[i] = vr::k_ulOverlayHandleInvalid;
@@ -295,6 +297,12 @@ int main(int argc, char** argv) {
                 card_file.clear();
                 placer.placed = false;                       // the next card starts in front of the head again
                 for (auto h : cards) ov->HideOverlay(h);
+            } else if (c.verb == "distance" && !c.arg.empty()) {
+                const float d = std::strtof(c.arg.c_str(), nullptr);
+                if (d >= 0.8f && d <= 2.5f) {
+                    placer.dist = d;
+                    placer.gliding = placer.placed;          // glide to the new distance
+                }
             } else if (c.verb == "place") {
                 recenter = true;                             // a new take: glide back in front if looked away
             } else if (c.verb == "open") {

@@ -131,76 +131,71 @@ TWO_HANDS = [
 # move per instruction, each said in full and given time; a final hold. Every step waits until its sentence has been
 # said, so nothing is rushed; the manifest keeps the real time of every instruction (extra.cues).
 # User (Dec 15 21:09): "fingertips at the edge" fails at the bottom edge (fingers point up): say "hands at the edge".
-TRIANGLE = ("Now move both hands up, to the top edge of your view. Hands at the edge, not past it.",
-            "Now apart, hands at the left and right edges.",
-            "Now down, hands at the bottom edge.",
+# User (Dec 16 00:02 CET, B3): far too much text, comma chains; short sentences with full stops, card = voice.
+TRIANGLE = ("Both hands up. Top edge.",
+            "Apart. Left and right edges.",
+            "Down. Bottom edge.",
             "Back to the center.")
-TRIANGLE_AGAIN = ("Up, hands at the top edge.", "Apart, hands at the side edges.",
-                  "Down, hands at the bottom edge.", "Back to the center.")
+TRIANGLE_AGAIN = TRIANGLE
 
 
 # A take's moves come in PIECES (user, Dec 15 21:45 CET): each piece is its own file. Between pieces the recording
 # stops for a moment while the hands stay where they are ("Hold still"), then the next piece starts, e.g. palms near,
 # then palms far. Smaller files, a pause in the writing, and training data split by distance.
-def edge_moves(stretch="Now stretch your arms out, almost straight. Same hand shape."):
+def edge_moves(stretch="Stretch your arms out. Same hand shape."):
     """Near, then stretched arms (user, Dec 15 20:41 and 21:45)."""
     return (TRIANGLE, (stretch,) + TRIANGLE_AGAIN)
 
 
 EDGE_MOVES = edge_moves()
 # Stretched fists cannot tilt up: they face forward, as in a punch (user, Dec 15 21:09).
-FIST_MOVES = edge_moves("Now stretch your arms out, almost straight, fists facing forward, like a slow punch.")
+FIST_MOVES = edge_moves("Stretch your arms out. Fists forward, like a slow punch.")
 # Quick session (user, Dec 15 21:17): one triangle near, then stretched out and back. About a minute a take.
 QUICK_MOVES = EDGE_MOVES
-SHAPE_MOVES = (("Now make a fist with both hands, backs of the hands facing you.",
-                "Now open them, and tap thumb and index finger together, a few times.",
-                "Now point up with both index fingers."),
-               ("Now show both middle fingers.",
-                "Now thumbs up with both hands.",
-                "Now open your hands again, palms facing you."))
-BRIEF = ("Before we start, a few rules for every take. Each take starts with both hands hidden behind your back. I'll "
-         "bring in one hand, then the other. Keep the hand shape I name until I name a new one. Keep your head still "
-         "and look straight ahead, except when I ask you to look around. Hands at the edge means your hand touches "
-         "the edge of your view, not past it. Don't let your hands touch, unless I ask. A high beep means the next "
-         "step. Two low beeps mean the take is done.")
+SHAPE_MOVES = (("Make a fist. Backs facing you.",
+                "Open your hands. Tap thumb and index finger together.",
+                "Point up with both index fingers."),
+               ("Show both middle fingers.",
+                "Thumbs up.",
+                "Open your hands. Palms facing you."))
+BRIEF = ("A few rules for every take. Start with your hands behind your back. Keep the hand shape until I name a new "
+         "one. Look straight ahead. At the edge means at the edge of your view. Not past it. A high beep means the "
+         "next step. Two low beeps mean done.")
 # User (Dec 15 20:39-20:41): "relaxed" and "to the sides" were unclear (read as beside the head), and the loose-hand
 # takes were too long. Short, simple moves; "outside your view" only where the hands really leave it.
-BEYOND_MOVES = (("Now reach both hands forward, arms almost straight. Palms still facing down.",
-                "Now bring them back, to half arm's length."),
-                ("Now move both hands outwards, to your left and right, at the same height, until they are just "
-                "outside your view. Not further.",
-                "Bring them back in, to the center."))
-USE_MOVES = (("Now point straight ahead with both index fingers. Curl the other fingers in.",
-              "Now open your hands, and pinch thumb and index finger together. Then let go."),
-             ("Now turn both hands over, so your palms face up.",
-              "Now turn them back, so your palms face down."))
-
+BEYOND_MOVES = (("Reach forward. Arms almost straight. Palms down.",
+                 "Bring them back. Half arm's length."),
+                ("Move both hands out to the sides. Just outside your view.",
+                 "Back in. To the center."))
+USE_MOVES = (("Point forward with both index fingers.",
+              "Open your hands. Pinch thumb and index finger. Let go."),
+             ("Turn your hands over. Palms up.",
+              "Turn them back. Palms down."))
 
 
 def cross_one_moves(hand):
     other = "left" if hand == "right" else "right"
-    across = f"Now move your {hand} hand across, to the {other} edge of your view. Not past it."
+    across = f"Move your {hand} hand across. To the {other} edge of your view."
     return ((across,
-             "Stay on that side. Move it up, to the top edge.",
-             "Still on that side, down to the bottom edge.",
-             "Now bring it back to the center, at half arm's length."),
+             "Stay on that side. Up to the top edge.",
+             "Down to the bottom edge.",
+             "Back to the center."),
             (across,
-             "Now a little further, until it is just outside your view.",
-             "Bring it back in, close to your face, a hand's length away.",
-             "Now bring it back to the center, at half arm's length."))
+             "A little further. Just outside your view.",
+             "Back in. Close to your face.",
+             "Back to the center."))
 
 
 def crossed_moves(first):
+    """Crossing at chest height only: crossed arms raised to the top edge were hard (Trolli, B3)."""
     a, b = first, "left" if first == "right" else "right"
-    cross = (f"Now slowly cross your hands. Move your {a} hand over to the {b} side, above your {b} hand, "
-             "without touching it.")
-    return ((cross,
-             f"Now your {a} hand goes below. Move it down under your {b} hand, still crossed, still not touching.",
-             "Now slowly uncross them. Each hand goes back to its own side."),
-            (f"Cross them again, {a} hand above.",
-             "Stay crossed. Move both hands up, to the top edge.",
-             "Stay crossed. Now down, to the bottom edge.",
-             "Uncross them, each hand to its own side."))
+    return ((f"Cross your hands. {a.capitalize()} hand above. Don't touch.",
+             f"Now your {a} hand goes below.",
+             "Uncross. Each hand to its own side."),
+            ("Stretch your arms a bit further out.",
+             f"Cross them again. {a.capitalize()} hand above.",
+             f"Now your {a} hand goes below.",
+             "Uncross. Each hand to its own side."))
 
 
 MOVE_S = 4.0         # time to do a move after its sentence
@@ -218,23 +213,21 @@ def staged(first, pose, moves, one_hand=False, where=None, header=True):
         for m in flat(moves):
             st += [("say", m), ("wait", MOVE_S), ("beep",)]
         return st + [("say", "Hold still."), ("wait", 1.0)]
-    st = [("wait", 1.0), ("beep",), ("say", f"{first.capitalize()} hand in, {where}. Hold still."),
+    st = [("wait", 1.0), ("beep",), ("say", f"{first.capitalize()} hand in. Hold still."),
           ("wait", HOLD_S), ("count",), ("beep",)]
     if not one_hand:
-        st += [("say", f"{other.capitalize()} hand in, center {other}, same height."), ("wait", 2.0), ("beep",)]
+        st += [("say", f"{other.capitalize()} hand in. Same height."), ("wait", 2.0), ("beep",)]
     for m in flat(moves):
         st += [("say", m), ("wait", MOVE_S), ("beep",)]
     return st + [("say", "Hold still."), ("wait", 1.0)]   # then the two low beeps: take done
 
 
 def staged_setup(first, pose, one_hand=False, where=None):
+    """Said before the clip: two short sentences at most (Trolli, B3). The hand shape is in the take's title line."""
     other = "left" if first == "right" else "right"
-    where = where or f"the center {first} of your view"
-    t = (f"Hands behind your back. When the recording starts, bring your {first} hand into {where}, {pose}, at half "
-         "arm's length, not fully stretched out, and hold it still for a count of three.")
     if one_hand:
-        return t + f" Your {other} hand stays behind your back the whole time."
-    return t + f" Then bring your {other} hand in, center {other}, at the same height and distance."
+        return f"Only your {first} hand. Your {other} hand stays behind your back."
+    return f"{first.capitalize()} hand first, then {other}."
 
 
 def flat(moves):
@@ -309,8 +302,9 @@ def step_targets(script, first, one_hand=False, start=None):
 
 
 def staged_intro(n, what, kind="Sweep"):
-    """Starts with a short look around: minutes of a still head sent SteamVR to standby (Dec 15)."""
-    return f"{kind} {n}, {what}. Look around for a moment, then face forward."
+    """One short line naming the take and the hand shape, e.g. "Palms facing you." (the look-around before every
+    take is gone: keep-awake keeps SteamVR from standby during a run)."""
+    return what[0].upper() + what[1:] + "."
 
 
 def script_texts(script):
@@ -337,41 +331,41 @@ BACKS = {"left": "away", "right": "away"}
 PALM, BACK = "open, palm facing you", "open, back of the hand facing you"
 UP = ", fingers pointing up"
 SWEEPS = [  # (id, title, seconds, hands, first, intro (spoken before the clip), clip script, extra); see take()
-    *take("quick_palms", "Palms", BOTH, "right", staged_intro(1, "palms"), PALM, QUICK_MOVES,
+    *take("quick_palms", "Palms", BOTH, "right", staged_intro(1, "palms facing you"), PALM, QUICK_MOVES,
           {"motion": "sweep_quick"}),
-    *take("quick_backs", "Backs", BACKS, "left", staged_intro(2, "backs"), BACK, QUICK_MOVES,
+    *take("quick_backs", "Backs", BACKS, "left", staged_intro(2, "backs of your hands facing you"), BACK, QUICK_MOVES,
           {"motion": "sweep_quick"}),
-    *take("both_shapes", "Hand shapes", BOTH, "right", staged_intro(2, "hand shapes"), PALM, SHAPE_MOVES,
+    *take("both_shapes", "Hand shapes", BOTH, "right", staged_intro(2, "hand shapes. Start with palms facing you"), PALM, SHAPE_MOVES,
           {"motion": "sweep_shapes"}),
-    *take("both_sweep_palms", "Both palms", BOTH, "right", staged_intro(1, "palms"), PALM, EDGE_MOVES,
+    *take("both_sweep_palms", "Both palms", BOTH, "right", staged_intro(1, "palms facing you"), PALM, EDGE_MOVES,
           {"motion": "sweep_edges"}),
-    *take("both_sweep_backs", "Both backs", BACKS, "left", staged_intro(2, "backs"), BACK, EDGE_MOVES,
+    *take("both_sweep_backs", "Both backs", BACKS, "left", staged_intro(2, "backs of your hands facing you"), BACK, EDGE_MOVES,
           {"motion": "sweep_edges"}),
     *take("both_sweep_fists", "Both fists", {"left": "sideways", "right": "sideways"}, "right",
-          staged_intro(3, "fists"), "making a fist, thumb towards you", FIST_MOVES,
+          staged_intro(3, "fists. Thumbs towards you"), "making a fist, thumb towards you", FIST_MOVES,
           {"motion": "sweep_edges", "fingers_up": ""}),
     *take("both_sweep_beyond", "Past the edges", {"left": "down", "right": "down"}, "left",
-          staged_intro(4, "past the edges"), "palm facing down, fingers pointing forward, away from you",
+          staged_intro(4, "past the edges. Palms down, fingers forward"), "palm facing down, fingers pointing forward, away from you",
           BEYOND_MOVES, {"motion": "sweep_beyond"}),
-    *take("both_sweep_use", "Using the hands", BACKS, "right", staged_intro(5, "using your hands"),
+    *take("both_sweep_use", "Using the hands", BACKS, "right", staged_intro(5, "using your hands. Palms down, fingers forward"),
           "palm facing down, fingers pointing forward, away from you", USE_MOVES, {"motion": "sweep_use"}),
     *take("r_cross_palm", "Right hand, other side", {"right": "cameras"}, "right",
-          staged_intro(1, "right hand on the other side", "One-hand sweep"), PALM + UP, cross_one_moves("right"),
+          staged_intro(1, "right hand, other side. Palm facing you, fingers up"), PALM + UP, cross_one_moves("right"),
           {"motion": "sweep_cross_one", "where": "other_half"}, True, "the center of your view"),
     *take("l_cross_palm", "Left hand, other side", {"left": "cameras"}, "left",
-          staged_intro(2, "left hand on the other side", "One-hand sweep"), PALM + UP, cross_one_moves("left"),
+          staged_intro(2, "left hand, other side. Palm facing you, fingers up"), PALM + UP, cross_one_moves("left"),
           {"motion": "sweep_cross_one", "where": "other_half"}, True, "the center of your view"),
     *take("r_cross_back_sweep", "Right back, other side", {"right": "away"}, "right",
-          staged_intro(3, "back of the right hand", "One-hand sweep"), BACK + UP, cross_one_moves("right"),
+          staged_intro(3, "right hand, other side. Back facing you, fingers up"), BACK + UP, cross_one_moves("right"),
           {"motion": "sweep_cross_one", "where": "other_half"}, True, "the center of your view"),
     *take("l_cross_back_sweep", "Left back, other side", {"left": "away"}, "left",
-          staged_intro(4, "back of the left hand", "One-hand sweep"), BACK + UP, cross_one_moves("left"),
+          staged_intro(4, "left hand, other side. Back facing you, fingers up"), BACK + UP, cross_one_moves("left"),
           {"motion": "sweep_cross_one", "where": "other_half"}, True, "the center of your view"),
     *take("both_cross_right_first", "Crossing, right first", BOTH, "right",
-          staged_intro(1, "crossing hands, palms", "Crossing sweep"), PALM + UP, crossed_moves("right"),
+          staged_intro(1, "crossing. Palms facing you, fingers up"), PALM + UP, crossed_moves("right"),
           {"motion": "sweep_crossed", "crossed": True}),
     *take("both_cross_left_first", "Crossing, left first", BACKS, "left",
-          staged_intro(2, "crossing hands, backs", "Crossing sweep"), BACK + UP, crossed_moves("left"),
+          staged_intro(2, "crossing. Backs facing you, fingers up"), BACK + UP, crossed_moves("left"),
           {"motion": "sweep_crossed", "crossed": True}),
 ]
 SWEEP_MIN_SEEN = 0.30   # a sweep passes "hand seen" when one slam camera sees a hand in 30% of its sampled frames
@@ -391,7 +385,7 @@ def more_follow(shot):
     return ex.get("part", 1) < ex.get("parts", 1)
 
 
-REF = dict(id="ref", text="No hands. Both hands down and out of view, keep still.",
+REF = dict(id="ref", text="No hands. Hands down, out of view. Keep still.",
            hands={}, seconds=3, title="No hands", side_check=False, extra={})
 FIRST_SET = ("ref", "r_palm", "l_palm", "r_back", "l_back", "both_palms", "both_backs")
 # Groups for the in-headset app (recorder/handrec) and `run --group N`. Groups 1-5 are the short guest set (about 20
