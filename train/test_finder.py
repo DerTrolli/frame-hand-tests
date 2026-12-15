@@ -78,6 +78,15 @@ class Pieces(unittest.TestCase):
         one = [line([([10, 40, 22, 52], "hand", 0)])]
         plan, must = fd.take_plan(one, {"right": "cameras"}, rest)
         self.assertEqual(plan[("hand", 0)], -1)
+        # sweep: the same hand followed as two boxes one after the other (it left the view in between)
+        sweep = [line([([10 + 5 * t, 40, 25 + 5 * t, 55], "hand", 0)]) for t in range(4)] + [line([])] * 2 + \
+                [line([([70 - 5 * t, 20, 85 - 5 * t, 35], "other", 0)]) for t in range(4)]
+        plan, must = fd.take_plan(sweep, {"right": "cameras"}, [])
+        self.assertEqual((plan, set(must)), ({("hand", 0): 1, ("other", 0): 1}, {("hand", 0), ("other", 0)}))
+        med = fd.track_centres(sweep)
+        self.assertEqual(fd.frame_labels(sweep[0], plan, must, 1, med), ([[0.1, 0.4, 0.25, 0.55, 1]], []))
+        self.assertEqual(fd.frame_labels(sweep[7], plan, must, 1, med)[0][0][4], 1)
+        self.assertIsNone(fd.frame_labels(sweep[4], plan, must, 1, med))       # hand out of this camera's view: skip
         # two-hand shot needs both boxes; no-hands shot: lasting boxes are hands of unknown side
         two = line([([10, 10, 30, 30], "hand", 0), ([60, 60, 80, 80], "hand", 1)])
         plan, must = fd.take_plan([two], {"left": "a", "right": "a"}, rest)

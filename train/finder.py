@@ -75,6 +75,15 @@ def take_plan(lines, hands, rest_spots):
         for k in rest:
             plan[k] = (1 - side) if len(rest) == 1 else -1
         return plan, posed[0]
+    # Sweep takes: the hand leaves the camera's view and comes back, so the teacher follows it as several boxes one
+    # after the other. Boxes that are never in the same frame are the same hand.
+    together = any(sum(1 for b in ln["boxes"] if (b["role"], b["track"]) in posed) > 1 for ln in lines)
+    if len(posed) > 1 and not together:
+        for k in posed:
+            plan[k] = side
+        for k in rest:
+            plan[k] = (1 - side) if len(rest) == 1 else -1
+        return plan, tuple(posed)
     for k in tr:
         plan[k] = -1 if k == ("hand", 0) else None
     return plan, (("hand", 0) if ("hand", 0) in tr else None)
@@ -92,6 +101,9 @@ def frame_labels(line, plan, must, want, medians):
     if must == "all":
         if sum(1 for k in have if k[0] == "hand") != want:
             return None
+    elif isinstance(must, tuple) and len(must) > 1 and not isinstance(must[0], str):
+        if not any(k in have for k in must):
+            return None
     elif must is not None and must not in have:
         return None
     pos, ign = [], []
@@ -100,7 +112,7 @@ def frame_labels(line, plan, must, want, medians):
             pos.append(norm(have[k]["box"]) + [s])
         elif k in have:
             ign.append(norm(have[k]["box"]))
-        elif k in medians:
+        elif k in medians and not (isinstance(must, tuple) and k in must):
             ign.append(medians[k][1])
     kept = [have[k]["box"] for k, s in plan.items() if k in have and s is not None]
     ign += [norm(r) for r in line.get("raw", []) if all(al.iou(r, b) < 0.3 for b in kept)]
@@ -148,8 +160,9 @@ def prepare(a):
                 plan, must = take_plan(lines, r["hands"], rest.get((r["session"], role), []))
                 medians = track_centres(lines)
                 if want == 1:
-                    stats["side_known" if must is not None and plan.get(must) in (0, 1) else "side_open"] += 1
-                    stats["rest_hands"] += sum(1 for k, s in plan.items() if k != must and s is not None)
+                    first = must[0] if isinstance(must, tuple) and must and not isinstance(must[0], str) else must
+                    stats["side_known" if first is not None and plan.get(first) in (0, 1) else "side_open"] += 1
+                    stats["rest_hands"] += sum(1 for k, s in plan.items() if s is not None and s != plan.get(first))
                 for line in lines:
                     lab = frame_labels(line, plan, must, want, medians)
                     if lab is None:

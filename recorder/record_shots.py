@@ -22,7 +22,7 @@ import record_poses as rp  # noqa: E402
 
 VERSION = "0.11"
 IR_LED = "/sys/class/leds/mp3317-scene-illum-ir/brightness"
-GX, GY = 16, 12
+G, GY = 16, 12
 MIN_HAND = 0.04    # the two side-template shots (r_palm, l_palm)
 MIN_SMALL = 0.02   # every other hand shot: a fist with the thumb up measured 2.5-3.6% on the Frame
 
@@ -72,28 +72,28 @@ ONE_HAND = [
      {"fingers_up": "middle,ring,pinky"}),
     ("fist_face", "Fist at the face", 5, "away", "centre of your view, close to your face. Fist, back of the hand facing you.",
      False, {"where": "center", "fingers_up": ""}),
-    # Sweeps (user's idea, Dec 15): one pose held while the hand moves through the whole view, 15 s. One sweep covers
+    # Sweeps (user's idea, Dec 15): one pose held while the hand moves through the whole view, 12 s. One sweep covers
     # the positions of many still shots. The first training round showed why they matter: the model found hands badly
     # in places it had not seen, and it read left or right from where the hand was.
-    ("sweep_palm", "Sweep: palm", 15, "cameras", "open, palm facing you. Slowly draw a big circle around your whole view.", False, {"motion": "sweep_circle"}),
-    ("sweep_back", "Sweep: back", 15, "away", "open, back of the hand facing you. Slowly draw a big circle around your whole view.", False, {"motion": "sweep_circle"}),
-    ("sweep_fist", "Sweep: fist", 15, "away", "fist, back of the hand facing you. Slowly draw a big circle around your whole view.", False,
+    ("sweep_palm", "Sweep: palm", 12, "cameras", "open, palm facing you. Slowly draw a big circle around your whole view.", False, {"motion": "sweep_circle"}),
+    ("sweep_back", "Sweep: back", 12, "away", "open, back of the hand facing you. Slowly draw a big circle around your whole view.", False, {"motion": "sweep_circle"}),
+    ("sweep_fist", "Sweep: fist", 12, "away", "fist, back of the hand facing you. Slowly draw a big circle around your whole view.", False,
      {"motion": "sweep_circle", "fingers_up": ""}),
-    ("sweep_pinch", "Sweep: pinch", 15, "cameras", "palm facing you, pinch thumb and index. Slowly draw a big circle around your whole view.", False,
+    ("sweep_pinch", "Sweep: pinch", 12, "cameras", "palm facing you, pinch thumb and index. Slowly draw a big circle around your whole view.", False,
      {"motion": "sweep_circle", "fingers_up": "middle,ring,pinky"}),
-    ("sweep_depth", "Sweep: near and far", 15, "cameras",
+    ("sweep_depth", "Sweep: near and far", 12, "cameras",
      "open, palm facing you. Slowly move it from your nose to arm's length and back, again and again.", False,
      {"motion": "sweep_depth"}),
-    ("sweep_across", "Sweep: to the other side", 15, "cameras",
+    ("sweep_across", "Sweep: to the other side", 12, "cameras",
      "open, palm facing you. Slowly move it all the way to the other side and back, again and again.", False,
      {"motion": "sweep_across"}),
-    ("sweep_across_back", "Sweep: other side, back", 15, "away",
+    ("sweep_across_back", "Sweep: other side, back", 12, "away",
      "open, back of the hand facing you. Slowly move it all the way to the other side and back, again and again.", False,
      {"motion": "sweep_across"}),
-    ("sweep_lap", "Sweep: lap to chin", 15, "down",
+    ("sweep_lap", "Sweep: lap to chin", 12, "down",
      "relaxed, palm facing down. Slowly move it from your lap up to your chin and back, again and again.", False,
      {"motion": "sweep_lap", "fingers_half": "relaxed"}),
-    ("sweep_turn", "Sweep: turning", 15, "turning",
+    ("sweep_turn", "Sweep: turning", 12, "turning",
      "open. Keep turning it over while you slowly move it left and right.", False, {"motion": "sweep_turn"}),
 ]
 TWO_HANDS = [
@@ -136,13 +136,13 @@ TWO_HANDS = [
      "Both fists close to your face, backs of the hands facing you.", {"where": "center", "fingers_up": ""}),
     ("both_clap", "Slow clap", 8, {"left": "sideways", "right": "sideways"},
      "Both hands, palms facing each other, clap slowly.", {"motion": "clap", "touching": "palms"}),
-    ("both_sweep_palms", "Sweep: both palms", 15, {"left": "cameras", "right": "cameras"},
+    ("both_sweep_palms", "Sweep: both palms", 12, {"left": "cameras", "right": "cameras"},
      "Both hands side by side, palms facing you. Slowly draw a big circle around your whole view.", {"motion": "sweep_circle"}),
-    ("both_sweep_backs", "Sweep: both backs", 15, {"left": "away", "right": "away"},
+    ("both_sweep_backs", "Sweep: both backs", 12, {"left": "away", "right": "away"},
      "Both hands side by side, backs facing you. Slowly draw a big circle around your whole view.", {"motion": "sweep_circle"}),
-    ("both_sweep_apart", "Sweep: apart and together", 15, {"left": "cameras", "right": "cameras"},
+    ("both_sweep_apart", "Sweep: apart and together", 12, {"left": "cameras", "right": "cameras"},
      "Both hands, palms facing you. Slowly move them wide apart and together, again and again.", {"motion": "sweep_apart"}),
-    ("both_sweep_cross", "Sweep: cross and uncross", 15, {"left": "cameras", "right": "cameras"},
+    ("both_sweep_cross", "Sweep: cross and uncross", 12, {"left": "cameras", "right": "cameras"},
      "Both hands, palms facing you. Slowly cross your arms and uncross them, again and again.", {"motion": "sweep_cross"}),
 ]
 REF = dict(id="ref", text="No hands. Both hands down and out of view, keep still.",
@@ -186,7 +186,7 @@ def sheet_markdown():
 # --------------------------------------------------------------------------
 # Image checks (plain Python, no numpy on the headset)
 # --------------------------------------------------------------------------
-def grid_of(img, w, h, gx=GX, gy=GY, step=8):
+def grid_of(img, w, h, gx=G, gy=GY, step=8):
     """Mean brightness of a gx x gy grid, from every `step`-th pixel."""
     g = []
     for cy in range(gy):
@@ -248,7 +248,7 @@ def clip_grids(frames):
     out = {}
     for node, (w, h, imgs) in frames.items():
         gs = [grid_of(i, w, h) for i in imgs]
-        out[node] = [mean([g[c] for g in gs]) for c in range(GX * GY)]
+        out[node] = [mean([g[c] for g in gs]) for c in range(G * GY)]
     return out
 
 
@@ -350,12 +350,12 @@ def write_zoom(path, frames, grids, ref, size=448):
         w, h, imgs = frames[node]
         if ref is None or node not in ref or node not in grids:
             continue
-        cells = [(i % GX, i // GX) for i, (a, b) in enumerate(zip(grids[node], ref[node])) if abs(a - b) > max(10.0, 0.18 * b)]
+        cells = [(i % G, i // GX) for i, (a, b) in enumerate(zip(grids[node], ref[node])) if abs(a - b) > max(10.0, 0.18 * b)]
         if len(cells) < 2:
             continue
-        x0, x1 = min(c[0] for c in cells) * w // GX, (max(c[0] for c in cells) + 1) * w // GX
+        x0, x1 = min(c[0] for c in cells) * w // G, (max(c[0] for c in cells) + 1) * w // GX
         y0, y1 = min(c[1] for c in cells) * h // GY, (max(c[1] for c in cells) + 1) * h // GY
-        side = min(max(x1 - x0, y1 - y0, size // 2) + w // GX, w, h)   # a square with a margin, inside the picture
+        side = min(max(x1 - x0, y1 - y0, size // 2) + w // G, w, h)   # a square with a margin, inside the picture
         x0 = min(max((x0 + x1 - side) // 2, 0), w - side)
         y0 = min(max((y0 + y1 - side) // 2, 0), h - side)
         img = imgs[len(imgs) // 2]
@@ -617,7 +617,7 @@ def run(args):
         recv = rp.Receiver(sock_path)
         print(f"Waiting for the cameras on {sock_path} ...")
         if not recv.wait_connection(args.connect_timeout):
-            print("ERROR: no camera connection (is the camtap shim loaded into XRService?).", file=sys.stderr)
+            print("ERROR: no camera connection (is the camtap shim loaded into RService?).", file=sys.stderr)
             return 1
         recv.start()
         time.sleep(0.5)
