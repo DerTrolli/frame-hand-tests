@@ -1321,6 +1321,8 @@ def cmd_record(args):
     app = App(Assets(assets_dir(), private_dir()), panel, args.root, recorder_args=extra, voice=not args.no_voice)
     if args.keepawake:
         app.settings.v["keepawake"] = True       # this run only, not saved
+    if args.no_voice:
+        app.settings.v["voice"] = False          # the recorder too (--quiet), this run only, not saved
     app.person, app.place, app.light, app.position = args.person, args.place, args.light, "sitting"
     app.consent = dict(spoken=False, how="command line run", time=datetime.now().isoformat(timespec="seconds"))
     app.screen = "running"

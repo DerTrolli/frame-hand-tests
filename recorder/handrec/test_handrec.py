@@ -390,6 +390,9 @@ class Flow(unittest.TestCase):
             os.environ.pop("HANDREC_CONFIG", None)
         self.assertEqual(rc, 0)
         self.assertEqual(calls, ["stop", "start"])
+        log = open(os.path.join(os.environ["HANDREC_RUNTIME"], "recorder.log")).read() if os.path.exists(
+            os.path.join(os.environ["HANDREC_RUNTIME"], "recorder.log")) else ""
+        self.assertNotIn("voice missing", log)
         (d,) = os.listdir(self.root)
         man = json.load(open(os.path.join(self.root, d, "manifest.json")))
         self.assertEqual(man["outcome"], "finished")
