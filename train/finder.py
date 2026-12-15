@@ -192,7 +192,7 @@ def is_val(session, take):
     return zlib.crc32(f"{session}/{take}".encode()) % 5 == 0
 
 
-def load_cache(cache, only=None):
+def load_cache(cache, only=None, holdout=None):
     with open(os.path.join(cache, "index.json")) as f:
         index = json.load(f)
     items = []
@@ -204,7 +204,8 @@ def load_cache(cache, only=None):
         imgs = z["imgs"]
         for k, lab in enumerate(labels):
             items.append(dict(img=imgs[k], pos=lab["pos"], ign=lab["ign"], session=t["session"], take=t["take"],
-                              role=lab["role"], val=is_val(t["session"], t["take"])))
+                              role=lab["role"], frame=lab["frame"],
+                              val=any(h in t["session"] for h in holdout) if holdout else is_val(t["session"], t["take"])))
     return index["size"], items
 
 
@@ -528,7 +529,7 @@ def train(a):
     torch.manual_seed(a.seed)
     np.random.seed(a.seed)
     os.makedirs(a.out, exist_ok=True)
-    size, items = load_cache(a.cache, a.sessions)
+    size, items = load_cache(a.cache, a.sessions, a.holdout)
     tr = [it for it in items if not it["val"]]
     va = [it for it in items if it["val"]]
     if not tr or not va:
@@ -620,6 +621,50 @@ def train(a):
     return 0
 
 
+def baseline(a):
+    """Scores MediaPipe's boxes (autolabel.py output) with the same yardstick, on the same check pictures as a run."""
+    size, items = load_cache(a.cache, None, a.holdout)
+    va = [it for it in items if it["val"]]
+    cache = {}
+    out = {}
+    for flip in (False, True):
+        tot = dict(tp=0, fn=0, fp=0, side_ok=0, side_n=0, frames=0, missing=0, empty_frames=0, empty_alarm=0)
+        for it in va:
+            key = (it["session"], it["take"])
+            if key not in cache:
+                path = os.path.join(a.labels, it["session"], it["take"].replace("/", "_") + ".jsonl")
+                cache[key] = {}
+                if os.path.isfile(path):
+                    with open(path) as f:
+                        for raw in f:
+                            ln = json.loads(raw)
+                            cache[key][(ln["role"], ln["frame"])] = ln
+            ln = cache[key].get((it["role"], it["frame"]))
+            if ln is None:
+                tot["missing"] += 1
+                continue
+            w, h = ln["width"], ln["height"]
+            dets = [[d["box"][0] / w, d["box"][1] / h, d["box"][2] / w, d["box"][3] / h, d["score"],
+                     float((d["mp_side"] == "right") != flip)] for d in ln["hands"]]
+            tp, fn, fp, so, sn = score_frame(dets, it["pos"], it["ign"])
+            tot["tp"] += tp; tot["fn"] += fn; tot["fp"] += fp; tot["side_ok"] += so; tot["side_n"] += sn; tot["frames"] += 1
+            if not it["pos"]:
+                tot["empty_frames"] += 1
+                tot["empty_alarm"] += int(fp > 0)
+        tot["recall"] = round(tot["tp"] / max(1, tot["tp"] + tot["fn"]), 4)
+        tot["precision"] = round(tot["tp"] / max(1, tot["tp"] + tot["fp"]), 4)
+        tot["side_acc"] = round(tot["side_ok"] / max(1, tot["side_n"]), 4)
+        out["side_as_given" if not flip else "side_mirrored"] = tot
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+    with open(a.out, "w") as f:
+        json.dump(out, f, indent=1)
+    g = out["side_as_given"]
+    print(f"done: MediaPipe on {g['frames']} check pictures ({g['missing']} without a MediaPipe line): finds "
+          f"{g['recall'] * 100:.1f}% of the teacher's hands, {g['precision'] * 100:.1f}% of its boxes are hands, side right "
+          f"{g['side_acc'] * 100:.1f}% as given / {out['side_mirrored']['side_acc'] * 100:.1f}% mirrored. {a.out}")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -633,6 +678,7 @@ def main(argv=None):
     t.add_argument("cache")
     t.add_argument("--out", required=True)
     t.add_argument("--sessions", nargs="*", help="only sessions whose name contains one of these")
+    t.add_argument("--holdout", nargs="*", help="check on these whole sessions (name contains) instead of every fifth take")
     t.add_argument("--epochs", type=int, default=60)
     t.add_argument("--batch", type=int, default=64)
     t.add_argument("--lr", type=float, default=2e-3)
@@ -642,6 +688,12 @@ def main(argv=None):
     t.add_argument("--seed", type=int, default=1)
     t.add_argument("--device", default=None)
     t.set_defaults(fn=train)
+    b = sub.add_parser("baseline")
+    b.add_argument("cache")
+    b.add_argument("labels", help="autolabel.py output folder (MediaPipe)")
+    b.add_argument("--out", required=True, help="json file to write")
+    b.add_argument("--holdout", nargs="*")
+    b.set_defaults(fn=baseline)
     a = ap.parse_args(argv)
     return a.fn(a)
 

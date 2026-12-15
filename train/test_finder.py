@@ -148,6 +148,27 @@ class EndToEnd(unittest.TestCase):
             self.assertGreater(c["side_acc"], 0.8, c)
             self.assertTrue(os.path.exists(os.path.join(run, "best.pt")))
             self.assertTrue(os.path.exists(os.path.join(run, "check_0.jpg")))
+            # a whole session held out, and MediaPipe scored on the same pictures with the same yardstick
+            run2 = os.path.join(td, "run2")
+            self.assertEqual(fd.main(["train", cache, "--out", run2, "--epochs", "4", "--batch", "32", "--workers", "0",
+                                      "--eval-every", "2", "--device", "cpu", "--holdout", "test-g2"]), 0)
+            with open(os.path.join(run2, "metrics.json")) as f:
+                m2 = json.load(f)
+            self.assertEqual(list(m2["check"]["groups"]), ["C_test-g2"])
+            self.assertEqual(m2["check"]["empty_frames"], 16)
+            mp = os.path.join(td, "mp")
+            os.makedirs(os.path.join(mp, "20261214_000001_C_test-g2"))
+            with open(os.path.join(boxes, "20261214_000001_C_test-g2", "r_pose1.jsonl")) as f, \
+                    open(os.path.join(mp, "20261214_000001_C_test-g2", "r_pose1.jsonl"), "w") as g:
+                for raw in f:
+                    ln = json.loads(raw)
+                    ln["hands"] = [dict(box=b["box"], score=0.9, mp_side="left") for b in ln.pop("boxes")]
+                    g.write(json.dumps(ln) + "\n")
+            bj = os.path.join(td, "baseline.json")
+            self.assertEqual(fd.main(["baseline", cache, mp, "--out", bj, "--holdout", "test-g2"]), 0)
+            with open(bj) as f:
+                bl = json.load(f)
+            self.assertEqual((bl["side_as_given"]["tp"], bl["side_as_given"]["side_acc"], bl["side_mirrored"]["side_acc"]), (15, 0.0, 1.0))
             with open(os.path.join(run, "progress.html")) as f:
                 page = f.read()
             self.assertIn("finished, best epoch", page)
