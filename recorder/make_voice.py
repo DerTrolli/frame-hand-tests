@@ -1,30 +1,71 @@
 #!/usr/bin/env python3
-"""Renders every spoken prompt of record_poses.py and record_shots.py to WAV files (espeak-ng, slow, clear voice) for headsets without a
-speech tool (the Steam Frame has none). Run on a PC, copy recorder/voice/ next to record_poses.py on the headset.
-    python3 make_voice.py [--out DIR]"""
+"""Renders every spoken prompt of record_poses.py, record_shots.py and the hand recording app (handrec/texts.py) to
+WAV files, for headsets without a speech tool (the Steam Frame has none). Copy recorder/voice/ next to record_poses.py
+on the headset. File names are a hash of the text, so a changed sentence needs a new run.
+
+    python3 make_voice.py [--out DIR]                                   espeak-ng, slow, clear voice
+    python3 make_voice.py --kokoro http://HOST:8880 [--voice bm_fable]  a Kokoro TTS server (POST /tts -> WAV)
+    python3 make_voice.py --list                                        print the sentences only
+"""
 import argparse
+import json
 import os
 import shutil
 import subprocess
 import sys
+import urllib.request
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "handrec"))
 import record_poses as rp  # noqa: E402
 import record_shots as rs  # noqa: E402
+import texts as app_texts  # noqa: E402
+
+
+def all_texts():
+    return sorted({p["text"] for ps in rp.SETS.values() for p in ps} | set(rp.FIXED_PHRASES) | set(rs.all_phrases())
+                  | set(app_texts.ALL) | {app_texts.CONSENT_ASK + " " + app_texts.CONSENT})
+
+
+def kokoro(url, text, path, voice, speed, timeout=120):
+    req = urllib.request.Request(url.rstrip("/") + "/tts", method="POST", headers={"Content-Type": "application/json"},
+                                 data=json.dumps(dict(text=text, voice=voice, speed=speed)).encode())
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = r.read()
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise RuntimeError(f"the server did not answer with a WAV for: {text[:40]}")
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice"))
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", default=os.path.join(HERE, "voice"))
+    ap.add_argument("--kokoro", help="base URL of a Kokoro TTS server, e.g. http://192.168.178.125:8880")
+    ap.add_argument("--voice", default="bm_fable")
+    ap.add_argument("--speed", type=float, default=0.95, help="Kokoro: a little slower than normal is clearer")
+    ap.add_argument("--list", action="store_true")
     a = ap.parse_args()
-    tts = shutil.which("espeak-ng") or sys.exit("espeak-ng is needed")
+    texts = all_texts()
+    if a.list:
+        print("\n".join(texts))
+        return 0
     os.makedirs(a.out, exist_ok=True)
-    texts = sorted({p["text"] for ps in rp.SETS.values() for p in ps} | set(rp.FIXED_PHRASES) | set(rs.all_phrases()))
-    for t in texts:
+    if not a.kokoro:
+        tts = shutil.which("espeak-ng") or sys.exit("espeak-ng is needed (or pass --kokoro URL)")
+    for i, t in enumerate(texts, 1):
         path = os.path.join(a.out, os.path.basename(rp.voice_file(t)))
-        subprocess.run([tts, "-v", "en-us+f3", "-s", "130", "-a", "200", "-g", "4", "-w", path, t], check=True)
-    print(f"{len(texts)} prompts in {a.out}")
+        if a.kokoro:
+            kokoro(a.kokoro, t, path, a.voice, a.speed)
+        else:
+            subprocess.run([tts, "-v", "en-us+f3", "-s", "130", "-a", "200", "-g", "4", "-w", path, t], check=True)
+        print(f"[{i}/{len(texts)}] {t[:70]}", flush=True)
+    print(f"{len(texts)} prompts in {a.out}" + (f" (Kokoro, voice {a.voice})" if a.kokoro else " (espeak-ng)"))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

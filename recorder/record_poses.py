@@ -202,6 +202,38 @@ class Receiver(threading.Thread):
         self.lock = threading.Lock()
         self.rec = None       # active recording: dict(files, csv rows, counts)
         self.stop_flag = False
+        # Guest mode (record_shots.py --guest): only these nodes, and at most one lit frame per `lit_every_ns`.
+        # The cameras alternate lit and black exposures (slam: two lit, one black; the phase differs between takes),
+        # so a frame counts as lit by its brightness against the camera's recent brightest frame, never by position.
+        self.keep_nodes = None   # set of node numbers, or None for all
+        self.lit_every_ns = 0    # 0 = keep every frame
+        self.peak = {}           # node -> recent brightest sampled level
+        self.last_kept = {}      # node -> timestamp of the last kept frame
+
+    def set_filter(self, nodes=None, lit_every_ns=0):
+        with self.lock:
+            self.keep_nodes = set(nodes) if nodes is not None else None
+            self.lit_every_ns = int(lit_every_ns)
+            self.peak, self.last_kept = {}, {}
+
+    def _keep_frame(self, node, ts, mm, o, w, h, st):
+        """Guest-mode frame filter; returns (keep, reason). Cheap: about 260 sampled bytes per frame."""
+        if self.keep_nodes is not None and node not in self.keep_nodes:
+            return False, "camera"
+        if not self.lit_every_ns:
+            return True, ""
+        end = o + (h - 1) * st + w
+        sample = mm[o:end:4099]
+        lvl = sum(sample) / max(len(sample), 1)
+        pk = max(lvl, self.peak.get(node, 0.0) * 0.98)
+        self.peak[node] = pk
+        if lvl < max(3.0, 0.4 * pk):
+            return False, "dark"
+        last = self.last_kept.get(node)
+        if last is not None and 0 <= ts - last < self.lit_every_ns:
+            return False, "rate"
+        self.last_kept[node] = ts
+        return True, ""
 
     def wait_connection(self, timeout):
         self.srv.settimeout(timeout)
@@ -276,6 +308,13 @@ class Receiver(threading.Thread):
         mm = b.mm
         if o + (h - 1) * st + w > len(mm):
             return
+        if self.keep_nodes is not None or self.lit_every_ns:
+            keep, why = self._keep_frame(node, ts, mm, o, w, h, st)
+            if not keep:
+                d = rec.setdefault("dropped", {})
+                k = f"{node}:{why}"
+                d[k] = d.get(k, 0) + 1
+                return
         if st == w:
             img = mm[o:o + w * h]
         else:
@@ -302,7 +341,8 @@ class Receiver(threading.Thread):
     def start_recording(self, d):
         os.makedirs(d, exist_ok=True)
         with self.lock:
-            self.rec = dict(dir=d, files={}, off={}, rows=[], counts={}, ts=[None, None])
+            self.rec = dict(dir=d, files={}, off={}, rows=[], counts={}, ts=[None, None], dropped={})
+            self.last_kept = {}
 
     def stop_recording(self):
         with self.lock:
@@ -316,7 +356,7 @@ class Receiver(threading.Thread):
             wr.writerow(["node", "seq", "timestamp_ns", "width", "height", "file_offset"])
             wr.writerows(r["rows"])
         return dict(counts={str(k): v for k, v in sorted(r["counts"].items())},
-                    start_ts_ns=r["ts"][0], end_ts_ns=r["ts"][1])
+                    start_ts_ns=r["ts"][0], end_ts_ns=r["ts"][1], dropped=dict(sorted(r.get("dropped", {}).items())))
 
     def close(self):
         self.stop_flag = True

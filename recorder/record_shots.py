@@ -9,6 +9,9 @@ Each shot: the instruction is spoken, nothing is recorded until "go", then a spo
     python3 record_shots.py run --light C [--set first]   record (stops the tracker, starts it again at the end)
     python3 record_shots.py send go|keep|retake|skip|say|status|quit [--session DIR]
                                                           steer a running session from another shell (e.g. over SSH)
+    python3 record_shots.py run --light C --group 1 --auto --guest --person p3 --place room2
+                                                          hands-free, one shot group, guest capture (the app's way:
+                                                          recorder/handrec runs exactly this per group)
 In the terminal of `run`: Enter = go / keep, r = retake, s = skip, q = quit.
 Output: ~/hand-shots/<time>_<light>/ with manifest.json (record_poses.py layout, so bench/fht_replay reads it),
 one folder per shot, preview/<shot>.png (all cameras, quarter size) for a human check, status.json.
@@ -20,7 +23,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import record_poses as rp  # noqa: E402
 
-VERSION = "0.10"
+VERSION = "0.11"
 IR_LED = "/sys/class/leds/mp3317-scene-illum-ir/brightness"
 GX, GY = 16, 12
 MIN_HAND = 0.04    # the two side-template shots (r_palm, l_palm)
@@ -34,6 +37,7 @@ LIGHTS = {
     "B": ("Daylight, back to the window", "ir_off"),
     "C": ("Evening, all room lights on", "ir_off"),
     "D": ("Lights off, headset infrared on", "ir_on"),
+    "E": ("Dim, one lamp only", "ir_off"),
 }
 OWN = "{side} half of your view"
 # (key, column title, seconds, palm label, instruction after "<Side> hand, ", side check possible, extra labels)
@@ -117,8 +121,32 @@ TWO_HANDS = [
 REF = dict(id="ref", text="No hands. Both hands down and out of view, keep still.",
            hands={}, seconds=3, title="No hands", side_check=False, extra={})
 FIRST_SET = ("ref", "r_palm", "l_palm", "r_back", "l_back", "both_palms", "both_backs")
+# Groups for the in-headset app (recorder/handrec) and `run --group N`. Groups 1-5 are the short guest set (about 20
+# shots, report section "New Year's Eve"); 6-8 hold the rest of the sheet. Every group runs as its own session and
+# starts with its own no-hands "ref" shot, which the training needs.
+GROUPS = [
+    ("1", "Open hands", ("r_palm", "l_palm", "r_back", "l_back")),
+    ("2", "Fists and pinches", ("r_fist_back", "l_fist_back", "r_pinch", "l_pinch")),
+    ("3", "Fingers", ("r_two", "l_two", "r_relaxed", "l_relaxed")),
+    ("4", "Near and far", ("r_tips_away", "l_tips_away", "r_center", "l_center", "r_far", "l_far")),
+    ("5", "Both hands", ("both_palms", "both_backs", "both_crossed")),
+    ("6", "More fingers", ("r_middle", "l_middle", "r_three", "l_three", "r_thumb_up", "l_thumb_up", "r_half", "l_half",
+                           "r_hook", "l_hook")),
+    ("7", "Other side, turning", ("r_cross", "l_cross", "r_cross_back", "l_cross_back", "r_pinch_back", "l_pinch_back",
+                                     "r_point", "l_point", "r_fist_face", "l_fist_face", "r_turn", "l_turn")),
+    ("8", "Hands together", ("both_mixed", "both_wide", "both_crossed_backs", "both_overlap", "both_pray", "both_folded",
+                             "both_fists", "both_tap_left", "both_tap_right", "both_cross_move", "both_cover_left",
+                             "both_cover_right", "both_away_palms_in", "both_away_backs_in", "both_fists_face",
+                             "both_clap")),
+]
+SHORT_SET = ("1", "2", "3", "4", "5")
+GUEST_ROLES = ("slam_left", "slam_right")   # the two lower cameras; the upper ones see the room and people
+GUEST_NODES = ("0", "3")                    # their nodes on the Frame, used when the tracker log names no roles
+GUEST_FPS = 30                              # one lit frame per group of three (HANDOVER.md, frame timing)
 PHRASES = ("3, 2, 1.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
-           "That was the last shot. Thank you.")
+           "That was the last shot. Thank you.", "Once more, please.", "Look straight ahead. Both hands down, out of view.",
+           "Group done.")
+AUTO_PAUSE_S = 4.0   # after the spoken instruction, time to get into position (user rule: no per-shot "ready")
 
 
 def build_shots():
@@ -368,24 +396,34 @@ def read_ir():
 # Session
 # --------------------------------------------------------------------------
 class Session:
-    def __init__(self, sdir, light, shots, recv, comp, roles, quiet=False):
+    def __init__(self, sdir, light, shots, recv, comp, roles, quiet=False, tags=None, expect_cameras=None, group=None):
         self.sdir, self.light, self.shots, self.recv, self.comp, self.roles = sdir, light, shots, recv, comp, roles
         self.i, self.phase, self.done, self.quiet = 0, "ready", 0, quiet
         self.ref, self.templates, self.last = None, {}, None
         self.kept, self.retakes = [], 0
+        self.expect_cameras, self.group, self.attempt, self.no_hand_streak = expect_cameras, group, 0, 0
+        self.view_resets = 0
         self.manifest = dict(tool="record_shots.py", version=VERSION, light=light, light_name=LIGHTS[light][0],
                              started=datetime.now().isoformat(timespec="seconds"), cameras={}, poses=[])
+        self.manifest.update(tags or {})
 
     def say(self, text):
         print("   " + text, flush=True)
         if not self.quiet:
             rp.speak(text)
 
-    def status(self, text):
-        self.done += 1
+    def status(self, text, final=True):
+        """status.json for `send` and the app. `done` counts answers to commands; `seq` counts every update (the
+        countdown and recording phases in between)."""
+        self.done += 1 if final else 0
+        self.seq = getattr(self, "seq", 0) + 1
         s = self.shots[self.i] if self.i < len(self.shots) else None
-        st = dict(done=self.done, index=self.i + 1, total=len(self.shots), shot=s and s["id"], phase=self.phase,
-                  instruction=s and s["text"], kept=len(self.kept), text=text)
+        L = self.last if self.phase in ("recorded", "kept", "again") else None
+        st = dict(done=self.done, seq=self.seq, index=self.i + 1, total=len(self.shots), shot=s and s["id"], phase=self.phase,
+                  instruction=s and s["text"], title=s and s["title"], seconds=s and s["seconds"],
+                  hands=s and s["hands"], group=self.group, attempt=self.attempt, kept=len(self.kept),
+                  kept_ids=list(self.kept), ok=L and L["ok"],
+                  failed=[c[0] for c in L["checks"] if c[1] is False] if L else [], time=time.time(), text=text)
         tmp = os.path.join(self.sdir, "status.json.tmp")
         with open(tmp, "w") as f:
             json.dump(st, f, indent=1)
@@ -404,15 +442,19 @@ class Session:
             rp.speak(s["text"])
         return f"Shot {self.i + 1}/{len(self.shots)} {s['id']} ({s['seconds']} s): {s['text']}  -> go when in position"
 
-    def record(self):
+    def record(self, auto=False):
         s = self.shots[self.i]
         pdir = os.path.join(self.sdir, s["id"])
         shutil.rmtree(pdir, ignore_errors=True)
+        self.phase = "countdown"
+        self.status(f"{s['id']}: 3, 2, 1", final=False)
         if not self.quiet:
             if not rp.speak("3, 2, 1."):
                 time.sleep(3)
             rp.tone(990, 300)
         self.recv.start_recording(pdir)
+        self.phase = "recording"
+        self.status(f"{s['id']}: recording {s['seconds']} s", final=False)
         t0 = time.time()
         try:
             while time.time() - t0 < s["seconds"] and not self.recv.closed.is_set():
@@ -424,13 +466,16 @@ class Session:
         frames = clip_frames(pdir) if sum(res["counts"].values()) else {}
         grids = clip_grids(frames)
         checks = check_shot(s, res["counts"], grids, self.ref, self.templates, read_ir(), self.light,
-                            expect_cameras=max(2, len(self.recv.nodes)))
+                            expect_cameras=self.expect_cameras or max(2, len(self.recv.nodes)))
         write_preview(os.path.join(self.sdir, "preview", s["id"] + ".png"), frames)
         write_zoom(os.path.join(self.sdir, "preview", s["id"] + "_zoom.png"), frames, grids, self.ref)
         ok = all(c[1] is not False for c in checks)
         self.last = dict(res=res, grids=grids, checks=checks, ok=ok)
         self.phase = "recorded"
-        self.say("Check passed." if ok else "Please check this one.")
+        if ok:
+            self.say("Check passed.")
+        elif not auto:
+            self.say("Please check this one.")
         lines = [f"Shot {s['id']}: {'CHECK PASSED' if ok else 'PLEASE CHECK'}"]
         lines += [f"   [{'ok' if c[1] else 'info' if c[1] is None else 'CHECK'}] {c[0]}: {c[2]}" for c in checks]
         lines.append("   -> keep or retake (the automatic check cannot see palm/back or fingers: preview/"
@@ -450,7 +495,7 @@ class Session:
         os.rename(src, os.path.join(self.sdir, "rejected", name))
         res = L["res"]
         rej.append(dict(id=s["id"], dir="rejected/" + name, why=why, instruction=s["text"], hands=s["hands"],
-                        frames=res["counts"], start_timestamp_ns=res["start_ts_ns"], end_timestamp_ns=res["end_ts_ns"],
+                        frames=res["counts"], dropped=res.get("dropped", {}), start_timestamp_ns=res["start_ts_ns"], end_timestamp_ns=res["end_ts_ns"],
                         checks=[dict(name=c[0], ok=c[1], text=c[2]) for c in L["checks"]], check_passed=L["ok"]))
         rp.write_manifest(self.sdir, self.manifest)
         self.comp.q.put(os.path.join(self.sdir, "rejected", name))
@@ -469,14 +514,59 @@ class Session:
             id=s["id"], instruction=s["text"], hand=hand, palm=palms.pop() if len(palms) == 1 else "mixed" if palms else "none",
             fingers={}, extra=dict(s["extra"], hands=s["hands"], seconds=s["seconds"], light=self.light),
             pose_set="shots", frames=res["counts"], total_frames=sum(res["counts"].values()),
+            dropped=res.get("dropped", {}), attempt=self.attempt + 1,
             start_timestamp_ns=res["start_ts_ns"], end_timestamp_ns=res["end_ts_ns"],
             checks=[dict(name=c[0], ok=c[1], text=c[2]) for c in L["checks"]], check_passed=L["ok"]))
         self.manifest["cameras"] = {str(k): dict(v, role=self.roles.get(str(k), "")) for k, v in sorted(self.recv.nodes.items())}
         self.manifest["retakes"] = self.retakes
         rp.write_manifest(self.sdir, self.manifest)
         self.comp.q.put(os.path.join(self.sdir, s["id"]))
-        self.kept.append(s["id"])
+        self.kept = [k for k in self.kept if k != s["id"]] + [s["id"]]   # a new no-hands shot replaces the old one
         self.i += 1
+        self.attempt = 0
+
+    def auto_shot(self, pause=AUTO_PAUSE_S, sleep=time.sleep):
+        """Hands-free: one shot from instruction to kept (user rule for recordings: run all shots in one go, a short
+        pause, no per-shot "ready"). A failed check is retaken once; the second take is kept with its failed checks
+        (training can still use or drop it). A head that moved too far gets a new no-hands shot first. Returns
+        "next", "finished" or "paused" (two shots in a row without a hand: the person has stopped or left)."""
+        if self.i >= len(self.shots):
+            self.status(self.announce())
+            return "finished"
+        self.status(self.announce())
+        sleep(pause)
+        self.status(self.record(auto=True))
+        s, L = self.shots[self.i], self.last
+        failed = {c[0] for c in L["checks"] if c[1] is False}
+        if "view" in failed and s["id"] != "ref" and self.view_resets < 2:
+            self.set_aside("auto-view")
+            self.retakes += 1
+            self.view_resets += 1
+            self.attempt = 0
+            self.shots.insert(self.i, dict(REF, text="Look straight ahead. Both hands down, out of view."))
+            self.phase = "again"
+            self.status("The head moved: a new no-hands shot first")
+            return "next"
+        if failed and self.attempt == 0:
+            self.set_aside("auto-retake")
+            self.retakes += 1
+            self.attempt += 1
+            self.phase = "again"
+            self.status(f"{s['id']}: once more ({', '.join(sorted(failed))})")
+            self.say("Once more, please.")
+            return "next"
+        self.no_hand_streak = self.no_hand_streak + 1 if "hand seen" in failed else 0
+        self.keep()
+        self.phase = "kept"
+        self.i -= 1                     # status() shows the shot that was just kept
+        self.status(f"{s['id']}: kept" + (f" with failed checks ({', '.join(sorted(failed))})" if failed else ""))
+        self.i += 1
+        if not self.quiet:
+            rp.tone(1320, 120)
+        sleep(0.8)
+        if self.no_hand_streak >= 2:
+            return "paused"
+        return "finished" if self.i >= len(self.shots) else "next"
 
     def command(self, cmd):
         """Runs one command, returns the text for the status file. False ends the session."""
@@ -531,8 +621,32 @@ def fifo_reader(q, path, stop):
             return
 
 
+def group_ids(key):
+    """Shot ids of a group, with the no-hands shot first."""
+    for k, _, ids in GROUPS:
+        if k == str(key):
+            return ["ref"] + list(ids)
+    raise KeyError(key)
+
+
+def guest_nodes(roles):
+    """The lower (slam) cameras' nodes, by the tracker's role names, else the Frame's known nodes."""
+    nodes = sorted((n for n, r in roles.items() if r in GUEST_ROLES), key=int)
+    return nodes if len(nodes) == 2 else list(GUEST_NODES)
+
+
+def clean_tag(v):
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", v) if v else ""
+
+
 def run(args):
     ids = FIRST_SET if args.set == "first" else [s["id"] for s in SHOTS]
+    if args.group:
+        try:
+            ids = group_ids(args.group)
+        except KeyError:
+            print(f"unknown group {args.group}", file=sys.stderr)
+            return 2
     if args.only:
         ids = [x.strip() for x in args.only.split(",") if x.strip()]
         bad = [x for x in ids if x not in {s["id"] for s in SHOTS}]
@@ -540,13 +654,18 @@ def run(args):
             print("unknown shot ids: " + ", ".join(bad), file=sys.stderr)
             return 2
     shots = [s for i in ids for s in SHOTS if s["id"] == i]
+    if os.environ.get("FHT_TEST_SECONDS"):   # tests: short clips
+        shots = [dict(s, seconds=float(os.environ["FHT_TEST_SECONDS"])) for s in shots]
     root = os.path.expanduser("~/hand-shots")
-    sdir = args.out or os.path.join(root, datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + args.light +
-                                    ("_" + re.sub(r"[^A-Za-z0-9._-]+", "_", args.tag) if args.tag else ""))
+    name = "_".join(x for x in (datetime.now().strftime("%Y%m%d_%H%M%S"), args.light, clean_tag(args.person),
+                                  clean_tag(args.place), clean_tag(args.tag), f"g{args.group}" if args.group else "") if x)
+    sdir = args.out or os.path.join(root, name)
     os.makedirs(sdir, exist_ok=True)
     secs = sum(s["seconds"] for s in shots)
     free = shutil.disk_usage(sdir).free
     est = secs * rp.EST_FPS_PER_NODE * rp.EST_NODES * rp.EST_BYTES_PER_FRAME
+    if args.guest:
+        est = secs * GUEST_FPS * 2 * rp.EST_BYTES_PER_FRAME
     print(f"Lighting {args.light}: {LIGHTS[args.light][0]}. {len(shots)} shots, {secs} s of recording, up to "
           f"{est / 1e9:.1f} GB before compression. Free: {free / 1e9:.1f} GB. Session: {sdir}")
     if free < max(args.min_free_gb * 1e9, 1.2 * max(s["seconds"] for s in shots) * est / max(secs, 1)):
@@ -566,6 +685,17 @@ def run(args):
         except OSError as e:
             print(f"warning: could not copy {rp.CALIB}: {e}", file=sys.stderr)
     roles = rp.camera_roles()
+    nodes = [x.strip() for x in args.cameras.split(",")] if args.cameras else (guest_nodes(roles) if args.guest else None)
+    frames = args.frames or ("lit30" if args.guest else "all")
+    tags = dict(person=args.person or "", place=args.place or "", position=args.position or "", tag=args.tag or "",
+                group=args.group or "", capture=dict(cameras=nodes or "all", frames=frames,
+                                                     mode="guest" if args.guest else "full"))
+    if args.consent:
+        try:
+            tags["consent"] = json.load(open(args.consent))
+        except (OSError, ValueError) as e:
+            print(f"ERROR: consent file {args.consent}: {e}", file=sys.stderr)
+            return 2
     try:
         rp.copy_device_files(sdir)
     except OSError as e:
@@ -578,23 +708,52 @@ def run(args):
     if not args.no_compress:
         comp.start()
     q, stop, recv, rc, stopped, sess = queue.Queue(), threading.Event(), None, 0, False, None
+    outcome = "quit"
     old_term = signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(143)))
     try:
-        rp.systemctl("stop")
-        stopped = True
+        if not args.tracker_stopped:
+            rp.systemctl("stop")
+            stopped = True
         recv = rp.Receiver(sock_path)
+        recv.set_filter(nodes=[int(n) for n in nodes] if nodes else None,
+                        lit_every_ns={"all": 0, "lit": 1, "lit30": int(0.85e9 / GUEST_FPS)}[frames])
         print(f"Waiting for the cameras on {sock_path} ...")
         if not recv.wait_connection(args.connect_timeout):
             print("ERROR: no camera connection (is the camtap shim loaded into XRService?).", file=sys.stderr)
             return 1
         recv.start()
         time.sleep(0.5)
-        sess = Session(sdir, args.light, shots, recv, comp, roles, quiet=args.quiet)
+        sess = Session(sdir, args.light, shots, recv, comp, roles, quiet=args.quiet, tags=tags,
+                       expect_cameras=len(nodes) if nodes else None, group=args.group)
         threading.Thread(target=fifo_reader, args=(q, ctl, stop), daemon=True).start()
         if not args.no_stdin:
             threading.Thread(target=reader, args=(q, sys.stdin), daemon=True).start()
-        sess.status(sess.announce())
-        while True:
+        while args.auto:
+            try:
+                cmd = q.get_nowait().strip().lower()
+            except queue.Empty:
+                cmd = ""
+            if cmd in ("quit", "q", "pause", "stop"):
+                outcome = "stopped"
+                break
+            if recv.closed.is_set():
+                print("Camera connection lost.", file=sys.stderr)
+                outcome, rc = "camera lost", 1
+                break
+            if shutil.disk_usage(sdir).free < args.min_free_gb * 1e9:
+                outcome, rc = "disk full", 3
+                break
+            r = sess.auto_shot(pause=args.pause)
+            if r == "finished":
+                outcome = "finished"
+                sess.say("Group done.")
+                break
+            if r == "paused":
+                outcome = "no hands"
+                break
+        if not args.auto:
+            sess.status(sess.announce())
+        while not args.auto:
             try:
                 cmd = q.get(timeout=0.5)
             except queue.Empty:
@@ -620,15 +779,18 @@ def run(args):
             except Exception:
                 pass
             recv.close()
-        if stopped:
+        if stopped and not args.leave_tracker_stopped:
             rp.systemctl("start")
         if comp.is_alive():
             comp.finish()
         if sess is not None:
             sess.manifest["finished"] = datetime.now().isoformat(timespec="seconds")
+            sess.manifest["outcome"] = outcome
             rp.write_manifest(sdir, sess.manifest)
             sess.phase = "ended"
-            sess.status(f"Session ended. Kept {len(sess.kept)} shots: {', '.join(sess.kept)}. Tracker started again.")
+            sess.i = min(sess.i, len(sess.shots))
+            sess.status(f"Session ended ({outcome}). Kept {len(sess.kept)} shots: {', '.join(sess.kept)}."
+                        + (" Tracker started again." if stopped and not args.leave_tracker_stopped else ""))
         try:
             os.unlink(ctl)
         except OSError:
@@ -678,6 +840,19 @@ def main(argv=None):
     r.add_argument("--no-compress", action="store_true",
                    help="leave the clips unpacked (about 2x the space, far less work on the headset while it is worn)")
     r.add_argument("--quiet", action="store_true", help="no voice, beeps or countdown (tests)")
+    r.add_argument("--group", choices=[g[0] for g in GROUPS], help="one shot group (the app's groups), ref first")
+    r.add_argument("--auto", action="store_true", help="hands-free: instruction, pause, 3-2-1, clip, check, next")
+    r.add_argument("--pause", type=float, default=AUTO_PAUSE_S, help="--auto: seconds to get into position")
+    r.add_argument("--guest", action="store_true",
+                   help="lower cameras only, one lit frame per group of three (about 65 MB/s instead of 200)")
+    r.add_argument("--cameras", help="comma separated camera nodes to keep (default: all, --guest: the lower two)")
+    r.add_argument("--frames", choices=("all", "lit", "lit30"), help="all, only lit frames, or 30 lit frames/s")
+    r.add_argument("--person", help="person number, e.g. p3 (never a name)")
+    r.add_argument("--place", help="room or place tag, e.g. room2")
+    r.add_argument("--position", choices=("sitting", "standing"))
+    r.add_argument("--consent", help="JSON file with the consent text and time, copied into the manifest")
+    r.add_argument("--tracker-stopped", action="store_true", help="the tracker is already stopped (the app does it)")
+    r.add_argument("--leave-tracker-stopped", action="store_true", help="do not start the tracker at the end")
     s = sub.add_parser("send")
     s.add_argument("cmd")
     s.add_argument("--session")

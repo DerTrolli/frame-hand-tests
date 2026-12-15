@@ -12,3 +12,5 @@ bench/build/
 __pycache__/
 venv/
 recorder/voice/
+recorder/handrec/panel/build/
+recorder/handrec/assets/

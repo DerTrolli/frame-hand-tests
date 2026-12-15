@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""The hand recording app: pictures, the guest-mode frame filter, the menu flow, and whole recordings against the fake
+camera feed (no SteamVR: the panel is faked, clicks go to the same handler the dashboard's clicks go to)."""
+import json, os, shutil, struct, subprocess, sys, tempfile, threading, time, unittest, zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REC = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+sys.path.insert(0, REC)
+import canvas  # noqa: E402
+import handrec  # noqa: E402
+import record_poses as rp  # noqa: E402
+import record_shots as rs  # noqa: E402
+import texts  # noqa: E402
+import theme  # noqa: E402
+from test_record_poses import FakeXR  # noqa: E402
+
+ASSETS = None
+
+
+def setUpModule():
+    """Fonts are drawn once with Pillow (as on the PC that builds the kit)."""
+    global ASSETS
+    ASSETS = tempfile.mkdtemp()
+    subprocess.run([sys.executable, os.path.join(HERE, "make_assets.py"), "fonts", ASSETS], check=True,
+                   capture_output=True)
+    subprocess.run([sys.executable, os.path.join(HERE, "make_assets.py"), "poses", ASSETS], check=True,
+                   capture_output=True)
+
+
+def tearDownModule():
+    shutil.rmtree(ASSETS, ignore_errors=True)
+
+
+def png_size(path):
+    d = open(path, "rb").read()
+    assert d[:8] == b"\x89PNG\r\n\x1a\n"
+    return int.from_bytes(d[16:20], "big"), int.from_bytes(d[20:24], "big")
+
+
+def png_rgb(path):
+    d = open(path, "rb").read()
+    w, h = png_size(path)
+    raw, i, idat = b"", 8, b""
+    while i < len(d):
+        n = int.from_bytes(d[i:i + 4], "big")
+        if d[i + 4:i + 8] == b"IDAT":
+            idat += d[i + 8:i + 8 + n]
+        i += 12 + n
+    raw = zlib.decompress(idat)
+    rows = [raw[y * (w * 3 + 1) + 1:(y + 1) * (w * 3 + 1)] for y in range(h)]
+    return w, h, rows
+
+
+class Pictures(unittest.TestCase):
+    def test_every_style_has_every_char(self):
+        for st in theme.STYLES:
+            f = canvas.Font(ASSETS, st)
+            self.assertEqual(set(f.glyphs), set(theme.CHARS), st)
+            self.assertGreater(f.width("Right hand"), f.width("Right"))
+
+    def test_text_and_rounded_rect(self):
+        f = canvas.Font(ASSETS, "body")
+        cv = canvas.Canvas(200, 100, theme.BG)
+        cv.rect(10, 10, 100, 60, theme.ACCENT, radius=20)
+        cv.text(f, 0, 75, "Hi")
+        with tempfile.TemporaryDirectory() as td:
+            p = cv.png(os.path.join(td, "x.png"))
+            w, h, rows = png_rgb(p)
+            self.assertEqual((w, h), (200, 100))
+            px = lambda x, y: tuple(rows[y][x * 3:x * 3 + 3])  # noqa: E731
+            self.assertEqual(px(60, 40), theme.ACCENT)
+            self.assertEqual(px(10, 10), theme.BG)          # the corner is cut
+            self.assertEqual(px(30, 10), theme.ACCENT)
+            self.assertTrue(any(px(x, y) != theme.BG for x in range(0, 40) for y in range(75, 100)))
+
+    def test_wrap_and_ellipsis(self):
+        f = canvas.Font(ASSETS, "body")
+        lines = f.wrap(texts.CONSENT, 600)
+        self.assertGreater(len(lines), 3)
+        self.assertTrue(all(f.width(x) <= 600 for x in lines))
+        self.assertEqual(" ".join(lines), " ".join(texts.CONSENT.split()))
+        cv = canvas.Canvas(300, 50, theme.BG)
+        self.assertLessEqual(cv.text(f, 0, 0, "A very long label that does not fit", max_w=150), 150)
+
+    def test_every_screen_and_card_renders(self):
+        with tempfile.TemporaryDirectory() as td:
+            env = dict(os.environ, HANDREC_ASSETS=ASSETS)
+            r = subprocess.run([sys.executable, os.path.join(HERE, "handrec.py"), "render", td, "--root",
+                                os.path.join(td, "none")], env=env, capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            names = sorted(os.listdir(td))
+            self.assertIn("screen_groups.png", names)
+            self.assertIn("card_recording.png", names)
+            self.assertEqual(png_size(os.path.join(td, "screen_home.png")), (theme.MENU_W, theme.MENU_H))
+            self.assertEqual(png_size(os.path.join(td, "card_kept.png")), (theme.CARD_W, theme.CARD_H))
+
+    def test_buttons_stay_on_the_screen_and_do_not_overlap(self):
+        app = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), tempfile.gettempdir(), voice=False)
+        app.person, app.place, app.results, app.visit_sessions = "p1", "room1", {"1": (4, 4, "finished")}, ["x"]
+        for s in ("home", "person", "place", "consent", "groups", "done", "confirm_delete", "storage"):
+            app.screen = s
+            app.draw_screen()
+            bs = app.buttons
+            for b in bs:
+                self.assertTrue(0 <= b.x and b.x + b.w <= theme.MENU_W and 0 <= b.y and b.y + b.h <= theme.MENU_H,
+                                (s, b.id))
+            for i, a in enumerate(bs):
+                for b in bs[i + 1:]:
+                    apart = a.x + a.w <= b.x or b.x + b.w <= a.x or a.y + a.h <= b.y or b.y + b.h <= a.y
+                    self.assertTrue(apart, (s, a.id, b.id))
+
+
+class FrameFilter(unittest.TestCase):
+    """Guest mode keeps one lit frame per group of three and only the lower cameras (HANDOVER.md, frame timing)."""
+
+    def recv(self):
+        r = rp.Receiver.__new__(rp.Receiver)
+        r.keep_nodes, r.lit_every_ns, r.peak, r.last_kept = None, 0, {}, {}
+        return r
+
+    def test_slam_pattern(self):
+        r = self.recv()
+        r.keep_nodes, r.lit_every_ns = {0, 3}, int(0.85e9 / rs.GUEST_FPS)
+        w = h = 64
+        lit, dark = bytes([60]) * (w * h), bytes(w * h)
+        kept, t, levels = [], 0, []
+        steps = (8_400_000, 8_400_000, 16_700_000)
+        for k in range(270):                     # 3 s at 90 frames/s: dark, lit, lit, dark, ...
+            img = dark if k % 3 == 0 else lit
+            ok, why = r._keep_frame(0, t, img, 0, w, h, w)
+            if ok:
+                kept.append(t)
+                levels.append(img[0])
+            t += steps[k % 3]
+        self.assertTrue(all(v == 60 for v in levels))           # never a black frame
+        self.assertTrue(85 <= len(kept) <= 95, len(kept))       # about 30 a second
+        self.assertEqual(r._keep_frame(9, 0, lit, 0, w, h, w), (False, "camera"))
+
+    def test_phase_shift_still_lit(self):
+        r = self.recv()
+        r.lit_every_ns = 1
+        w = h = 32
+        frames = [bytes([2]) * (w * h), bytes([40]) * (w * h)] * 20   # upper cameras: strictly alternating
+        kept = [f[0] for i, f in enumerate(frames) if r._keep_frame(9, i * 10_000_000, f, 0, w, h, w)[0]]
+        self.assertTrue(all(v == 40 for v in kept[1:]))
+        self.assertGreaterEqual(len(kept), 19)
+
+
+def click_id(app, bid):
+    """Clicks the middle of a button, as the dashboard would (pixel coordinates from the top left)."""
+    app.draw_screen()
+    for b in app.buttons:
+        if b.id == bid:
+            return app.click(b.x + b.w // 2, b.y + b.h // 2)
+    raise AssertionError(f"no button {bid} on {app.screen}: {[b.id for b in app.buttons]}")
+
+
+class Flow(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.mkdtemp()
+        os.environ["HANDREC_RUNTIME"] = os.path.join(self.td, "rt")
+        self.root = os.path.join(self.td, "hand-shots")
+        self.tracker = []
+        self.panel = handrec.FakePanel()
+        self.app = handrec.App(handrec.Assets(ASSETS), self.panel, self.root, recorder_args=["--quiet", "--pause", "0"],
+                               tracker=self.tracker.append, voice=False)
+
+    def tearDown(self):
+        shutil.rmtree(self.td, ignore_errors=True)
+        os.environ.pop("HANDREC_RUNTIME", None)
+
+    def test_menu_path_needs_place_and_consent(self):
+        a = self.app
+        a.go("home")
+        click_id(a, "start")
+        self.assertEqual(a.screen, "person")
+        click_id(a, "person:p3")
+        self.assertEqual((a.screen, a.person), ("place", "p3"))
+        click_id(a, "consent")
+        self.assertEqual(a.screen, "place")                     # no room picked yet
+        click_id(a, "place:room2")
+        click_id(a, "light:D")
+        click_id(a, "pos:standing")
+        click_id(a, "consent")
+        self.assertEqual(a.screen, "consent")
+        self.assertIsNone(a.consent)
+        click_id(a, "agree")
+        self.assertEqual(a.screen, "groups")
+        self.assertEqual(a.consent["person"], "p3")
+        self.assertEqual(a.selected, set(rs.SHORT_SET))
+        click_id(a, "group:3")
+        self.assertNotIn("3", a.selected)
+        click_id(a, "sel:none")
+        a.draw_screen()
+        self.assertNotIn("go", [b.id for b in a.buttons])        # nothing to start
+        self.assertTrue(self.panel.sent[-1].startswith("menu "))
+        self.assertEqual(png_size(self.panel.sent[-1][5:]), (theme.MENU_W, theme.MENU_H))
+
+    def record(self, groups, seconds="1"):
+        """Runs the selected groups for p2 in room1 against the fake cameras; returns the session folders."""
+        sock = os.path.join(self.td, "camtap.sock")
+        os.environ.update(FHT_CAMTAP_SOCK=sock, FHT_NO_SYSTEMCTL="1", FHT_IR_LED=os.path.join(self.td, "none"),
+                          FHT_TEST_SECONDS=seconds)
+        fakes = []
+
+        def feed():                                  # every group's recorder opens the socket anew
+            while not done.is_set():
+                if os.path.exists(sock) and (not fakes or not fakes[-1].is_alive()):
+                    f = FakeXR(sock)
+                    f.start()
+                    fakes.append(f)
+                time.sleep(0.2)
+        done = threading.Event()
+        threading.Thread(target=feed, daemon=True).start()
+        try:
+            a = self.app
+            a.person, a.place, a.light = "p2", "room1", "C"
+            a.consent = dict(version=1, text=texts.CONSENT, person="p2", agreed_at="now", how="test")
+            a.selected = set(groups)
+            a.screen = "groups"
+            click_id(a, "go")
+            a.run_thread.join(timeout=240)
+            self.assertFalse(a.run_thread.is_alive())
+        finally:
+            done.set()
+            for f in fakes:
+                f.stop = True
+            for k in ("FHT_CAMTAP_SOCK", "FHT_NO_SYSTEMCTL", "FHT_IR_LED", "FHT_TEST_SECONDS"):
+                os.environ.pop(k, None)
+        return sorted(os.path.join(self.root, d) for d in os.listdir(self.root))
+
+    def test_two_groups_hands_free(self):
+        dirs = self.record(["5", "1"])
+        a = self.app
+        self.assertEqual(self.tracker, ["stop", "start"])            # once around all groups
+        self.assertEqual(len(dirs), 2)
+        self.assertEqual(a.screen, "done")
+        self.assertEqual(sorted(a.results), ["1", "5"])
+        for d in dirs:
+            man = json.load(open(os.path.join(d, "manifest.json")))
+            self.assertEqual(man["person"], "p2")
+            self.assertEqual(man["place"], "room1")
+            self.assertEqual(man["position"], "sitting")
+            self.assertEqual(man["capture"], dict(cameras=["0", "3"], frames="lit30", mode="guest"))
+            self.assertEqual(man["consent"]["person"], "p2")
+            self.assertIn(man["outcome"], ("finished", "no hands"))
+            ids = [p["id"] for p in man["poses"]]
+            self.assertEqual(ids[0], "ref")
+            self.assertEqual(set(man["cameras"]) >= {"0", "3"}, True)
+            for p in man["poses"]:
+                self.assertEqual(sorted(p["frames"]), ["0", "3"])      # upper cameras never stored
+                secs = (p["end_timestamp_ns"] - p["start_timestamp_ns"]) / 1e9
+                for n in ("0", "3"):
+                    self.assertTrue(25 <= p["frames"][n] / secs <= 36, (p["frames"], secs))   # about 30 of 60 a second
+                shot = os.path.join(d, p["id"])
+                self.assertEqual(sorted(f for f in os.listdir(shot) if f.startswith("cam")), ["cam0.raw", "cam3.raw"])
+        # the card was drawn for the phases, and the menu came back at the end
+        cards = [c for c in self.panel.sent if c.startswith("card ")]
+        self.assertGreater(len(cards), 5)
+        self.assertEqual(png_size(cards[-1][5:]), (theme.CARD_W, theme.CARD_H))
+        self.assertEqual(self.panel.sent[-1], "open")
+        # delete my recording removes exactly this visit's sessions
+        click_id(a, "delete")
+        click_id(a, "delete_yes")
+        self.assertEqual(os.listdir(self.root), [])
+        self.assertEqual(a.screen, "home")
+
+    def test_stop_keeps_what_was_recorded(self):
+        a = self.app
+        threading.Timer(4.0, lambda: setattr(a, "stop_requested", True)).start()
+        dirs = self.record(["8"], seconds="1")
+        self.assertEqual(len(dirs), 1)
+        man = json.load(open(os.path.join(dirs[0], "manifest.json")))
+        self.assertEqual(man["outcome"], "stopped")
+        self.assertLess(len(man["poses"]), len(rs.group_ids("8")))
+        self.assertEqual(a.last_outcome, "stopped")
+        self.assertEqual(self.tracker, ["stop", "start"])
+
+
+class Storage(unittest.TestCase):
+    def test_move_to_sd_verifies_and_waits_while_worn(self):
+        with tempfile.TemporaryDirectory() as td:
+            root, sd = os.path.join(td, "hs"), os.path.join(td, "sd")
+            os.makedirs(sd)
+            for name, fin in (("s1", True), ("s2", True), ("s3", False)):
+                d = os.path.join(root, name, "ref")
+                os.makedirs(d)
+                open(os.path.join(d, "cam0.raw"), "wb").write(os.urandom(5000))
+                json.dump(dict(finished="t") if fin else {}, open(os.path.join(root, name, "manifest.json"), "w"))
+            worn = [True]
+            m = handrec.Mover(root, sd, worn=lambda: worn[0])
+            m.start()
+            time.sleep(1.5)
+            self.assertIn("worn", m.text)
+            self.assertFalse(os.path.exists(os.path.join(sd, "hand-shots", "s1")))
+            worn[0] = False
+            m.join(timeout=30)
+            self.assertTrue(m.finished)
+            self.assertEqual(m.failed, [])
+            self.assertEqual(sorted(os.listdir(os.path.join(sd, "hand-shots"))), ["s1", "s2"])
+            self.assertEqual(sorted(os.listdir(root)), ["s3"])            # unfinished session stays
+
+
+class Voice(unittest.TestCase):
+    def test_kokoro_and_every_sentence_listed(self):
+        import http.server
+        import make_voice
+        got = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                got.append(body)
+                wav = b"RIFF" + struct.pack("<I", 36) + b"WAVEfmt " + bytes(24) + b"data" + bytes(4)
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Content-Length", str(len(wav)))
+                self.end_headers()
+                self.wfile.write(wav)
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                p = os.path.join(td, "a.wav")
+                make_voice.kokoro(f"http://127.0.0.1:{srv.server_port}", "Right hand.", p, "bm_fable", 0.95)
+                self.assertEqual(open(p, "rb").read()[:4], b"RIFF")
+                self.assertEqual(got[0], {"text": "Right hand.", "voice": "bm_fable", "speed": 0.95})
+        finally:
+            srv.shutdown()
+        allt = make_voice.all_texts()
+        for t in texts.ALL + (rs.REF["text"], "Once more, please.", "Group done."):
+            self.assertIn(t, allt)
+        self.assertTrue(all(s["text"] in allt for s in rs.SHOTS))
+
+
+if __name__ == "__main__":
+    unittest.main()

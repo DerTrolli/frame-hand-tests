@@ -1,0 +1,867 @@
+#!/usr/bin/env python3
+"""Hand Recording: an in-headset app that records training clips of other people's hands (and the owner's).
+
+A dashboard tab "Hand Recording" walks a person through: their number (no names), room, light and position, the
+consent text (spoken), and which shot groups to record. Recording runs hands-free: the hand tracking is off, so a card
+floats in front of the head with a picture of the pose, the instruction, and the phase (get ready, 3-2-1, recording,
+kept). Every group is its own session (record_shots.py --auto --guest --group N) that starts with a no-hands shot.
+Whatever was recorded is kept, even if the person stops after a few groups; they can also delete their recording.
+Between people, finished sessions can be moved to the SD card (verified, and only while nobody wears the headset).
+
+    python3 handrec.py run                 start the app (needs SteamVR; handrec-panel next to this file)
+    python3 handrec.py stop                stop a running recording from SSH (keeps what was recorded)
+    python3 handrec.py render OUT          draw every screen and card as PNGs (review on a PC, no SteamVR)
+    python3 handrec.py move-to-sd [--yes]  move finished sessions to the SD card from SSH
+
+Files: sessions in ~/hand-shots (HANDREC_ROOT), pictures in $XDG_RUNTIME_DIR/handrec, kit assets in assets/.
+"""
+import argparse
+import hashlib
+import json
+import os
+import queue
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REC = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+sys.path.insert(0, REC)
+import texts  # noqa: E402
+import theme  # noqa: E402
+from canvas import Canvas, Font, Image  # noqa: E402
+import record_poses as rp  # noqa: E402
+import record_shots as rs  # noqa: E402
+
+VERSION = "0.1"
+PERSONS = [f"p{i}" for i in range(1, 11)]
+PLACES = [f"room{i}" for i in range(1, 7)]
+LIGHTS = [("C", "Room lights on"), ("E", "Dim, one lamp"), ("A", "Daylight, facing window"),
+          ("B", "Daylight, back to window"), ("D", "Dark, headset infrared")]
+POSITIONS = ("sitting", "standing")
+GROUP_TITLE = {k: t for k, t, _ in rs.GROUPS}
+BYTES_PER_S = rs.GUEST_FPS * 2 * rp.EST_BYTES_PER_FRAME     # guest capture, about 65 MB/s
+PROMPT_S = 6.0                                               # per shot on top of the clip: voice, pause, check
+
+
+def default_root():
+    return os.environ.get("HANDREC_ROOT") or os.path.expanduser("~/hand-shots")
+
+
+def runtime_dir():
+    d = os.environ.get("HANDREC_RUNTIME") or os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "handrec")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def group_seconds(g):
+    ids = rs.group_ids(g)
+    return sum(s["seconds"] for s in rs.SHOTS if s["id"] in ids)
+
+
+def group_minutes(g):
+    return (group_seconds(g) + PROMPT_S * len(rs.group_ids(g))) / 60
+
+
+def group_gb(g):
+    return group_seconds(g) * BYTES_PER_S / 1e9
+
+
+def fmt_min(m):
+    return f"{m:.0f} min" if m >= 1.5 else "1 min"
+
+
+# --------------------------------------------------------------------------
+# Storage: sessions on the headset, the SD card, moving between them
+# --------------------------------------------------------------------------
+def sessions(root):
+    """[(name, dir, manifest)] of finished sessions (manifest has "finished"), oldest first."""
+    out = []
+    for name in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        d = os.path.join(root, name)
+        if os.path.islink(d) or not os.path.isdir(d):
+            continue
+        try:
+            man = json.load(open(os.path.join(d, "manifest.json")))
+        except (OSError, ValueError):
+            continue
+        if man.get("finished"):
+            out.append((name, d, man))
+    return out
+
+
+def dir_bytes(d):
+    n = 0
+    for base, _, files in os.walk(d):
+        for f in files:
+            try:
+                n += os.path.getsize(os.path.join(base, f))
+            except OSError:
+                pass
+    return n
+
+
+def find_sd():
+    """The SD card's mount point (the largest writable mmcblk mount), or None. HANDREC_SD overrides."""
+    if os.environ.get("HANDREC_SD"):
+        return os.environ["HANDREC_SD"]
+    best = None
+    try:
+        lines = open("/proc/mounts").read().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        dev, mnt = line.split()[:2]
+        mnt = mnt.replace("\\040", " ")
+        if dev.startswith("/dev/mmcblk") and os.access(mnt, os.W_OK):
+            free = shutil.disk_usage(mnt).free
+            if best is None or free > best[0]:
+                best = (free, mnt)
+    return best[1] if best else None
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(4 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+class Mover(threading.Thread):
+    """Moves finished sessions to <sd>/hand-shots: copy into <name>.part, compare every file's sha256, rename, and
+    only then delete the headset's copy. Waits while the headset is worn (worn() True), between files."""
+
+    def __init__(self, root, sd, worn=lambda: False, skip=()):
+        super().__init__(daemon=True)
+        self.root, self.sd, self.worn, self.skip = root, sd, worn, set(skip)
+        self.text, self.done_sessions, self.failed, self.finished, self.stop = "Starting", 0, [], False, False
+
+    def run(self):
+        try:
+            os.nice(10)
+        except OSError:
+            pass
+        try:
+            todo = [s for s in sessions(self.root) if s[0] not in self.skip]
+            dest_root = os.path.join(self.sd, "hand-shots")
+            os.makedirs(dest_root, exist_ok=True)
+            for k, (name, src, _) in enumerate(todo):
+                if self.stop:
+                    break
+                self.text = f"Session {k + 1} of {len(todo)}: {name}"
+                dst = os.path.join(dest_root, name)
+                if os.path.exists(dst):
+                    self.failed.append(f"{name}: already on the SD card, left on the headset")
+                    continue
+                tmp = dst + ".part"
+                shutil.rmtree(tmp, ignore_errors=True)
+                ok = True
+                for base, _, files in os.walk(src):
+                    rel = os.path.relpath(base, src)
+                    os.makedirs(os.path.join(tmp, rel), exist_ok=True)
+                    for f in sorted(files):
+                        while self.worn() and not self.stop:
+                            self.text = "Waiting: the headset is worn. The copy goes on when it is taken off."
+                            time.sleep(1)
+                        if self.stop:
+                            ok = False
+                            break
+                        self.text = f"Session {k + 1} of {len(todo)}: {name}"
+                        a, b = os.path.join(base, f), os.path.join(tmp, rel, f)
+                        if os.path.islink(a):
+                            continue
+                        shutil.copyfile(a, b)
+                        if sha256(a) != sha256(b):
+                            ok = False
+                            self.failed.append(f"{name}/{rel}/{f}: copy differs")
+                            break
+                    if not ok:
+                        break
+                if not ok:
+                    shutil.rmtree(tmp, ignore_errors=True)
+                    continue
+                os.rename(tmp, dst)
+                shutil.rmtree(src)
+                self.done_sessions += 1
+            self.text = (f"Moved {self.done_sessions} sessions to the SD card." +
+                         (f" {len(self.failed)} problems: " + "; ".join(self.failed[:3]) if self.failed else ""))
+        except Exception as e:   # shown on the storage screen; the headset copy stays where it is
+            self.failed.append(str(e))
+            self.text = f"Stopped: {e}"
+        self.finished = True
+
+
+# --------------------------------------------------------------------------
+# Pictures
+# --------------------------------------------------------------------------
+class Assets:
+    def __init__(self, folder):
+        self.folder, self.fonts, self.pics = folder, {}, {}
+
+    def font(self, style):
+        if style not in self.fonts:
+            self.fonts[style] = Font(self.folder, style)
+        return self.fonts[style]
+
+    def pose(self, shot_id):
+        if shot_id not in self.pics:
+            p = os.path.join(self.folder, "poses", shot_id + ".rgb")
+            try:
+                self.pics[shot_id] = Image(p)
+            except (OSError, ValueError):
+                self.pics[shot_id] = None
+        return self.pics[shot_id]
+
+
+class Button:
+    KINDS = {"normal": ("btn", "btn_sub", theme.CARD), "on": ("btn_on", "btn_on_sub", theme.ACCENT),
+             "done": ("btn_done", "btn_done_sub", theme.GREEN), "red": ("btn_red", "btn_red_sub", theme.RED)}
+
+    def __init__(self, bid, x, y, w, h, label, sub="", kind="normal"):
+        self.id, self.x, self.y, self.w, self.h = bid, x, y, w, h
+        self.label, self.sub, self.kind = label, sub, kind
+
+    def hit(self, x, y):
+        return self.x <= x < self.x + self.w and self.y <= y < self.y + self.h
+
+    def draw(self, cv, assets):
+        st, sub_st, fill = self.KINDS[self.kind]
+        cv.rect(self.x, self.y, self.w, self.h, fill, radius=18)
+        f, fs = assets.font(st), assets.font(sub_st)
+        if self.sub:
+            top = self.y + (self.h - f.h - fs.h - 4) // 2
+            cv.text(f, self.x + self.w // 2, top, self.label, anchor="c", max_w=self.w - 24)
+            cv.text(fs, self.x + self.w // 2, top + f.h + 4, self.sub, anchor="c", max_w=self.w - 24)
+        else:
+            cv.text(f, self.x + self.w // 2, self.y + (self.h - f.h) // 2, self.label, anchor="c", max_w=self.w - 24)
+
+
+def row(bids, x, y, w, h, gap=20):
+    """Equal buttons in a row: [(id, x, y, w, h)]."""
+    bw = (w - gap * (len(bids) - 1)) // len(bids)
+    return [(b, x + i * (bw + gap), y, bw, h) for i, b in enumerate(bids)]
+
+
+# --------------------------------------------------------------------------
+# The SteamVR side
+# --------------------------------------------------------------------------
+class Panel:
+    """handrec-panel as a child process: commands on its stdin, events from its stdout into `events`."""
+
+    def __init__(self, exe, icon, w, h):
+        self.events = queue.Queue()
+        self.p = subprocess.Popen([exe, str(w), str(h), icon], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  text=True, bufsize=1)
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in self.p.stdout:
+            self.events.put(line.split())
+        self.events.put(["bye"])
+
+    def send(self, line):
+        try:
+            self.p.stdin.write(line + "\n")
+            self.p.stdin.flush()
+        except (OSError, ValueError):
+            pass
+
+    def close(self):
+        self.send("quit")
+        try:
+            self.p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+
+
+class FakePanel:
+    """For tests and `render`: remembers the commands."""
+
+    def __init__(self):
+        self.events, self.sent = queue.Queue(), []
+
+    def send(self, line):
+        self.sent.append(line)
+
+    def close(self):
+        self.sent.append("quit")
+
+
+# --------------------------------------------------------------------------
+# The app
+# --------------------------------------------------------------------------
+class App:
+    def __init__(self, assets, panel, root, recorder_args=(), speak=None, tracker=None, voice=True):
+        self.a, self.panel, self.root = assets, panel, root
+        self.recorder_args = list(recorder_args)
+        self.speak_fn = speak or rp.speak
+        self.tracker = tracker or rp.systemctl
+        self.rt = runtime_dir()
+        self.flip = 0
+        self.screen, self.buttons, self.voice_on = "home", [], voice
+        self.voice_q = queue.Queue()
+        self.worn = None
+        self.mover = None
+        self.confirm = None
+        self.new_visit()
+        self.run_thread, self.proc, self.stop_requested = None, None, False
+        self.card_state = None
+        self.lock = threading.RLock()
+        if voice:
+            threading.Thread(target=self._voice, daemon=True).start()
+
+    # ---- state
+    def new_visit(self):
+        self.person, self.place, self.light, self.position = None, None, "C", "sitting"
+        self.selected = set(rs.SHORT_SET)
+        self.consent = None
+        self.visit_sessions = []          # session folders recorded for this person in this visit
+        self.results = {}                 # group -> (kept, total, outcome)
+        self.last_outcome = None
+
+    # ---- voice: one sentence at a time; a new screen drops what has not been said yet
+    def say(self, text):
+        if not self.voice_on:
+            return
+        while True:
+            try:
+                self.voice_q.get_nowait()
+            except queue.Empty:
+                break
+        self.voice_q.put(text)
+
+    def _voice(self):
+        while True:
+            t = self.voice_q.get()
+            try:
+                self.speak_fn(t)
+            except Exception:
+                pass
+
+    # ---- drawing
+    def _png(self, cv, kind):
+        self.flip ^= 1
+        return cv.png(os.path.join(self.rt, f"{kind}-{self.flip}.png"))
+
+    def show(self):
+        with self.lock:
+            cv = self.draw_screen()
+            self.panel.send("menu " + self._png(cv, "menu"))
+
+    def draw_screen(self):
+        cv = Canvas(theme.MENU_W, theme.MENU_H, theme.BG)
+        specs = getattr(self, "screen_" + self.screen)(cv)
+        self.buttons = [Button(*s) for s in specs]
+        for b in self.buttons:
+            b.draw(cv, self.a)
+        return cv
+
+    def header(self, cv, title, sub=None):
+        cv.text(self.a.font("title"), 60, 44, title)
+        cv.text(self.a.font("dim"), theme.MENU_W - 60, 62, "Hand Recording " + VERSION, anchor="r")
+        y = 44 + self.a.font("title").h + 14
+        if sub:
+            y = cv.paragraph(self.a.font("body"), 60, y, sub, theme.MENU_W - 120)
+        return y + 10
+
+    def who(self):
+        bits = [self.person and self.person.upper(), self.place and self.place.replace("room", "Room "),
+                dict(LIGHTS).get(self.light), self.position]
+        return " · ".join(b for b in bits if b)
+
+    # ---- screens: each draws its text and returns its buttons
+    def screen_home(self, cv):
+        self.header(cv, "Hand Recording", "Record short camera clips of hands, to teach the headset's hand tracking. "
+                                          "Each person takes about 4 minutes.")
+        free = shutil.disk_usage(self.root if os.path.isdir(self.root) else os.path.expanduser("~")).free
+        people = int(free / (BYTES_PER_S * sum(group_seconds(g) for g in rs.SHORT_SET)))
+        cv.text(self.a.font("dim"), 60, 640, f"Free space on the headset: {free / 1e9:.0f} GB, enough for about "
+                                             f"{people} people with groups 1 to 5.")
+        return [("start", 60, 300, 1160, 180, "Start a recording", "Pick your number, room and light", "on"),
+                ("storage", 60, 510, 560, 110, "Storage and SD card"),
+                ("quit_app", 660, 510, 560, 110, "Close the app")]
+
+    def screen_person(self, cv):
+        y = self.header(cv, "Who is recording?", "Pick a number. No names are stored. Keep the same number in every "
+                                                 "room. Trolli is 1.")
+        counts = {}
+        for _, _, man in sessions(self.root):
+            counts[man.get("person")] = counts.get(man.get("person"), 0) + 1
+        out = []
+        for i, p in enumerate(PERSONS):
+            x = 60 + (i % 5) * 236
+            yy = y + 20 + (i // 5) * 170
+            n = counts.get(p, 0)
+            out.append((f"person:{p}", x, yy, 216, 150, p.upper(), f"{n} groups recorded" if n else "new",
+                        "on" if p == self.person else "normal"))
+        out.append(("home", 60, 660, 300, 90, "Back"))
+        return out
+
+    def screen_place(self, cv):
+        y = self.header(cv, "Where are you?", self.person.upper() + ". Pick the room, the light and how you sit.")
+        out = []
+        cv.text(self.a.font("dim"), 60, y, "Room")
+        for b in row([f"place:{p}" for p in PLACES], 60, y + 34, 1160, 80):
+            out.append(b + (b[0][6:].replace("room", "Room "), "", "on" if b[0][6:] == self.place else "normal"))
+        y += 140
+        cv.text(self.a.font("dim"), 60, y, "Light")
+        for (bid, x, yy, w, h), (k, name) in zip(row([f"light:{k}" for k, _ in LIGHTS], 60, y + 34, 1160, 100),
+                                                 LIGHTS):
+            out.append((bid, x, yy, w, h, name.split(",")[0], name.split(", ")[1] if ", " in name else "",
+                        "on" if k == self.light else "normal"))
+        y += 160
+        cv.text(self.a.font("dim"), 60, y, "Position")
+        for bid, x, yy, w, h in row([f"pos:{p}" for p in POSITIONS], 60, y + 34, 560, 80):
+            out.append((bid, x, yy, w, h, bid[4:].capitalize(), "", "on" if bid[4:] == self.position else "normal"))
+        out.append(("person", 60, 680, 300, 90, "Back"))
+        out.append(("consent", 920, 680, 300, 90, "Next", "", "on" if self.place else "normal"))
+        return out
+
+    def screen_consent(self, cv):
+        y = self.header(cv, "Before we start")
+        y = cv.paragraph(self.a.font("body"), 60, y, texts.CONSENT, theme.MENU_W - 120, gap=1.45)
+        cv.text(self.a.font("dim"), 60, y + 10, self.who())
+        return [("place", 60, 660, 300, 100, "Back"),
+                ("agree", 800, 640, 420, 120, "I agree", "and want to record", "on")]
+
+    def screen_groups(self, cv):
+        sel = [g for g, _, _ in rs.GROUPS if g in self.selected]
+        mins = sum(group_minutes(g) for g in sel)
+        y = self.header(cv, "Pick the groups", f"{self.who()}. Groups 1 to 5 are the short set. Any number is fine, "
+                                               "every finished group is kept.")
+        out = []
+        for i, (g, title, ids) in enumerate(rs.GROUPS):
+            x = 60 + (i % 4) * 295
+            yy = y + 10 + (i // 4) * 165
+            res = self.results.get(g)
+            sub = f"Group {g} · {len(ids)} shots · {fmt_min(group_minutes(g))}"
+            if res:
+                sub = f"Group {g} · done, {res[0]} of {res[1]} kept"
+            kind = "on" if g in self.selected else "done" if res else "normal"
+            out.append((f"group:{g}", x, yy, 275, 145, title, sub, kind))
+        out.append(("sel:short", 60, 580, 270, 80, "Groups 1-5"))
+        out.append(("sel:all", 350, 580, 200, 80, "All"))
+        out.append(("sel:none", 570, 580, 200, 80, "None"))
+        out.append(("done" if self.results else "consent", 60, 690, 300, 80, "Finish" if self.results else "Back"))
+        if sel:
+            out.append(("go", 800, 580, 420, 190, "Start", f"{len(sel)} groups · about {fmt_min(mins)}", "on"))
+        return out
+
+    def screen_running(self, cv):
+        self.header(cv, "Recording", "Follow the voice and the card in front of you. The hand tracking is off "
+                                     "until the groups are done.")
+        cv.text(self.a.font("dim"), 60, 640, "Stop from a PC or phone over SSH: handrec.py stop")
+        return []
+
+    def screen_done(self, cv):
+        kept = sum(r[0] for r in self.results.values())
+        why = {"no hands": "Paused: no hands were seen in two shots in a row.",
+               "stopped": "Stopped.", "disk full": "Stopped: the headset is full. Move recordings to the SD card.",
+               "camera lost": "Stopped: the cameras went away. Try again.",
+               "failed": "Stopped: the recorder did not start. Try again."}.get(self.last_outcome, "")
+        y = self.header(cv, "Saved", f"{self.who()}. {kept} shots in {len(self.results)} groups are saved. {why}")
+        line = ", ".join(f"group {g}: {r[0]} of {r[1]}" for g, r in sorted(self.results.items()))
+        cv.paragraph(self.a.font("dim"), 60, y, line, theme.MENU_W - 120)
+        return [("groups", 60, 420, 560, 130, "Record more groups", "same person and room"),
+                ("finish", 660, 420, 560, 130, "Save and finish", "next person or room", "on"),
+                ("delete", 60, 640, 560, 110, "Delete my recording", "everything recorded in this visit", "red")]
+
+    def screen_confirm_delete(self, cv):
+        self.header(cv, "Delete this recording?", f"All {len(self.visit_sessions)} sessions of {self.who()} recorded "
+                                                  "just now are deleted from the headset. This cannot be undone.")
+        return [("done", 60, 560, 560, 140, "Keep it"),
+                ("delete_yes", 660, 560, 560, 140, "Delete", "cannot be undone", "red")]
+
+    def screen_storage(self, cv):
+        y = self.header(cv, "Storage")
+        ss = sessions(self.root)
+        size = sum(dir_bytes(d) for _, d, _ in ss) if len(ss) < 200 else 0
+        free = shutil.disk_usage(self.root if os.path.isdir(self.root) else os.path.expanduser("~")).free
+        sd = find_sd()
+        lines = [f"On the headset: {len(ss)} sessions, {size / 1e9:.1f} GB. Free: {free / 1e9:.0f} GB.",
+                 f"SD card: {sd} ({shutil.disk_usage(sd).free / 1e9:.0f} GB free)." if sd else "No SD card found.",
+                 "Moving copies every session to the SD card, checks every file, and only then deletes it here. "
+                 "It runs while nobody wears the headset: press Move, then take the headset off."]
+        if self.mover:
+            lines.append(self.mover.text)
+        for t in lines:
+            y = cv.paragraph(self.a.font("body"), 60, y, t, theme.MENU_W - 120) + 12
+        out = [("home", 60, 660, 300, 100, "Back")]
+        if sd and ss and not (self.mover and not self.mover.finished):
+            out.append(("move", 800, 640, 420, 120, "Move to SD card", f"{len(ss)} sessions", "on"))
+        elif self.mover and not self.mover.finished:
+            out.append(("move_stop", 800, 640, 420, 120, "Stop moving", "after the current file"))
+        return out
+
+    # ---- the card while recording
+    def draw_card(self, st, group_pos):
+        cv = Canvas(theme.CARD_W, theme.CARD_H, theme.BG)
+        W, pic = theme.CARD_W, theme.PICTURE
+        total, kept = st.get("total") or 1, st.get("kept") or 0
+        cv.rect(0, 0, W, 10, theme.CARD)
+        cv.rect(0, 0, int(W * kept / total), 10, theme.ACCENT)
+        shot = st.get("shot") or "ref"
+        img = self.a.pose(shot)
+        if img:
+            cv.image(img, 40, 50)
+        else:
+            cv.rect(40, 50, pic, pic, theme.PANEL, radius=12)
+        g = st.get("group") or ""
+        meta = f"Group {g} · {GROUP_TITLE.get(g, '')}" if g else "Recording"
+        if group_pos:
+            meta += f" ({group_pos[0]} of {group_pos[1]})"
+        x, mw = 40 + pic + 40, W - (40 + pic + 40) - 40
+        cv.text(self.a.font("card_meta"), x, 50, meta, max_w=mw)
+        cv.text(self.a.font("card_meta"), x, 50 + self.a.font("card_meta").h + 4,
+                f"Shot {min(st.get('index') or 1, total)} of {total}", max_w=mw)
+        hands = st.get("hands") or {}
+        head = "Both hands" if len(hands) == 2 else f"{next(iter(hands)).capitalize()} hand" if hands else "No hands"
+        cv.text(self.a.font("card_head"), x, 130, head, max_w=mw)
+        text = st.get("instruction") or ""
+        for p in ("Right hand, ", "Left hand, "):
+            if text.startswith(p):
+                text = text[len(p)].upper() + text[len(p) + 1:]
+        cv.paragraph(self.a.font("card_text"), x, 200, text, mw, gap=1.25)
+        phase = st.get("phase")
+        bar = {"ready": ("bar_wait", theme.CARD, "Hands down, look ahead" if shot == "ref" else "Get into position"),
+               "countdown": ("bar_count", theme.ACCENT, "3 · 2 · 1"),
+               "recording": ("bar_rec", theme.RED, f"Recording · hold still · {st.get('seconds')} s"),
+               "recorded": ("bar_ok", theme.GREEN, "Good") if st.get("ok") else ("bar_wait", theme.CARD, "Checking…"),
+               "again": ("bar_count", theme.ACCENT, "Once more, please"),
+               "kept": ("bar_ok", theme.GREEN, "Kept ✓"),
+               "finished": ("bar_ok", theme.GREEN, "Group done"),
+               "ended": ("bar_ok", theme.GREEN, "Group done"),
+               }.get(phase, ("bar_wait", theme.CARD, "Starting…"))
+        cv.rect(40, theme.CARD_H - 110, W - 80, 80, bar[1], radius=16)
+        f = self.a.font(bar[0])
+        cv.text(f, W // 2, theme.CARD_H - 110 + (80 - f.h) // 2, bar[2], anchor="c")
+        return cv
+
+    def show_card(self, st, group_pos=None):
+        with self.lock:
+            p = self._png(self.draw_card(st, group_pos), "card")
+            self.panel.send("card " + p)
+            self.panel.send("menu " + p)    # an open dashboard shows the same card
+
+    # ---- input
+    def click(self, x, y):
+        for b in self.buttons:
+            if b.hit(x, y):
+                self.act(b.id)
+                return b.id
+        return None
+
+    def go(self, screen, voice=None):
+        self.screen = screen
+        self.show()
+        if voice:
+            self.say(voice)
+
+    def act(self, bid):
+        kind, _, arg = bid.partition(":")
+        if self.screen == "running":
+            return
+        if bid == "start":
+            self.new_visit()
+            self.go("person", texts.WELCOME)
+        elif bid == "home":
+            self.go("home")
+        elif bid == "person" or kind == "person":
+            if arg:
+                self.person = arg
+                self.go("place")
+            else:
+                self.go("person")
+        elif kind == "place" and arg:
+            self.place = arg
+            self.show()
+        elif bid == "place":
+            self.go("place")
+        elif kind == "light":
+            self.light = arg
+            self.show()
+        elif kind == "pos":
+            self.position = arg
+            self.show()
+        elif bid == "consent":
+            if self.place:
+                self.go("consent", texts.CONSENT_ASK + " " + texts.CONSENT)
+        elif bid == "agree":
+            self.consent = dict(version=texts.CONSENT_VERSION, text=texts.CONSENT, person=self.person,
+                                agreed_at=datetime.now().isoformat(timespec="seconds"),
+                                how="heard the text and pressed I agree in the headset")
+            self.go("groups", texts.GROUPS_ASK)
+        elif kind == "group":
+            self.selected ^= {arg}
+            self.show()
+        elif kind == "sel":
+            self.selected = {"short": set(rs.SHORT_SET), "all": {g for g, _, _ in rs.GROUPS}, "none": set()}[arg]
+            self.show()
+        elif bid == "groups":
+            self.selected = set()
+            self.go("groups")
+        elif bid == "go" and self.selected and self.consent:
+            self.start_run()
+        elif bid == "done":
+            self.go("done")
+        elif bid == "finish":
+            self.new_visit()
+            self.go("home", texts.ALL_DONE)
+        elif bid == "delete":
+            self.go("confirm_delete")
+        elif bid == "delete_yes":
+            for d in self.visit_sessions:
+                if os.path.dirname(os.path.abspath(d)) == os.path.abspath(self.root):
+                    shutil.rmtree(d, ignore_errors=True)
+            self.new_visit()
+            self.go("home", texts.DELETED)
+        elif bid == "storage":
+            self.go("storage")
+        elif bid == "move":
+            sd = find_sd()
+            if sd:
+                self.mover = Mover(self.root, sd, worn=lambda: self.worn is not False)
+                self.mover.start()
+            self.show()
+        elif bid == "move_stop" and self.mover:
+            self.mover.stop = True
+            self.show()
+        elif bid == "quit_app":
+            self.quit = True
+
+    # ---- recording
+    def start_run(self):
+        groups = [g for g, _, _ in rs.GROUPS if g in self.selected]
+        self.stop_requested = False
+        self.screen = "running"
+        self.show()
+        self.run_thread = threading.Thread(target=self.run_groups, args=(groups,), daemon=True)
+        self.run_thread.start()
+
+    def recorder_cmd(self, g, out, consent_file):
+        return [sys.executable, os.path.join(REC, "record_shots.py"), "run", "--light", self.light, "--group", g,
+                "--auto", "--guest", "--person", self.person, "--place", self.place, "--position", self.position,
+                "--consent", consent_file, "--out", out, "--no-stdin", "--no-compress", "--tracker-stopped",
+                "--leave-tracker-stopped", "--connect-timeout", "15"] + self.recorder_args
+
+    def run_groups(self, groups):
+        os.makedirs(self.root, exist_ok=True)
+        consent_file = os.path.join(self.rt, f"consent-{self.person}.json")
+        json.dump(self.consent, open(consent_file, "w"), indent=1)
+        self.say(texts.START)
+        self.voice_wait()
+        self.tracker("stop")
+        self.panel.send("place")
+        self.last_outcome = "finished"
+        try:
+            for k, g in enumerate(groups):
+                if self.stop_requested:
+                    self.last_outcome = "stopped"
+                    break
+                name = "_".join((datetime.now().strftime("%Y%m%d_%H%M%S"), self.light, self.person, self.place,
+                                 f"g{g}"))
+                out = os.path.join(self.root, name)
+                outcome = self.run_one(g, out, consent_file, (k + 1, len(groups)))
+                if os.path.isdir(out):
+                    self.visit_sessions.append(out)
+                self.last_outcome = outcome
+                if outcome != "finished":
+                    break
+                self.selected.discard(g)
+        finally:
+            self.tracker("start")
+            self.panel.send("card-hide")
+            self.screen = "done"
+            self.show()
+            self.panel.send("open")
+            self.say({"finished": texts.ALL_DONE, "no hands": texts.PAUSED}.get(self.last_outcome, texts.BREAK))
+
+    def voice_wait(self, limit=30):
+        t0 = time.time()
+        while not self.voice_q.empty() and time.time() - t0 < limit:
+            time.sleep(0.1)
+
+    def run_one(self, g, out, consent_file, pos):
+        st_path = os.path.join(out, "status.json")
+        self.proc = subprocess.Popen(self.recorder_cmd(g, out, consent_file), stdout=subprocess.DEVNULL,
+                                     stderr=open(os.path.join(self.rt, "recorder.log"), "a"))
+        seq, stop_sent = None, False
+        self.show_card(dict(group=g, phase="starting", shot="ref", total=len(rs.group_ids(g)), index=1), pos)
+        while self.proc.poll() is None:
+            if self.stop_requested and not stop_sent and os.path.exists(os.path.join(out, "ctl")):
+                try:
+                    fd = os.open(os.path.join(out, "ctl"), os.O_WRONLY | os.O_NONBLOCK)
+                    os.write(fd, b"quit\n")
+                    os.close(fd)
+                    stop_sent = True
+                except OSError:
+                    pass
+            try:
+                st = json.load(open(st_path))
+            except (OSError, ValueError):
+                st = None
+            if st and st.get("seq") != seq:
+                seq = st.get("seq")
+                self.card_state = st
+                self.show_card(st, pos)
+            time.sleep(0.1)
+        try:
+            man = json.load(open(os.path.join(out, "manifest.json")))
+        except (OSError, ValueError):
+            self.results[g] = (0, len(rs.group_ids(g)), "failed")
+            return "failed"
+        kept = len([p for p in man.get("poses", []) if p["id"] != "ref"])
+        self.results[g] = (kept, len(rs.group_ids(g)) - 1, man.get("outcome", "quit"))
+        return man.get("outcome", "quit")
+
+    # ---- main loop
+    def handle(self, ev):
+        if not ev:
+            return True
+        if ev[0] == "click" and len(ev) == 3:
+            self.click(int(ev[1]), int(ev[2]))
+        elif ev[0] == "worn" and len(ev) == 2:
+            self.worn = ev[1] == "1"
+        elif ev[0] in ("bye", "error"):
+            return False
+        return True
+
+    def loop(self, ctl, minutes=0):
+        """Until "Close the app", SteamVR quits, or the time box (minutes) runs out. A recording in progress is
+        stopped after its current shot; the tracker always comes back on."""
+        self.quit = False
+        self.go("home")
+        last_refresh, t0 = 0, time.time()
+        while not self.quit:
+            if minutes and time.time() - t0 > minutes * 60:
+                print("time box over: closing", file=sys.stderr)
+                break
+            try:
+                ev = self.panel.events.get(timeout=0.5)
+                if not self.handle(ev):
+                    break
+            except queue.Empty:
+                pass
+            try:
+                cmd = os.read(ctl, 256).decode().strip() if ctl is not None else ""
+            except (BlockingIOError, OSError):
+                cmd = ""
+            if "stop" in cmd:
+                self.stop_requested = True
+            if self.screen == "storage" and self.mover and time.time() - last_refresh > 2:
+                last_refresh = time.time()
+                self.show()
+        self.stop_requested = True
+        if self.run_thread:
+            self.run_thread.join(timeout=60)
+
+
+def assets_dir():
+    return os.environ.get("HANDREC_ASSETS") or os.path.join(HERE, "assets")
+
+
+def cmd_run(args):
+    exe = os.path.join(HERE, "handrec-panel")
+    if not os.path.exists(exe):
+        exe = os.path.join(HERE, "panel", "build", "handrec-panel")
+    ctl_path = os.path.join(runtime_dir(), "ctl")
+    if not os.path.exists(ctl_path):
+        os.mkfifo(ctl_path)
+    ctl = os.open(ctl_path, os.O_RDONLY | os.O_NONBLOCK)
+    panel = Panel(exe, os.path.join(assets_dir(), "icon.png"), theme.MENU_W, theme.MENU_H)
+    first = panel.events.get(timeout=30)
+    if first[:1] != ["ready"]:
+        print("handrec-panel did not start: " + " ".join(first), file=sys.stderr)
+        panel.close()
+        return 1
+    app = App(Assets(assets_dir()), panel, args.root)
+    signal.signal(signal.SIGTERM, lambda *_: setattr(app, "quit", True))
+    try:
+        if args.open:
+            panel.send("open")
+        app.loop(ctl, args.minutes)
+    finally:
+        panel.close()
+        os.close(ctl)
+    return 0
+
+
+def cmd_stop(_):
+    p = os.path.join(runtime_dir(), "ctl")
+    try:
+        fd = os.open(p, os.O_WRONLY | os.O_NONBLOCK)
+    except OSError:
+        print("the app is not running", file=sys.stderr)
+        return 1
+    os.write(fd, b"stop\n")
+    os.close(fd)
+    print("asked the app to stop after the current shot; what was recorded is kept")
+    return 0
+
+
+def cmd_render(args):
+    """Every screen and a card per phase as PNGs, with made-up state, for a look on a PC."""
+    os.makedirs(args.out, exist_ok=True)
+    os.environ["HANDREC_RUNTIME"] = args.out
+    app = App(Assets(assets_dir()), FakePanel(), args.root, voice=False)
+    app.person, app.place, app.light = "p3", "room2", "C"
+    app.results = {"1": (4, 4, "finished")}
+    app.visit_sessions = ["x"]
+    for s in ("home", "person", "place", "consent", "groups", "running", "done", "confirm_delete", "storage"):
+        app.screen = s
+        app.draw_screen().png(os.path.join(args.out, f"screen_{s}.png"), level=6)
+    st = dict(group="1", shot="r_back", index=3, total=5, kept=2, seconds=5, hands={"right": "away"},
+              instruction=next(s["text"] for s in rs.SHOTS if s["id"] == "r_back"))
+    for ph in ("ready", "countdown", "recording", "again", "kept"):
+        app.draw_card(dict(st, phase=ph), (1, 5)).png(os.path.join(args.out, f"card_{ph}.png"), level=6)
+    app.draw_card(dict(st, phase="ready", shot="ref", hands={}, index=1, kept=0, instruction=rs.REF["text"]),
+                  (1, 5)).png(os.path.join(args.out, "card_ref.png"), level=6)
+    for name in os.listdir(args.out):
+        if name.startswith(("menu-", "card-")):
+            os.remove(os.path.join(args.out, name))
+    print(f"pictures in {args.out}")
+    return 0
+
+
+def cmd_move(args):
+    sd = args.sd or find_sd()
+    if not sd:
+        print("no SD card found (or pass --sd)", file=sys.stderr)
+        return 1
+    ss = sessions(args.root)
+    print(f"{len(ss)} finished sessions in {args.root} -> {sd}/hand-shots")
+    if not args.yes:
+        print("dry run: add --yes to move them")
+        return 0
+    m = Mover(args.root, sd)
+    m.run()
+    print(m.text)
+    return 1 if m.failed else 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="what", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--open", action="store_true", help="open the dashboard on the app's tab")
+    r.add_argument("--minutes", type=float, default=0, help="close the app after this long (first trials)")
+    sub.add_parser("stop")
+    rd = sub.add_parser("render")
+    rd.add_argument("out")
+    mv = sub.add_parser("move-to-sd")
+    mv.add_argument("--sd")
+    mv.add_argument("--yes", action="store_true")
+    for p in (r, rd, mv):
+        p.add_argument("--root", default=default_root())
+    a = ap.parse_args(argv)
+    return {"run": cmd_run, "stop": cmd_stop, "render": cmd_render, "move-to-sd": cmd_move}[a.what](a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
