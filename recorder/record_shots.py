@@ -891,7 +891,7 @@ class Session:
             for k in range(self.ASK_TRIES):
                 w = lis.wait(self.ASK_WAIT_S)
                 if w:
-                    print(f"   heard: {w}", flush=True)
+                    print(f"heard: {w}", file=sys.stderr, flush=True)    # into recorder.log
                     self.manifest.setdefault("voice_commands", []).append(
                         dict(shot=self.shots[self.i]["id"], word=w, time=round(time.time(), 1)))
                     return "go" if w == "yes" else w
