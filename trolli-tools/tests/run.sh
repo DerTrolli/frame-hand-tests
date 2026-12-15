@@ -337,6 +337,16 @@ tt install hand-view
 check "hand view: swapped, original backed up, restarted" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/fht_handview")" = "handview 0005" ] && [ "$(cat "$TT_HOME/state/hand-view/backup/fht_handview")" = "umeframe handview" ] && grep -q "pkill -x fht_handview" "$FAKE_NET/pkill.log" && [ -x "$DRV_DIR/fht_handview" ]'
 tt list
 check "hand view: shows installed" 'echo "$OUT" | grep -q "^hand-view .*installed 0005$"'
+# The Frame keeps it in ~/.local/share/frame-hand-tracking/bin, not next to the driver.
+UB="$HOME/.local/share/frame-hand-tracking/bin"; mkdir -p "$UB"; echo "umeframe handview" >"$UB/fht_handview"
+tt uninstall hand-view; rm -f "$DRV_DIR/fht_handview"
+tt install hand-view
+check "hand view: found in UmeFrame's bin folder when not running" '[ "$RC" = 0 ] && [ "$(cat "$UB/fht_handview")" = "handview 0005" ]'
+tt list
+check "hand view: status finds it there too" 'echo "$OUT" | grep -q "^hand-view .*installed 0005$"'
+tt uninstall hand-view
+check "hand view: restored there" '[ "$(cat "$UB/fht_handview")" = "umeframe handview" ]'
+rm -rf "$UB"; echo "umeframe handview" >"$DRV_DIR/fht_handview"; tt install hand-view
 tt uninstall hand-view
 check "hand view: removal restores UmeFrame's own" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/fht_handview")" = "umeframe handview" ]'
 # A copy of bash stands in for the running hand view (coreutils can be one multi-call binary).

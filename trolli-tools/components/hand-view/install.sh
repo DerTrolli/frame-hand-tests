@@ -15,5 +15,6 @@ if [ "$cur" != "$(sha "$new")" ] && [ "$cur" != "$ours" ]; then
 fi
 cp "$new" "$hv.new" && chmod 755 "$hv.new" && mv -f "$hv.new" "$hv"
 sha "$new" >"$TT_STATE/sha256"
+echo "$hv" >"$TT_STATE/path"
 echo "installed $hv"
 restart_handview
