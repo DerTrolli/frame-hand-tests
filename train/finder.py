@@ -30,17 +30,18 @@ SIDES = {"left": 0, "right": 1}
 # --------------------------------------------------------------------------
 # prepare
 # --------------------------------------------------------------------------
-def frame_labels(line, want):
+def frame_labels(line, want, side_known=True):
     """One owl_label line -> (hand boxes [x0, y0, x1, y1, side] in 0..1, ignore boxes) or None if the frame is unusable.
     Usable: every hand of the shot has a kept box. Everything else the teacher saw becomes an 'ignore' area: the
-    model is neither rewarded nor punished there (resting hand in the lap, flickering boxes)."""
+    model is neither rewarded nor punished there (resting hand in the lap, flickering boxes).
+    side_known=False: the box counts as a hand but its side is left open (see prepare)."""
     import autolabel as al
     w, h = line["width"], line["height"]
     hands = [b for b in line["boxes"] if b["role"] == "hand"]
     if len(hands) != want:
         return None
     norm = lambda b: [b[0] / w, b[1] / h, b[2] / w, b[3] / h]
-    pos = [norm(b["box"]) + [SIDES.get(b.get("side"), -1)] for b in hands]
+    pos = [norm(b["box"]) + [SIDES.get(b.get("side"), -1) if side_known else -1] for b in hands]
     ign = [norm(b["box"]) for b in line["boxes"] if b["role"] != "hand"]
     ign += [norm(r) for r in line.get("raw", []) if all(al.iou(r, b["box"]) < 0.3 for b in hands)]
     return pos, ign
@@ -61,12 +62,21 @@ def prepare(a):
             continue
         idx = al.read_index(tdir)
         want = len(r["hands"])
+        # Two rules from looking at the first teacher boxes (Dec 15):
+        # 1. One-hand shot with a second lasting box in this camera: the other hand rests in view, and the teacher's
+        #    stronger box is sometimes that resting hand. Both are hands, but which one is the shot's hand is not known,
+        #    so the side is left open there.
+        # 2. A no-hands shot in which the teacher sees something in more than 30% of the frames has hands resting in
+        #    the lap (the first sessions): it must not teach "this is not a hand", so that camera's frames are left out.
+        cam = r.get("cameras", {})
+        open_side = {role for role, st in cam.items() if want == 1 and st.get("other_tracks", 0) > 0}
+        drop = {role for role, st in cam.items() if want == 0 and st.get("raw_any", 0) > 0.3 * max(1, st.get("frames", 0))}
         imgs, labels, clips = [], [], {}
         try:
             with open(jpath) as f:
                 for raw in f:
                     line = json.loads(raw)
-                    lab = frame_labels(line, want)
+                    lab = None if line["role"] in drop else frame_labels(line, want, line["role"] not in open_side)
                     if lab is None:
                         skipped += 1
                         continue

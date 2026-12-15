@@ -53,6 +53,14 @@ class Pieces(unittest.TestCase):
         np.testing.assert_allclose(pos[0][:4], [48 / 64, 10 / 64, 56 / 64, 20 / 64], atol=0.02)
         self.assertGreater(x[12:18, 50:54].mean(), 0.5)
 
+    def test_side_left_open(self):
+        line = dict(width=100, height=100, boxes=[dict(box=[10, 10, 30, 30], role="hand", side="left"),
+                                                   dict(box=[60, 60, 80, 80], role="other", side=None)], raw=[[10, 10, 30, 30, 0.2]])
+        pos, ign = fd.frame_labels(line, 1)
+        self.assertEqual((pos[0][4], len(ign)), (0, 1))
+        self.assertEqual(fd.frame_labels(line, 1, side_known=False)[0][0][4], -1)
+        self.assertIsNone(fd.frame_labels(line, 2))
+
     def test_split_is_stable(self):
         v = [fd.is_val("20261214_214317_C_sitting-g1", t) for t in ("r_palm", "l_palm", "both_wide", "ref", "r_back")]
         self.assertEqual(v, [fd.is_val("20261214_214317_C_sitting-g1", t) for t in ("r_palm", "l_palm", "both_wide", "ref", "r_back")])
