@@ -165,6 +165,7 @@ def main(argv=None, det=None):
     ap.add_argument("--stride", type=int, default=3)
     ap.add_argument("--thr", type=float, default=0.12)
     ap.add_argument("--overlays", type=int, default=3)
+    ap.add_argument("--model", default=None, help="another OWLv2 checkpoint, e.g. google/owlv2-large-patch14-ensemble")
     ap.add_argument("--device", default=None)
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
@@ -175,9 +176,9 @@ def main(argv=None, det=None):
     if det is None:
         import torch
         import teacher_probe as tp
-        d = tp.Detector(tp.OWL, a.device or ("cuda" if torch.cuda.is_available() else "cpu"))
+        d = tp.Detector(a.model or tp.OWL, a.device or ("cuda" if torch.cuda.is_available() else "cpu"))
         det = d.boxes
-        print(f"OWLv2 on {d.device}", flush=True)
+        print(f"{d.name} on {d.device}", flush=True)
     rows, failed = [], 0
     for n, j in enumerate(jobs, 1):
         try:
