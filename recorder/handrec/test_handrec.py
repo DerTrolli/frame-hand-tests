@@ -347,7 +347,8 @@ class Flow(unittest.TestCase):
         self.assertIn("sweep", os.path.basename(dirs[0]))          # the trainer finds sweeps by session name
         man = json.load(open(os.path.join(dirs[0], "manifest.json")))
         poses = {p["id"]: p for p in man["poses"]}
-        self.assertEqual(man["poses"][0]["id"], "ref")
+        # a fake-camera "view" reset under load records the no-hands shot again, which then replaces the first one
+        self.assertIn("ref", poses, (man.get("rejected"), man.get("outcome")))
         # p2 is an even person number: group 2's crossing take comes right hand first (left first for odd numbers)
         self.assertNotIn("both_cross_left_first_1", poses)
         self.assertIn("both_cross_right_first_2", poses)
@@ -707,3 +708,25 @@ class Card(unittest.TestCase):
 
 def shot_cues(sid):
     return next(s for s in rs.SHOTS if s["id"] == sid)["cues"]
+
+
+class Voice(unittest.TestCase):
+    def test_everything_a_run_says_is_pre_rendered(self):
+        sys.path.insert(0, os.path.dirname(HERE))
+        import make_voice
+        have = set(make_voice.all_texts())
+        shots = {s["id"]: s for s in rs.SHOTS}
+        for g, title, ids in rs.GROUPS:
+            for person in ("p1", "p2"):
+                gids = rs.group_ids(g, person)
+                self.assertIn(texts.group_intro(g, title, len(ids), texts.group_is_sweep(gids)), have)
+                for sid in gids:
+                    s = shots[sid]
+                    if s["text"]:
+                        self.assertIn(s["text"], have, sid)
+                    for t in rs.script_texts(s.get("script") or []):
+                        self.assertIn(t, have, sid)
+        for t in (texts.START, texts.TURN, texts.ALL_DONE, texts.PAUSED, texts.BREAK, rs.BRIEF, rs.CAMERA_LOST,
+                  rs.CAMERA_BACK, "Three.", "Two.", "One.", "Go.", "Check passed.", "Group done.",
+                  "Once more, please."):
+            self.assertIn(t, have)

@@ -468,7 +468,7 @@ class App:
         for a path, so reusing names (menu-0/menu-1) froze the tab on two old pictures. Keeps the last few."""
         self.seq += 1
         old = os.path.join(self.rt, f"{kind}-{self.seq - 6}.png")
-        if os.path.exists(old):
+        if os.path.exists(old) and not os.environ.get("HANDREC_KEEP_CARDS"):     # dry run: keep all for review
             try:
                 os.remove(old)
             except OSError:
@@ -1078,8 +1078,9 @@ class App:
 
     def run_one(self, g, out, consent_file, pos):
         st_path = os.path.join(out, "status.json")
-        self.proc = subprocess.Popen(self.recorder_cmd(g, out, consent_file), stdout=subprocess.DEVNULL,
-                                     stderr=open(os.path.join(self.rt, "recorder.log"), "a"))
+        self.proc = subprocess.Popen(gentle(self.recorder_cmd(g, out, consent_file)), stdout=subprocess.DEVNULL,
+                                     stderr=open(os.path.join(self.rt, "recorder.log"), "a"),
+                                     preexec_fn=gentle_preexec)
         self.briefed = True
         seq, stop_sent, shown, take = None, False, 0.0, None
         self.card_pos = pos
@@ -1178,6 +1179,28 @@ class App:
         self.stop_requested = True
         if self.run_thread:
             self.run_thread.join(timeout=60)
+
+
+RECORDER_CPUS = {0, 1, 2, 3}
+
+
+def gentle(cmd):
+    """The recorder yields the disk to everything else (Dec 15: its writes starved SteamVR's compositor)."""
+    io = shutil.which("ionice")
+    return ([io, "-c", "3"] if io else []) + cmd
+
+
+def gentle_preexec():
+    """Lowest CPU priority, off SteamVR's cores (same as the 9e787be command line runs)."""
+    try:
+        os.nice(19)
+    except OSError:
+        pass
+    try:
+        if hasattr(os, "sched_setaffinity") and RECORDER_CPUS & os.sched_getaffinity(0):
+            os.sched_setaffinity(0, RECORDER_CPUS & os.sched_getaffinity(0))
+    except OSError:
+        pass
 
 
 def log(text):

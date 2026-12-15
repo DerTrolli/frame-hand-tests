@@ -8,9 +8,10 @@ CONSENT = ("This records short infrared video clips of your hands from the heads
            "and have your recording deleted.")
 WELCOME = "Hand recording. Pick your number, then the room and the light."
 CONSENT_ASK = "Please listen to how your recording is used. If you agree, press I agree."
-GROUPS_ASK = "Pick the groups you want to record, then press start. Groups one to five take about four minutes."
-START = ("Starting. Hand tracking switches off while recording. Follow the voice and the picture. "
-         "Each shot starts when your hand is still.")
+GROUPS_ASK = ("Pick the groups you want to record, then press start. The quick session is already picked and "
+              "takes about seven minutes.")
+START = ("Starting. Hand tracking switches off while we record. Follow the voice and the card in front of you; "
+         "it shows each step and where your hands go.")
 FIRST_REF = "First, look straight ahead and put both hands down, out of view."
 BREAK = "Short break. Hand tracking is back on."
 PAUSED = "Paused, because no hands were seen. Hand tracking is back on."
@@ -32,7 +33,7 @@ def group_intro(key, title, shots, sweep=False):
 
 def group_is_sweep(ids):
     import record_shots as rs
-    return any(rs.is_sweep(s) for s in rs.SHOTS if s["id"] in ids)
+    return any(rs.is_sweep(s) for s in rs.SHOTS if s["id"] in ids or s.get("extra", {}).get("take") in ids)
 
 
 def group_intros():

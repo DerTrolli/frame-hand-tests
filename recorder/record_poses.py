@@ -629,6 +629,7 @@ def speak(text):
                     return True
                 except (OSError, subprocess.TimeoutExpired):
                     pass
+    print(f"voice missing: {text}", file=sys.stderr, flush=True)     # the dry run checks for these
     variants = (["spd-say", "--wait", "--rate", "-25", "--volume", "100", "--voice-type", "female1"],
                 ["espeak-ng", "-s", "135", "-a", "200", "-g", "4", "-v", "en-us+f3"],
                 ["espeak", "-s", "135", "-a", "200", "-g", "4", "-v", "en-us+f3"])
