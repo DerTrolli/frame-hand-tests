@@ -1,0 +1,497 @@
+diff --git a/drivers/steamvr/driver.example.txt b/drivers/steamvr/driver.example.txt
+index 90cc7d2..c170503 100644
+--- a/drivers/steamvr/driver.example.txt
++++ b/drivers/steamvr/driver.example.txt
+@@ -255,6 +255,10 @@ hand_color = auto
+ hand_edge_color = auto
+ # auto = while the dashboard is open or no game is running (games draw their own hands); dashboard; always.
+ hand_model_when = auto
++# 1 = while your hands touch or overlap (folded, palm to palm, fingers interlocked), both are drawn into one picture
++# so they hide each other as real hands do; SteamVR can't sort two separate hand pictures by depth, so the nearer one
++# covers the other whole. 0 = always one picture per hand. Applies live.
++hand_model_merge = 1
+ # How the hand follows yours. auto: hands rigged to Valve's hand skeleton (glove, The Lab's) follow the skeleton games
+ # get, as games draw them (the mesh keeps its proportions; set the skeleton fit below to match the PC's driver.txt);
+ # other hands are fitted to the tracked joints (stretched to your bones). skeleton | joints: one way for all.
+diff --git a/tools/fht_handview.cpp b/tools/fht_handview.cpp
+index cad280b..12304f4 100644
+--- a/tools/fht_handview.cpp
++++ b/tools/fht_handview.cpp
+@@ -1,5 +1,9 @@
+ // fht_handview: draws your hands in SteamVR, as floating overlays at the hands. Each hand is one overlay placed at the
+ // hand and turned to face you, showing a left/right picture drawn for each eye, so the hand sits at its real depth.
++// SteamVR stacks overlays with no depth between them (the nearer one covers the other whole), so while the two hands'
++// pictures would overlap (hands folded, palm to palm, fingers interlocked) both hands are drawn into the left overlay
++// with one depth buffer and the right one is hidden: then the hands hide each other as real hands do
++// (hand_model_merge = 0 in driver.txt turns this off).
+ //
+ //   --show hand      a hand model (default)
+ //   --show skeleton  the debug skeleton: tracked joints (green), the skeleton SteamVR is given (pink), the device pose
+@@ -537,6 +541,10 @@ struct Slot {
+     VkBuffer bones = VK_NULL_HANDLE;  // 26 position matrices, then 26 normal matrices (mesh.vert)
+     float (*bones_p)[16] = nullptr;
+     VkDescriptorSet bones_set = VK_NULL_HANDLE;
++    // The right hand's bones while both hands share this picture (the left overlay's slots only)
++    VkBuffer bones2 = VK_NULL_HANDLE;
++    float (*bones2_p)[16] = nullptr;
++    VkDescriptorSet bones2_set = VK_NULL_HANDLE;
+     VkCommandBuffer cmd = VK_NULL_HANDLE;
+     VkFence fence = VK_NULL_HANDLE;
+     VkQueryPool timer = VK_NULL_HANDLE;  // GPU time of the last picture drawn here (start, end)
+@@ -835,7 +843,30 @@ bool make_renderer(Vk& v, Renderer& r, std::string& err) {
+     return r.white_set != VK_NULL_HANDLE || (err = "descriptor set failed", false);
+ }
+ 
+-bool make_slot(Vk& v, Renderer& r, Slot& s, uint32_t eye, std::string& err) {
++// A hand's bones on the GPU (26 position matrices, then 26 normal matrices: mesh.vert) and their descriptor set.
++bool make_bones(Vk& v, Renderer& r, VkBuffer& buf, float (*&ptr)[16], VkDescriptorSet& set, std::string& err) {
++    void* p = nullptr;
++    if (!make_buffer(v, buf, p, 52 * 64, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, err)) return false;
++    ptr = static_cast<float(*)[16]>(p);
++    VkDescriptorSetAllocateInfo dai{};
++    dai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
++    dai.descriptorPool = r.pool;
++    dai.descriptorSetCount = 1;
++    dai.pSetLayouts = &r.bones_layout;
++    if (v.AllocateDescriptorSets(v.device, &dai, &set) != VK_SUCCESS) { err = "descriptor set failed"; return false; }
++    VkDescriptorBufferInfo bi{buf, 0, 52 * 64};
++    VkWriteDescriptorSet w{};
++    w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
++    w.dstSet = set;
++    w.descriptorCount = 1;
++    w.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
++    w.pBufferInfo = &bi;
++    v.UpdateDescriptorSets(v.device, 1, &w, 0, nullptr);
++    return true;
++}
++
++// A picture slot; `two_hands`: room for both hands' bones (the left overlay, which shows both hands when they meet).
++bool make_slot(Vk& v, Renderer& r, Slot& s, uint32_t eye, bool two_hands, std::string& err) {
+     s.eye = eye;
+     if (!make_image(v, s.image, kColor,
+                     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+@@ -855,22 +886,8 @@ bool make_slot(Vk& v, Renderer& r, Slot& s, uint32_t eye, std::string& err) {
+     void* p = nullptr;
+     if (!make_buffer(v, s.inst, p, kMaxInst * sizeof(Inst), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, err)) return false;
+     s.inst_p = static_cast<Inst*>(p);
+-    if (!make_buffer(v, s.bones, p, 52 * 64, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, err)) return false;
+-    s.bones_p = static_cast<float(*)[16]>(p);
+-    VkDescriptorSetAllocateInfo dai{};
+-    dai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+-    dai.descriptorPool = r.pool;
+-    dai.descriptorSetCount = 1;
+-    dai.pSetLayouts = &r.bones_layout;
+-    if (v.AllocateDescriptorSets(v.device, &dai, &s.bones_set) != VK_SUCCESS) { err = "descriptor set failed"; return false; }
+-    VkDescriptorBufferInfo bi{s.bones, 0, 52 * 64};
+-    VkWriteDescriptorSet w{};
+-    w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+-    w.dstSet = s.bones_set;
+-    w.descriptorCount = 1;
+-    w.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+-    w.pBufferInfo = &bi;
+-    v.UpdateDescriptorSets(v.device, 1, &w, 0, nullptr);
++    if (!make_bones(v, r, s.bones, s.bones_p, s.bones_set, err)) return false;
++    if (two_hands && !make_bones(v, r, s.bones2, s.bones2_p, s.bones2_set, err)) return false;
+     VkCommandBufferAllocateInfo cai{};
+     cai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+     cai.commandPool = v.pool;
+@@ -941,13 +958,17 @@ struct Draw {
+     float look[4] = {};    // mesh look (mesh.frag params)
+     float edge[4] = {};    // ghost outline color, and how far the outline turns to it
+     int side = 0;          // 0 left, 1 right
++    VkDescriptorSet bones = VK_NULL_HANDLE;  // the mesh's bones (a slot's bones_set or bones2_set)
++    // The picture's capsules (the first Draw's say; they hold both hands' when two hands share a picture)
+     uint32_t under = 0;    // capsules drawn with depth testing (the capsule hand)
+     uint32_t count = 0;    // all capsules; the rest are markers
+     bool on_top = false;   // markers drawn over the hand
+ };
+ 
+-// Draw one hand's picture, both eyes.
+-void render(Vk& v, Renderer& r, Slot& s, const std::array<float, 16> vp[2], const Vec3 eyes[2], const Draw& d) {
++// Draw a picture of one or two hands (`nd` Draws, one depth buffer), both eyes.
++void render(Vk& v, Renderer& r, Slot& s, const std::array<float, 16> vp[2], const Vec3 eyes[2], const Draw* ds,
++            int nd) {
++    const Draw& d = ds[0];
+     v.ResetCommandBuffer(s.cmd, 0);
+     VkCommandBufferBeginInfo cbi{};
+     cbi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+@@ -987,15 +1008,27 @@ void render(Vk& v, Renderer& r, Slot& s, const std::array<float, 16> vp[2], cons
+         std::memcpy(pc + 24, d.look, 16);
+         std::memcpy(pc + 28, d.edge, 16);
+         v.CmdPushConstants(s.cmd, r.layout, stages, 0, kPushBytes, pc);
+-        if (d.model) {
+-            const GpuModel& gm = *d.model;
++        // The meshes: every hand's depth first, then their colors, so with two hands only the surface nearest the eye
++        // shows (one hand's fingers in front of the other's palm, and behind it where they pass behind).
++        auto bind_hand = [&](const Draw& h) {
++            const GpuModel& gm = *h.model;
+             VkDeviceSize off = 0;
+-            v.CmdBindVertexBuffers(s.cmd, 0, 1, &gm.verts[d.side], &off);
++            v.CmdBindVertexBuffers(s.cmd, 0, 1, &gm.verts[h.side], &off);
+             v.CmdBindIndexBuffer(s.cmd, gm.index, 0, VK_INDEX_TYPE_UINT32);
+-            v.CmdBindDescriptorSets(s.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r.layout, 1, 1, &s.bones_set, 0, nullptr);
+-            v.CmdBindDescriptorSets(s.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r.layout, 0, 1, &r.white_set, 0, nullptr);
+-            v.CmdBindPipeline(s.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r.mesh_depth);
+-            for (const auto& part : gm.parts) v.CmdDrawIndexed(s.cmd, part.count, 1, part.first, 0, 0);
++            v.CmdBindDescriptorSets(s.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r.layout, 1, 1, &h.bones, 0, nullptr);
++        };
++        v.CmdBindDescriptorSets(s.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r.layout, 0, 1, &r.white_set, 0, nullptr);
++        v.CmdBindPipeline(s.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r.mesh_depth);
++        for (int h = 0; h < nd; ++h) {
++            if (!ds[h].model) continue;
++            bind_hand(ds[h]);
++            for (const auto& part : ds[h].model->parts) v.CmdDrawIndexed(s.cmd, part.count, 1, part.first, 0, 0);
++        }
++        for (int h = 0; h < nd; ++h) {
++            const Draw& dh = ds[h];
++            if (!dh.model) continue;
++            const GpuModel& gm = *dh.model;
++            bind_hand(dh);
+             v.CmdBindPipeline(s.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r.mesh_color);
+             // Each part with its texture, color (times the chosen tint) and glow (the solid look; the ghost keeps its
+             // outline color there).
+@@ -1003,11 +1036,11 @@ void render(Vk& v, Renderer& r, Slot& s, const std::array<float, 16> vp[2], cons
+                 VkDescriptorSet ts = part.texture >= 0 && size_t(part.texture) < gm.sets.size() ? gm.sets[part.texture] : r.white_set;
+                 v.CmdBindDescriptorSets(s.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r.layout, 0, 1, &ts, 0, nullptr);
+                 float pp[12];
+-                for (int k = 0; k < 3; ++k) pp[k] = d.color[k] * (d.look[2] > 0.5f ? part.color[k] : 1.0f);
+-                pp[3] = d.color[3];
+-                std::memcpy(pp + 4, d.look, 16);
+-                std::memcpy(pp + 8, d.edge, 16);
+-                if (d.look[2] > 0.5f)
++                for (int k = 0; k < 3; ++k) pp[k] = dh.color[k] * (dh.look[2] > 0.5f ? part.color[k] : 1.0f);
++                pp[3] = dh.color[3];
++                std::memcpy(pp + 4, dh.look, 16);
++                std::memcpy(pp + 8, dh.edge, 16);
++                if (dh.look[2] > 0.5f)
+                     for (int k = 0; k < 3; ++k) pp[8 + k] = part.emissive[k];
+                 v.CmdPushConstants(s.cmd, r.layout, stages, 80, 48, pp);
+                 v.CmdDrawIndexed(s.cmd, part.count, 1, part.first, 0, 0);
+@@ -1041,10 +1074,11 @@ void render(Vk& v, Renderer& r, Slot& s, const std::array<float, 16> vp[2], cons
+     v.QueueSubmit(v.queue, 1, &si, s.fence);  // SteamVR's own copy is queued after this on the same queue
+ }
+ 
+-// The square the hand needs on its overlay's plane (through c, facing z), as seen from both eyes: its center (moved
+-// within the plane) and width. The joints plus a point down the wrist (the mesh fades out there), with room for the
+-// flesh around the joints.
+-void fit_quad(const debugview::HandPacket& hp, const Vec3 eyes[2], Quad& q, float margin_m = 0.022f, float cuff_m = 0.03f) {
++// Where a hand shows on a quad's plane (through c, facing z), as seen from both eyes: its box in the quad's x/y
++// (meters from c, without the margin) and the margin it needs (room for the flesh around the joints, scaled by hand
++// size). The joints plus a point down the wrist (the mesh fades out there).
++void hand_box(const debugview::HandPacket& hp, const Vec3 eyes[2], const Quad& q, float margin_m, float cuff_m,
++              float lo[2], float hi[2], float& margin) {
+     Vec3 J[26];
+     for (int j = 0; j < 26; ++j) J[j] = v3(hp.joints[j]);
+     const Vec3 fwd = normalize(J[12] - J[1], {0, 1, 0});
+@@ -1052,7 +1086,8 @@ void fit_quad(const debugview::HandPacket& hp, const Vec3 eyes[2], Quad& q, floa
+     Vec3 pts[27];
+     std::copy(J, J + 26, pts);
+     pts[26] = J[1] - fwd * (cuff_m * k);
+-    float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
++    lo[0] = lo[1] = 1e9f;
++    hi[0] = hi[1] = -1e9f;
+     for (int e = 0; e < 2; ++e)
+         for (const Vec3& p : pts) {
+             Vec3 d = p - eyes[e];
+@@ -1062,9 +1097,31 @@ void fit_quad(const debugview::HandPacket& hp, const Vec3 eyes[2], Quad& q, floa
+             float a[2] = {dot(on, q.x), dot(on, q.y)};
+             for (int i = 0; i < 2; ++i) lo[i] = std::min(lo[i], a[i]), hi[i] = std::max(hi[i], a[i]);
+         }
+-    const float margin = margin_m * k;
++    margin = margin_m * k;
++}
++
++// The square one or two hands need on their overlay's plane: its center (moved within the plane) and width.
++void fit_quad(const debugview::HandPacket* const* hs, int n, const Vec3 eyes[2], Quad& q, float margin_m = 0.022f,
++              float cuff_m = 0.03f) {
++    float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
++    for (int h = 0; h < n; ++h) {
++        float l[2], u[2], m;
++        hand_box(*hs[h], eyes, q, margin_m, cuff_m, l, u, m);
++        for (int i = 0; i < 2; ++i) lo[i] = std::min(lo[i], l[i] - m), hi[i] = std::max(hi[i], u[i] + m);
++    }
+     q.c = q.c + q.x * ((lo[0] + hi[0]) / 2) + q.y * ((lo[1] + hi[1]) / 2);
+-    q.width = std::max(hi[0] - lo[0], hi[1] - lo[1]) + 2 * margin;
++    q.width = std::max(hi[0] - lo[0], hi[1] - lo[1]);
++}
++
++// How far apart two hands' pictures are on a quad's plane, margins included (meters; below 0 = they overlap).
++float hand_gap(const debugview::HandPacket& a, const debugview::HandPacket& b, const Vec3 eyes[2], const Quad& q,
++               float margin_m, float cuff_m) {
++    float la[2], ha[2], ma, lb[2], hb[2], mb;
++    hand_box(a, eyes, q, margin_m, cuff_m, la, ha, ma);
++    hand_box(b, eyes, q, margin_m, cuff_m, lb, hb, mb);
++    float gap = -1e9f;
++    for (int i = 0; i < 2; ++i) gap = std::max({gap, (lb[i] - mb) - (ha[i] + ma), (la[i] - ma) - (hb[i] + mb)});
++    return gap;
+ }
+ 
+ // Largest joint movement between two packets, meters.
+@@ -1096,6 +1153,7 @@ struct Settings {
+     float ghost_body = 0.10f, ghost_edge = 0.85f;  // hand_ghost_body, hand_ghost_edge: how see-through
+     float color[3] = {}, edge[3] = {1, 1, 1};
+     bool edge_set = false;
++    bool merge = true;                           // hand_model_merge: both hands in one picture where they meet
+ };
+ 
+ struct Overrides {  // what the command line gave
+@@ -1120,6 +1178,7 @@ Settings resolve(Config& cfg, const Overrides& o) {
+     }
+     st.when = o.when.empty() ? cfg.get_string("hand_model_when", "auto") : o.when;
+     st.fit = cfg.get_string("hand_model_fit", "auto");
++    st.merge = cfg.get_bool("hand_model_merge", true);
+     st.palm_mm = std::clamp(static_cast<float>(cfg.get_double("hand_model_palm_mm", 8)), 0.0f, 25.0f);
+     st.finger_width = std::clamp(static_cast<float>(cfg.get_double("hand_model_finger_width", 100)), 70.0f, 150.0f) / 100;
+     st.ghost_body = std::clamp(static_cast<float>(cfg.get_double("hand_ghost_body", 0.10)), 0.0f, 1.0f);
+@@ -1200,7 +1259,7 @@ int main(int argc, char** argv) {
+     for (int s = 0; s < 2; ++s) {
+         for (int z = 0; z < kSizes; ++z)
+             for (auto& sl : slots[s][z])
+-                if (!make_slot(vk, rd, sl, kEyeSizes[z], err)) {
++                if (!make_slot(vk, rd, sl, kEyeSizes[z], s == 0, err)) {
+                     std::fprintf(stderr, "Vulkan: %s\n", err.c_str());
+                     vr::VR_Shutdown();
+                     return 1;
+@@ -1277,8 +1336,10 @@ int main(int argc, char** argv) {
+     Clock::time_point state_sent{};
+     auto last_cfg_check = Clock::now();
+ 
+-    debugview::HandPacket last[2], drawn[2];
++    debugview::HandPacket last[2], drawn[2][2];  // drawn: per overlay, the hands in its last picture
+     Vec3 drawn_eyes[2][2] = {};
++    int drawn_mask[2] = {0, 0};  // which hands (bit 0 left, bit 1 right) each overlay's last picture holds
++    bool merged = false;         // both hands in the left overlay
+     Clock::time_point got[2] = {};
+     bool shown[2] = {false, false}, have_drawn[2] = {false, false};
+     int slot_i[2][kSizes] = {}, size_i[2] = {kSizes - 1, kSizes - 1};
+@@ -1373,49 +1434,80 @@ int main(int argc, char** argv) {
+         else if (st.when != "always") allowed = dash_open || !game;
+         allowed = allowed && (want_hand || want_skel);
+ 
+-        for (int s = 0; s < 2; ++s) {
+-            bool live = allowed && hmd.bPoseIsValid && last[s].valid &&
+-                        Clock::now() - got[s] < std::chrono::milliseconds(300);
+-            if (!live) {
+-                if (shown[s]) vr::VROverlay()->HideOverlay(ov[s]);
+-                shown[s] = have_drawn[s] = false;
+-                continue;
+-            }
+-            ++live_frames;
+-            // Nothing moved enough to see (the hand under 0.7 mm, the eyes under 3 mm, which shifts what's drawn by
+-            // well under a pixel): SteamVR keeps showing the last picture.
+-            if (have_drawn[s] && joint_move(last[s], drawn[s]) < 0.0007f &&
+-                distance(eyes[0], drawn_eyes[s][0]) < 0.003f && distance(eyes[1], drawn_eyes[s][1]) < 0.003f)
+-                continue;
+-
+-            // The quad sits at the hand, turned to face the eyes, kept upright, and as big as the hand needs.
++        bool live[2];
++        for (int s = 0; s < 2; ++s)
++            live[s] = allowed && hmd.bPoseIsValid && last[s].valid &&
++                      Clock::now() - got[s] < std::chrono::milliseconds(300);
++        const float margin_m = model ? model->margin : 0.022f, cuff_m = model ? model->cuff : 0.03f;
++        // The quad for the hands in `mask` (bit 0 left, bit 1 right): at their middle, turned to face the eyes, kept
++        // upright, and as big as they need.
++        auto quad_for = [&](int mask) {
++            const debugview::HandPacket* hs[2];
++            int n = 0;
++            for (int s = 0; s < 2; ++s)
++                if (mask & (1 << s)) hs[n++] = &last[s];
+             Vec3 c{};
+-            for (int j = 0; j < 26; ++j) c = c + v3(last[s].joints[j]);
+-            c = c * (1.0f / 26);
++            for (int h = 0; h < n; ++h)
++                for (int j = 0; j < 26; ++j) c = c + v3(hs[h]->joints[j]);
++            c = c * (1.0f / (26 * n));
+             Quad q;
+             q.c = c;
+             q.z = normalize(mid - c, {0, 0, 1});
+             Vec3 up{0, 1, 0};
+             q.y = normalize(up - q.z * dot(up, q.z), {0, 1, 0});
+             q.x = cross(q.y, q.z);
+-            if (model) fit_quad(last[s], eyes, q, model->margin, model->cuff);
+-            else fit_quad(last[s], eyes, q);
++            fit_quad(hs, n, eyes, q, margin_m, cuff_m);
++            return q;
++        };
++        // Both hands in one picture while their pictures would overlap (SteamVR has no depth between overlays), as
++        // long as the pair fits the largest picture. Apart again once 2 cm clear, so it doesn't flip at the edge.
++        Quad both{};
++        bool merge = false;
++        if (st.merge && live[0] && live[1]) {
++            both = quad_for(3);
++            const float gap = hand_gap(last[0], last[1], eyes, both, margin_m, cuff_m);
++            merge = gap < (merged ? 0.02f : 0.0f) && both.width <= size_width(kSizes - 1);
++        }
++        if (merge != merged) {
++            std::printf("fht_handview: hands %s\n", merge ? "together: both in one picture" : "apart: one picture each");
++            std::fflush(stdout);
++        }
++        merged = merge;
++        const int masks[2] = {merge ? 3 : (live[0] ? 1 : 0), merge ? 0 : (live[1] ? 2 : 0)};
++
++        for (int o = 0; o < 2; ++o) {  // the overlays: left (the left hand, or both), right
++            const int mask = masks[o];
++            if (!mask) {
++                if (shown[o]) vr::VROverlay()->HideOverlay(ov[o]);
++                shown[o] = have_drawn[o] = false;
++                continue;
++            }
++            ++live_frames;
++            // Nothing moved enough to see (the hands under 0.7 mm, the eyes under 3 mm, which shifts what's drawn by
++            // well under a pixel): SteamVR keeps showing the last picture.
++            bool still = have_drawn[o] && drawn_mask[o] == mask && distance(eyes[0], drawn_eyes[o][0]) < 0.003f &&
++                         distance(eyes[1], drawn_eyes[o][1]) < 0.003f;
++            for (int s = 0; s < 2 && still; ++s)
++                if ((mask & (1 << s)) && joint_move(last[s], drawn[o][s]) >= 0.0007f) still = false;
++            if (still) continue;
++
++            Quad q = mask == 3 ? both : quad_for(mask);
+             // The smallest size that fits; only step down once it fits with room, so it doesn't flicker between two.
+-            int z = size_i[s];
++            int z = size_i[o];
+             if (q.width > size_width(z)) {
+                 while (z + 1 < kSizes && q.width > size_width(z)) ++z;
+             } else {
+                 while (z > 0 && q.width < 0.9f * size_width(z - 1)) --z;
+             }
+-            if (z != size_i[s]) {
+-                size_i[s] = z;
+-                vr::VROverlay()->SetOverlayWidthInMeters(ov[s], size_width(z));
++            if (z != size_i[o]) {
++                size_i[o] = z;
++                vr::VROverlay()->SetOverlayWidthInMeters(ov[o], size_width(z));
+             }
+             q.width = size_width(z);
+             size_sum += q.width;
+ 
+-            Slot& sl = slots[s][z][slot_i[s][z]];
+-            slot_i[s][z] = (slot_i[s][z] + 1) % kSlots;
++            Slot& sl = slots[o][z][slot_i[o][z]];
++            slot_i[o][z] = (slot_i[o][z] + 1) % kSlots;
+             vk.WaitForFences(vk.device, 1, &sl.fence, VK_TRUE, 100'000'000);
+             if (sl.timed) {  // how long the GPU took over this slot's last picture
+                 uint64_t t[2] = {};
+@@ -1427,37 +1519,49 @@ int main(int argc, char** argv) {
+                 sl.timed = false;
+             }
+             auto t0 = Clock::now();
+-            Draw d;
+-            if (model) {
+-                Vec3 J[26];
+-                for (int j = 0; j < 26; ++j) J[j] = v3(last[s].joints[j]);
+-                // Valve's rig follows SteamVR's skeleton as games draw it (no stretching); other models are fitted to
+-                // the tracked joints.
+-                if (model->mesh[s].rig && st.fit != "joints") {
+-                    Pose bp[26];
+-                    for (int b = 1; b < 26; ++b)
+-                        bp[b] = {v3(last[s].bones[b]), Quat{last[s].bone_rot[b][0], last[s].bone_rot[b][1],
+-                                                            last[s].bone_rot[b][2], last[s].bone_rot[b][3]}};
+-                    hand_skin::rig_matrices(model->mesh[s], bp, sl.bones_p);
+-                } else {
+-                    hand_skin::bone_matrices(hand_skin::bones(model->mesh[s], J, st.palm_mm * 0.001f, st.finger_width), sl.bones_p);
++            Draw ds[2];
++            int nd = 0;
++            inst.clear();
++            for (int s = 0; s < 2; ++s) {
++                if (!(mask & (1 << s))) continue;
++                Draw& d = ds[nd];
++                // The first hand's bones go in the slot's own buffer, a second hand's in its second one.
++                float (*bones_p)[16] = nd == 0 ? sl.bones_p : sl.bones2_p;
++                d.bones = nd == 0 ? sl.bones_set : sl.bones2_set;
++                ++nd;
++                if (model) {
++                    Vec3 J[26];
++                    for (int j = 0; j < 26; ++j) J[j] = v3(last[s].joints[j]);
++                    // Valve's rig follows SteamVR's skeleton as games draw it (no stretching); other models are fitted
++                    // to the tracked joints.
++                    if (model->mesh[s].rig && st.fit != "joints") {
++                        Pose bp[26];
++                        for (int b = 1; b < 26; ++b)
++                            bp[b] = {v3(last[s].bones[b]), Quat{last[s].bone_rot[b][0], last[s].bone_rot[b][1],
++                                                                last[s].bone_rot[b][2], last[s].bone_rot[b][3]}};
++                        hand_skin::rig_matrices(model->mesh[s], bp, bones_p);
++                    } else {
++                        hand_skin::bone_matrices(hand_skin::bones(model->mesh[s], J, st.palm_mm * 0.001f, st.finger_width), bones_p);
++                    }
++                    d.model = model;
++                    d.side = s;
++                    std::memcpy(d.color, st.color, sizeof(st.color));
++                    d.color[3] = 1;
++                    // Ghost: faint body, bright outline (hand_ghost_body, hand_ghost_edge). Solid: shaded.
++                    d.look[0] = st.ghost_body;
++                    d.look[1] = st.ghost_edge;
++                    d.look[2] = look == "ghost" ? 0.0f : 1.0f;  // solid and textured: lit, texture x color
++                    // The outline: white part of the way by default, a chosen color nearly all the way.
++                    std::memcpy(d.edge, st.edge, sizeof(st.edge));
++                    d.edge[3] = st.edge_set ? 0.9f : 0.6f;
+                 }
+-                d.model = model;
+-                d.side = s;
+-                std::memcpy(d.color, st.color, sizeof(st.color));
+-                d.color[3] = 1;
+-                // Ghost: faint body, bright outline (hand_ghost_body, hand_ghost_edge). Solid: shaded.
+-                d.look[0] = st.ghost_body;
+-                d.look[1] = st.ghost_edge;
+-                d.look[2] = look == "ghost" ? 0.0f : 1.0f;  // solid and textured: lit, texture x color
+-                // The outline: white part of the way by default, a chosen color nearly all the way.
+-                std::memcpy(d.edge, st.edge, sizeof(st.edge));
+-                d.edge[3] = st.edge_set ? 0.9f : 0.6f;
++                if (want_hand && !model) hand_model(inst, last[s], st.color);
+             }
+-            inst.clear();
+-            if (want_hand && !model) hand_model(inst, last[s], st.color);
++            Draw& d = ds[0];  // the capsules: both hands' first (depth tested), then the markers
+             d.under = static_cast<uint32_t>(inst.size());
+-            if (want_skel) skeleton_markers(inst, last[s]);
++            if (want_skel)
++                for (int s = 0; s < 2; ++s)
++                    if (mask & (1 << s)) skeleton_markers(inst, last[s]);
+             if (border) {
+                 Vec3 hx = q.x * (q.width / 2), hy = q.y * (q.width / 2);
+                 Vec3 k4[4] = {q.c - hx - hy, q.c + hx - hy, q.c + hx + hy, q.c - hx + hy};
+@@ -1468,13 +1572,15 @@ int main(int argc, char** argv) {
+             d.on_top = want_hand && want_skel;
+             std::memcpy(sl.inst_p, inst.data(), d.count * sizeof(Inst));
+             std::array<float, 16> vp[2] = {eye_matrix(q, eyes[0]), eye_matrix(q, eyes[1])};
+-            render(vk, rd, sl, vp, eyes, d);
++            render(vk, rd, sl, vp, eyes, ds, nd);
+             draw_ms += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+             ++draws;
+-            drawn[s] = last[s];
+-            drawn_eyes[s][0] = eyes[0];
+-            drawn_eyes[s][1] = eyes[1];
+-            have_drawn[s] = true;
++            for (int s = 0; s < 2; ++s)
++                if (mask & (1 << s)) drawn[o][s] = last[s];
++            drawn_mask[o] = mask;
++            drawn_eyes[o][0] = eyes[0];
++            drawn_eyes[o][1] = eyes[1];
++            have_drawn[o] = true;
+ 
+             vr::VRVulkanTextureData_t vt{};
+             vt.m_nImage = reinterpret_cast<uint64_t>(sl.image.image);
+@@ -1489,10 +1595,10 @@ int main(int argc, char** argv) {
+             vt.m_nSampleCount = 1;
+             vr::Texture_t tex{&vt, vr::TextureType_Vulkan, vr::ColorSpace_Gamma};
+             vr::HmdMatrix34_t m = to_hmd(q);
+-            vr::VROverlay()->SetOverlayTransformAbsolute(ov[s], vr::TrackingUniverseRawAndUncalibrated, &m);
+-            vr::VROverlay()->SetOverlayTexture(ov[s], &tex);
+-            if (!shown[s]) vr::VROverlay()->ShowOverlay(ov[s]);
+-            shown[s] = true;
++            vr::VROverlay()->SetOverlayTransformAbsolute(ov[o], vr::TrackingUniverseRawAndUncalibrated, &m);
++            vr::VROverlay()->SetOverlayTexture(ov[o], &tex);
++            if (!shown[o]) vr::VROverlay()->ShowOverlay(ov[o]);
++            shown[o] = true;
+         }
+         ++frames;
+         if (Clock::now() - last_report > std::chrono::seconds(10)) {
+@@ -1501,7 +1607,8 @@ int main(int argc, char** argv) {
+                         frames / 10.0, packets / 10.0, live_frames ? 100.0 * draws / live_frames : 0.0, draws / 10.0,
+                         draws ? draw_ms / draws : 0.0,
+                         gpu_n ? (std::to_string(gpu_ms / gpu_n).substr(0, 4)).c_str() : "?",
+-                        draws ? 100.0 * size_sum / draws : 0.0, shown[0] ? "left " : "",
++                        draws ? 100.0 * size_sum / draws : 0.0,
++                        shown[0] ? (merged ? "both hands in one picture" : "left ") : "",
+                         shown[1] ? "right" : "", shown[0] || shown[1] ? "" : "nothing");
+             std::fflush(stdout);
+             packets = frames = draws = live_frames = 0;
