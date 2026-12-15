@@ -8,6 +8,7 @@ on the headset. File names are a hash of the text, so a changed sentence needs a
     python3 make_voice.py --list                                        print the sentences only
 """
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -49,27 +50,43 @@ def main():
     ap.add_argument("--voice", default="bm_fable")
     ap.add_argument("--speed", type=float, default=0.85, help="Kokoro: slower than normal is clearer (user: 0.95 was too fast)")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--cache", default=os.environ.get("HANDREC_VOICE_CACHE") or os.path.expanduser("~/.cache/handrec-voice"),
+                    help="WAVs already made, keyed by voice + speed + text; only new lines go to the TTS server "
+                         "('' = no cache)")
     ap.add_argument("--group", help="only this recorder group's sentences plus the fixed phrases (quick re-render)")
     a = ap.parse_args()
     texts = all_texts()
     if a.group:
         shots = [s for i in rs.group_ids(a.group) for s in rs.SHOTS if s["id"] == i]
-        texts = sorted({s["text"] for s in shots} | {c["text"] for s in shots for c in s.get("cues", [])}
-                       | set(rs.PHRASES))
+        texts = sorted(t for t in {s["text"] for s in shots} | {c["text"] for s in shots for c in s.get("cues", [])}
+                       | set(rs.PHRASES) if t and t.strip())
     if a.list:
         print("\n".join(texts))
         return 0
     os.makedirs(a.out, exist_ok=True)
     if not a.kokoro:
         tts = shutil.which("espeak-ng") or sys.exit("espeak-ng is needed (or pass --kokoro URL)")
+    engine = f"kokoro|{a.voice}|{a.speed}" if a.kokoro else "espeak-ng|en-us+f3|130"
+    if a.cache:
+        os.makedirs(a.cache, exist_ok=True)
+    reused = 0
     for i, t in enumerate(texts, 1):
         path = os.path.join(a.out, os.path.basename(rp.voice_file(t)))
-        if a.kokoro:
-            kokoro(a.kokoro, t, path, a.voice, a.speed)
+        cached = os.path.join(a.cache, hashlib.sha256(f"{engine}|{t}".encode()).hexdigest() + ".wav") if a.cache else None
+        if cached and os.path.exists(cached):
+            shutil.copyfile(cached, path)
+            reused += 1
         else:
-            subprocess.run([tts, "-v", "en-us+f3", "-s", "130", "-a", "200", "-g", "4", "-w", path, t], check=True)
-        print(f"[{i}/{len(texts)}] {t[:70]}", flush=True)
-    print(f"{len(texts)} prompts in {a.out}" + (f" (Kokoro, voice {a.voice})" if a.kokoro else " (espeak-ng)"))
+            if a.kokoro:
+                kokoro(a.kokoro, t, path, a.voice, a.speed)
+            else:
+                subprocess.run([tts, "-v", "en-us+f3", "-s", "130", "-a", "200", "-g", "4", "-w", path, t], check=True)
+            if cached:
+                shutil.copyfile(path, cached + ".tmp")
+                os.replace(cached + ".tmp", cached)
+            print(f"[{i}/{len(texts)}] {t[:70]}", flush=True)
+    print(f"{len(texts)} prompts in {a.out}, {reused} from the cache"
+          + (f" (Kokoro, voice {a.voice})" if a.kokoro else " (espeak-ng)"))
     return 0
 
 

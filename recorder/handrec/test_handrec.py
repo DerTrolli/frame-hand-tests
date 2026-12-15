@@ -777,3 +777,38 @@ class Tilt(unittest.TestCase):
         self.assertAlmostEqual(m.image_roll(calib(-45), "slam_left"), -135, delta=0.2)
         self.assertIsNone(m.image_roll(calib(0), "slam_right"))
         self.assertIsNone(m.image_roll({}, "slam_left"))
+
+
+class VoiceCache(unittest.TestCase):
+    def test_second_build_asks_the_server_only_for_new_lines(self):
+        import http.server
+        hits = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                hits.append(json.loads(self.rfile.read(int(self.headers["Content-Length"])))["text"])
+                body = b"RIFF\0\0\0\0WAVEfmt " + b"\0" * 32
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                cmd = [sys.executable, os.path.join(os.path.dirname(HERE), "make_voice.py"), "--group", "6",
+                       "--kokoro", f"http://127.0.0.1:{srv.server_port}", "--cache", os.path.join(td, "cache")]
+                subprocess.run(cmd + ["--out", os.path.join(td, "a")], check=True, capture_output=True, timeout=120)
+                first = len(hits)
+                self.assertGreater(first, 5)
+                self.assertNotIn("", hits)
+                r = subprocess.run(cmd + ["--out", os.path.join(td, "b")], check=True, capture_output=True,
+                                   text=True, timeout=120)
+                self.assertEqual(len(hits), first)                         # all from the cache
+                self.assertEqual(sorted(os.listdir(os.path.join(td, "a"))), sorted(os.listdir(os.path.join(td, "b"))))
+                self.assertIn(f"{first} from the cache", r.stdout)
+        finally:
+            srv.shutdown()
