@@ -20,7 +20,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import record_poses as rp  # noqa: E402
 
-VERSION = "0.10"
+VERSION = "0.11"
 IR_LED = "/sys/class/leds/mp3317-scene-illum-ir/brightness"
 GX, GY = 16, 12
 MIN_HAND = 0.04    # the two side-template shots (r_palm, l_palm)
@@ -72,6 +72,29 @@ ONE_HAND = [
      {"fingers_up": "middle,ring,pinky"}),
     ("fist_face", "Fist at the face", 5, "away", "centre of your view, close to your face. Fist, back of the hand facing you.",
      False, {"where": "center", "fingers_up": ""}),
+    # Sweeps (user's idea, Dec 15): one pose held while the hand moves through the whole view, 15 s. One sweep covers
+    # the positions of many still shots. The first training round showed why they matter: the model found hands badly
+    # in places it had not seen, and it read left or right from where the hand was.
+    ("sweep_palm", "Sweep: palm", 15, "cameras", "open, palm facing you. Slowly draw a big circle around your whole view.", False, {"motion": "sweep_circle"}),
+    ("sweep_back", "Sweep: back", 15, "away", "open, back of the hand facing you. Slowly draw a big circle around your whole view.", False, {"motion": "sweep_circle"}),
+    ("sweep_fist", "Sweep: fist", 15, "away", "fist, back of the hand facing you. Slowly draw a big circle around your whole view.", False,
+     {"motion": "sweep_circle", "fingers_up": ""}),
+    ("sweep_pinch", "Sweep: pinch", 15, "cameras", "palm facing you, pinch thumb and index. Slowly draw a big circle around your whole view.", False,
+     {"motion": "sweep_circle", "fingers_up": "middle,ring,pinky"}),
+    ("sweep_depth", "Sweep: near and far", 15, "cameras",
+     "open, palm facing you. Slowly move it from your nose to arm's length and back, again and again.", False,
+     {"motion": "sweep_depth"}),
+    ("sweep_across", "Sweep: to the other side", 15, "cameras",
+     "open, palm facing you. Slowly move it all the way to the other side and back, again and again.", False,
+     {"motion": "sweep_across"}),
+    ("sweep_across_back", "Sweep: other side, back", 15, "away",
+     "open, back of the hand facing you. Slowly move it all the way to the other side and back, again and again.", False,
+     {"motion": "sweep_across"}),
+    ("sweep_lap", "Sweep: lap to chin", 15, "down",
+     "relaxed, palm facing down. Slowly move it from your lap up to your chin and back, again and again.", False,
+     {"motion": "sweep_lap", "fingers_half": "relaxed"}),
+    ("sweep_turn", "Sweep: turning", 15, "turning",
+     "open. Keep turning it over while you slowly move it left and right.", False, {"motion": "sweep_turn"}),
 ]
 TWO_HANDS = [
     ("both_palms", "Both, palms", 6, {"left": "cameras", "right": "cameras"},
@@ -113,6 +136,14 @@ TWO_HANDS = [
      "Both fists close to your face, backs of the hands facing you.", {"where": "center", "fingers_up": ""}),
     ("both_clap", "Slow clap", 8, {"left": "sideways", "right": "sideways"},
      "Both hands, palms facing each other, clap slowly.", {"motion": "clap", "touching": "palms"}),
+    ("both_sweep_palms", "Sweep: both palms", 15, {"left": "cameras", "right": "cameras"},
+     "Both hands side by side, palms facing you. Slowly draw a big circle around your whole view.", {"motion": "sweep_circle"}),
+    ("both_sweep_backs", "Sweep: both backs", 15, {"left": "away", "right": "away"},
+     "Both hands side by side, backs facing you. Slowly draw a big circle around your whole view.", {"motion": "sweep_circle"}),
+    ("both_sweep_apart", "Sweep: apart and together", 15, {"left": "cameras", "right": "cameras"},
+     "Both hands, palms facing you. Slowly move them wide apart and together, again and again.", {"motion": "sweep_apart"}),
+    ("both_sweep_cross", "Sweep: cross and uncross", 15, {"left": "cameras", "right": "cameras"},
+     "Both hands, palms facing you. Slowly cross your arms and uncross them, again and again.", {"motion": "sweep_cross"}),
 ]
 REF = dict(id="ref", text="No hands. Both hands down and out of view, keep still.",
            hands={}, seconds=3, title="No hands", side_check=False, extra={})
@@ -260,7 +291,8 @@ def check_shot(shot, counts, grids, ref, templates, ir, light, expect_cameras=2)
     res.append(("light", 0.7 <= ratio <= 1.45, f"brightness {bright:.0f}, {ratio * 100:.0f}% of this session's start"))
     act = activity(grids, ref)
     frac = mean(act)
-    if frac > 0.6:
+    # A hand sweeping close to the cameras changes much of the picture by itself: allow more before calling it a moved head.
+    if frac > (0.85 if str(shot.get("extra", {}).get("motion", "")).startswith("sweep") else 0.6):
         res.append(("view", False, f"{frac * 100:.0f}% of the picture changed since the no-hands shot: the head moved "
                     "or the light changed. Record the no-hands shot again (command: ref)"))
         return res
