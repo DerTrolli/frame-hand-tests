@@ -424,8 +424,7 @@ GUEST_NODES = ("0", "3")                    # their nodes on the Frame, used whe
 GUEST_FPS = 30                              # one lit frame per group of three (HANDOVER.md, frame timing)
 BUSY_PHRASE = ("Another app is using a lot of the headset's power. Please close it, for a smooth recording and a "
                "steady picture.")
-CAMERA_LOST = ("The cameras stopped, maybe the headset went to standby. Move your head a little and look around. "
-               "I'll wait.")
+CAMERA_LOST = "The cameras paused. Look around a little. I'll wait."     # no "standby": read as a false alarm (B3)
 CAMERA_BACK = "The cameras are back. We'll do that take again."
 PHRASES = (BRIEF, BUSY_PHRASE, "3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
            "That was the last shot. Thank you.", "Once more, please.", "Look straight ahead. Both hands down, out of view.",

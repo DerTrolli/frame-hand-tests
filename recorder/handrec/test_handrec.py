@@ -630,6 +630,30 @@ class Voice(unittest.TestCase):
         self.assertTrue(all(s["text"] in allt for s in rs.SHOTS))
 
 
+
+class Names(unittest.TestCase):
+    """Trolli (Dec 16): "P" was unclear; people get names. Names stay in the settings, recordings keep the number."""
+
+    def test_name_a_person(self):
+        with tempfile.TemporaryDirectory() as td:
+            os.environ["HANDREC_RUNTIME"] = td
+            a = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False,
+                            settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
+                            tracker=lambda *_: None, tracker_on=True, is_installed=lambda t: False)
+            a.screen = "person"
+            a.act("name_person")
+            a.act("person:p1")
+            self.assertIn("keyboard p1 ", a.panel.sent)
+            self.assertEqual(a.screen, "person")
+            a.handle(["name", "p1", "Trolli"])
+            self.assertEqual(handrec.Settings(os.path.join(td, "s.json"))["names"], {"p1": "Trolli"})
+            a.act("person:p1")
+            self.assertEqual((a.person, a.screen), ("p1", "place"))
+            self.assertTrue(a.who().startswith("Trolli"))
+            a.place = "room1"
+            self.assertIn("p1", a.recorder_cmd("1", td, "c.json"))
+            self.assertNotIn("Trolli", " ".join(a.recorder_cmd("1", td, "c.json")))
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -919,5 +943,3 @@ class SettingsOverride(unittest.TestCase):
             self.assertTrue(handrec.Settings(p)["voice"])
             s.set("voice", False)                       # a real choice in the menu is saved
             self.assertFalse(handrec.Settings(p)["voice"])
-
-

@@ -207,6 +207,11 @@ def boxed_picture(sdir, shot_id, boxes_root, size, nodes=("0", "3")):
     side = int(min(max(x1 - x0, y1 - y0) * 1.6, w, h))
     side = max(side, min(360, w, h))
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    if shot_id.startswith("both_") and len(bs) < 2:
+        # Both hands, but the teacher boxed only one (touching hands get one box): its crop cut the other hand off
+        # (both_clap, Trolli Dec 16). Take a much wider square, pulled toward the picture's middle.
+        side = int(min(max(side, max(x1 - x0, y1 - y0) * 3.0, 0.8 * min(w, h)), w, h))
+        cx, cy = (cx + w / 2) / 2, (cy + h / 2) / 2
     ox = int(min(max(cx - side / 2, 0), w - side))
     oy = int(min(max(cy - side / 2, 0), h - side))
     im = upright(Image.frombytes("L", (w, h), bytes(img)), node_roll(sdir, best["node"]), (ox, oy, ox + side, oy + side))
@@ -261,7 +266,9 @@ def poses(out, shots_root, font_dir=None, boxes_root=None):
     index = {}
     for s in rs.SHOTS:
         img, src = None, None
-        if s["id"] in found:
+        # No picture from a recording for the no-hands shot: its crops showed hands resting together in the lap,
+        # which looked like a praying pose (Trolli, B3).
+        if s["id"] in found and s["id"] != "ref":
             img = boxed_picture(found[s["id"]], s["id"], boxes_root, theme.PICTURE) if boxes_root else None
             img = img or pose_picture(found[s["id"]], s["id"], theme.PICTURE)
             src = os.path.basename(found[s["id"]]) if img else None

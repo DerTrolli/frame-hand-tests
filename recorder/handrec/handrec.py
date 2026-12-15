@@ -64,7 +64,7 @@ PROMPT_S = 6.0                                               # per shot on top o
 
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
-    DEFAULTS = dict(start="hand", pause=2.0, voice=True, room=0, keepawake=True, card="near")   # keepawake: user OK Dec 15 22:59 CET, runs only
+    DEFAULTS = dict(start="hand", pause=2.0, voice=True, room=0, keepawake=True, card="near", names={})   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
         self.path = path or os.environ.get("HANDREC_CONFIG") or os.path.expanduser("~/.config/trolli-tools/handrec.json")
@@ -435,6 +435,7 @@ class App:
     # ---- state
     def new_visit(self):
         self.person, self.place, self.light, self.position = None, None, "C", "sitting"
+        self.naming = False
         self.sun = self.lamps = None       # the two light questions, unanswered until pressed
         last = int(self.settings["room"] or 0)
         self.room_n = last or 1
@@ -503,7 +504,8 @@ class App:
         return y + 10
 
     def who(self):
-        bits = [self.person and self.person.upper(), self.place and self.place.replace("room", "Room "),
+        bits = [self.person and ((self.settings["names"] or {}).get(self.person) or
+                                 f"Person {self.person[1:]}"), self.place and self.place.replace("room", "Room "),
                 dict(LIGHTS).get(self.light), self.position]
         return " · ".join(b for b in bits if b)
 
@@ -579,8 +581,13 @@ class App:
         return out
 
     def screen_person(self, cv):
-        y = self.header(cv, "Who is recording?", "Pick a number. No names are stored. Keep the same number in every "
-                                                 "room. Trolli is 1.")
+        # Trolli (Dec 16): "P" was unclear; names help to tell people apart. Names stay in this headset's settings;
+        # recordings only ever get the number (p1, p2, ...).
+        sub = ("Now pick the person to name. The keyboard opens." if getattr(self, "naming", False) else
+               "Pick a person. Keep the same one in every room. Names stay on this headset, recordings only get "
+               "the number.")
+        y = self.header(cv, "Who is recording?", sub)
+        names = self.settings["names"] or {}
         counts = {}
         for _, _, man in sessions(self.root):
             counts[man.get("person")] = counts.get(man.get("person"), 0) + 1
@@ -589,13 +596,18 @@ class App:
             x = 60 + (i % 5) * 236
             yy = y + 20 + (i // 5) * 170
             n = counts.get(p, 0)
-            out.append((f"person:{p}", x, yy, 216, 150, p.upper(), f"{n} groups recorded" if n else "new",
+            label = f"Person {i + 1}"
+            name = names.get(p)
+            out.append((f"person:{p}", x, yy, 216, 150, name[:12] if name else label,
+                        (label + " · " if name else "") + (f"{n} groups" if n else "new"),
                         "on" if p == self.person else "normal"))
         out.append(("home", 60, 660, 300, 90, "Back"))
+        out.append(("name_person", 820, 660, 400, 90, "Cancel naming" if getattr(self, "naming", False)
+                    else "Give a name", "", "on" if getattr(self, "naming", False) else "normal"))
         return out
 
     def screen_place(self, cv):
-        y = self.header(cv, "Where are you?", self.person.upper() + ". A few quick questions about the room.")
+        y = self.header(cv, "Where are you?", self.who().split(" · ")[0] + ". A few quick questions about the room.")
         out = []
         last = int(self.settings["room"] or 0)
         cv.text(self.a.font("dim"), 60, y, "Room")
@@ -773,7 +785,7 @@ class App:
             alert = ("Cameras stopped", rs.CAMERA_LOST, "Waiting for the cameras")
         piece = st.get("piece") and phase in ("ready", "recording", "saving")
         more = st.get("more") and phase in ("saving", "recorded", "kept")      # another piece follows at once
-        img = None if (st.get("targets") or st.get("staged")) else self.a.pose(shot)
+        img = None if (st.get("targets") or st.get("staged") or shot == "ref") else self.a.pose(shot)
         if img:
             cv.image(img, 40, 46)
         else:
@@ -948,6 +960,13 @@ class App:
             self.go("person", texts.WELCOME)
         elif bid == "home":
             self.go("home")
+        elif bid == "name_person":
+            self.naming = not getattr(self, "naming", False)
+            self.show()
+        elif kind == "person" and arg and getattr(self, "naming", False):
+            self.naming = False
+            self.panel.send(f"keyboard {arg} " + (self.settings["names"] or {}).get(arg, ""))
+            self.show()
         elif bid == "person" or kind == "person":
             if arg:
                 self.person = arg
@@ -1217,6 +1236,16 @@ class App:
             return True
         if ev[0] == "click" and len(ev) == 3:
             self.click(int(ev[1]), int(ev[2]))
+        elif ev[0] == "name" and len(ev) >= 2 and ev[1] in PERSONS:
+            names = dict(self.settings["names"] or {})
+            text = " ".join(ev[2:]).strip()[:20]
+            if text:
+                names[ev[1]] = text
+            else:
+                names.pop(ev[1], None)
+            self.settings.set("names", names)
+            log(f"name for {ev[1]} set")          # the name itself stays out of the journal
+            self.show()
         elif ev[0] == "moving":
             self.moved_t = time.time()          # not logged: once a second while the head moves
         elif ev[0] == "worn" and len(ev) == 2:
@@ -1319,7 +1348,7 @@ def self_test(app, dwell=0.0, say=print):
 
     def setup(screen):
         app.screen, app.person, app.place, app.light = screen, "p1", "room1", "C"
-        app.sun, app.lamps = False, True
+        app.sun, app.lamps, app.naming = False, True, False
         app.consent = dict(version=texts.CONSENT_VERSION, text=texts.CONSENT, person="p1", agreed_at="test", how="test")
         app.selected = {"1"}
         app.tracker_on = True
@@ -1342,10 +1371,10 @@ def self_test(app, dwell=0.0, say=print):
             before_pic = app.panel.sent[-1] if app.panel.sent else ""
             already = next(b.kind for b in app.buttons if b.id == bid) == "on"   # pressing what is already chosen
             before = (app.screen, app.mode(), json.dumps(app.settings.v, sort_keys=True), sorted(app.selected),
-                      app.person, app.place, app.light, app.position)
+                      app.person, app.place, app.light, app.position, app.naming)
             app.handle(["click", str(cx), str(cy)])
             after = (app.screen, app.mode(), json.dumps(app.settings.v, sort_keys=True), sorted(app.selected),
-                     app.person, app.place, app.light, app.position)
+                     app.person, app.place, app.light, app.position, app.naming)
             pic = app.panel.sent[-1] if app.panel.sent else ""
             problems = []
             if not pic.startswith("menu ") or pic == before_pic:
@@ -1434,7 +1463,7 @@ def cmd_record(args):
                 ev = panel.events.get(timeout=0.5)
             except queue.Empty:
                 continue
-            if ev[:1] != ["moving"]:
+            if ev[:1] not in (["moving"], ["name"]):
                 log("panel: " + " ".join(ev))
             if not app.handle(ev):
                 app.stop_requested = True

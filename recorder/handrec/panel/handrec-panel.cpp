@@ -2,7 +2,7 @@
 //   - the dashboard tab "Trolli Tools" (menus; clicked with the hand laser while the tracker runs),
 //   - a floating card in front of the head (the current shot while recording, when there is no hand laser).
 // The app draws every picture as a PNG and sends one command per line on stdin; this helper answers on stdout.
-//   stdin:  menu <png> | card <png> | card-hide | place | distance <m> | open | keepawake on|off | quit
+//   stdin:  menu <png> | card <png> | card-hide | place | distance <m> | keyboard <pN> [name] | open | keepawake on|off | quit
 //   stdout: ready | click <x> <y> (pixels, origin top left) | dashboard 1|0 | worn 1|0 | standby 1|0 |
 //           activity <0-4> | moving | keepawake <seconds before> <seconds now> | card <shown 0|1> <degrees from gaze, -1> |
 //           error ... | bye
@@ -251,6 +251,17 @@ int main(int argc, char** argv) {
     vr::HmdVector2_t scale{{float(W), float(H)}};
     ov->SetOverlayMouseScale(dash, &scale);
     ov->SetOverlayFromFile(thumb, argv[3]);
+    // The tab blinked for ~0.5 s on every click while SetOverlayFromFile reloaded it (Trolli, Dec 16). A "cover"
+    // overlay stands exactly on the tab: the new picture goes there first and is shown, the tab reloads under it,
+    // then the cover hides. Same idea as the two card overlays.
+    vr::VROverlayHandle_t cover = vr::k_ulOverlayHandleInvalid;
+    if (ov->CreateOverlay("trolli.tools.cover", "Trolli Tools", &cover) == vr::VROverlayError_None) {
+        ov->SetOverlayWidthInMeters(cover, kDashWidthM);
+        ov->SetOverlaySortOrder(cover, 20);
+    }
+    int cover_said = 0;
+    std::string dash_pending, kb_person;
+    int dash_load_in = -1, cover_hide_in = -1;
     for (int i = 0; i < 2; ++i) {
         oe = ov->CreateOverlay(i ? "trolli.tools.card2" : "trolli.tools.card", "Trolli Tools card", &cards[i]);
         if (oe == vr::VROverlayError_None) {
@@ -287,7 +298,31 @@ int main(int argc, char** argv) {
             if (!have) break;
             const handrec::Command c = handrec::parse(line);
             if (c.verb == "menu" && !c.arg.empty()) {
-                ov->SetOverlayFromFile(dash, c.arg.c_str());
+                // The SDK has no overlay-relative placement any more: copy the tab's own pose, if SteamVR gives it.
+                vr::ETrackingUniverseOrigin org = vr::TrackingUniverseStanding;
+                vr::HmdMatrix34_t dm{};
+                bool can = cover != vr::k_ulOverlayHandleInvalid && ov->IsDashboardVisible();
+                if (can) {
+                    const vr::EVROverlayError ge = ov->GetOverlayTransformAbsolute(dash, &org, &dm);
+                    can = ge == vr::VROverlayError_None && (dm.m[0][0] != 0.f || dm.m[0][2] != 0.f);
+                    if (cover_said != (can ? 1 : 2)) {
+                        say("cover %s", can ? "on" : ov->GetOverlayErrorNameFromEnum(ge));   // the unworn check reads it
+                        cover_said = can ? 1 : 2;
+                    }
+                    if (can) {
+                        for (int k = 0; k < 3; ++k) dm.m[k][3] += dm.m[k][2] * 0.002f;   // 2 mm in front of the tab
+                        can = ov->SetOverlayTransformAbsolute(cover, org, &dm) == vr::VROverlayError_None;
+                    }
+                }
+                if (can) {
+                    ov->SetOverlayFromFile(cover, c.arg.c_str());
+                    ov->ShowOverlay(cover);
+                    dash_pending = c.arg;
+                    dash_load_in = 3;                           // ~90 ms: the cover is up before the tab reloads
+                    cover_hide_in = -1;
+                } else {
+                    ov->SetOverlayFromFile(dash, c.arg.c_str());
+                }
             } else if (c.verb == "card" && !c.arg.empty() && have_card) {
                 if (c.arg != card_file) card_new = true;     // the same picture again: nothing to do
                 card_file = c.arg;
@@ -297,6 +332,15 @@ int main(int argc, char** argv) {
                 card_file.clear();
                 placer.placed = false;                       // the next card starts in front of the head again
                 for (auto h : cards) ov->HideOverlay(h);
+            } else if (c.verb == "keyboard" && !c.arg.empty()) {
+                // "keyboard <pN> [current name]": SteamVR's keyboard for a person's name; answer "name <pN> <text>".
+                const size_t sp = c.arg.find(' ');
+                kb_person = c.arg.substr(0, sp);
+                const std::string cur = sp == std::string::npos ? "" : c.arg.substr(sp + 1);
+                const vr::EVROverlayError ke = ov->ShowKeyboardForOverlay(
+                    dash, vr::k_EGamepadTextInputModeNormal, vr::k_EGamepadTextInputLineModeSingleLine,
+                    vr::KeyboardFlag_Modal, "Name for this person", 20, cur.c_str(), 0);
+                if (ke != vr::VROverlayError_None) say("error keyboard: %s", ov->GetOverlayErrorNameFromEnum(ke));
             } else if (c.verb == "distance" && !c.arg.empty()) {
                 const float d = std::strtof(c.arg.c_str(), nullptr);
                 if (d >= 0.8f && d <= 2.5f) {
@@ -323,6 +367,16 @@ int main(int argc, char** argv) {
         }
 
         const bool dash_now = ov->IsDashboardVisible();
+        if (dash_load_in >= 0 && dash_load_in-- == 0) {
+            ov->SetOverlayFromFile(dash, dash_pending.c_str());
+            cover_hide_in = 12;                                 // ~360 ms for the tab's own reload
+        }
+        if (cover_hide_in >= 0 && cover_hide_in-- == 0) ov->HideOverlay(cover);
+        if (!dash_now && cover != vr::k_ulOverlayHandleInvalid && ov->IsOverlayVisible(cover)) {
+            if (dash_load_in >= 0) ov->SetOverlayFromFile(dash, dash_pending.c_str());
+            dash_load_in = cover_hide_in = -1;
+            ov->HideOverlay(cover);                             // never float without the dashboard
+        }
         if (dash_now != dash_was) {
             say("dashboard %d", dash_now ? 1 : 0);
             dash_was = dash_now;
@@ -381,6 +435,14 @@ int main(int argc, char** argv) {
         }
         vr::VREvent_t ev{};
         while (ov->PollNextOverlayEvent(dash, &ev, sizeof ev)) {
+            if (ev.eventType == vr::VREvent_KeyboardDone && !kb_person.empty()) {
+                char text[64] = {0};
+                ov->GetKeyboardText(text, sizeof text);
+                for (char* q = text; *q; ++q)
+                    if (*q == '\n' || *q == '\r') *q = ' ';
+                say("name %s %s", kb_person.c_str(), text);
+                kb_person.clear();
+            }
             if (ev.eventType == vr::VREvent_MouseButtonDown && ev.data.mouse.button == vr::VRMouseButton_Left)
                 say("click %d %d", int(ev.data.mouse.x + 0.5f), handrec::top_y(ev.data.mouse.y, H));
         }
@@ -428,6 +490,10 @@ int main(int argc, char** argv) {
         for (auto h : cards) ov->HideOverlay(h);
         sleep_ms(100);
         for (auto h : cards) ov->DestroyOverlay(h);
+    }
+    if (cover != vr::k_ulOverlayHandleInvalid) {
+        ov->HideOverlay(cover);
+        ov->DestroyOverlay(cover);
     }
     ov->HideOverlay(dash);
     sleep_ms(150);
