@@ -7,7 +7,9 @@ find_handview() {
   for pid in $(pgrep -x fht_handview 2>/dev/null); do
     exe="$(readlink "/proc/$pid/exe" 2>/dev/null)" || continue
     exe="${exe% (deleted)}"
-    [ -f "$exe" ] && { printf '%s\n' "$exe"; return 0; }
+    # Only a file really named fht_handview in the user's own tree; never a system file.
+    case "$exe" in "$HOME"/*/fht_handview) ;; *) continue ;; esac
+    [ -f "$exe" ] && [ -w "$exe" ] && { printf '%s\n' "$exe"; return 0; }
   done
   drv="$(find_driver)" || return 1
   [ -f "$(dirname "$drv")/fht_handview" ] || return 1

@@ -328,15 +328,24 @@ check "hand view: shows installed" 'echo "$OUT" | grep -q "^hand-view .*installe
 tt uninstall hand-view
 check "hand view: removal restores UmeFrame's own" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/fht_handview")" = "umeframe handview" ]'
 # A copy of bash stands in for the running hand view (coreutils can be one multi-call binary).
-mkdir -p "$T/elsewhere"; cp "$(command -v bash)" "$T/elsewhere/fht_handview"
-"$T/elsewhere/fht_handview" -c 'sleep 30' & HVPID=$!
+HV2="$HOME/.local/share/elsewhere/fht_handview"; mkdir -p "$(dirname "$HV2")"; cp "$(command -v bash)" "$HV2"
+"$HV2" -c 'sleep 30; :' & HVPID=$!
 # pgrep stand-in that reports it (process names differ between systems); /proc/PID/exe is real.
 printf '#!/bin/sh\n[ "$2" = fht_handview ] && echo %s\n' "$HVPID" >"$FAKE_NET/bin/pgrep"; chmod +x "$FAKE_NET/bin/pgrep"
 sleep 0.3
 tt install hand-view
-check "hand view: the running binary's path is used" '[ "$RC" = 0 ] && [ "$(cat "$T/elsewhere/fht_handview")" = "handview 0005" ] && [ "$(cat "$DRV_DIR/fht_handview")" = "umeframe handview" ]'
+check "hand view: the running binary's path is used" '[ "$RC" = 0 ] && [ "$(head -c 13 "$HV2")" = "handview 0005" ] && [ "$(cat "$DRV_DIR/fht_handview")" = "umeframe handview" ]'
+kill "$HVPID" 2>/dev/null; wait "$HVPID" 2>/dev/null
+rm -rf "$TT_HOME/state/hand-view" "$(dirname "$HV2")"
+# A running fht_handview outside the user's tree is never touched (a copy in $T, so a regression can't hit a real file).
+mkdir -p "$T/outside"; cp "$(command -v bash)" "$T/outside/fht_handview"
+"$T/outside/fht_handview" -c 'sleep 30; :' & HVPID=$!
+printf '#!/bin/sh\n[ "$2" = fht_handview ] && echo %s\n' "$HVPID" >"$FAKE_NET/bin/pgrep"
+SYS="$(readlink "/proc/$HVPID/exe")"; SYSSUM="$(sha256sum "$SYS" | cut -d" " -f1)"
+tt install hand-view
+check "hand view: a binary outside the home folder is never replaced" '[ "$(sha256sum "$SYS" | cut -d" " -f1)" = "$SYSSUM" ] && [ "$(cat "$DRV_DIR/fht_handview")" = "handview 0005" ]'
 kill "$HVPID" 2>/dev/null; wait "$HVPID" 2>/dev/null; rm -f "$FAKE_NET/bin/pgrep"
-rm -rf "$TT_HOME/state/hand-view" "$T/elsewhere"
+tt uninstall hand-view; rm -rf "$TT_HOME/state/hand-view"
 rm "$DRV_DIR/fht_handview"
 tt install hand-view
 check "hand view: missing binary gives a clear error" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "fht_handview not found (not running"'
