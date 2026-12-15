@@ -18,6 +18,7 @@ setup() {
   cp "$HERE/fixtures/fake-systemctl" "$FAKE_NET/systemctl"
   printf '#!/bin/sh\necho "systemd-run $*" >>"$FAKE_NET/systemd-run.log"\n' >"$FAKE_NET/systemd-run"; chmod +x "$FAKE_NET/systemd-run"
   export SYSTEMD_RUN="$FAKE_NET/systemd-run"
+  printf '#!/bin/sh\necho "pkill $*" >>"$FAKE_NET/pkill.log"\nexit 0\n' >"$FAKE_NET/bin/pkill"; chmod +x "$FAKE_NET/bin/pkill"
   cp "$HERE/fixtures/frame-cord-install.sh" "$FAKE_NET/"
   echo 1.0.0 >"$FAKE_NET/fc-version"
   echo '{"tag_name": "app-v1.0.0"}' >"$FAKE_NET/frame-cord-latest.json"
@@ -51,7 +52,7 @@ ORIG_PATH="$PATH"
 # 1. list
 setup
 tt list
-check "list shows every tool" '[ "$RC" = 0 ] && [ "$(echo "$OUT" | wc -l)" = 6 ]'
+check "list shows every tool" '[ "$RC" = 0 ] && [ "$(echo "$OUT" | wc -l)" = 7 ]'
 check "list order and status" 'echo "$OUT" | head -1 | grep -q "^frame-cord .*not installed (1.0.0 available)" && echo "$OUT" | grep -q "^gaze .*not installed (0.6.0 available)" && echo "$OUT" | grep -q "^hand-tracking .*coming soon"'
 tt install hand-tracking
 check "coming-soon tool refuses install" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "not ready yet"'
@@ -192,12 +193,13 @@ teardown
 
 # 6c. the bundled real payloads unpack and pass their own checksums
 setup
-for c in hand-driver touch gaze; do cp "$REPO/components/$c/component.conf" "$TT_ROOT/components/$c/component.conf"; done
+for c in hand-driver touch gaze hand-view; do cp "$REPO/components/$c/component.conf" "$TT_ROOT/components/$c/component.conf"; done
+echo "umeframe handview" >"$DRV_DIR/fht_handview"
 sed -i "s/^available=.*/available=yes/" "$TT_ROOT/components/touch/component.conf"
-tt install gaze touch
-check "real payloads: gaze + hand driver + touch install" '[ "$RC" = 0 ] && cmp -s "$DRV_DIR/driver_fht.so" <(tar -xzOf "$REPO"/payloads/hand-driver-*.tar.gz --wildcards "*/driver_fht.so") && [ -x "$HOME/.local/bin/touchd" ]'
+tt install gaze touch hand-view
+check "real payloads: gaze + hand driver + touch + hand view install" '[ "$RC" = 0 ] && cmp -s "$DRV_DIR/driver_fht.so" <(tar -xzOf "$REPO"/payloads/hand-driver-*.tar.gz --wildcards "*/driver_fht.so") && [ -x "$HOME/.local/bin/touchd" ]'
 check "real payloads: nothing switched on" '! grep -q enable "$FAKE_NET/systemctl.log" && ! grep -qsE "^(touch|gaze_aim)" "$HOME/.config/frame-hand-tracking/driver.txt"'
-tt uninstall touch gaze hand-driver
+tt uninstall hand-view touch gaze hand-driver
 check "real payloads: full removal restores UmeFrame" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/driver_fht.so")" = "umeframe original" ]'
 teardown
 
@@ -311,6 +313,30 @@ tt install trolli-tab
 check "tab: up to date, not reinstalled" 'echo "$OUT" | grep -q "up to date (0.1.0)"'
 tt uninstall trolli-tab
 check "tab: uninstall closes it, runs the kit uninstall, removes files" '[ "$RC" = 0 ] && grep -q "^trolli-tab stop$" "$FAKE_NET/tab.log" && grep -q "^kit-uninstall" "$FAKE_NET/tab.log" && [ ! -e "$H" ]'
+teardown
+
+# 6i. 3D hands fix: swap fht_handview next to the driver, restart it, restore on removal
+setup
+echo "umeframe handview" >"$DRV_DIR/fht_handview"
+mkdir -p "$T/p/hv"; echo "handview 0005" >"$T/p/hv/fht_handview"; echo 0005 >"$T/p/hv/VERSION"
+(cd "$T/p/hv" && sha256sum fht_handview VERSION >SHA256SUMS)
+mkpayload hand-view hv 0005
+tt install hand-view
+check "hand view: swapped, original backed up, restarted" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/fht_handview")" = "handview 0005" ] && [ "$(cat "$TT_HOME/state/hand-view/backup/fht_handview")" = "umeframe handview" ] && grep -q "pkill -x fht_handview" "$FAKE_NET/pkill.log" && [ -x "$DRV_DIR/fht_handview" ]'
+tt list
+check "hand view: shows installed" 'echo "$OUT" | grep -q "^hand-view .*installed 0005$"'
+tt uninstall hand-view
+check "hand view: removal restores UmeFrame's own" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/fht_handview")" = "umeframe handview" ]'
+mkdir -p "$T/elsewhere"; cp "$(command -v sleep)" "$T/elsewhere/fht_handview"
+"$T/elsewhere/fht_handview" 30 & HVPID=$!
+sleep 0.3
+tt install hand-view
+check "hand view: the running binary's path is used" '[ "$RC" = 0 ] && [ "$(cat "$T/elsewhere/fht_handview")" = "handview 0005" ] && [ "$(cat "$DRV_DIR/fht_handview")" = "umeframe handview" ]'
+kill "$HVPID" 2>/dev/null; wait "$HVPID" 2>/dev/null
+rm -rf "$TT_HOME/state/hand-view" "$T/elsewhere"
+rm "$DRV_DIR/fht_handview"
+tt install hand-view
+check "hand view: missing binary gives a clear error" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "fht_handview not found (not running"'
 teardown
 
 # 7. gaze select: install (off), timed trial, stop, remove

@@ -20,6 +20,7 @@ If the repository is ever private again, set `TT_TOKEN` to a read-only fine-grai
 | Touch | Tap and scroll SteamVR panels with your finger | beta (installs switched off) |
 | Hand driver | Shared driver that Gaze select and Touch need (installed for you) | beta |
 | Trolli Tools tab | Dashboard tab: hand tracking, touch and gaze switches, settings, "Record training data" | coming soon |
+| 3D hands fix | Touching or folded hands drawn as one 3D picture in the SteamVR menu (UmeFrame patch 0005) | beta |
 | Hand tracking | Improved hand tracking | in development |
 
 New features never switch themselves on at install. `trolli-tools try gaze` turns Gaze select on for
