@@ -11,7 +11,7 @@
 #                                  (gaze: minutes, default 10; touch: seconds, default 30)
 #   trolli-tools stop ID           end a trial early
 #   trolli-tools mode [MODE]       show or set the input mode: hand, gaze, touch, gaze+touch
-#                                  (same as --set MODE; needs Gaze select, which has the switch)
+#                                  (same as --set MODE; needs the Trolli Tools tab or Gaze select)
 #   trolli-tools self-update       refresh Trolli Tools itself
 #   trolli-tools --version
 # Options: -y / --yes  do not ask before changing things (for scripts and SSH).
@@ -302,6 +302,7 @@ do_stop() {
 
 # The input mode lives in the Trolli Tools tab (part of Gaze select); this forwards to it.
 TAB="$HOME/.local/share/trolli-tools/gaze/tab/trolli-tools"
+NEWTAB="$HOME/.local/share/trolli-tools/handrec/trolli-tab"
 do_mode() {
   local f="${TROLLI_CONFIG:-$HOME/.config/trolli-tools}/mode"
   if [ $# -eq 0 ]; then
@@ -309,9 +310,11 @@ do_mode() {
     return 0
   fi
   case "$1" in hand|gaze|touch|gaze+touch) ;; *) warn "mode must be hand, gaze, touch or gaze+touch"; return 1 ;; esac
-  [ -x "$TAB" ] || { warn "Mode switching comes with Gaze select: trolli-tools install gaze"; return 1; }
   log "mode $1"
-  "$TAB" --set "$1"
+  # The Trolli Tools tab (trolli-tab) has the switch; older installs have it in Gaze select's tab.
+  if [ -x "$NEWTAB" ]; then "$NEWTAB" mode "$1"
+  elif [ -x "$TAB" ]; then "$TAB" --set "$1"
+  else warn "Mode switching comes with the Trolli Tools tab: trolli-tools install trolli-tab"; return 1; fi
 }
 
 # ---- menu -----------------------------------------------------------------

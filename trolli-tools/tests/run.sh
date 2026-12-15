@@ -51,7 +51,7 @@ ORIG_PATH="$PATH"
 # 1. list
 setup
 tt list
-check "list shows every tool" '[ "$RC" = 0 ] && [ "$(echo "$OUT" | wc -l)" = 5 ]'
+check "list shows every tool" '[ "$RC" = 0 ] && [ "$(echo "$OUT" | wc -l)" = 6 ]'
 check "list order and status" 'echo "$OUT" | head -1 | grep -q "^frame-cord .*not installed (1.0.0 available)" && echo "$OUT" | grep -q "^gaze .*not installed (0.6.0 available)" && echo "$OUT" | grep -q "^hand-tracking .*coming soon"'
 tt install hand-tracking
 check "coming-soon tool refuses install" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "not ready yet"'
@@ -229,7 +229,7 @@ setup
 tt mode
 check "mode: default shows hand" '[ "$RC" = 0 ] && echo "$OUT" | grep -q "mode: hand (never switched)"'
 tt --set touch
-check "mode: without Gaze select explains what is needed" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "comes with Gaze select"'
+check "mode: without Gaze select explains what is needed" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "comes with the Trolli Tools tab"'
 mkdir -p "$HOME/.local/share/trolli-tools/gaze/tab"
 printf '#!/bin/sh\necho "tab $*" >>"$FAKE_NET/tab.log"; mkdir -p "$HOME/.config/trolli-tools"; echo "$2" >"$HOME/.config/trolli-tools/mode"\n' >"$HOME/.local/share/trolli-tools/gaze/tab/trolli-tools"
 chmod +x "$HOME/.local/share/trolli-tools/gaze/tab/trolli-tools"
@@ -284,6 +284,33 @@ check "install of an up-to-date tool does nothing" '[ "$RC" = 0 ] && echo "$OUT"
 echo "combined driver v3" >"$T/p/hd/driver_fht.so"; mkpayload hand-driver hd 3
 tt install touch
 check "install brings an outdated shared driver up first" 'echo "$OUT" | grep -q "needs the newest Hand driver first" && [ "$(cat "$DRV_DIR/driver_fht.so")" = "combined driver v3" ]'
+teardown
+
+# 6h. Trolli Tools tab (hand recorder kit): files only, its own install/uninstall, try, mode
+setup
+mkdir -p "$T/p/tab/kit"
+echo "0.1.0" >"$T/p/tab/kit/VERSION"
+printf '#!/bin/sh\necho "trolli-tab $*" >>"$FAKE_NET/tab.log"\n[ "$1" = mode ] && mkdir -p "$HOME/.config/trolli-tools" && echo "$2" >"$HOME/.config/trolli-tools/mode"\nexit 0\n' >"$T/p/tab/kit/trolli-tab"
+printf '#!/bin/sh\necho "kit-install $*" >>"$FAKE_NET/tab.log"\n' >"$T/p/tab/kit/install.sh"
+printf '#!/bin/sh\necho "kit-uninstall $*" >>"$FAKE_NET/tab.log"\n' >"$T/p/tab/kit/uninstall.sh"
+(cd "$T/p/tab/kit" && sha256sum VERSION trolli-tab install.sh uninstall.sh >SHA256SUMS)
+tar -czf "$T/p/trolli-tab.tar.gz" -C "$T/p/tab" kit
+sed -i -e "s|^available=.*|available=yes|" -e "s|^version=.*|version=0.1.0|" -e "s|^payload=.*|payload=file://$T/p/trolli-tab.tar.gz|" \
+  -e "s|^sha256=.*|sha256=$(sha256sum "$T/p/trolli-tab.tar.gz" | cut -d' ' -f1)|" "$TT_ROOT/components/trolli-tab/component.conf"
+tt install trolli-tab
+H="$HOME/.local/share/trolli-tools/handrec"
+check "tab: installs files, runs the kit install.sh without --autostart" '[ "$RC" = 0 ] && [ -x "$H/trolli-tab" ] && grep -q "^kit-install $" "$FAKE_NET/tab.log"'
+check "tab: nothing started at install" '! grep -q "trolli-tab try" "$FAKE_NET/tab.log"'
+tt try trolli-tab 5
+check "tab: try runs the tab for N minutes" '[ "$RC" = 0 ] && grep -q "^trolli-tab try 5$" "$FAKE_NET/tab.log"'
+tt try trolli-tab 99
+check "tab: try capped at 60 minutes" '[ "$RC" != 0 ]'
+tt mode gaze+touch
+check "mode goes to the new tab" '[ "$RC" = 0 ] && grep -q "^trolli-tab mode gaze+touch$" "$FAKE_NET/tab.log"'
+tt install trolli-tab
+check "tab: up to date, not reinstalled" 'echo "$OUT" | grep -q "up to date (0.1.0)"'
+tt uninstall trolli-tab
+check "tab: uninstall closes it, runs the kit uninstall, removes files" '[ "$RC" = 0 ] && grep -q "^trolli-tab stop$" "$FAKE_NET/tab.log" && grep -q "^kit-uninstall" "$FAKE_NET/tab.log" && [ ! -e "$H" ]'
 teardown
 
 # 7. gaze select: install (off), timed trial, stop, remove
