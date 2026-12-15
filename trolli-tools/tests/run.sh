@@ -329,10 +329,12 @@ tt uninstall hand-view
 check "hand view: removal restores UmeFrame's own" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/fht_handview")" = "umeframe handview" ]'
 mkdir -p "$T/elsewhere"; cp "$(command -v sleep)" "$T/elsewhere/fht_handview"
 "$T/elsewhere/fht_handview" 30 & HVPID=$!
+# pgrep stand-in that reports it (process names differ between systems); /proc/PID/exe is real.
+printf '#!/bin/sh\n[ "$2" = fht_handview ] && echo %s\n' "$HVPID" >"$FAKE_NET/bin/pgrep"; chmod +x "$FAKE_NET/bin/pgrep"
 sleep 0.3
 tt install hand-view
 check "hand view: the running binary's path is used" '[ "$RC" = 0 ] && [ "$(cat "$T/elsewhere/fht_handview")" = "handview 0005" ] && [ "$(cat "$DRV_DIR/fht_handview")" = "umeframe handview" ]'
-kill "$HVPID" 2>/dev/null; wait "$HVPID" 2>/dev/null
+kill "$HVPID" 2>/dev/null; wait "$HVPID" 2>/dev/null; rm -f "$FAKE_NET/bin/pgrep"
 rm -rf "$TT_HOME/state/hand-view" "$T/elsewhere"
 rm "$DRV_DIR/fht_handview"
 tt install hand-view
