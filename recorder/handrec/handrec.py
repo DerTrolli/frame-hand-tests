@@ -42,7 +42,7 @@ from canvas import Canvas, Font, Image  # noqa: E402
 import record_poses as rp  # noqa: E402
 import record_shots as rs  # noqa: E402
 
-VERSION = "0.2"
+VERSION = "0.3"
 PERSONS = [f"p{i}" for i in range(1, 11)]
 PLACES = [f"room{i}" for i in range(1, 7)]
 LIGHTS = [("C", "Lights on, room lights"), ("E", "Dim, one lamp"), ("A", "Daylight, facing window"),
@@ -568,9 +568,11 @@ class App:
         y = self.header(cv, "Pick the groups", f"{self.who()}. Groups 1 to 5 are the short set. Any number is fine, "
                                                "every finished group is kept.")
         out = []
+        rows_n = (len(rs.GROUPS) + 3) // 4
+        th = min(145, (570 - y - 10) // rows_n - 12)
         for i, (g, title, ids) in enumerate(rs.GROUPS):
             x = 60 + (i % 4) * 295
-            yy = y + 10 + (i // 4) * 165
+            yy = y + 10 + (i // 4) * (th + 12)
             res = self.results.get(g)
             sub = f"{len(ids)} shots · {fmt_min(group_minutes(g))}"
             if g in self.focus:
@@ -578,7 +580,7 @@ class App:
             if res:
                 sub = f"done · {res[0]} of {res[1]} kept"
             kind = "on" if g in self.selected else "done" if res else "normal"
-            out.append((f"group:{g}", x, yy, 275, 145, f"{g}. {title}", sub, kind))
+            out.append((f"group:{g}", x, yy, 275, th, f"{g}. {title}", sub, kind))
         if self.focus:
             out.append(("sel:focus", 60, 580, 270, 80, "Focus groups"))
         else:
@@ -675,7 +677,7 @@ class App:
                                     else "Copy the picture and hold still"),
                            }.get(st.get("hint"), ("bar_count", theme.ACCENT, "Hold still…")),
                "countdown": ("bar_count", theme.ACCENT, "3 · 2 · 1"),
-               "recording": ("bar_rec", theme.RED, f"Recording · hold still · {st.get('seconds')} s"),
+               "recording": ("bar_rec", theme.RED, self.cue_text(st)),
                "recorded": ("bar_ok", theme.GREEN, "Good") if st.get("ok") else ("bar_wait", theme.CARD, "Checking…"),
                "again": ("bar_count", theme.ACCENT, "Once more, please"),
                "kept": ("bar_ok", theme.GREEN, "Kept ✓"),
@@ -686,6 +688,14 @@ class App:
         f = self.a.font(bar[0])
         cv.text(f, W // 2, theme.CARD_H - 110 + (80 - f.h) // 2, bar[2], anchor="c")
         return cv
+
+    @staticmethod
+    def cue_text(st):
+        """The recording bar: a sweep's current cue word, else hold still."""
+        cues, k = st.get("cues") or [], st.get("cue")
+        if cues:
+            return cues[k].rstrip(".") if k is not None and k < len(cues) else "Recording · keep moving"
+        return f"Recording · hold still · {st.get('seconds')} s"
 
     def show_card(self, st, group_pos=None):
         with self.lock:
@@ -836,12 +846,14 @@ class App:
                     self.last_outcome = "stopped"
                     break
                 ids = rs.group_ids(g)
+                intro = texts.group_intro(g, GROUP_TITLE[g], len(ids) - 1, texts.group_is_sweep(ids))
                 self.show_card(dict(group=g, phase="intro", shot=ids[1], total=len(ids), index=0, kept=0,
-                                    hands={}, instruction=texts.group_intro(g, GROUP_TITLE[g], len(ids) - 1)), (k + 1, len(groups)))
-                self.say(texts.group_intro(g, GROUP_TITLE[g], len(ids) - 1))
+                                    hands={}, instruction=intro), (k + 1, len(groups)))
+                self.say(intro)
                 self.voice_wait()
+                sweep = any(rs.is_sweep(sh) for sh in rs.SHOTS if sh["id"] in ids)
                 name = "_".join((datetime.now().strftime("%Y%m%d_%H%M%S"), self.light, self.person, self.place,
-                                 f"g{g}"))
+                                 f"g{g}") + (("sweep",) if sweep else ()))
                 out = os.path.join(self.root, name)
                 outcome = self.run_one(g, out, consent_file, (k + 1, len(groups)))
                 if os.path.isdir(out):
@@ -1015,6 +1027,10 @@ def cmd_render(args):
     for hint in ("show", "still"):
         app.draw_card(dict(st, phase="waiting", hint=hint), (1, 5)).png(
             os.path.join(args.out, f"card_waiting_{hint}.png"), level=6)
+    sw = next(s for s in rs.SHOTS if s["id"] == "both_sweep_palms")
+    app.draw_card(dict(group="9", phase="recording", shot=sw["id"], total=6, index=2, kept=1, seconds=sw["seconds"],
+                       hands=sw["hands"], instruction=sw["text"], cue=2, cues=[c["text"] for c in sw["cues"]]),
+                  (1, 1)).png(os.path.join(args.out, "card_sweep.png"), level=6)
     ids = rs.group_ids("2")
     app.draw_card(dict(group="2", phase="intro", shot=ids[1], total=len(ids), index=0, kept=0, hands={},
                        instruction=texts.group_intro("2", GROUP_TITLE["2"], len(ids) - 1)), (2, 5)).png(

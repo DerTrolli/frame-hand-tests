@@ -76,29 +76,6 @@ ONE_HAND = [
      {"fingers_up": "middle,ring,pinky"}),
     ("fist_face", "Fist at the face", 5, "away", "centre of your view, close to your face. Fist, back of the hand facing you.",
      False, {"where": "center", "fingers_up": ""}),
-    # Sweeps (user's idea, Dec 15): one pose held while the hand moves through the whole view, 12 s. One sweep covers
-    # the positions of many still shots. The first training round showed why they matter: the model found hands badly
-    # in places it had not seen, and it read left or right from where the hand was.
-    ("sweep_palm", "Sweep: palm", 12, "cameras", "open, palm facing you. Slowly draw a big circle around your whole view.", False, {"motion": "sweep_circle"}),
-    ("sweep_back", "Sweep: back", 12, "away", "open, back of the hand facing you. Slowly draw a big circle around your whole view.", False, {"motion": "sweep_circle"}),
-    ("sweep_fist", "Sweep: fist", 12, "away", "fist, back of the hand facing you. Slowly draw a big circle around your whole view.", False,
-     {"motion": "sweep_circle", "fingers_up": ""}),
-    ("sweep_pinch", "Sweep: pinch", 12, "cameras", "palm facing you, pinch thumb and index. Slowly draw a big circle around your whole view.", False,
-     {"motion": "sweep_circle", "fingers_up": "middle,ring,pinky"}),
-    ("sweep_depth", "Sweep: near and far", 12, "cameras",
-     "open, palm facing you. Slowly move it from your nose to arm's length and back, again and again.", False,
-     {"motion": "sweep_depth"}),
-    ("sweep_across", "Sweep: to the other side", 12, "cameras",
-     "open, palm facing you. Slowly move it all the way to the other side and back, again and again.", False,
-     {"motion": "sweep_across"}),
-    ("sweep_across_back", "Sweep: other side, back", 12, "away",
-     "open, back of the hand facing you. Slowly move it all the way to the other side and back, again and again.", False,
-     {"motion": "sweep_across"}),
-    ("sweep_lap", "Sweep: lap to chin", 12, "down",
-     "relaxed, palm facing down. Slowly move it from your lap up to your chin and back, again and again.", False,
-     {"motion": "sweep_lap", "fingers_half": "relaxed"}),
-    ("sweep_turn", "Sweep: turning", 12, "turning",
-     "open. Keep turning it over while you slowly move it left and right.", False, {"motion": "sweep_turn"}),
 ]
 TWO_HANDS = [
     ("both_palms", "Both, palms", 6, {"left": "cameras", "right": "cameras"},
@@ -140,15 +117,82 @@ TWO_HANDS = [
      "Both fists close to your face, backs of the hands facing you.", {"where": "center", "fingers_up": ""}),
     ("both_clap", "Slow clap", 8, {"left": "sideways", "right": "sideways"},
      "Both hands, palms facing each other, clap slowly.", {"motion": "clap", "touching": "palms"}),
-    ("both_sweep_palms", "Sweep: both palms", 12, {"left": "cameras", "right": "cameras"},
-     "Both hands side by side, palms facing you. Slowly draw a big circle around your whole view.", {"motion": "sweep_circle"}),
-    ("both_sweep_backs", "Sweep: both backs", 12, {"left": "away", "right": "away"},
-     "Both hands side by side, backs facing you. Slowly draw a big circle around your whole view.", {"motion": "sweep_circle"}),
-    ("both_sweep_apart", "Sweep: apart and together", 12, {"left": "cameras", "right": "cameras"},
-     "Both hands, palms facing you. Slowly move them wide apart and together, again and again.", {"motion": "sweep_apart"}),
-    ("both_sweep_cross", "Sweep: cross and uncross", 12, {"left": "cameras", "right": "cameras"},
-     "Both hands, palms facing you. Slowly cross your arms and uncross them, again and again.", {"motion": "sweep_cross"}),
 ]
+# Sweeps (user, Dec 15; final protocol from the training thread, /mnt/project-files/hand-tests/sweeps/PROTOCOL.md):
+# one longer clip, the intro is spoken before it, then a beep and short cue words at fixed times; the hands keep
+# moving slowly between cues, the head stays still. General coverage records both hands at once, each on its own side,
+# and starts with only the "first" hand in view (the other hidden behind the back) so training knows which is which
+# until the hands first touch (finder.py reads extra.first). A hand on the other side and crossed hands get their own
+# takes: without them the model reads left or right from the picture half.
+PATH_EDGES = ("Both up to the top edge.", "Apart, to the side edges.", "Down to the bottom edge.", "Back to the middle.",
+              "Push both away from you.", "Pull both close to your face.")
+PATH_BEYOND = ("Both down into your lap.", "Out to the sides, past the edge.", "Up beside your head.",
+               "Forward, arms stretched.", "Down to your knees.", "Back to the middle.")
+PATH_USE = ("Point at something ahead.", "Pinch thumb and finger.", "Turn your palms up.", "Turn them down.",
+            "Reach forward to grab.", "Back.")
+PATH_CROSS_ONE = ("Across to the other edge.", "Up to the top edge there.", "Down to the bottom edge there.",
+                  "Further, past the edge.", "Close to your face, that side.", "Back to the middle.")
+
+
+def both_cues(path):
+    """Two-hand sweep: the first hand alone, the other comes in at 2 s, a path cue every 3 s from 3 s (21 s)."""
+    return [(0.0, "Hold."), (2.0, "Other hand in, from its side.")] + [(3.0 + 3 * i, t) for i, t in enumerate(path)]
+
+
+def crossed_cues(first):
+    a, b = ("Right", "Left") if first == "right" else ("Left", "Right")
+    return [(0.0, "Hold."), (3.0, f"{b} hand in from the {b.lower()}, stay apart."), (6.0, f"{a} up, {b.lower()} down."),
+            (9.0, f"Swap sides, {a.lower()} above {b.lower()}, don't touch."), (12.0, "Stay crossed, both up."),
+            (15.0, "Both down."), (18.0, "Uncross.")]
+
+
+def one_cues(path):
+    return [(3.0 * i, t) for i, t in enumerate(path)]
+
+
+BOTH = {"left": "cameras", "right": "cameras"}
+SWEEPS = [  # (id, title, seconds, hands, first, intro (spoken before the clip), cues, extra)
+    ("both_sweep_palms", "Both palms", 21, BOTH, "right",
+     "Right hand, open, palm facing you, right half of your view. Left hand hidden behind your back.",
+     both_cues(PATH_EDGES), {"motion": "sweep_edges"}),
+    ("both_sweep_backs", "Both backs", 21, {"left": "away", "right": "away"}, "left",
+     "Left hand, open, back of the hand facing you, left half of your view. Right hand hidden behind your back.",
+     both_cues(PATH_EDGES), {"motion": "sweep_edges"}),
+    ("both_sweep_fists", "Both fists", 21, {"left": "sideways", "right": "sideways"}, "right",
+     "Right hand, loose fist, thumb towards you, right half of your view. Left hand hidden behind your back.",
+     both_cues(PATH_EDGES), {"motion": "sweep_edges", "fingers_up": ""}),
+    ("both_sweep_beyond", "Past the edges", 21, {"left": "down", "right": "down"}, "left",
+     "Left hand, relaxed, palm facing down, left half of your view. Right hand hidden behind your back. "
+     "Keep looking straight ahead.", both_cues(PATH_BEYOND), {"motion": "sweep_beyond"}),
+    ("both_sweep_use", "Using the hands", 21, {"left": "away", "right": "away"}, "right",
+     "Right hand, relaxed, palm facing down, as if about to press a button, right half of your view. "
+     "Left hand hidden behind your back.", both_cues(PATH_USE), {"motion": "sweep_use"}),
+    ("r_cross_palm", "Right hand, other side", 18, {"right": "cameras"}, None,
+     "Right hand only, open, palm facing you, middle of your view. Left hand hidden behind your back.",
+     one_cues(PATH_CROSS_ONE), {"motion": "sweep_cross_one", "where": "other_half"}),
+    ("l_cross_palm", "Left hand, other side", 18, {"left": "cameras"}, None,
+     "Left hand only, open, palm facing you, middle of your view. Right hand hidden behind your back.",
+     one_cues(PATH_CROSS_ONE), {"motion": "sweep_cross_one", "where": "other_half"}),
+    ("r_cross_back_sweep", "Right back, other side", 18, {"right": "away"}, None,
+     "Right hand only, back of the hand facing you, middle of your view. Left hand hidden behind your back.",
+     one_cues(PATH_CROSS_ONE), {"motion": "sweep_cross_one", "where": "other_half"}),
+    ("l_cross_back_sweep", "Left back, other side", 18, {"left": "away"}, None,
+     "Left hand only, back of the hand facing you, middle of your view. Right hand hidden behind your back.",
+     one_cues(PATH_CROSS_ONE), {"motion": "sweep_cross_one", "where": "other_half"}),
+    ("both_cross_right_first", "Crossing, right first", 21, BOTH, "right",
+     "Right hand only, palm facing you, middle of your view. Left hand hidden behind your back.",
+     crossed_cues("right"), {"motion": "sweep_crossed", "crossed": True}),
+    ("both_cross_left_first", "Crossing, left first", 21, {"left": "away", "right": "away"}, "left",
+     "Left hand only, back of the hand facing you, middle of your view. Right hand hidden behind your back.",
+     crossed_cues("left"), {"motion": "sweep_crossed", "crossed": True}),
+]
+SWEEP_MIN_SEEN = 0.30   # a sweep passes "hand seen" when one slam camera sees a hand in 30% of its sampled frames
+
+
+def is_sweep(shot):
+    return str(shot.get("extra", {}).get("motion", "")).startswith("sweep")
+
+
 REF = dict(id="ref", text="No hands. Both hands down and out of view, keep still.",
            hands={}, seconds=3, title="No hands", side_check=False, extra={})
 FIRST_SET = ("ref", "r_palm", "l_palm", "r_back", "l_back", "both_palms", "both_backs")
@@ -169,6 +213,12 @@ GROUPS = [
                              "both_fists", "both_tap_left", "both_tap_right", "both_cross_move", "both_cover_left",
                              "both_cover_right", "both_away_palms_in", "both_away_backs_in", "both_fists_face",
                              "both_clap")),
+    ("9", "Sweep both", ("both_sweep_palms", "both_sweep_backs", "both_sweep_fists", "both_sweep_beyond",
+                                 "both_sweep_use")),
+    ("10", "Sweep one", ("r_cross_palm", "l_cross_palm", "r_cross_back_sweep", "l_cross_back_sweep")),
+    ("11", "Hands cross", ("both_cross_right_first", "both_cross_left_first")),
+    ("12", "Sweep mix", ("both_sweep_palms", "both_sweep_backs", "both_sweep_beyond", "r_cross_palm", "l_cross_palm",
+                            "both_cross_right_first")),
 ]
 SHORT_SET = ("1", "2", "3", "4", "5")
 GUEST_ROLES = ("slam_left", "slam_right")   # the two lower cameras; the upper ones see the room and people
@@ -192,6 +242,10 @@ def build_shots():
     for key, title, sec, hands, text, *extra in TWO_HANDS:
         shots.append(dict(id=key, title=title, seconds=sec, hands=hands, text=text, side_check=False,
                           extra=dict(extra[0]) if extra else {}))
+    for key, title, sec, hands, first, text, cues, extra in SWEEPS:
+        ex = dict(extra, cues=[[t, c] for t, c in cues], **({"first": first} if first else {}))
+        shots.append(dict(id=key, title=title, seconds=sec, hands=hands, text=text, side_check=False, extra=ex,
+                          cues=[dict(t=t, text=c) for t, c in cues]))
     return shots
 
 
@@ -199,7 +253,7 @@ SHOTS = build_shots()
 
 
 def all_phrases():
-    return sorted({s["text"] for s in SHOTS} | set(PHRASES))
+    return sorted({s["text"] for s in SHOTS} | set(PHRASES) | {c["text"] for s in SHOTS for c in s.get("cues", [])})
 
 
 def sheet_markdown():
@@ -301,7 +355,19 @@ def overlap(a, b):
     return inter / union if union else 0.0
 
 
-def check_shot(shot, counts, grids, ref, templates, ir, light, expect_cameras=2):
+def seen_fraction(frames, ref):
+    """node -> share of the sampled frames in which a hand changes at least MIN_SMALL of that camera's picture."""
+    out = {}
+    if not ref:
+        return out
+    for node, (w, h, imgs) in frames.items():
+        if node in ref and imgs:
+            hits = sum(1 for img in imgs if mean(activity({node: grid_of(img, w, h)}, {node: ref[node]})) >= MIN_SMALL)
+            out[node] = hits / len(imgs)
+    return out
+
+
+def check_shot(shot, counts, grids, ref, templates, ir, light, expect_cameras=2, seen=None):
     """[(name, ok, text)]: ok None = information only. `ref` and `templates` may be missing early in a session."""
     res = []
     n = [v for v in counts.values()]
@@ -328,7 +394,11 @@ def check_shot(shot, counts, grids, ref, templates, ir, light, expect_cameras=2)
         return res
     tfrac = [mean(t) for t in templates.values()]
     need = max(0.01, 0.3 * min(tfrac)) if tfrac else 0.01
-    if shot["hands"]:
+    if shot["hands"] and seen is not None:
+        best = max(seen.values()) if seen else 0.0
+        res.append(("hand seen", best >= SWEEP_MIN_SEEN, f"a hand in {best * 100:.0f}% of one camera's sampled frames "
+                    f"(needs {SWEEP_MIN_SEEN * 100:.0f}%)"))
+    elif shot["hands"]:
         # A hand held up in view changes at least 4% of the cameras' pictures (first Frame sessions: 6-35%; 2.6% was a
         # hand still on its way up, and as the side template it then failed every right-hand shot after it).
         need = max(need, MIN_HAND if shot["id"] in ("r_palm", "l_palm") else MIN_SMALL)
@@ -438,10 +508,20 @@ class Session:
         self.expect_cameras, self.group, self.attempt, self.no_hand_streak = expect_cameras, group, 0, 0
         self.view_resets = 0
         self.start_mode, self.ready_timeout, self.watch = "timer", READY_TIMEOUT_S, None
+        self.cue = None
         self.hint = None
+        self.cue_q = queue.Queue()
+        threading.Thread(target=self._say_cues, daemon=True).start()
         self.manifest = dict(tool="record_shots.py", version=VERSION, light=light, light_name=LIGHTS[light][0],
                              started=datetime.now().isoformat(timespec="seconds"), cameras={}, poses=[])
         self.manifest.update(tags or {})
+
+    def _say_cues(self):
+        """Cue words in order, never over each other (a late cue is said late; the manifest has the planned times)."""
+        while True:
+            t = self.cue_q.get()
+            rp.tone(1100, 80)
+            rp.speak(t)
 
     def say(self, text):
         print("   " + text, flush=True)
@@ -458,7 +538,8 @@ class Session:
         hint = self.hint if self.phase == "waiting" else None
         st = dict(done=self.done, seq=self.seq, index=self.i + 1, total=len(self.shots), shot=s and s["id"], phase=self.phase,
                   instruction=s and s["text"], title=s and s["title"], seconds=s and s["seconds"],
-                  hands=s and s["hands"], group=self.group, attempt=self.attempt, kept=len(self.kept),
+                  hands=s and s["hands"], group=self.group, cue=self.cue,
+                  cues=[c["text"] for c in s.get("cues", [])] if s else [], attempt=self.attempt, kept=len(self.kept),
                   kept_ids=list(self.kept), ok=L and L["ok"],
                   failed=[c[0] for c in L["checks"] if c[1] is False] if L else [], hint=hint, time=time.time(),
                   text=text)
@@ -494,17 +575,26 @@ class Session:
         self.phase = "recording"
         self.status(f"{s['id']}: recording {s['seconds']} s", final=False)
         t0 = time.time()
+        cues, k = s.get("cues") or [], 0
         try:
             while time.time() - t0 < s["seconds"] and not self.recv.closed.is_set():
+                while k < len(cues) and time.time() - t0 >= cues[k]["t"]:
+                    self.cue = k
+                    self.status(f"{s['id']}: cue {k}", final=False)
+                    if cues[k]["text"] and not self.quiet:   # a beep, then the short cue, while the clip runs
+                        self.cue_q.put(cues[k]["text"])
+                    k += 1
                 time.sleep(0.02)
         finally:
             res = self.recv.stop_recording()
+            self.cue = None
         if not self.quiet:
             rp.tone(660, 300)
-        frames = clip_frames(pdir) if sum(res["counts"].values()) else {}
+        frames = clip_frames(pdir, pairs=12 if is_sweep(s) else 4) if sum(res["counts"].values()) else {}
         grids = clip_grids(frames)
         checks = check_shot(s, res["counts"], grids, self.ref, self.templates, read_ir(), self.light,
-                            expect_cameras=self.expect_cameras or max(2, len(self.recv.nodes)))
+                            expect_cameras=self.expect_cameras or max(2, len(self.recv.nodes)),
+                            seen=seen_fraction(frames, self.ref) if is_sweep(s) else None)
         write_preview(os.path.join(self.sdir, "preview", s["id"] + ".png"), frames)
         write_zoom(os.path.join(self.sdir, "preview", s["id"] + "_zoom.png"), frames, grids, self.ref)
         ok = all(c[1] is not False for c in checks)
@@ -742,7 +832,9 @@ def run(args):
             return 2
     shots = [s for i in ids for s in SHOTS if s["id"] == i]
     if os.environ.get("FHT_TEST_SECONDS"):   # tests: short clips
-        shots = [dict(s, seconds=float(os.environ["FHT_TEST_SECONDS"])) for s in shots]
+        k = float(os.environ["FHT_TEST_SECONDS"])
+        shots = [dict(s, seconds=k, **({"cues": [dict(c, t=c["t"] * k / s["seconds"]) for c in s["cues"]]}
+                                        if s.get("cues") else {})) for s in shots]
     root = os.path.expanduser("~/hand-shots")
     name = "_".join(x for x in (datetime.now().strftime("%Y%m%d_%H%M%S"), args.light, clean_tag(args.person),
                                   clean_tag(args.place), clean_tag(args.tag), f"g{args.group}" if args.group else "") if x)

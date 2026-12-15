@@ -1,4 +1,10 @@
 {
-  "note": "Groups the current hand model is weakest at. Updated with each release; the menu marks them and offers them first.",
-  "focus": {}
+  "note": "Groups the current hand model is weakest at (training thread, Dec 15 leave-one-session-out scores). Updated with each release; the menu marks them and offers them first.",
+  "focus": {
+    "11": "crossed hands: left and right at chance when unseen",
+    "10": "a hand on the other side of the view",
+    "9": "hands near the face and in use (75% found when unseen)",
+    "4": "close to the face, pointing, arm stretched",
+    "8": "hands touching or covering each other"
+  }
 }

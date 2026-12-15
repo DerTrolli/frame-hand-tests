@@ -223,9 +223,10 @@ class Flow(unittest.TestCase):
         click_id(a, "agree")
         self.assertEqual(a.screen, "groups")
         self.assertEqual(a.consent["person"], "p3")
-        self.assertEqual(a.selected, set(rs.SHORT_SET))
-        click_id(a, "group:3")
-        self.assertNotIn("3", a.selected)
+        self.assertEqual(a.selected, set(a.focus) or set(rs.SHORT_SET))   # the release's focus groups first
+        first = sorted(a.selected)[0]
+        click_id(a, "group:" + first)
+        self.assertNotIn(first, a.selected)
         click_id(a, "sel:none")
         a.draw_screen()
         self.assertNotIn("go", [b.id for b in a.buttons])        # nothing to start
@@ -303,6 +304,22 @@ class Flow(unittest.TestCase):
         self.assertEqual(os.listdir(self.root), [])
         self.assertEqual(a.screen, "home")
 
+
+    def test_sweep_group_keeps_cues_and_first_hand(self):
+        dirs = self.record(["11"], seconds="0.15")
+        self.assertEqual(len(dirs), 1)
+        self.assertIn("sweep", os.path.basename(dirs[0]))          # the trainer finds sweeps by session name
+        man = json.load(open(os.path.join(dirs[0], "manifest.json")))
+        poses = {p["id"]: p for p in man["poses"]}
+        self.assertEqual(man["poses"][0]["id"], "ref")
+        for sid, first in (("both_cross_right_first", "right"), ("both_cross_left_first", "left")):
+            self.assertIn(sid, poses)
+            extra = poses[sid]["extra"]
+            self.assertEqual(extra["first"], first)
+            self.assertTrue(extra["motion"].startswith("sweep"))
+            self.assertTrue(extra["cues"] and all(len(c) == 2 for c in extra["cues"]))
+        self.assertIn("11", self.app.results)
+
     def test_stop_keeps_what_was_recorded(self):
         a = self.app
         threading.Timer(4.0, lambda: setattr(a, "stop_requested", True)).start()
@@ -319,7 +336,7 @@ class Focus(unittest.TestCase):
     def test_focus_groups_are_marked_and_offered(self):
         with tempfile.TemporaryDirectory() as td:
             fp = os.path.join(td, "focus.json")
-            json.dump({"focus": {"4": "hands near the face", "9": "no such group"}}, open(fp, "w"))
+            json.dump({"focus": {"4": "hands near the face", "99": "no such group"}}, open(fp, "w"))
             self.assertEqual(handrec.load_focus(fp), {"4": "hands near the face"})
             app = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False,
                               settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
@@ -335,7 +352,11 @@ class Focus(unittest.TestCase):
             app.act("sel:all")
             app.act("sel:focus")
             self.assertEqual(app.selected, {"4"})
-        self.assertEqual(handrec.load_focus(os.path.join(HERE, "focus.json")), {})
+        shipped = handrec.load_focus(os.path.join(HERE, "focus.json"))
+        known = {g[0] for g in rs.GROUPS}
+        self.assertTrue(shipped)                              # this release marks weak spots
+        self.assertLessEqual(set(shipped), known)
+        self.assertTrue(all(isinstance(v, str) and v for v in shipped.values()))
 
 
 class Mode(unittest.TestCase):

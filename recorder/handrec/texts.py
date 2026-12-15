@@ -17,18 +17,26 @@ PAUSED = "Paused, because no hands were seen. Hand tracking is back on."
 ALL_DONE = "All done. Thank you! Your recording is saved."
 DELETED = "Your recording was deleted."
 
-NUMBERS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+NUMBERS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+           "thirteen", "fourteen", "fifteen")
 
 
-def group_intro(key, title, shots):
+def group_intro(key, title, shots, sweep=False):
     """Spoken before a group; the card shows the same."""
     n = NUMBERS[int(key)] if key.isdigit() and int(key) < len(NUMBERS) else key
-    return f"Group {n}: {title.lower()}. {shots} shots. For each one, copy the picture and hold still."
+    how = ("Keep your head still. Start as the voice says, then follow the beeps and keep moving slowly." if sweep
+           else "For each one, copy the picture and hold still.")
+    return f"Group {n}: {title.lower()}. {shots} shots. {how}"
+
+
+def group_is_sweep(ids):
+    import record_shots as rs
+    return any(rs.is_sweep(s) for s in rs.SHOTS if s["id"] in ids)
 
 
 def group_intros():
     import record_shots as rs
-    return tuple(group_intro(k, t, len(ids)) for k, t, ids in rs.GROUPS)
+    return tuple(group_intro(k, t, len(ids), group_is_sweep(ids)) for k, t, ids in rs.GROUPS)
 
 
 ALL = (CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, START, FIRST_REF, BREAK, PAUSED, ALL_DONE, DELETED)
