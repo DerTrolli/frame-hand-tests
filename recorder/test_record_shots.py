@@ -283,6 +283,31 @@ class VoiceCommands(unittest.TestCase):
         lis.speaking(False)
         self.assertLess(lis.quiet_until, time.monotonic() + 1.0)
 
+    def test_own_prompt_never_counts(self):
+        """Our "Ready? Say yes" must not start the take: while we speak nothing is recognised, then a clean start."""
+        import io
+        import voicecmd
+        fed, resets = [], []
+
+        class Audio:
+            def __init__(self):
+                self.n = 0
+            def read(self, k):
+                self.n += 1
+                if self.n == 3:
+                    lis.speaking(False)
+                    lis.quiet_until = 0.0
+                time.sleep(0.01)
+                return b"x" * k if self.n <= 5 else b""
+        lis = voicecmd.Listener(recognizer=lambda d: fed.append(d) or ("yes" if len(fed) == 2 else None),
+                                audio=Audio())
+        lis.reset = lambda: resets.append(1)
+        lis.ask()
+        lis.speaking(True)
+        lis._run()
+        self.assertEqual((len(fed), len(resets)), (3, 1))    # chunks 1-2 dropped while speaking, reset once
+        self.assertEqual(lis.wait(0.01), "yes")
+
     def test_session_asks_and_acts(self):
         class Lis:
             def __init__(self, words):

@@ -18,7 +18,7 @@ import time
 
 WORDS = ("yes", "next", "again", "stop")
 RATE = 16000
-ECHO_S = 0.6        # after our own speech ends, ignore this long (room echo)
+ECHO_S = 1.0        # after our own speech ends, ignore this long (room echo)
 
 
 def default_model():
@@ -32,6 +32,14 @@ def mic_command():
     if shutil.which("parec"):
         return ["parec", "--rate", str(RATE), "--channels", "1", "--format", "s16le", "--raw"]
     return None
+
+
+def _use_pylib():
+    """The kit's own arm64 copy of Vosk, only on an arm64 machine (the Frame); on the PC a pip-installed one."""
+    import platform
+    lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pylib")
+    if platform.machine() in ("aarch64", "arm64") and os.path.isdir(lib) and lib not in sys.path:
+        sys.path.insert(0, lib)
 
 
 def pick(text, words=WORDS):
@@ -51,13 +59,13 @@ class Listener:
         self.open = False           # listening for an answer right now
         self.quiet_until = 0.0
         self.stop_ev = threading.Event()
+        self.reset = None           # drops a half-heard phrase (our own prompt) from the recognizer
+        self.was_deaf = True
 
     def start(self):
         """None when listening, else the reason it can't."""
         if self.rec is None:
-            lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pylib")     # the kit's own copy
-            if os.path.isdir(lib) and lib not in sys.path:
-                sys.path.insert(0, lib)
+            _use_pylib()
             try:
                 import vosk
             except ImportError:
@@ -72,6 +80,7 @@ class Listener:
                     return json.loads(kr.Result()).get("text", "")
                 return None
             self.rec = accept
+            self.reset = kr.Reset
         if self.audio is None:
             cmd = mic_command()
             if cmd is None:
@@ -89,9 +98,16 @@ class Listener:
             data = self.audio.read(4000)
             if not data:
                 break
+            deaf = not self.open or time.monotonic() < self.quiet_until
+            if deaf:                    # our own voice or not asking: keep reading the mic, recognise nothing
+                self.was_deaf = True
+                continue
+            if self.was_deaf and self.reset:    # "Ready? Say yes" was heard as "yes" (PC test): start clean
+                self.reset()
+            self.was_deaf = False
             text = self.rec(data)
             w = pick(text, self.words) if text else None
-            if w and self.open and time.monotonic() >= self.quiet_until:
+            if w:
                 self.heard.put(w)
 
     def speaking(self, on):
@@ -123,9 +139,7 @@ class Listener:
 
 
 def _vosk(model_dir, rate, words=WORDS):
-    lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pylib")
-    if os.path.isdir(lib) and lib not in sys.path:
-        sys.path.insert(0, lib)
+    _use_pylib()
     import vosk
     vosk.SetLogLevel(-1)
     return vosk.KaldiRecognizer(vosk.Model(model_dir), rate, json.dumps(list(words) + ["[unk]"]))
