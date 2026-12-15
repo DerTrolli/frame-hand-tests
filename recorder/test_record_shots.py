@@ -81,6 +81,12 @@ class Checks(unittest.TestCase):
         self.assertIs(result(rs.check_shot(rs.REF, {"0": 180, "1": 270}, REF, None, {}, None, "C"))["cameras"], True)
         self.assertIs(result(rs.check_shot(rs.REF, {"0": 180, "1": 270}, REF, None, {}, None, "C", expect_cameras=4))["cameras"], False)
 
+    def test_lit15_rate(self):
+        """B3 (Dec 15): lit15 keeps 15 frames a second per camera by design; that is not a camera problem."""
+        n = int(15 * rs.REF["seconds"])
+        self.assertIs(result(rs.check_shot(rs.REF, {"0": n, "1": n}, REF, None, {}, None, "C"))["cameras"], False)
+        self.assertIs(result(rs.check_shot(rs.REF, {"0": n, "1": n}, REF, None, {}, None, "C", min_fps=12))["cameras"], True)
+
     def test_preview_png(self):
         with tempfile.TemporaryDirectory() as td:
             p = os.path.join(td, "preview", "x.png")

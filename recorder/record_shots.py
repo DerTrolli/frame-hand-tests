@@ -596,11 +596,13 @@ def seen_fraction(frames, ref):
     return out
 
 
-def check_shot(shot, counts, grids, ref, templates, ir, light, expect_cameras=2, seen=None):
+def check_shot(shot, counts, grids, ref, templates, ir, light, expect_cameras=2, seen=None, min_fps=20):
     """[(name, ok, text)]: ok None = information only. `ref` and `templates` may be missing early in a session."""
     res = []
     n = [v for v in counts.values()]
-    need = 20 * shot["seconds"]  # the cameras run at different rates (60 and 90 a second seen): each needs 20 a second
+    # The cameras run at different rates (60 and 90 a second seen): each needs 20 a second; with --frames lit15 the
+    # recorder keeps 15 a second by design, so it needs 12 (B3 Dec 15: every take "failed" the old fixed 20).
+    need = int(min_fps * shot["seconds"])
     ok = len(n) >= expect_cameras and min(n) >= need
     res.append(("cameras", ok, f"{len(n)} cameras, {min(n) if n else 0}-{max(n) if n else 0} frames each (needs {need})"))
     bright = mean([mean(g) for g in grids.values()])
@@ -962,7 +964,8 @@ class Session:
         grids = clip_grids(frames)
         checks = check_shot(s, res["counts"], grids, self.ref, self.templates, read_ir(), self.light,
                             expect_cameras=self.expect_cameras or max(2, len(self.recv.nodes)),
-                            seen=seen_fraction(frames, self.ref) if is_sweep(s) else None)
+                            seen=seen_fraction(frames, self.ref) if is_sweep(s) else None,
+                            min_fps=getattr(self, "min_fps", 20))
         write_preview(os.path.join(self.sdir, "preview", s["id"] + ".png"), frames)
         write_zoom(os.path.join(self.sdir, "preview", s["id"] + "_zoom.png"), frames, grids, self.ref)
         ok = all(c[1] is not False for c in checks)
@@ -1358,6 +1361,7 @@ def run(args):
         sess = Session(sdir, args.light, shots, recv, comp, roles, quiet=args.quiet, tags=tags,
                        expect_cameras=len(nodes) if nodes else None, group=args.group)
         sess.read_pace = getattr(args, "read_pace", False)
+        sess.min_fps = {"lit15": 12, "lit30": 24}.get(frames, 20)
         sess.start_mode, sess.ready_timeout, sess.watch = args.start, args.ready_timeout, nodes
         sess.keep_all = args.keep_all
         threading.Thread(target=fifo_reader, args=(q, ctl, stop), daemon=True).start()
