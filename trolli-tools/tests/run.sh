@@ -288,29 +288,41 @@ tt install touch
 check "install brings an outdated shared driver up first" 'echo "$OUT" | grep -q "needs the newest Hand driver first" && [ "$(cat "$DRV_DIR/driver_fht.so")" = "combined driver v3" ]'
 teardown
 
-# 6h. Trolli Tools tab (hand recorder kit): files only, its own install/uninstall, try, mode
+# 6h. Trolli Tools tab (hand recorder kit, built on the PC): --from FILE, files only, own install/uninstall, try, mode
 setup
-mkdir -p "$T/p/tab/kit"
-echo "0.1.0" >"$T/p/tab/kit/VERSION"
-printf '#!/bin/sh\necho "trolli-tab $*" >>"$FAKE_NET/tab.log"\n[ "$1" = mode ] && mkdir -p "$HOME/.config/trolli-tools" && echo "$2" >"$HOME/.config/trolli-tools/mode"\nexit 0\n' >"$T/p/tab/kit/trolli-tab"
-printf '#!/bin/sh\necho "kit-install $*" >>"$FAKE_NET/tab.log"\n' >"$T/p/tab/kit/install.sh"
-printf '#!/bin/sh\necho "kit-uninstall $*" >>"$FAKE_NET/tab.log"\n' >"$T/p/tab/kit/uninstall.sh"
-(cd "$T/p/tab/kit" && sha256sum VERSION trolli-tab install.sh uninstall.sh >SHA256SUMS)
-tar -czf "$T/p/trolli-tab.tar.gz" -C "$T/p/tab" kit
-sed -i -e "s|^available=.*|available=yes|" -e "s|^version=.*|version=0.1.0|" -e "s|^payload=.*|payload=file://$T/p/trolli-tab.tar.gz|" \
-  -e "s|^sha256=.*|sha256=$(sha256sum "$T/p/trolli-tab.tar.gz" | cut -d' ' -f1)|" "$TT_ROOT/components/trolli-tab/component.conf"
+mkdir -p "$T/p/tab/hand-rec-kit-0.3"; K="$T/p/tab/hand-rec-kit-0.3"
+echo "0.3" >"$K/VERSION"
+printf '#!/bin/sh\necho "trolli-tab $*" >>"$FAKE_NET/tab.log"\n[ "$1" = mode ] && mkdir -p "$HOME/.config/trolli-tools" && echo "$2" >"$HOME/.config/trolli-tools/mode"\nexit 0\n' >"$K/trolli-tab"; chmod +x "$K/trolli-tab"
+printf '#!/bin/sh\necho "kit-install $*" >>"$FAKE_NET/tab.log"\n' >"$K/install.sh"
+printf '#!/bin/sh\necho "kit-uninstall $*" >>"$FAKE_NET/tab.log"\n' >"$K/uninstall.sh"
+tar -czf "$T/nosums.tar.gz" -C "$T/p/tab" hand-rec-kit-0.3
+(cd "$K" && sha256sum VERSION trolli-tab install.sh uninstall.sh >SHA256SUMS)
+tar -czf "$T/kit.tar.gz" -C "$T/p/tab" hand-rec-kit-0.3
+echo tampered >>"$K/install.sh"; tar -czf "$T/bad.tar.gz" -C "$T/p/tab" hand-rec-kit-0.3
+tt list
+check "tab: listed with its version" 'echo "$OUT" | grep -q "^trolli-tab .*not installed (0.3 available)"'
 tt install trolli-tab
+check "tab: without --from says where it comes from" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "install trolli-tab --from FILE.tar.gz"'
+tt install trolli-tab --from "$T/nosums.tar.gz"
+check "tab: --from without SHA256SUMS refused" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "has no SHA256SUMS inside"'
+tt install trolli-tab --from "$T/bad.tar.gz"
+check "tab: --from with a damaged file refused" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "file checksums failed"'
+tt install trolli-tab gaze --from "$T/kit.tar.gz"
+check "tab: --from takes exactly one tool" '[ "$RC" != 0 ]'
+tt install trolli-tab --from "$T/kit.tar.gz"
 H="$HOME/.local/share/trolli-tools/handrec"
 check "tab: installs files, runs the kit install.sh without --autostart" '[ "$RC" = 0 ] && [ -x "$H/trolli-tab" ] && grep -q "^kit-install $" "$FAKE_NET/tab.log"'
 check "tab: nothing started at install" '! grep -q "trolli-tab try" "$FAKE_NET/tab.log"'
+tt list
+check "tab: installed 0.3, up to date" 'echo "$OUT" | grep -q "^trolli-tab .*installed 0.3$"'
+tt update --yes
+check "tab: update leaves an up-to-date kit alone" '[ "$RC" = 0 ] && ! grep -q "kit-install.*kit-install" <(tr "\n" " " <"$FAKE_NET/tab.log")'
 tt try trolli-tab 5
 check "tab: try runs the tab for N minutes" '[ "$RC" = 0 ] && grep -q "^trolli-tab try 5$" "$FAKE_NET/tab.log"'
 tt try trolli-tab 99
 check "tab: try capped at 60 minutes" '[ "$RC" != 0 ]'
 tt mode gaze+touch
 check "mode goes to the new tab" '[ "$RC" = 0 ] && grep -q "^trolli-tab mode gaze+touch$" "$FAKE_NET/tab.log"'
-tt install trolli-tab
-check "tab: up to date, not reinstalled" 'echo "$OUT" | grep -q "up to date (0.1.0)"'
 tt uninstall trolli-tab
 check "tab: uninstall closes it, runs the kit uninstall, removes files" '[ "$RC" = 0 ] && grep -q "^trolli-tab stop$" "$FAKE_NET/tab.log" && grep -q "^kit-uninstall" "$FAKE_NET/tab.log" && [ ! -e "$H" ]'
 teardown

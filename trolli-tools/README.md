@@ -19,7 +19,7 @@ If the repository is ever private again, set `TT_TOKEN` to a read-only fine-grai
 | Gaze select | Look and pinch to click; double blink toggles it; Trolli Tools dashboard tab | beta (try mode) |
 | Touch | Tap and scroll SteamVR panels with your finger | beta (installs switched off) |
 | Hand driver | Shared driver that Gaze select and Touch need (installed for you) | beta |
-| Trolli Tools tab | Dashboard tab: hand tracking, touch and gaze switches, settings, "Record training data" | coming soon |
+| Trolli Tools tab | Dashboard tab: hand tracking, touch and gaze switches, settings, "Record training data" | 0.3 (kit built on the PC: `trolli-tools install trolli-tab --from FILE.tar.gz`) |
 | 3D hands fix | Touching or folded hands drawn as one 3D picture in the SteamVR menu (UmeFrame patch 0005) | beta |
 | Hand tracking | Improved hand tracking | in development |
 

@@ -5,6 +5,7 @@
 #   trolli-tools                   open the menu
 #   trolli-tools list              show every tool and its status
 #   trolli-tools install ID...     install (or update) tools
+#   trolli-tools install ID --from FILE.tar.gz   install one tool from a tarball built elsewhere
 #   trolli-tools update [ID...]    update tools (default: every installed tool)
 #   trolli-tools uninstall ID...   remove tools
 #   trolli-tools try ID [TIME]     switch a tool on for a while, then off by itself
@@ -142,10 +143,20 @@ fetch() {  # fetch URL FILE
 get_payload() {
   local id="$2" dir="$1" url sum got
   url="$(conf_get "$id" payload)"
-  [ -n "$url" ] || return 0
   sum="$(conf_get "$id" sha256)"
+  if [ -n "${TT_FROM:-}" ]; then
+    # A tarball built elsewhere (install ID --from FILE): checked against component.conf's
+    # sha256 when it names one, and always against the SHA256SUMS inside.
+    [ -f "$TT_FROM" ] || { warn "no such file: $TT_FROM"; return 1; }
+    cp "$TT_FROM" "$dir/payload.tar.gz"
+    if [ -n "$sum" ]; then url=local; else sum="$(sha256sum "$dir/payload.tar.gz" | cut -d' ' -f1)"; NEED_SUMS=1; info "using $TT_FROM (sha256 $sum)"; fi
+  elif [ "$(conf_get "$id" payload_from)" = local ]; then
+    warn "$(conf_get "$id" name) is built on the PC: trolli-tools install $id --from FILE.tar.gz"; return 1
+  fi
+  [ -n "$url" ] || [ -n "${TT_FROM:-}" ] || return 0
   [ -n "$sum" ] || { warn "$id: component.conf has a payload but no sha256"; return 1; }
-  case "$url" in
+  case "${TT_FROM:+from}$url" in
+    from*) ;;
     https://*|file://*)
       info "downloading $(conf_get "$id" name)..."
       fetch "$url" "$dir/payload.tar.gz" || { warn "$id: download failed: $url"; return 1; } ;;
@@ -161,7 +172,7 @@ get_payload() {
   if [ ${#top[@]} -eq 1 ] && [ -d "${top[0]}" ]; then mv "${top[0]}" "$dir/payload.d" && rmdir "$dir/payload" && mv "$dir/payload.d" "$dir/payload"; fi
   if [ -f "$dir/payload/SHA256SUMS" ]; then
     (cd "$dir/payload" && sha256sum --quiet -c SHA256SUMS) || { warn "$id: file checksums failed"; return 1; }
-  fi
+  elif [ -n "${NEED_SUMS:-}" ]; then warn "$id: $TT_FROM has no SHA256SUMS inside"; return 1; fi
 }
 
 # ---- actions --------------------------------------------------------------
@@ -191,8 +202,8 @@ do_install() {
   name="$(conf_get "$id" name)"
   available "$id" || { warn "$name is not ready yet."; return 1; }
   for r in $(conf_get "$id" requires | tr ',' ' '); do
-    if ! installed_version "$r" >/dev/null; then info "$name needs $(conf_get "$r" name) first."; do_install "$r" || return 1
-    elif ! up_to_date "$r"; then info "$name needs the newest $(conf_get "$r" name) first."; do_install "$r" || return 1; fi
+    if ! installed_version "$r" >/dev/null; then info "$name needs $(conf_get "$r" name) first."; TT_FROM='' do_install "$r" || return 1
+    elif ! up_to_date "$r"; then info "$name needs the newest $(conf_get "$r" name) first."; TT_FROM='' do_install "$r" || return 1; fi
   done
   if [ -z "$force" ] && up_to_date "$id"; then info "$name is up to date ($(installed_version "$id"))."; return 0; fi
   tmp="$(mktemp -d)"
@@ -381,8 +392,13 @@ list() {
 # ---- main -----------------------------------------------------------------
 main() {
   local args=() a cmd
-  for a in "$@"; do
-    case "$a" in -y|--yes) YES=1 ;; *) args+=("$a") ;; esac
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -y|--yes) YES=1 ;;
+      --from) [ $# -ge 2 ] || die "--from needs a file"; TT_FROM="$(readlink -f "$2")"; shift ;;
+      *) args+=("$1") ;;
+    esac
+    shift
   done
   set -- "${args[@]+"${args[@]}"}"
   [ "$(id -u)" -ne 0 ] || [ "${TT_ALLOW_ROOT:-}" = 1 ] || die "Run Trolli Tools as your normal user (steamos), not with sudo."
@@ -401,6 +417,8 @@ main() {
     menu) menu ;;
     list|status) list ;;
     install) [ $# -gt 0 ] || die "install needs a tool id (see: trolli-tools list)"
+             [ -z "${TT_FROM:-}" ] || [ $# -eq 1 ] || die "--from goes with exactly one tool"
+             [ -z "${TT_FROM:-}" ] || { do_install "$1" force; return; }
              rc=0; for a in "$@"; do do_install "$a" || rc=1; done; return $rc ;;
     update) do_update "$@" ;;
     uninstall|remove) [ $# -gt 0 ] || die "uninstall needs a tool id"
