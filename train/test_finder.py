@@ -53,13 +53,39 @@ class Pieces(unittest.TestCase):
         np.testing.assert_allclose(pos[0][:4], [48 / 64, 10 / 64, 56 / 64, 20 / 64], atol=0.02)
         self.assertGreater(x[12:18, 50:54].mean(), 0.5)
 
-    def test_side_left_open(self):
-        line = dict(width=100, height=100, boxes=[dict(box=[10, 10, 30, 30], role="hand", side="left"),
-                                                   dict(box=[60, 60, 80, 80], role="other", side=None)], raw=[[10, 10, 30, 30, 0.2]])
-        pos, ign = fd.frame_labels(line, 1)
-        self.assertEqual((pos[0][4], len(ign)), (0, 1))
-        self.assertEqual(fd.frame_labels(line, 1, side_known=False)[0][0][4], -1)
-        self.assertIsNone(fd.frame_labels(line, 2))
+    def test_resting_hand_is_not_the_shots_hand(self):
+        def line(boxes):
+            return dict(width=100, height=100, raw=[], boxes=[dict(box=b, role=r, track=t) for b, r, t in boxes])
+        rest = [(0.15, 0.45)]                                           # where a hand lay in the no-hands shot
+        # the teacher's stronger box ("hand") is the resting hand at the left edge, the shot's hand is its "other"
+        lines = [line([([10, 40, 22, 52], "hand", 0), ([45, 55, 60, 70], "other", 0)]) for _ in range(5)]
+        lines.append(line([([10, 40, 22, 52], "hand", 0)]))             # one frame without the shot's hand
+        plan, must = fd.take_plan(lines, {"left": "away"}, rest)
+        self.assertEqual((must, plan[("other", 0)], plan[("hand", 0)]), (("other", 0), 0, 1))
+        med = fd.track_centres(lines)
+        pos, ign = fd.frame_labels(lines[0], plan, must, 1, med)
+        self.assertEqual(sorted(p[4] for p in pos), [0, 1])
+        self.assertIsNone(fd.frame_labels(lines[5], plan, must, 1, med))
+        # no rest spot known and two lasting boxes: strongest box is a hand of unknown side, the other is not judged
+        plan, must = fd.take_plan(lines, {"left": "away"}, [])
+        self.assertEqual((must, plan[("hand", 0)], plan[("other", 0)]), (("hand", 0), -1, None))
+        pos, ign = fd.frame_labels(lines[0], plan, must, 1, med)
+        self.assertEqual((pos[0][4], len(pos), len(ign)), (-1, 1, 1))
+        # a single box away from every rest spot: the shot's hand with its side
+        one = [line([([45, 55, 60, 70], "hand", 0)])]
+        self.assertEqual(fd.take_plan(one, {"right": "cameras"}, rest), ({("hand", 0): 1}, ("hand", 0)))
+        # a single box ON a rest spot (the shot's hand was missed): unknown side, never the shot's side
+        one = [line([([10, 40, 22, 52], "hand", 0)])]
+        plan, must = fd.take_plan(one, {"right": "cameras"}, rest)
+        self.assertEqual(plan[("hand", 0)], -1)
+        # two-hand shot needs both boxes; no-hands shot: lasting boxes are hands of unknown side
+        two = line([([10, 10, 30, 30], "hand", 0), ([60, 60, 80, 80], "hand", 1)])
+        plan, must = fd.take_plan([two], {"left": "a", "right": "a"}, rest)
+        self.assertEqual(len(fd.frame_labels(two, plan, must, 2, {})[0]), 2)
+        self.assertIsNone(fd.frame_labels(line([([10, 10, 30, 30], "hand", 0)]), plan, must, 2, {}))
+        ref = [line([([10, 40, 22, 52], "other", 0)])]
+        plan, must = fd.take_plan(ref, {}, [])
+        self.assertEqual((plan, must), ({("other", 0): -1}, None))
 
     def test_split_is_stable(self):
         v = [fd.is_val("20261214_214317_C_sitting-g1", t) for t in ("r_palm", "l_palm", "both_wide", "ref", "r_back")]

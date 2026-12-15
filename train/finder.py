@@ -30,21 +30,90 @@ SIDES = {"left": 0, "right": 1}
 # --------------------------------------------------------------------------
 # prepare
 # --------------------------------------------------------------------------
-def frame_labels(line, want, side_known=True):
+REST_DIST = 0.12     # of the picture: a box this close to where a hand rested in the no-hands shot is that resting hand
+
+
+def track_centres(lines):
+    """{(role, track): median box centre (0..1) and median box} over one camera's lines of a take."""
+    acc = {}
+    for ln in lines:
+        w, h = ln["width"], ln["height"]
+        for b in ln["boxes"]:
+            x0, y0, x1, y1 = b["box"]
+            acc.setdefault((b["role"], b["track"]), []).append([x0 / w, y0 / h, x1 / w, y1 / h])
+    out = {}
+    for k, v in acc.items():
+        m = np.median(np.array(v), axis=0)
+        out[k] = ((float(m[0] + m[2]) / 2, float(m[1] + m[3]) / 2), [float(x) for x in m])
+    return out
+
+
+def take_plan(lines, hands, rest_spots):
+    """Decides for one camera of one take what each lasting box is. Returns {(role, track): side} with side
+    0 left, 1 right, -1 a hand of unknown side, None = do not judge (ignore), and the key of the box every usable frame
+    must have (or None).
+
+    One-hand shot: the teacher's lasting boxes are the shot's hand and often the other hand resting in the lap, and its
+    stronger box is not always the shot's hand. The no-hands shot of the session shows where hands rest. So a box near a
+    rest spot is the resting hand (it is the OTHER side), and if exactly one box is away from all rest spots, that is the
+    shot's hand. If that cannot be told, the strongest box is kept as a hand of unknown side and the rest is not judged."""
+    tr = track_centres(lines)
+    want = len(hands)
+    plan = {}
+    if want == 0:
+        return {k: -1 for k in tr}, None                     # hands resting in a no-hands shot: hands, side unknown
+    if want >= 2:
+        return {k: (-1 if k[0] == "hand" else None) for k in tr}, "all"
+    side = SIDES[next(iter(hands))]
+    if len(tr) == 1 and ("hand", 0) in tr and not any(math.dist(tr[("hand", 0)][0], r) < REST_DIST for r in rest_spots):
+        return {("hand", 0): side}, ("hand", 0)
+    is_rest = {k: any(math.dist(c, r) < REST_DIST for r in rest_spots) for k, (c, _) in tr.items()}
+    posed = [k for k, r in is_rest.items() if not r]
+    rest = [k for k, r in is_rest.items() if r]
+    if len(posed) == 1:
+        plan[posed[0]] = side
+        for k in rest:
+            plan[k] = (1 - side) if len(rest) == 1 else -1
+        return plan, posed[0]
+    for k in tr:
+        plan[k] = -1 if k == ("hand", 0) else None
+    return plan, (("hand", 0) if ("hand", 0) in tr else None)
+
+
+def frame_labels(line, plan, must, want, medians):
     """One owl_label line -> (hand boxes [x0, y0, x1, y1, side] in 0..1, ignore boxes) or None if the frame is unusable.
-    Usable: every hand of the shot has a kept box. Everything else the teacher saw becomes an 'ignore' area: the
-    model is neither rewarded nor punished there (resting hand in the lap, flickering boxes).
-    side_known=False: the box counts as a hand but its side is left open (see prepare)."""
+    Usable: the box the plan requires is there (all hand boxes for a two-hand shot). What the teacher saw besides
+    becomes an 'ignore' area, where the model is neither rewarded nor punished; so does the usual place of a planned
+    box that is missing in this frame."""
     import autolabel as al
     w, h = line["width"], line["height"]
-    hands = [b for b in line["boxes"] if b["role"] == "hand"]
-    if len(hands) != want:
-        return None
     norm = lambda b: [b[0] / w, b[1] / h, b[2] / w, b[3] / h]
-    pos = [norm(b["box"]) + [SIDES.get(b.get("side"), -1) if side_known else -1] for b in hands]
-    ign = [norm(b["box"]) for b in line["boxes"] if b["role"] != "hand"]
-    ign += [norm(r) for r in line.get("raw", []) if all(al.iou(r, b["box"]) < 0.3 for b in hands)]
+    have = {(b["role"], b["track"]): b for b in line["boxes"]}
+    if must == "all":
+        if sum(1 for k in have if k[0] == "hand") != want:
+            return None
+    elif must is not None and must not in have:
+        return None
+    pos, ign = [], []
+    for k, s in plan.items():
+        if k in have and s is not None:
+            pos.append(norm(have[k]["box"]) + [s])
+        elif k in have:
+            ign.append(norm(have[k]["box"]))
+        elif k in medians:
+            ign.append(medians[k][1])
+    kept = [have[k]["box"] for k, s in plan.items() if k in have and s is not None]
+    ign += [norm(r) for r in line.get("raw", []) if all(al.iou(r, b) < 0.3 for b in kept)]
     return pos, ign
+
+
+def read_lines(path):
+    by_role = {}
+    with open(path) as f:
+        for raw in f:
+            ln = json.loads(raw)
+            by_role.setdefault(ln["role"], []).append(ln)
+    return by_role
 
 
 def prepare(a):
@@ -53,30 +122,36 @@ def prepare(a):
     with open(os.path.join(a.boxes, "summary.json")) as f:
         rows = json.load(f)
     os.makedirs(a.out, exist_ok=True)
-    index, total, skipped = [], 0, 0
+    jp = lambda r: os.path.join(a.boxes, r["session"], r["take"].replace("/", "_") + ".jsonl")
+    rest = {}                                                 # (session, camera role) -> rest spots from the no-hands shot
+    for r in rows:
+        if r["take"] == "ref" and os.path.isfile(jp(r)):
+            for role, lines in read_lines(jp(r)).items():
+                rest[(r["session"], role)] = [c for c, _ in track_centres(lines).values()]
+    index, total, skipped, stats = [], 0, 0, dict(side_known=0, side_open=0, rest_hands=0)
     for n, r in enumerate(sorted(rows, key=lambda r: (r["session"], r["take"])), 1):
         tdir = os.path.join(a.shots, r["session"], r["take"])
-        jpath = os.path.join(a.boxes, r["session"], r["take"].replace("/", "_") + ".jsonl")
-        if not (os.path.isfile(jpath) and os.path.isfile(os.path.join(tdir, "frames.csv"))):
+        if not (os.path.isfile(jp(r)) and os.path.isfile(os.path.join(tdir, "frames.csv"))):
             print(f"[{n}/{len(rows)}] missing files for {r['session']} {r['take']}", flush=True)
             continue
         idx = al.read_index(tdir)
         want = len(r["hands"])
-        # Two rules from looking at the first teacher boxes (Dec 15):
-        # 1. One-hand shot with a second lasting box in this camera: the other hand rests in view, and the teacher's
-        #    stronger box is sometimes that resting hand. Both are hands, but which one is the shot's hand is not known,
-        #    so the side is left open there.
-        # 2. A no-hands shot in which the teacher sees something in more than 30% of the frames has hands resting in
-        #    the lap (the first sessions): it must not teach "this is not a hand", so that camera's frames are left out.
-        cam = r.get("cameras", {})
-        open_side = {role for role, st in cam.items() if want == 1 and st.get("other_tracks", 0) > 0}
-        drop = {role for role, st in cam.items() if want == 0 and st.get("raw_any", 0) > 0.3 * max(1, st.get("frames", 0))}
         imgs, labels, clips = [], [], {}
         try:
-            with open(jpath) as f:
-                for raw in f:
-                    line = json.loads(raw)
-                    lab = None if line["role"] in drop else frame_labels(line, want, line["role"] not in open_side)
+            for role, lines in sorted(read_lines(jp(r)).items()):
+                st = r.get("cameras", {}).get(role, {})
+                # A no-hands shot in which the teacher sees something in many frames but nothing lasting: hands or
+                # clutter it cannot pin down. It must not teach "this is not a hand", so it is left out.
+                if want == 0 and st.get("other_tracks", 0) == 0 and st.get("raw_any", 0) > 0.3 * max(1, st.get("frames", 0)):
+                    skipped += len(lines)
+                    continue
+                plan, must = take_plan(lines, r["hands"], rest.get((r["session"], role), []))
+                medians = track_centres(lines)
+                if want == 1:
+                    stats["side_known" if must is not None and plan.get(must) in (0, 1) else "side_open"] += 1
+                    stats["rest_hands"] += sum(1 for k, s in plan.items() if k != must and s is not None)
+                for line in lines:
+                    lab = frame_labels(line, plan, must, want, medians)
                     if lab is None:
                         skipped += 1
                         continue
@@ -102,8 +177,10 @@ def prepare(a):
         total += len(imgs)
         print(f"[{n}/{len(rows)}] {r['session']} {r['take']}: {len(imgs)} frames", flush=True)
     with open(os.path.join(a.out, "index.json"), "w") as f:
-        json.dump(dict(size=a.size, takes=index), f, indent=1)
-    print(f"done: {total} frames from {len(index)} takes in {a.out} ({skipped} frames skipped: a hand without a box)")
+        json.dump(dict(size=a.size, takes=index, stats=stats), f, indent=1)
+    print(f"done: {total} frames from {len(index)} takes in {a.out} ({skipped} frames skipped: a hand without a box). "
+          f"One-hand shots per camera: side known {stats['side_known']}, side left open {stats['side_open']}, "
+          f"resting hands used {stats['rest_hands']}")
     return 0 if total else 1
 
 
@@ -279,7 +356,7 @@ def loss_fn(out, heat, reg, side, pos_mask, side_mask, ignore):
     l_heat = (pos_l.sum() + neg_l.sum()) / npos
     l_reg = (F.l1_loss(out[:, 2:6], reg, reduction="none") * pos_mask[:, None]).sum() / npos
     l_side = (F.binary_cross_entropy_with_logits(out[:, 1], side, reduction="none") * side_mask).sum() / side_mask.sum().clamp(min=1)
-    return l_heat + 0.5 * l_reg + l_side, dict(heat=float(l_heat), reg=float(l_reg), side=float(l_side))
+    return l_heat + 0.5 * l_reg + l_side, dict(heat=float(l_heat.detach()), reg=float(l_reg.detach()), side=float(l_side.detach()))
 
 
 def decode(out, thr, top=4):
