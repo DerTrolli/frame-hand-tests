@@ -327,8 +327,9 @@ tt list
 check "hand view: shows installed" 'echo "$OUT" | grep -q "^hand-view .*installed 0005$"'
 tt uninstall hand-view
 check "hand view: removal restores UmeFrame's own" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/fht_handview")" = "umeframe handview" ]'
-mkdir -p "$T/elsewhere"; cp "$(command -v sleep)" "$T/elsewhere/fht_handview"
-"$T/elsewhere/fht_handview" 30 & HVPID=$!
+# A copy of bash stands in for the running hand view (coreutils can be one multi-call binary).
+mkdir -p "$T/elsewhere"; cp "$(command -v bash)" "$T/elsewhere/fht_handview"
+"$T/elsewhere/fht_handview" -c 'sleep 30' & HVPID=$!
 # pgrep stand-in that reports it (process names differ between systems); /proc/PID/exe is real.
 printf '#!/bin/sh\n[ "$2" = fht_handview ] && echo %s\n' "$HVPID" >"$FAKE_NET/bin/pgrep"; chmod +x "$FAKE_NET/bin/pgrep"
 sleep 0.3
