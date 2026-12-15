@@ -1,5 +1,5 @@
 # Builds UmeFrame's hand model view (fht_handview) for the Frame (aarch64) with our patches, runs the two-hand merge
-# check (patch 0005), and uploads the binary. It replaces ~/.local/share/frame-hand-tracking/bin/fht_handview; the
+# and render checks (patch 0005), and uploads the binary. It replaces ~/.local/share/frame-hand-tracking/bin/fht_handview; the
 # Frame's driver restarts it by itself, no SteamVR restart.
 name: Build patched hand view
 on:
@@ -17,7 +17,7 @@ jobs:
           git -C ume checkout "$(cat umeframe/UPSTREAM)"
           for p in umeframe/patches/*.patch; do git -C ume apply --index "$PWD/$p"; done
       - name: Tools
-        run: sudo apt-get update && sudo apt-get install -y cmake g++ file
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ file mesa-vulkan-drivers
       - name: Build
         run: |
           cmake -S ume -B build -DCMAKE_BUILD_TYPE=Release -DFHT_BUILD_STEAMVR_DRIVER=ON -DFHT_BUILD_SETTINGS=OFF \
@@ -29,6 +29,17 @@ jobs:
             -I. -Isrc -Iinclude -Itools ../umeframe/tests/test_handview_merge.cpp ../umeframe/tests/openvr_stub.cpp \
             ../build/libfht_core.a -ldl -o ../build/test_handview_merge
           ../build/test_handview_merge
+      - name: Render check (software GPU)
+        run: |
+          python3 umeframe/tests/make_offline_handview.py ume/tools/fht_handview.cpp ume/tools/hv_offline.cpp
+          cd ume && g++ -std=c++17 -O1 -I../build/openvr_client -I../build/vulkan_headers -I. -Isrc -Iinclude -Itools \
+            ../umeframe/tests/test_handview_render.cpp ../umeframe/tests/openvr_stub.cpp ../build/libfht_core.a -ldl \
+            -o ../build/test_handview_render
+          mkdir -p ../render && VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1) \
+            ../build/test_handview_render ../render
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: handview-render-check, path: render/ }
       - name: Package
         run: |
           mkdir -p dist && cp build/fht_handview dist/
