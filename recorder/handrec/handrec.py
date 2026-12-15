@@ -1011,8 +1011,8 @@ class App:
     def recorder_cmd(self, g, out, consent_file):
         return [sys.executable, os.path.join(REC, "record_shots.py"), "run", "--light", self.light, "--group", g,
                 "--auto", "--guest", "--person", self.person, "--place", self.place, "--position", self.position,
-                "--consent", consent_file, "--out", out, "--no-stdin", "--no-compress", "--tracker-stopped",
-                "--leave-tracker-stopped", "--connect-timeout", "15", "--start", self.settings["start"],
+                "--consent", consent_file, "--out", out, "--no-stdin", "--no-compress",
+                "--connect-timeout", "30", "--start", self.settings["start"],
                 "--pause", str(self.settings["pause"]), "--frames", APP_FRAMES] \
             + (["--quiet"] if not self.settings["voice"] else []) + (["--brief"] if not self.briefed else []) \
             + self.recorder_args
@@ -1026,9 +1026,10 @@ class App:
             self.settings.set("room", int(self.place[4:]))
         self.say(texts.START)
         self.voice_wait()
+        # The recorder stops the tracker itself, right before it opens the camera socket, and starts it again when
+        # it ends (the Dec 14 path that worked). Dec 15 the app stopped the tracker 20+ s before the recorder
+        # listened: the camera connection never came and SteamVR went to standby soon after.
         was_on = self.tracker_on
-        self.tracker("stop")
-        self.tracker_on = False
         self.panel.send("place")
         awake = bool(self.settings["keepawake"])    # changes a SteamVR setting for the run: only when switched on
         if awake:
@@ -1065,9 +1066,9 @@ class App:
         finally:
             if awake:
                 self.panel.send("keepawake off")
-            if was_on:
-                self.tracker("start")
-                self.tracker_on = True
+            if was_on and not tracker_active_or_test():
+                self.tracker("start")           # the recorder normally did this already
+            self.tracker_on = was_on or self.tracker_on
             self.panel.send("card-hide")
             self.screen = "done"
             self.show()
@@ -1075,6 +1076,15 @@ class App:
             nothing = not sum(r[0] for r in self.results.values())
             self.say(texts.NOTHING if nothing and self.last_outcome != "finished" else
                      {"finished": texts.ALL_DONE, "no hands": texts.PAUSED}.get(self.last_outcome, texts.BREAK))
+
+    def _recorder_log(self, proc):
+        """The recorder's messages with a time, in recorder.log and in the app's journal."""
+        with open(os.path.join(self.rt, "recorder.log"), "a") as f:
+            for line in proc.stderr:
+                line = line.rstrip()
+                f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
+                f.flush()
+                log("recorder: " + line)
 
     def voice_wait(self, limit=60):
         """Until the app's voice has finished speaking (not only taken the sentence off the queue: Dec 15 the
@@ -1085,9 +1095,14 @@ class App:
 
     def run_one(self, g, out, consent_file, pos):
         st_path = os.path.join(out, "status.json")
-        self.proc = subprocess.Popen(gentle(self.recorder_cmd(g, out, consent_file)), stdout=subprocess.DEVNULL,
-                                     stderr=open(os.path.join(self.rt, "recorder.log"), "a"),
+        cmd = gentle(self.recorder_cmd(g, out, consent_file))
+        log("recorder start: " + " ".join(cmd))
+        with open(os.path.join(self.rt, "recorder.log"), "a") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + "recorder start: " + " ".join(cmd) + "\n")
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                                      preexec_fn=gentle_preexec)
+        logger = threading.Thread(target=self._recorder_log, args=(self.proc,), daemon=True)
+        logger.start()
         self.briefed = True
         seq, stop_sent, shown, take = None, False, 0.0, None
         self.card_pos = pos
@@ -1120,6 +1135,7 @@ class App:
                 self.show_card(self.card_state, pos)
                 shown = time.time()
             time.sleep(0.1)
+        logger.join(timeout=3)
         try:
             man = json.load(open(os.path.join(out, "manifest.json")))
         except (OSError, ValueError):
@@ -1215,6 +1231,10 @@ def gentle_preexec():
             os.sched_setaffinity(0, RECORDER_CPUS & os.sched_getaffinity(0))
     except OSError:
         pass
+
+
+def tracker_active_or_test():
+    return bool(os.environ.get("FHT_NO_SYSTEMCTL")) or tracker_active()
 
 
 def log(text):

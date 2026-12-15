@@ -89,7 +89,60 @@ def icon(path, bold):
     im.save(path)
 
 
-ROTATE = {"0": 180, "3": 180}   # the lower cameras look down upside down; turned, the arms come up from below
+ROTATE = {"0": 180, "3": 180}   # fallback without calibration: the lower cameras are mounted upside down
+
+
+def _cross(a, b):
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+
+def _dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def image_roll(calib, role):
+    """Degrees to turn (counter-clockwise, as PIL's rotate) a picture of the camera named `role` so that the head's
+    up points up. The lower cameras are not only upside down but also rolled (Dec 15: a pose picture came out
+    about 45 degrees tilted with a plain 180 degree turn). From the CAD axes in /persist/xrservice.json: camera
+    picture x = plus_x, viewing direction = plus_z, picture y (down) = z x x; head up = head z x head x.
+    None when the calibration does not name the camera."""
+    import math
+    try:
+        cad = calib["cad"]
+        i = next(k for k, c in enumerate(calib["cameras"]) if c.get("sourceCamera") == role)
+        cam, head = cad["cameras"][i], cad["__head"]
+        cx, cz = cam["plus_x"], cam["plus_z"]
+        up = _cross(head["plus_z"], head["plus_x"])
+    except (KeyError, IndexError, StopIteration, TypeError):
+        return None
+    cy = _cross(cz, cx)
+    u, v = _dot(up, cx), _dot(up, cy)
+    if abs(u) + abs(v) < 1e-6:
+        return None
+    theta = math.degrees(math.atan2(u, -v))
+    if abs(theta) < 90:         # the lower cameras are known to be upside down: a frame convention flipped "up"
+        theta += 180
+    return round((theta + 180) % 360 - 180, 1)
+
+
+def upright(full, angle, box):
+    """The crop box of the whole frame, turned by angle about the box's centre (turning the whole frame first keeps
+    the corners filled with picture instead of black)."""
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    im = full.rotate(angle, resample=Image.BICUBIC, center=(cx, cy)).crop(box)
+    return ImageOps.autocontrast(im, cutoff=1)
+
+
+def node_roll(sdir, node):
+    """image_roll for a session's camera node (manifest camera roles + the session's xrservice.json copy)."""
+    try:
+        man = json.load(open(os.path.join(sdir, "manifest.json")))
+        role = man.get("cameras", {}).get(str(node), {}).get("role") or {"0": "slam_left", "3": "slam_right"}.get(
+            str(node))
+        r = image_roll(json.load(open(os.path.join(sdir, "xrservice.json"))), role)
+    except (OSError, ValueError):
+        r = None
+    return ROTATE.get(str(node), 0) if r is None else r
 
 
 def pick_takes(root, ids):
@@ -156,8 +209,7 @@ def boxed_picture(sdir, shot_id, boxes_root, size, nodes=("0", "3")):
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     ox = int(min(max(cx - side / 2, 0), w - side))
     oy = int(min(max(cy - side / 2, 0), h - side))
-    im = Image.frombytes("L", (w, h), bytes(img)).crop((ox, oy, ox + side, oy + side))
-    im = ImageOps.autocontrast(im, cutoff=1).rotate(ROTATE.get(str(best["node"]), 0))
+    im = upright(Image.frombytes("L", (w, h), bytes(img)), node_roll(sdir, best["node"]), (ox, oy, ox + side, oy + side))
     return im.resize((size, size), Image.LANCZOS).convert("RGB")
 
 
@@ -185,8 +237,8 @@ def pose_picture(sdir, shot_id, size, nodes=("0", "3")):
     side = min(max(x1 - x0, y1 - y0) + 2 * w // rs.GX, w, h)
     x0 = min(max((x0 + x1 - side) // 2, 0), w - side)
     y0 = min(max((y0 + y1 - side) // 2, 0), h - side)
-    im = Image.frombytes("L", (w, h), bytes(imgs[len(imgs) // 2])).crop((x0, y0, x0 + side, y0 + side))
-    im = ImageOps.autocontrast(im, cutoff=1).rotate(ROTATE.get(node, 0))
+    im = upright(Image.frombytes("L", (w, h), bytes(imgs[len(imgs) // 2])), node_roll(sdir, node),
+                 (x0, y0, x0 + side, y0 + side))
     return im.resize((size, size), Image.LANCZOS).convert("RGB")
 
 
@@ -223,13 +275,18 @@ def poses(out, shots_root, font_dir=None, boxes_root=None):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=("fonts", "poses"))
+    ap.add_argument("what", choices=("fonts", "poses", "tilt"))
     ap.add_argument("out")
     ap.add_argument("--shots-root")
     ap.add_argument("--font-dir")
     ap.add_argument("--boxes-root", help="teacher boxes (train/owl_label.py --out), for tight crops around the hands")
     a = ap.parse_args()
-    if a.what == "fonts":
+    if a.what == "tilt":                 # check on the PC: the turn each session's lower cameras get
+        for sess in sorted(os.listdir(a.out)):
+            sdir = os.path.join(a.out, sess)
+            if os.path.exists(os.path.join(sdir, "xrservice.json")):
+                print(sess, {n: node_roll(sdir, n) for n in ("0", "3")})
+    elif a.what == "fonts":
         fonts(a.out, a.font_dir)
     else:
         poses(a.out, a.shots_root, a.font_dir, a.boxes_root)

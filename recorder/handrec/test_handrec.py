@@ -277,7 +277,12 @@ class Flow(unittest.TestCase):
     def test_two_groups_hands_free(self):
         dirs = self.record(["6", "1"])
         a = self.app
-        self.assertEqual(self.tracker, ["stop", "start"])            # once around all groups
+        # the recorder stops the tracker right before it listens for the cameras and starts it at its end (Dec 15:
+        # stopping it early from the app left the camera connection out); the app does not touch it
+        self.assertEqual(self.tracker, [])
+        cmd = a.recorder_cmd("1", "/x", "/c")
+        self.assertNotIn("--tracker-stopped", cmd)
+        self.assertNotIn("--leave-tracker-stopped", cmd)
         intros = [c for c in self.panel.sent if c.startswith("card ")]
         self.assertTrue(intros)
         self.assertEqual(len(dirs), 2)
@@ -389,7 +394,9 @@ class Flow(unittest.TestCase):
                 f.stop = True
             os.environ.pop("HANDREC_CONFIG", None)
         self.assertEqual(rc, 0)
-        self.assertEqual(calls, ["stop", "start"])
+        self.assertEqual(calls, [])                 # the recorder (a subprocess) handles the tracker
+        rl = open(os.path.join(os.environ["HANDREC_RUNTIME"], "recorder.log")).read().splitlines()
+        self.assertTrue(rl and all(x[:4].isdigit() and x[10] == " " for x in rl))     # every line has a time
         log = open(os.path.join(os.environ["HANDREC_RUNTIME"], "recorder.log")).read() if os.path.exists(
             os.path.join(os.environ["HANDREC_RUNTIME"], "recorder.log")) else ""
         self.assertNotIn("voice missing", log)
@@ -407,7 +414,7 @@ class Flow(unittest.TestCase):
         self.assertEqual(man["outcome"], "stopped")
         self.assertLess(len(man["poses"]), len(rs.group_ids("6")))
         self.assertEqual(a.last_outcome, "stopped")
-        self.assertEqual(self.tracker, ["stop", "start"])
+        self.assertEqual(self.tracker, [])
 
 
 class Focus(unittest.TestCase):
@@ -748,3 +755,25 @@ class DoneScreen(unittest.TestCase):
             a.screen = "done"
             a.show()
             self.assertEqual({b.id for b in a.buttons}, {"groups", "finish"})     # no "Saved", nothing to delete
+
+
+class Tilt(unittest.TestCase):
+    """Pose pictures turned by the camera's real roll from the calibration, not a plain 180 (Dec 15: tilted ~45)."""
+
+    def test_roll_from_cad_axes(self):
+        import math
+        import make_assets as m
+        head = {"plus_x": [-1, 0, 0], "plus_z": [0, 0, -1]}            # up = head z x head x = +Y
+
+        def calib(roll):
+            a = math.radians(roll)
+            x, y = [-1, 0, 0], [0, 1, 0]                               # upside down: picture down = world up
+            cx = [x[i] * math.cos(a) + y[i] * math.sin(a) for i in range(3)]
+            cy = [y[i] * math.cos(a) - x[i] * math.sin(a) for i in range(3)]
+            return {"cad": {"__head": head, "cameras": [{"plus_x": cx, "plus_z": m._cross(cx, cy)}]},
+                    "cameras": [{"sourceCamera": "slam_left"}]}
+        self.assertEqual(abs(m.image_roll(calib(0), "slam_left")), 180)
+        self.assertAlmostEqual(m.image_roll(calib(30), "slam_left"), 150, delta=0.2)
+        self.assertAlmostEqual(m.image_roll(calib(-45), "slam_left"), -135, delta=0.2)
+        self.assertIsNone(m.image_roll(calib(0), "slam_right"))
+        self.assertIsNone(m.image_roll({}, "slam_left"))
