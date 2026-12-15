@@ -396,6 +396,22 @@ class Mode(unittest.TestCase):
             self.assertEqual(open(os.path.join(td, "cfg", "mode")).read().strip(), "touch")
 
 
+class SelfTest(unittest.TestCase):
+    def test_every_control_reacts_and_each_picture_is_a_new_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            panel = handrec.FakePanel()
+            app = handrec.App(handrec.Assets(ASSETS), panel, os.path.join(td, "shots"), voice=False,
+                              settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
+                              tracker=lambda *_: None, tracker_on=True, is_installed=lambda t: True)
+            out = []
+            self.assertEqual(handrec.self_test(app, say=out.append), [])
+            self.assertGreater(len([x for x in out if x.startswith("ok")]), 50)
+            pics = [c[5:] for c in panel.sent if c.startswith(("menu ", "card "))]
+            self.assertEqual(len(pics), len(set(pics)))      # SteamVR shows a cached picture for a reused path
+            left = [f for f in os.listdir(app.rt) if f.startswith("menu-")]
+            self.assertLessEqual(len(left), 6)                # old pictures are cleaned up
+
+
 class Launcher(unittest.TestCase):
     def test_install_adds_and_uninstall_removes_the_program_entry(self):
         with tempfile.TemporaryDirectory() as td:

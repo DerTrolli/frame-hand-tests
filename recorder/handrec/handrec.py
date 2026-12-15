@@ -42,7 +42,7 @@ from canvas import Canvas, Font, Image  # noqa: E402
 import record_poses as rp  # noqa: E402
 import record_shots as rs  # noqa: E402
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 PERSONS = [f"p{i}" for i in range(1, 11)]
 PLACES = [f"room{i}" for i in range(1, 7)]
 LIGHTS = [("C", "Lights on, room lights"), ("E", "Dim, one lamp"), ("A", "Daylight, facing window"),
@@ -390,7 +390,13 @@ class App:
         self.speak_fn = speak or rp.speak
         self.tracker = tracker or rp.systemctl
         self.rt = runtime_dir()
-        self.flip = 0
+        self.seq = 0
+        for f in os.listdir(self.rt):                    # pictures of an earlier run
+            if f.endswith(".png") and f.split("-")[0] in ("menu", "card"):
+                try:
+                    os.remove(os.path.join(self.rt, f))
+                except OSError:
+                    pass
         self.screen, self.buttons, self.voice_on = "home", [], voice
         self.voice_q = queue.Queue()
         self.worn = None
@@ -433,8 +439,16 @@ class App:
 
     # ---- drawing
     def _png(self, cv, kind):
-        self.flip ^= 1
-        return cv.png(os.path.join(self.rt, f"{kind}-{self.flip}.png"))
+        """Every picture gets a new file name: SteamVR's SetOverlayFromFile keeps showing the picture it once loaded
+        for a path, so reusing names (menu-0/menu-1) froze the tab on two old pictures. Keeps the last few."""
+        self.seq += 1
+        old = os.path.join(self.rt, f"{kind}-{self.seq - 6}.png")
+        if os.path.exists(old):
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+        return cv.png(os.path.join(self.rt, f"{kind}-{self.seq}.png"))
 
     def show(self):
         with self.lock:
@@ -716,8 +730,11 @@ class App:
     def click(self, x, y):
         for b in self.buttons:
             if b.hit(x, y):
+                log(f"click {x} {y} on {self.screen}: {b.id}")
                 self.act(b.id)
+                log(f"  -> screen {self.screen}, mode {self.mode()}, tracker {'on' if self.tracker_on else 'off'}")
                 return b.id
+        log(f"click {x} {y} on {self.screen}: no control there")
         return None
 
     def go(self, screen, voice=None):
@@ -964,6 +981,70 @@ class App:
             self.run_thread.join(timeout=60)
 
 
+def log(text):
+    """One line to stderr: the journal of the handrec unit (journalctl --user -u handrec)."""
+    print(time.strftime("%H:%M:%S ") + text, file=sys.stderr, flush=True)
+
+
+UNSAFE = {"tracker_off", "go", "delete_yes", "move", "move_stop", "quit_app"}   # self-test: hit only, never pressed
+
+
+def self_test(app, dwell=0.0, say=print):
+    """Presses every control of every screen through the same path a dashboard click takes (handle "click x y"), and
+    checks: the click lands on that control, the app reacts, and the dashboard gets a NEW picture file each time.
+    Controls that stop the tracker, record, delete or move data are only hit-checked. Returns the failures."""
+    fails = []
+    screens = ["home", "tracker_off", "settings", "person", "place", "consent", "groups", "done", "confirm_delete",
+               "storage"]
+
+    def setup(screen):
+        app.screen, app.person, app.place, app.light = screen, "p1", "room1", "C"
+        app.consent = dict(version=texts.CONSENT_VERSION, text=texts.CONSENT, person="p1", agreed_at="test", how="test")
+        app.selected = {"1"}
+        app.tracker_on = True
+        app.show()
+
+    for screen in screens:
+        setup(screen)
+        controls = [(b.id, b.x + b.w // 2, b.y + b.h // 2) for b in app.buttons]
+        if not controls:
+            fails.append(f"{screen}: no controls drawn")
+        for bid, cx, cy in controls:
+            setup(screen)
+            first = next((b.id for b in app.buttons if b.hit(cx, cy)), None)
+            if first != bid:
+                fails.append(f"{screen}: centre of {bid} hits {first}")
+                continue
+            if bid in UNSAFE:
+                say(f"ok   {screen:15} {bid:22} (hit only)")
+                continue
+            before_pic = app.panel.sent[-1] if app.panel.sent else ""
+            before = (app.screen, app.mode(), json.dumps(app.settings.v, sort_keys=True), sorted(app.selected),
+                      app.person, app.place, app.light, app.position)
+            app.handle(["click", str(cx), str(cy)])
+            after = (app.screen, app.mode(), json.dumps(app.settings.v, sort_keys=True), sorted(app.selected),
+                     app.person, app.place, app.light, app.position)
+            pic = app.panel.sent[-1] if app.panel.sent else ""
+            problems = []
+            if not pic.startswith("menu ") or pic == before_pic:
+                problems.append("no new picture sent")
+            elif not os.path.exists(pic[5:]):
+                problems.append("picture file missing")
+            already = bid in ("place:" + str(before[5]), "light:" + str(before[6]), "pos:" + str(before[7]))
+            changes = before != after or bid.startswith(("set:", "mode:")) or already
+            if not changes:
+                problems.append("nothing changed")
+            if problems:
+                fails.append(f"{screen}: {bid}: " + ", ".join(problems))
+            say(("FAIL " if problems else "ok   ") + f"{screen:15} {bid:22} -> {app.screen}, mode {app.mode()}")
+            if dwell:
+                time.sleep(dwell)
+    say(f"{'FAILED' if fails else 'PASSED'}: {len(fails)} problems")
+    for f in fails:
+        say("  " + f)
+    return fails
+
+
 def assets_dir():
     return os.environ.get("HANDREC_ASSETS") or os.path.join(HERE, "assets")
 
@@ -983,6 +1064,7 @@ def cmd_run(args):
         panel.close()
         return 1
     app = App(Assets(assets_dir(), private_dir()), panel, args.root)
+    log(f"Trolli Tools {VERSION} started; tab ready")
     signal.signal(signal.SIGTERM, lambda *_: setattr(app, "quit", True))
     try:
         if args.open:
@@ -992,6 +1074,36 @@ def cmd_run(args):
         panel.close()
         os.close(ctl)
     return 0
+
+
+def cmd_selftest(args):
+    """On the headset: the real dashboard tab, a scratch mode file and scratch settings, no tracker changes."""
+    import tempfile
+    td = tempfile.mkdtemp(prefix="handrec-selftest-")
+    if args.fake:
+        panel = FakePanel()
+    else:
+        exe = os.path.join(HERE, "handrec-panel")
+        if not os.path.exists(exe):
+            exe = os.path.join(HERE, "panel", "build", "handrec-panel")
+        panel = Panel(exe, os.path.join(assets_dir(), "icon.png"), theme.MENU_W, theme.MENU_H)
+        first = panel.events.get(timeout=30)
+        if first[:1] != ["ready"]:
+            print("handrec-panel did not start: " + " ".join(first), file=sys.stderr)
+            panel.close()
+            return 1
+        if args.open:
+            panel.send("open")
+    app = App(Assets(assets_dir(), private_dir()), panel, os.path.join(td, "shots"), voice=False,
+              settings=Settings(os.path.join(td, "settings.json")),
+              mode=trollimode.TrolliMode(os.path.join(td, "mode"), os.path.join(td, "mode.persist")), tracker=lambda *_: None, tracker_on=True,
+              is_installed=lambda tool: True)
+    try:
+        fails = self_test(app, dwell=args.dwell)
+    finally:
+        panel.close()
+        shutil.rmtree(td, ignore_errors=True)
+    return 1 if fails else 0
 
 
 def cmd_mode(args):
@@ -1080,13 +1192,18 @@ def main(argv=None):
     md.add_argument("name", choices=sorted(trollimode.NAMES.values()))
     rd = sub.add_parser("render")
     rd.add_argument("out")
+    st = sub.add_parser("selftest", help="press every control once (scratch settings and mode file)")
+    st.add_argument("--fake", action="store_true", help="no SteamVR: check the app side only")
+    st.add_argument("--open", action="store_true", help="open the dashboard on the tab first")
+    st.add_argument("--dwell", type=float, default=0.0, help="seconds to show each result in the dashboard")
     mv = sub.add_parser("move-to-sd")
     mv.add_argument("--sd")
     mv.add_argument("--yes", action="store_true")
     for p in (r, rd, mv):
         p.add_argument("--root", default=default_root())
     a = ap.parse_args(argv)
-    return {"run": cmd_run, "stop": cmd_stop, "render": cmd_render, "move-to-sd": cmd_move, "mode": cmd_mode}[a.what](a)
+    return {"run": cmd_run, "stop": cmd_stop, "render": cmd_render, "move-to-sd": cmd_move, "mode": cmd_mode,
+            "selftest": cmd_selftest}[a.what](a)
 
 
 if __name__ == "__main__":
