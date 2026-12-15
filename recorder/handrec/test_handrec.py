@@ -315,6 +315,29 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.tracker, ["stop", "start"])
 
 
+class Focus(unittest.TestCase):
+    def test_focus_groups_are_marked_and_offered(self):
+        with tempfile.TemporaryDirectory() as td:
+            fp = os.path.join(td, "focus.json")
+            json.dump({"focus": {"4": "hands near the face", "9": "no such group"}}, open(fp, "w"))
+            self.assertEqual(handrec.load_focus(fp), {"4": "hands near the face"})
+            app = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False,
+                              settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
+                              tracker_on=True)
+            app.focus = handrec.load_focus(fp)
+            app.new_visit()
+            self.assertEqual(app.selected, {"4"})
+            app.screen = "groups"
+            app.draw_screen()
+            b = {x.id: x for x in app.buttons}
+            self.assertTrue(b["group:4"].sub.startswith("Focus"))
+            self.assertIn("sel:focus", b)
+            app.act("sel:all")
+            app.act("sel:focus")
+            self.assertEqual(app.selected, {"4"})
+        self.assertEqual(handrec.load_focus(os.path.join(HERE, "focus.json")), {})
+
+
 class Mode(unittest.TestCase):
     def test_mode_command_writes_the_shared_file(self):
         with tempfile.TemporaryDirectory() as td:

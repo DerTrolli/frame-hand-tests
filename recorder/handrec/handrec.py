@@ -108,6 +108,15 @@ def runtime_dir():
     return d
 
 
+def load_focus(path=None):
+    """group -> reason, from focus.json next to this file: the groups the current model is weakest at."""
+    try:
+        d = json.load(open(path or os.path.join(HERE, "focus.json")))
+        return {str(k): str(v) for k, v in d.get("focus", {}).items() if str(k) in GROUP_TITLE}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
 def group_seconds(g):
     ids = rs.group_ids(g)
     return sum(s["seconds"] for s in rs.SHOTS if s["id"] in ids)
@@ -367,6 +376,7 @@ class App:
         self.mode_file = mode
         self.is_installed = is_installed or installed
         self.tracker_on = tracker_on if tracker_on is not None else tracker_active()
+        self.focus = load_focus()
         self.recorder_args = list(recorder_args)
         self.speak_fn = speak or rp.speak
         self.tracker = tracker or rp.systemctl
@@ -387,7 +397,7 @@ class App:
     # ---- state
     def new_visit(self):
         self.person, self.place, self.light, self.position = None, None, "C", "sitting"
-        self.selected = set(rs.SHORT_SET)
+        self.selected = set(getattr(self, "focus", None) or rs.SHORT_SET)
         self.consent = None
         self.visit_sessions = []          # session folders recorded for this person in this visit
         self.results = {}                 # group -> (kept, total, outcome)
@@ -563,11 +573,16 @@ class App:
             yy = y + 10 + (i // 4) * 165
             res = self.results.get(g)
             sub = f"{len(ids)} shots · {fmt_min(group_minutes(g))}"
+            if g in self.focus:
+                sub = "Focus · " + sub
             if res:
                 sub = f"done · {res[0]} of {res[1]} kept"
             kind = "on" if g in self.selected else "done" if res else "normal"
             out.append((f"group:{g}", x, yy, 275, 145, f"{g}. {title}", sub, kind))
-        out.append(("sel:short", 60, 580, 270, 80, "Groups 1-5"))
+        if self.focus:
+            out.append(("sel:focus", 60, 580, 270, 80, "Focus groups"))
+        else:
+            out.append(("sel:short", 60, 580, 270, 80, "Groups 1-5"))
         out.append(("sel:all", 350, 580, 200, 80, "All"))
         out.append(("sel:none", 570, 580, 200, 80, "None"))
         out.append(("done" if self.results else "consent", 60, 690, 300, 80, "Finish" if self.results else "Back"))
@@ -753,7 +768,8 @@ class App:
             self.selected ^= {arg}
             self.show()
         elif kind == "sel":
-            self.selected = {"short": set(rs.SHORT_SET), "all": {g for g, _, _ in rs.GROUPS}, "none": set()}[arg]
+            self.selected = {"short": set(rs.SHORT_SET), "all": {g for g, _, _ in rs.GROUPS}, "none": set(),
+                             "focus": set(self.focus)}[arg]
             self.show()
         elif bid == "groups":
             self.selected = set()
