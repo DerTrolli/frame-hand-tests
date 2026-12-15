@@ -43,7 +43,7 @@ from canvas import Canvas, Font, Image  # noqa: E402
 import record_poses as rp  # noqa: E402
 import record_shots as rs  # noqa: E402
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 PERSONS = [f"p{i}" for i in range(1, 11)]
 # User (Dec 15 20:28 CET): no numbered room picker and no window-direction question. The app counts rooms itself
 # (same room / new room), and light is two yes/no questions. Training only reads the session name; the measured
