@@ -182,6 +182,11 @@ def prepare(a):
         if r["take"] == "ref" and os.path.isfile(jp(r)):
             for role, lines in read_lines(jp(r)).items():
                 rest[(r["session"], role)] = [c for c, _ in track_centres(lines).values()]
+    exclude = {}
+    if getattr(a, "exclude", None):
+        with open(a.exclude) as f:
+            exclude = json.load(f)                            # bystander.py: {session: {take: [[from_s, to_s], ...]}}
+    left_out = 0
     index, total, skipped, stats = [], 0, 0, dict(side_known=0, side_open=0, rest_hands=0, two_side_known=0, two_side_open=0)
     for n, r in enumerate(sorted(rows, key=lambda r: (r["session"], r["take"])), 1):
         tdir = os.path.join(a.shots, r["session"], r["take"])
@@ -191,8 +196,11 @@ def prepare(a):
         idx = al.read_index(tdir)
         want = len(r["hands"])
         imgs, labels, clips = [], [], {}
+        spans = exclude.get(r["session"], {}).get(r["take"])
+        by_role = read_lines(jp(r))
+        t0 = min((ln["timestamp_ns"] for lines in by_role.values() for ln in lines), default=0) if spans else 0
         try:
-            for role, lines in sorted(read_lines(jp(r)).items()):
+            for role, lines in sorted(by_role.items()):
                 st = r.get("cameras", {}).get(role, {})
                 # A no-hands shot in which the teacher sees something in many frames but nothing lasting: hands or
                 # clutter it cannot pin down. It must not teach "this is not a hand", so it is left out.
@@ -210,6 +218,10 @@ def prepare(a):
                     stats["side_known" if first is not None and plan.get(first) in (0, 1) else "side_open"] += 1
                     stats["rest_hands"] += sum(1 for k, s in plan.items() if s is not None and s != plan.get(first))
                 for line in lines:
+                    # somebody else was in the room (bystander.py): not training data, in neither camera
+                    if spans and any(x <= (line["timestamp_ns"] - t0) / 1e9 <= y for x, y in spans):
+                        left_out += 1
+                        continue
                     lab = frame_labels(line, plan, must, want, medians)
                     if lab is None:
                         skipped += 1
@@ -242,7 +254,7 @@ def prepare(a):
     print(f"done: {total} frames from {len(index)} takes in {a.out} ({skipped} frames skipped: a hand without a box). "
           f"One-hand shots per camera: side known {stats['side_known']}, side left open {stats['side_open']}, "
           f"resting hands used {stats['rest_hands']}. Two-hand shots per camera: sides known "
-          f"{stats['two_side_known']}, open {stats['two_side_open']}")
+          f"{stats['two_side_known']}, open {stats['two_side_open']}. Left out for other people in the room: {left_out} frames")
     return 0 if total else 1
 
 
@@ -746,6 +758,7 @@ def main(argv=None):
     p.add_argument("boxes")
     p.add_argument("--out", required=True)
     p.add_argument("--size", type=int, default=384)
+    p.add_argument("--exclude", help="exclude.json from bystander.py: time spans with other people in the room")
     p.set_defaults(fn=prepare)
     t = sub.add_parser("train")
     t.add_argument("cache", nargs="+", help="one or more prepare folders")

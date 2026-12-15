@@ -71,6 +71,35 @@ class EndToEnd(unittest.TestCase):
             st = {r["take"]: r["cameras"]["slam_left"] for r in rows}
             self.assertEqual((st["r_palm"]["all_hands"], st["r_palm"]["frames"], st["ref"]["raw_any"]), (10, 10, 0))
             self.assertTrue(os.listdir(os.path.join(out, "20261214_000000_C_test", "overlay")))
+            # somebody else in the room: a hand-like box that is not the take's hand flags that second, the span
+            # goes to exclude.json and prepare leaves those frames out
+            import bystander as by
+            import finder as fd
+            jp = os.path.join(out, "20261214_000000_C_test", "r_palm.jsonl")
+            for x in lines[:3]:                                  # the first 3 labelled frames (0.0 to 0.07 s)
+                x["raw"].append([250.0, 10.0, 270.0, 30.0, 0.3])
+            with open(jp, "w") as f:
+                f.write("".join(json.dumps(x) + "\n" for x in lines))
+            self.assertEqual(len(by.stray_boxes(lines[0])), 1)
+            self.assertEqual(by.stray_boxes(lines[5]), [])
+            self.assertEqual(by.spans_of({0, 1, 7}), [[0.0, 3.0], [6.0, 9.0]])
+            bdir = os.path.join(td, "by")
+            self.assertEqual(by.main(["scan", os.path.join(td, "shots"), out, "--out", bdir]), 0)
+            with open(os.path.join(bdir, "exclude.json")) as f:
+                ex = json.load(f)
+            self.assertEqual(ex, {"20261214_000000_C_test": {"r_palm": [[0.0, 2.0]]}})
+            self.assertTrue(os.path.isfile(os.path.join(bdir, "20261214_000000_C_test__r_palm__slam_left.jpg")))
+            ex["20261214_000000_C_test"]["r_palm"] = [[0.0, 0.1]]
+            with open(os.path.join(bdir, "exclude.json"), "w") as f:
+                json.dump(ex, f)
+            for name, extra in (("c_all", []), ("c_ex", ["--exclude", os.path.join(bdir, "exclude.json")])):
+                self.assertEqual(fd.main(["prepare", os.path.join(td, "shots"), out, "--out", os.path.join(td, name),
+                                          "--size", "64"] + extra), 0)
+            n = {}
+            for name in ("c_all", "c_ex"):
+                with open(os.path.join(td, name, "index.json")) as f:
+                    n[name] = {t["take"]: t["frames"] for t in json.load(f)["takes"]}["r_palm"]
+            self.assertEqual((n["c_all"], n["c_ex"]), (10, 6))   # frames at 0, 33, 66, 99 ms fall in the span
             # the same work split in two parts gives the same summary, whichever part finishes last
             out2 = os.path.join(td, "boxes2")
             for part in ("2/2", "1/2"):
