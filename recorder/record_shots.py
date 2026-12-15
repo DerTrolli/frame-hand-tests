@@ -126,15 +126,15 @@ FIRST_SET = ("ref", "r_palm", "l_palm", "r_back", "l_back", "both_palms", "both_
 # starts with its own no-hands "ref" shot, which the training needs.
 GROUPS = [
     ("1", "Open hands", ("r_palm", "l_palm", "r_back", "l_back")),
-    ("2", "Fists and pinches", ("r_fist_back", "l_fist_back", "r_pinch", "l_pinch")),
+    ("2", "Fists, pinches", ("r_fist_back", "l_fist_back", "r_pinch", "l_pinch")),
     ("3", "Fingers", ("r_two", "l_two", "r_relaxed", "l_relaxed")),
     ("4", "Near and far", ("r_tips_away", "l_tips_away", "r_center", "l_center", "r_far", "l_far")),
     ("5", "Both hands", ("both_palms", "both_backs", "both_crossed")),
     ("6", "More fingers", ("r_middle", "l_middle", "r_three", "l_three", "r_thumb_up", "l_thumb_up", "r_half", "l_half",
                            "r_hook", "l_hook")),
-    ("7", "Other side, turning", ("r_cross", "l_cross", "r_cross_back", "l_cross_back", "r_pinch_back", "l_pinch_back",
+    ("7", "Other side", ("r_cross", "l_cross", "r_cross_back", "l_cross_back", "r_pinch_back", "l_pinch_back",
                                      "r_point", "l_point", "r_fist_face", "l_fist_face", "r_turn", "l_turn")),
-    ("8", "Hands together", ("both_mixed", "both_wide", "both_crossed_backs", "both_overlap", "both_pray", "both_folded",
+    ("8", "Hands close", ("both_mixed", "both_wide", "both_crossed_backs", "both_overlap", "both_pray", "both_folded",
                              "both_fists", "both_tap_left", "both_tap_right", "both_cross_move", "both_cover_left",
                              "both_cover_right", "both_away_palms_in", "both_away_backs_in", "both_fists_face",
                              "both_clap")),

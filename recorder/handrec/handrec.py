@@ -41,7 +41,7 @@ import record_shots as rs  # noqa: E402
 VERSION = "0.1"
 PERSONS = [f"p{i}" for i in range(1, 11)]
 PLACES = [f"room{i}" for i in range(1, 7)]
-LIGHTS = [("C", "Room lights on"), ("E", "Dim, one lamp"), ("A", "Daylight, facing window"),
+LIGHTS = [("C", "Lights on, room lights"), ("E", "Dim, one lamp"), ("A", "Daylight, facing window"),
           ("B", "Daylight, back to window"), ("D", "Dark, headset infrared")]
 POSITIONS = ("sitting", "standing")
 GROUP_TITLE = {k: t for k, t, _ in rs.GROUPS}
@@ -440,11 +440,11 @@ class App:
             x = 60 + (i % 4) * 295
             yy = y + 10 + (i // 4) * 165
             res = self.results.get(g)
-            sub = f"Group {g} · {len(ids)} shots · {fmt_min(group_minutes(g))}"
+            sub = f"{len(ids)} shots · {fmt_min(group_minutes(g))}"
             if res:
-                sub = f"Group {g} · done, {res[0]} of {res[1]} kept"
+                sub = f"done · {res[0]} of {res[1]} kept"
             kind = "on" if g in self.selected else "done" if res else "normal"
-            out.append((f"group:{g}", x, yy, 275, 145, title, sub, kind))
+            out.append((f"group:{g}", x, yy, 275, 145, f"{g}. {title}", sub, kind))
         out.append(("sel:short", 60, 580, 270, 80, "Groups 1-5"))
         out.append(("sel:all", 350, 580, 200, 80, "All"))
         out.append(("sel:none", 570, 580, 200, 80, "None"))
@@ -465,7 +465,7 @@ class App:
                "stopped": "Stopped.", "disk full": "Stopped: the headset is full. Move recordings to the SD card.",
                "camera lost": "Stopped: the cameras went away. Try again.",
                "failed": "Stopped: the recorder did not start. Try again."}.get(self.last_outcome, "")
-        y = self.header(cv, "Saved", f"{self.who()}. {kept} shots in {len(self.results)} groups are saved. {why}")
+        y = self.header(cv, "Saved", f"{self.who()}. {kept} shots in {len(self.results)} group{'s' if len(self.results) != 1 else ''} are saved. {why}")
         line = ", ".join(f"group {g}: {r[0]} of {r[1]}" for g, r in sorted(self.results.items()))
         cv.paragraph(self.a.font("dim"), 60, y, line, theme.MENU_W - 120)
         return [("groups", 60, 420, 560, 130, "Record more groups", "same person and room"),
