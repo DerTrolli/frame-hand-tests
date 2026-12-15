@@ -28,6 +28,7 @@ cat > "$kit/finish-on-pc.sh" <<'FIN'
 # Run on the PC before the kit goes to the Frame (or into the installer):
 #   ./finish-on-pc.sh SHOTS_ROOT KOKORO_URL [BOXES_ROOT]
 #   e.g. ./finish-on-pc.sh /var/home/trolli/hand-shots http://HOST:8880 /var/home/trolli/hand-boxes-large
+#   SHOTS_ROOT "-" keeps the stand-in pictures: the public build for the installer (no real hands or rooms in it)
 # 1. a pose picture per shot from the owner's kept takes (tight crops with the teacher's hand boxes), needs Pillow
 # 2. every spoken sentence from the TTS server, so the headset needs no network
 # 3. SHA256SUMS and ../hand-rec-kit-<version>.tar.gz with its sha256
@@ -35,7 +36,9 @@ set -euo pipefail
 k="$(cd "$(dirname "$0")" && pwd)"
 boxes=()
 [ -n "${3:-}" ] && boxes=(--boxes-root "$3")
-python3 "$k/handrec/make_assets.py" poses "$k/handrec/assets" --shots-root "${1:?shots root}" "${boxes[@]}"
+if [ "${1:?shots root, or - for stand-ins}" != "-" ]; then
+  python3 "$k/handrec/make_assets.py" poses "$k/handrec/assets" --shots-root "$1" "${boxes[@]}"
+fi
 python3 "$k/make_voice.py" --kokoro "${2:?Kokoro URL}" --out "$k/voice" | tail -1
 "$k/seal.sh"
 FIN
@@ -44,7 +47,9 @@ cat > "$kit/seal.sh" <<'SEAL'
 # Writes SHA256SUMS over every file and packs ../<folder>.tar.gz; prints the tarball's sha256.
 set -euo pipefail
 k="$(cd "$(dirname "$0")" && pwd)"
-(cd "$k" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.new && mv SHA256SUMS.new SHA256SUMS)
+t="$(mktemp)"
+(cd "$k" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > "$t")
+mv "$t" "$k/SHA256SUMS" && chmod 644 "$k/SHA256SUMS"
 tar -C "$(dirname "$k")" -czf "$k.tar.gz" "$(basename "$k")"
 sha256sum "$k.tar.gz"
 SEAL
