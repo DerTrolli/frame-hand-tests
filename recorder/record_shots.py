@@ -130,16 +130,23 @@ TWO_HANDS = [
 # length and holds; a countdown; the other hand joins at the same height and distance and holds; a countdown; then one
 # move per instruction, each said in full and given time; a final hold. Every step waits until its sentence has been
 # said, so nothing is rushed; the manifest keeps the real time of every instruction (extra.cues).
-EDGE = "until your fingertips touch the {e} of your view. Only the fingertips, not the whole hand."
-TRIANGLE = (f"Now move both hands up, {EDGE.format(e='top edge')}",
-            "Now apart, fingertips at the left and right edges.",
-            "Now down, fingertips at the bottom edge.",
+# User (Dec 15 21:09): "fingertips at the edge" fails at the bottom edge (fingers point up): say "hands at the edge".
+TRIANGLE = ("Now move both hands up, to the top edge of your view. Hands at the edge, not past it.",
+            "Now apart, hands at the left and right edges.",
+            "Now down, hands at the bottom edge.",
             "Back to the center.")
-TRIANGLE_AGAIN = ("Up, fingertips at the top edge.", "Apart, fingertips at the side edges.",
-                  "Down, fingertips at the bottom edge.", "Back to the center.")
-# User (Dec 15 20:41): near and stretched arms in one take, so there is no doubt how far to reach.
-EDGE_MOVES = TRIANGLE + ("Now stretch your arms out, almost straight. Same hand shape.",) + TRIANGLE_AGAIN + (
-    "Now bring your hands back in, to half arm's length.",)
+TRIANGLE_AGAIN = ("Up, hands at the top edge.", "Apart, hands at the side edges.",
+                  "Down, hands at the bottom edge.", "Back to the center.")
+
+
+def edge_moves(stretch="Now stretch your arms out, almost straight. Same hand shape."):
+    """Near and stretched arms in one take (user, Dec 15 20:41)."""
+    return TRIANGLE + (stretch,) + TRIANGLE_AGAIN + ("Now bring your hands back in, to half arm's length.",)
+
+
+EDGE_MOVES = edge_moves()
+# Stretched fists cannot tilt up: they face forward, as in a punch (user, Dec 15 21:09).
+FIST_MOVES = edge_moves("Now stretch your arms out, almost straight, fists facing forward, like a slow punch.")
 # User (Dec 15 20:39-20:41): "relaxed" and "to the sides" were unclear (read as beside the head), and the loose-hand
 # takes were too long. Short, simple moves; "outside your view" only where the hands really leave it.
 BEYOND_MOVES = ("Now reach both hands forward, arms almost straight. Palms still facing down.",
@@ -156,10 +163,10 @@ USE_MOVES = ("Now point straight ahead with both index fingers. Curl the other f
 
 def cross_one_moves(hand):
     other = "left" if hand == "right" else "right"
-    return (f"Now move your {hand} hand across, past the middle, until your fingertips touch the {other} edge of "
-            "your view. Only the fingertips, not the whole hand.",
-            f"Keep it on the {other} side. Move it up, until your fingertips touch the top edge.",
-            f"Still on the {other} side, move it down, until your fingertips touch the bottom edge.",
+    return (f"Now move your {hand} hand across, past the middle, until your hand is at the {other} edge of your view. "
+            "Not past it.",
+            f"Keep it on the {other} side. Move it up, to the top edge.",
+            f"Still on the {other} side, move it down, to the bottom edge.",
             f"Now move it further to the {other}, until it is just outside your view.",
             f"Bring it back in, close to your face on the {other} side, about a hand's length away.",
             "Now bring it back to the center, at half arm's length.")
@@ -170,8 +177,8 @@ def crossed_moves(first):
     return (f"Now slowly cross your hands. Move your {a} hand over to the {b} side, above your {b} hand, "
             "without touching it.",
             f"Now your {a} hand goes below. Move it down under your {b} hand, still crossed, still not touching.",
-            "Stay crossed. Move both hands up, until your fingertips touch the top edge of your view.",
-            "Stay crossed. Move both hands down, until your fingertips touch the bottom edge of your view.",
+            "Stay crossed. Move both hands up, to the top edge of your view.",
+            "Stay crossed. Move both hands down, to the bottom edge of your view.",
             "Now slowly uncross them. Each hand goes back to its own side.")
 
 
@@ -200,7 +207,9 @@ def staged(first, pose, moves, one_hand=False, where=None):
 
 
 def staged_intro(n, what, kind="Sweep"):
-    return f"{kind} {n}, {what}. Get ready. Please keep both of your hands behind your back. Keep your head still."
+    """Starts with a short look around: minutes of a still head sent SteamVR to standby (Dec 15)."""
+    return (f"{kind} {n}, {what}. First, look around the room for a moment, then face forward again. Get ready. "
+            "Please keep both of your hands behind your back. Keep your head still.")
 
 
 def script_texts(script):
@@ -220,7 +229,7 @@ SWEEPS = [  # (id, title, seconds, hands, first, intro (spoken before the clip),
     ("both_sweep_backs", "Both backs", 0, {"left": "away", "right": "away"}, "left", staged_intro(2, "backs"),
      staged("left", "open, back of the hand facing you", EDGE_MOVES), {"motion": "sweep_edges"}),
     ("both_sweep_fists", "Both fists", 0, {"left": "sideways", "right": "sideways"}, "right",
-     staged_intro(3, "fists"), staged("right", "in a loose fist, thumb towards you", EDGE_MOVES),
+     staged_intro(3, "fists"), staged("right", "making a fist, thumb towards you", FIST_MOVES),
      {"motion": "sweep_edges", "fingers_up": ""}),
     ("both_sweep_beyond", "Past the edges", 0, {"left": "down", "right": "down"}, "left",
      staged_intro(4, "past the edges"), staged("left", "palm facing down, fingers pointing forward, away from you", BEYOND_MOVES),
@@ -291,7 +300,9 @@ SHORT_SET = ("1", "2", "3", "4", "5")
 GUEST_ROLES = ("slam_left", "slam_right")   # the two lower cameras; the upper ones see the room and people
 GUEST_NODES = ("0", "3")                    # their nodes on the Frame, used when the tracker log names no roles
 GUEST_FPS = 30                              # one lit frame per group of three (HANDOVER.md, frame timing)
-PHRASES = ("3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
+BUSY_PHRASE = ("Another app is using a lot of the headset's power. Please close it, for a smooth recording and a "
+               "steady picture.")
+PHRASES = (BUSY_PHRASE, "3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
            "That was the last shot. Thank you.", "Once more, please.", "Look straight ahead. Both hands down, out of view.",
            "Group done.")
 AUTO_PAUSE_S = 4.0   # after the spoken instruction, time to get into position (user rule: no per-shot "ready")
@@ -941,6 +952,40 @@ def clean_tag(v):
     return re.sub(r"[^A-Za-z0-9._-]+", "_", v) if v else ""
 
 
+CALM = {"vrcompositor", "vrserver", "vrmonitor", "vrwebhelper", "vrdashboard", "xrservice", "XRService", "pipewire",
+        "wireplumber", "pipewire-pulse", "fht-trackerd", "kwin_wayland", "gamescope", "python3", "steam",
+        "steamwebhelper", "handrec-panel"}
+
+
+def busy_apps(seconds=1.0, limit=15.0, proc="/proc", sleep=time.sleep):
+    """[(name, percent of one core)] of other programs busy right now (Dec 15: a Firefox tab using 60% of a core plus a
+    recording made SteamVR's compositor miss its deadline). SteamVR, audio and our own tools are not counted."""
+    def snap():
+        out = {}
+        for pid in os.listdir(proc):
+            if not pid.isdigit():
+                continue
+            try:
+                raw = open(os.path.join(proc, pid, "stat")).read()
+                name = raw[raw.index("(") + 1:raw.rindex(")")]
+                f = raw[raw.rindex(")") + 2:].split()
+                out[pid] = (name, int(f[11]) + int(f[12]))
+            except (OSError, ValueError, IndexError):
+                pass
+        return out
+    a = snap()
+    sleep(seconds)
+    b = snap()
+    hz = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+    per = {}
+    for pid, (name, t) in b.items():
+        if pid in a and name not in CALM and not name.startswith("kworker"):
+            pct = (t - a[pid][1]) * 100.0 / hz / seconds
+            short = name.split("/")[0]
+            per[short] = per.get(short, 0.0) + pct
+    return sorted(((n, round(p)) for n, p in per.items() if p >= limit), key=lambda x: -x[1])
+
+
 def run(args):
     ids = FIRST_SET if args.set == "first" else [s["id"] for s in SHOTS]
     if args.group:
@@ -969,7 +1014,14 @@ def run(args):
     free = shutil.disk_usage(sdir).free
     est = secs * rp.EST_FPS_PER_NODE * rp.EST_NODES * rp.EST_BYTES_PER_FRAME
     if args.guest:
-        est = secs * GUEST_FPS * 2 * rp.EST_BYTES_PER_FRAME
+        est = secs * (15 if args.frames == "lit15" else GUEST_FPS) * 2 * rp.EST_BYTES_PER_FRAME
+    if not os.environ.get("FHT_TEST_SECONDS"):
+        busy = busy_apps()
+        if busy:
+            print("WARNING: busy apps: " + ", ".join(f"{n} {p}%" for n, p in busy) + " (close them: the recording plus "
+                  "these can make SteamVR glitch or crash)", file=sys.stderr, flush=True)
+            if not args.quiet:
+                rp.speak(BUSY_PHRASE)
     print(f"Lighting {args.light}: {LIGHTS[args.light][0]}. {len(shots)} shots, {secs} s of recording, up to "
           f"{est / 1e9:.1f} GB before compression. Free: {free / 1e9:.1f} GB. Session: {sdir}")
     if free < max(args.min_free_gb * 1e9, 1.2 * max(s["seconds"] for s in shots) * est / max(secs, 1)):
@@ -1020,7 +1072,8 @@ def run(args):
             stopped = True
         recv = rp.Receiver(sock_path)
         recv.set_filter(nodes=[int(n) for n in nodes] if nodes else None,
-                        lit_every_ns={"all": 0, "lit": 1, "lit30": int(0.85e9 / GUEST_FPS)}[frames])
+                        lit_every_ns={"all": 0, "lit": 1, "lit30": int(0.85e9 / GUEST_FPS),
+                                      "lit15": int(0.85e9 / 15)}[frames])
         print(f"Waiting for the cameras on {sock_path} ...")
         if not recv.wait_connection(args.connect_timeout):
             print("ERROR: no camera connection (is the camtap shim loaded into XRService?).", file=sys.stderr)
@@ -1154,7 +1207,8 @@ def main(argv=None):
     r.add_argument("--guest", action="store_true",
                    help="lower cameras only, one lit frame per group of three (about 65 MB/s instead of 200)")
     r.add_argument("--cameras", help="comma separated camera nodes to keep (default: all, --guest: the lower two)")
-    r.add_argument("--frames", choices=("all", "lit", "lit30"), help="all, only lit frames, or 30 lit frames/s")
+    r.add_argument("--frames", choices=("all", "lit", "lit30", "lit15"),
+                   help="all, only lit frames, or 30 or 15 lit frames/s (lit15: half the data, for long sweeps)")
     r.add_argument("--person", help="person number, e.g. p3 (never a name)")
     r.add_argument("--place", help="room or place tag, e.g. room2")
     r.add_argument("--position", choices=("sitting", "standing"))

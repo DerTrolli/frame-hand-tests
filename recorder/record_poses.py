@@ -364,17 +364,54 @@ class Receiver(threading.Thread):
         img = mm[o:o + w * h] if st == w else b"".join(mm[o + y * st:o + y * st + w] for y in range(h))
         return w, h, img
 
+    FLUSH_S = 0.5   # written frames leave the page cache every half second (see _flusher)
+
+    def _flusher(self, rec):
+        """Writes the recording to disk in small steps and drops it from the page cache, so dirty pages never pile up.
+        Dec 15: with gigabytes of dirty pages building up (dirty_ratio 20) SteamVR's realtime compositor thread was
+        killed by SIGXCPU (RLIMIT_RTTIME) while the recorder wrote ~50 MB/s."""
+        done = {}
+        while True:
+            last = rec.get("stopped")
+            with self.lock:
+                files = list(rec["files"].items())
+                for _, f in files:
+                    try:
+                        f.flush()
+                    except (OSError, ValueError):
+                        pass
+            for node, f in files:
+                try:
+                    fd = f.fileno()
+                    os.fdatasync(fd)
+                    end = rec["off"].get(node, 0)
+                    os.posix_fadvise(fd, 0, end, os.POSIX_FADV_DONTNEED)
+                    done[node] = end
+                except (OSError, ValueError, AttributeError):
+                    pass
+            if last:
+                return
+            rec["wake"].wait(self.FLUSH_S)
+
     def start_recording(self, d):
         os.makedirs(d, exist_ok=True)
         with self.lock:
-            self.rec = dict(dir=d, files={}, off={}, rows=[], counts={}, ts=[None, None], dropped={})
+            self.rec = dict(dir=d, files={}, off={}, rows=[], counts={}, ts=[None, None], dropped={},
+                            wake=threading.Event())
+            rec = self.rec
             self.last_kept = {}
+        rec["flusher"] = threading.Thread(target=self._flusher, args=(rec,), daemon=True)
+        rec["flusher"].start()
 
     def stop_recording(self):
         with self.lock:
             r, self.rec = self.rec, None
         if r is None:
             return None
+        if r.get("flusher"):
+            r["stopped"] = True
+            r["wake"].set()
+            r["flusher"].join(timeout=30)
         for f in r["files"].values():
             f.close()
         with open(os.path.join(r["dir"], "frames.csv"), "w", newline="") as f:

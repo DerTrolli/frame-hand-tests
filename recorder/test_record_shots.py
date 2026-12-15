@@ -188,6 +188,30 @@ class EndToEnd(unittest.TestCase):
             self.assertTrue(rs.clip_frames(os.path.join(out, "ref")))
 
 
+class Busy(unittest.TestCase):
+    def test_busy_apps_ignores_steamvr_and_counts_others(self):
+        with tempfile.TemporaryDirectory() as td:
+            ticks = {"1": ["vrcompositor", 0], "2": ["firefox", 0], "3": ["Isolated Web Co", 0], "4": ["sleepy", 0]}
+
+            def write():
+                for pid, (name, t) in ticks.items():
+                    os.makedirs(os.path.join(td, pid), exist_ok=True)
+                    rest = " ".join(["S"] + ["0"] * 10 + [str(t), "0"] + ["0"] * 30)
+                    open(os.path.join(td, pid, "stat"), "w").write(f"{pid} ({name}) {rest}")
+            write()
+            hz = os.sysconf("SC_CLK_TCK")
+
+            def advance(_):
+                ticks["1"][1] += hz          # 100% but SteamVR
+                ticks["2"][1] += hz // 2     # 50%
+                ticks["3"][1] += hz // 4     # 25%
+                ticks["4"][1] += 1           # ~1%
+                write()
+            got = dict(rs.busy_apps(1.0, 15.0, proc=td, sleep=advance))
+            self.assertEqual(set(got), {"firefox", "Isolated Web Co"})
+            self.assertEqual(got["firefox"], 50)
+
+
 class Ready(unittest.TestCase):
     """--start hand: the countdown waits for the pose to be held up and still."""
 
