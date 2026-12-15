@@ -204,6 +204,10 @@ class Flow(unittest.TestCase):
         cmd = a.recorder_cmd("1", "/x", "/c")
         self.assertEqual(cmd[cmd.index("--start") + 1], "timer")
         self.assertIn("--quiet", cmd)
+        self.assertIn("--brief", cmd)                         # the rules are said before the visit's first take
+        self.assertEqual(cmd[cmd.index("--frames") + 1], "lit15")
+        a.briefed = True
+        self.assertNotIn("--brief", a.recorder_cmd("2", "/x", "/c"))
 
     def test_menu_path_needs_place_and_consent(self):
         a = self.app
@@ -227,7 +231,7 @@ class Flow(unittest.TestCase):
         click_id(a, "agree")
         self.assertEqual(a.screen, "groups")
         self.assertEqual(a.consent["person"], "p3")
-        self.assertEqual(a.selected, set(a.focus) or set(rs.SHORT_SET))   # the release's focus groups first
+        self.assertEqual(a.selected, set(rs.SHORT_SET))   # the quick session
         first = sorted(a.selected)[0]
         click_id(a, "group:" + first)
         self.assertNotIn(first, a.selected)
@@ -271,20 +275,20 @@ class Flow(unittest.TestCase):
         return sorted(os.path.join(self.root, d) for d in os.listdir(self.root))
 
     def test_two_groups_hands_free(self):
-        dirs = self.record(["5", "1"])
+        dirs = self.record(["6", "1"])
         a = self.app
         self.assertEqual(self.tracker, ["stop", "start"])            # once around all groups
         intros = [c for c in self.panel.sent if c.startswith("card ")]
         self.assertTrue(intros)
         self.assertEqual(len(dirs), 2)
         self.assertEqual(a.screen, "done")
-        self.assertEqual(sorted(a.results), ["1", "5"])
+        self.assertEqual(sorted(a.results), ["1", "6"])
         for d in dirs:
             man = json.load(open(os.path.join(d, "manifest.json")))
             self.assertEqual(man["person"], "p2")
             self.assertEqual(man["place"], "room1")
             self.assertEqual(man["position"], "sitting")
-            self.assertEqual(man["capture"], dict(cameras=["0", "3"], frames="lit30", mode="guest"))
+            self.assertEqual(man["capture"], dict(cameras=["0", "3"], frames="lit15", mode="guest"))
             self.assertEqual(man["consent"]["person"], "p2")
             self.assertIn(man["outcome"], ("finished", "no hands"))
             ids = [p["id"] for p in man["poses"]]
@@ -293,8 +297,8 @@ class Flow(unittest.TestCase):
             for p in man["poses"]:
                 self.assertEqual(sorted(p["frames"]), ["0", "3"])      # upper cameras never stored
                 secs = (p["end_timestamp_ns"] - p["start_timestamp_ns"]) / 1e9
-                for n in ("0", "3"):
-                    self.assertTrue(25 <= p["frames"][n] / secs <= 36, (p["frames"], secs))   # about 30 of 60 a second
+                for n in ("0", "3") if "script" not in next((s for s in rs.SHOTS if s["id"] == p["id"]), {}) else ():
+                    self.assertTrue(11 <= p["frames"][n] / secs <= 19, (p["frames"], secs))   # about 15 of 60 a second
                 shot = os.path.join(d, p["id"])
                 self.assertEqual(sorted(f for f in os.listdir(shot) if f.startswith("cam")), ["cam0.raw", "cam3.raw"])
         # the card was drawn for the phases, and the menu came back at the end
@@ -322,7 +326,7 @@ class Flow(unittest.TestCase):
             self.assertFalse([f for f in os.listdir(os.path.join(dirs[0], p["id"])) if f.startswith("cam")])
 
     def test_staged_sweeps_store_the_real_cue_times(self):
-        dirs = self.record(["9"], seconds="0.15")
+        dirs = self.record(["5"], seconds="0.15")
         man = json.load(open(os.path.join(dirs[0], "manifest.json")))
         poses = {p["id"]: p for p in man["poses"]}
         self.assertEqual([p["id"] for p in man["poses"]][0], "ref")
@@ -335,28 +339,30 @@ class Flow(unittest.TestCase):
         self.assertEqual(times, sorted(times))
 
     def test_sweep_group_keeps_cues_and_first_hand(self):
-        dirs = self.record(["11"], seconds="0.15")
+        dirs = self.record(["2"], seconds="0.15")
         self.assertEqual(len(dirs), 1)
         self.assertIn("sweep", os.path.basename(dirs[0]))          # the trainer finds sweeps by session name
         man = json.load(open(os.path.join(dirs[0], "manifest.json")))
         poses = {p["id"]: p for p in man["poses"]}
         self.assertEqual(man["poses"][0]["id"], "ref")
-        for sid, first in (("both_cross_right_first", "right"), ("both_cross_left_first", "left")):
+        # p2 is an even person number: group 2's crossing take comes right hand first (left first for odd numbers)
+        self.assertNotIn("both_cross_left_first", poses)
+        for sid, first in (("both_cross_right_first", "right"),):
             self.assertIn(sid, poses)
             extra = poses[sid]["extra"]
             self.assertEqual(extra["first"], first)
             self.assertTrue(extra["motion"].startswith("sweep"))
             self.assertTrue(extra["cues"] and all(len(c) == 2 for c in extra["cues"]))
-        self.assertIn("11", self.app.results)
+        self.assertIn("2", self.app.results)
 
     def test_stop_keeps_what_was_recorded(self):
         a = self.app
         threading.Timer(4.0, lambda: setattr(a, "stop_requested", True)).start()
-        dirs = self.record(["8"], seconds="1")
+        dirs = self.record(["6"], seconds="1")
         self.assertEqual(len(dirs), 1)
         man = json.load(open(os.path.join(dirs[0], "manifest.json")))
         self.assertEqual(man["outcome"], "stopped")
-        self.assertLess(len(man["poses"]), len(rs.group_ids("8")))
+        self.assertLess(len(man["poses"]), len(rs.group_ids("6")))
         self.assertEqual(a.last_outcome, "stopped")
         self.assertEqual(self.tracker, ["stop", "start"])
 
@@ -372,7 +378,7 @@ class Focus(unittest.TestCase):
                               tracker_on=True)
             app.focus = handrec.load_focus(fp)
             app.new_visit()
-            self.assertEqual(app.selected, {"4"})
+            self.assertEqual(app.selected, set(rs.SHORT_SET))     # the quick session; focus is one tap away
             app.screen = "groups"
             app.draw_screen()
             b = {x.id: x for x in app.buttons}

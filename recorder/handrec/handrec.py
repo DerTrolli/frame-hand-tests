@@ -56,7 +56,8 @@ def light_key(sun, lamps):
     return ("S" if lamps else "A") if sun else ("C" if lamps else "D")
 POSITIONS = ("sitting", "standing")
 GROUP_TITLE = {k: t for k, t, _ in rs.GROUPS}
-BYTES_PER_S = rs.GUEST_FPS * 2 * rp.EST_BYTES_PER_FRAME     # guest capture, about 65 MB/s
+APP_FRAMES = "lit15"    # Dec 15: 30 a second plus writing made SteamVR's compositor miss deadlines; 15 is plenty
+BYTES_PER_S = 15 * 2 * rp.EST_BYTES_PER_FRAME               # guest capture at lit15, about 32 MB/s
 PROMPT_S = 6.0                                               # per shot on top of the clip: voice, pause, check
 
 
@@ -425,8 +426,9 @@ class App:
         last = int(self.settings["room"] or 0)
         self.room_n = last or 1
         self.place = f"room{self.room_n}"
-        self.selected = set(getattr(self, "focus", None) or rs.SHORT_SET)
+        self.selected = set(rs.SHORT_SET)   # the quick session; focus groups are marked and one tap away
         self.consent = None
+        self.briefed = False              # the rules for every take are said once per visit, before the first take
         self.visit_sessions = []          # session folders recorded for this person in this visit
         self.results = {}                 # group -> (kept, total, outcome)
         self.last_outcome = None
@@ -522,7 +524,7 @@ class App:
         out.append(("storage", 840, 530, 380, 150, "Storage", "and SD card"))
         free = shutil.disk_usage(self.root if os.path.isdir(self.root) else os.path.expanduser("~")).free
         people = int(free / (BYTES_PER_S * sum(group_seconds(g) for g in rs.SHORT_SET)))
-        cv.text(f, 60, 712, f"Free on the headset: {free / 1e9:.0f} GB, about {people} people with groups 1 to 5.")
+        cv.text(f, 60, 712, f"Free on the headset: {free / 1e9:.0f} GB, about {people} quick sessions.")
         return out
 
     def screen_tracker_off(self, cv):
@@ -613,7 +615,7 @@ class App:
     def screen_groups(self, cv):
         sel = [g for g, _, _ in rs.GROUPS if g in self.selected]
         mins = sum(group_minutes(g) for g in sel)
-        y = self.header(cv, "Pick the groups", f"{self.who()}. Groups 1 to 5 are the short set. Any number is fine, "
+        y = self.header(cv, "Pick the groups", f"{self.who()}. Group 1 is the quick session. The others are optional extras. Any number is fine, "
                                                "every finished group is kept.")
         out = []
         rows_n = (len(rs.GROUPS) + 3) // 4
@@ -637,7 +639,7 @@ class App:
         out.append(("sel:none", 570, 580, 200, 80, "None"))
         out.append(("done" if self.results else "consent", 60, 690, 300, 80, "Finish" if self.results else "Back"))
         if sel:
-            out.append(("go", 800, 580, 420, 190, "Start", f"{len(sel)} groups · about {fmt_min(mins)}", "on"))
+            out.append(("go", 800, 580, 420, 190, "Start", f"{len(sel)} group{'' if len(sel) == 1 else 's'} · about {fmt_min(mins)}", "on"))
         return out
 
     def screen_running(self, cv):
@@ -884,7 +886,8 @@ class App:
                 "--auto", "--guest", "--person", self.person, "--place", self.place, "--position", self.position,
                 "--consent", consent_file, "--out", out, "--no-stdin", "--no-compress", "--tracker-stopped",
                 "--leave-tracker-stopped", "--connect-timeout", "15", "--start", self.settings["start"],
-                "--pause", str(self.settings["pause"])] + (["--quiet"] if not self.settings["voice"] else []) \
+                "--pause", str(self.settings["pause"]), "--frames", APP_FRAMES] \
+            + (["--quiet"] if not self.settings["voice"] else []) + (["--brief"] if not self.briefed else []) \
             + self.recorder_args
 
     def run_groups(self, groups):
@@ -946,6 +949,7 @@ class App:
         st_path = os.path.join(out, "status.json")
         self.proc = subprocess.Popen(self.recorder_cmd(g, out, consent_file), stdout=subprocess.DEVNULL,
                                      stderr=open(os.path.join(self.rt, "recorder.log"), "a"))
+        self.briefed = True
         seq, stop_sent = None, False
         self.show_card(dict(group=g, phase="starting", shot="ref", total=len(rs.group_ids(g)), index=1), pos)
         while self.proc.poll() is None:
@@ -1192,7 +1196,7 @@ def cmd_render(args):
         app.draw_card(dict(st, phase="waiting", hint=hint), (1, 5)).png(
             os.path.join(args.out, f"card_waiting_{hint}.png"), level=6)
     sw = next(s for s in rs.SHOTS if s["id"] == "both_sweep_palms")
-    app.draw_card(dict(group="9", phase="recording", shot=sw["id"], total=6, index=2, kept=1, seconds=sw["seconds"],
+    app.draw_card(dict(group="1", phase="recording", shot=sw["id"], total=6, index=2, kept=1, seconds=sw["seconds"],
                        hands=sw["hands"], instruction=sw["text"], cue=2, cues=[c["text"] for c in sw["cues"]]),
                   (1, 1)).png(os.path.join(args.out, "card_sweep.png"), level=6)
     ids = rs.group_ids("2")

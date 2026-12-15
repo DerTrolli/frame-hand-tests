@@ -147,6 +147,20 @@ def edge_moves(stretch="Now stretch your arms out, almost straight. Same hand sh
 EDGE_MOVES = edge_moves()
 # Stretched fists cannot tilt up: they face forward, as in a punch (user, Dec 15 21:09).
 FIST_MOVES = edge_moves("Now stretch your arms out, almost straight, fists facing forward, like a slow punch.")
+# Quick session (user, Dec 15 21:17): one triangle near, then stretched out and back. About a minute a take.
+QUICK_MOVES = TRIANGLE + ("Now stretch your arms out, almost straight. Same hand shape.",
+                          "Now bring your hands back in, to half arm's length.")
+SHAPE_MOVES = ("Now make a fist with both hands, backs of the hands facing you.",
+               "Now open them, and tap thumb and index finger together, a few times.",
+               "Now point up with both index fingers.",
+               "Now show both middle fingers.",
+               "Now thumbs up with both hands.",
+               "Now open your hands again, palms facing you.")
+BRIEF = ("Before we start, a few rules for every take. Each take starts with both hands hidden behind your back. I'll "
+         "bring in one hand, then the other. Keep the hand shape I name until I name a new one. Keep your head still "
+         "and look straight ahead, except when I ask you to look around. Hands at the edge means your hand touches "
+         "the edge of your view, not past it. Don't let your hands touch, unless I ask. A high beep means the next "
+         "step. Two low beeps mean the take is done.")
 # User (Dec 15 20:39-20:41): "relaxed" and "to the sides" were unclear (read as beside the head), and the loose-hand
 # takes were too long. Short, simple moves; "outside your view" only where the hands really leave it.
 BEYOND_MOVES = ("Now reach both hands forward, arms almost straight. Palms still facing down.",
@@ -195,11 +209,10 @@ def staged(first, pose, moves, one_hand=False, where=None):
                   "fully stretched out. Keep it there and hold still."),
           ("wait", HOLD_S), ("count",), ("beep",)]
     if one_hand:
-        st[2] = ("say", st[2][1] + f" Your {other} hand stays behind your back. Keep this hand shape the whole time.")
+        st[2] = ("say", st[2][1] + f" Your {other} hand stays behind your back.")
     else:
         st += [("say", f"Great. Now bring your {other} hand into the center {other} of your view, {pose}, at the "
-                       f"same height and the same distance from the headset as your {first} hand. Hold still. "
-                       "Keep this hand shape the whole time, unless I ask for another."),
+                       f"same height and the same distance from the headset as your {first} hand. Hold still."),
                ("wait", HOLD_S), ("count",), ("beep",)]
     for m in moves:
         st += [("say", m), ("wait", MOVE_S), ("beep",)]
@@ -208,8 +221,7 @@ def staged(first, pose, moves, one_hand=False, where=None):
 
 def staged_intro(n, what, kind="Sweep"):
     """Starts with a short look around: minutes of a still head sent SteamVR to standby (Dec 15)."""
-    return (f"{kind} {n}, {what}. First, look around the room for a moment, then face forward again. Get ready. "
-            "Please keep both of your hands behind your back. Keep your head still.")
+    return f"{kind} {n}, {what}. Look around for a moment, then face forward. Hands behind your back."
 
 
 def script_texts(script):
@@ -224,6 +236,12 @@ def script_seconds(script, say_s=4.0):
 
 BOTH = {"left": "cameras", "right": "cameras"}
 SWEEPS = [  # (id, title, seconds, hands, first, intro (spoken before the clip), cues, extra)
+    ("quick_palms", "Palms", 0, BOTH, "right", staged_intro(1, "palms"),
+     staged("right", "open, palm facing you", QUICK_MOVES), {"motion": "sweep_quick"}),
+    ("quick_backs", "Backs", 0, {"left": "away", "right": "away"}, "left", staged_intro(2, "backs"),
+     staged("left", "open, back of the hand facing you", QUICK_MOVES), {"motion": "sweep_quick"}),
+    ("both_shapes", "Hand shapes", 0, BOTH, "right", staged_intro(2, "hand shapes"),
+     staged("right", "open, palm facing you", SHAPE_MOVES), {"motion": "sweep_shapes"}),
     ("both_sweep_palms", "Both palms", 0, BOTH, "right", staged_intro(1, "palms"),
      staged("right", "open, palm facing you", EDGE_MOVES), {"motion": "sweep_edges"}),
     ("both_sweep_backs", "Both backs", 0, {"left": "away", "right": "away"}, "left", staged_intro(2, "backs"),
@@ -275,34 +293,40 @@ FIRST_SET = ("ref", "r_palm", "l_palm", "r_back", "l_back", "both_palms", "both_
 # Groups for the in-headset app (recorder/handrec) and `run --group N`. Groups 1-5 are the short guest set (about 20
 # shots, report section "New Year's Eve"); 6-8 hold the rest of the sheet. Every group runs as its own session and
 # starts with its own no-hands "ref" shot, which the training needs.
-GROUPS = [
-    ("1", "Open hands", ("r_palm", "l_palm", "r_back", "l_back")),
-    ("2", "Fists, pinches", ("r_fist_back", "l_fist_back", "r_pinch", "l_pinch")),
-    ("3", "Fingers", ("r_two", "l_two", "r_relaxed", "l_relaxed")),
-    ("4", "Near and far", ("r_tips_away", "l_tips_away", "r_center", "l_center", "r_far", "l_far")),
-    ("5", "Both hands", ("both_palms", "both_backs", "both_crossed")),
-    ("6", "More fingers", ("r_middle", "l_middle", "r_three", "l_three", "r_thumb_up", "l_thumb_up", "r_half", "l_half",
-                           "r_hook", "l_hook")),
-    ("7", "Other side", ("r_cross", "l_cross", "r_cross_back", "l_cross_back", "r_pinch_back", "l_pinch_back",
-                                     "r_point", "l_point", "r_fist_face", "l_fist_face", "r_turn", "l_turn")),
-    ("8", "Hands close", ("both_mixed", "both_wide", "both_crossed_backs", "both_overlap", "both_pray", "both_folded",
-                             "both_fists", "both_tap_left", "both_tap_right", "both_cross_move", "both_cover_left",
-                             "both_cover_right", "both_away_palms_in", "both_away_backs_in", "both_fists_face",
-                             "both_clap")),
-    ("9", "Sweep both", ("both_sweep_palms", "both_sweep_backs", "both_sweep_fists", "both_sweep_beyond",
-                                 "both_sweep_use")),
-    ("10", "Sweep one", ("r_cross_palm", "l_cross_palm", "r_cross_back_sweep", "l_cross_back_sweep")),
-    ("11", "Hands cross", ("both_cross_right_first", "both_cross_left_first")),
-    ("12", "Sweep mix", ("both_sweep_palms", "both_sweep_backs", "both_sweep_beyond", "r_cross_palm", "l_cross_palm",
-                            "both_cross_right_first")),
+# Old hold groups (Dec 14 sheet): kept for `run --group h1` and older sessions; the app offers GROUPS only.
+LEGACY_GROUPS = [
+    ("h1", "Open hands", ("r_palm", "l_palm", "r_back", "l_back")),
+    ("h2", "Fists, pinches", ("r_fist_back", "l_fist_back", "r_pinch", "l_pinch")),
+    ("h3", "Fingers", ("r_two", "l_two", "r_relaxed", "l_relaxed")),
+    ("h4", "Near and far", ("r_tips_away", "l_tips_away", "r_center", "l_center", "r_far", "l_far")),
+    ("h5", "Both hands", ("both_palms", "both_backs", "both_crossed")),
+    ("h6", "More fingers", ("r_middle", "l_middle", "r_three", "l_three", "r_thumb_up", "l_thumb_up", "r_half", "l_half",
+                            "r_hook", "l_hook")),
+    ("h7", "Other side", ("r_cross", "l_cross", "r_cross_back", "l_cross_back", "r_pinch_back", "l_pinch_back",
+                          "r_point", "l_point", "r_fist_face", "l_fist_face", "r_turn", "l_turn")),
+    ("h8", "Hands close", ("both_mixed", "both_wide", "both_crossed_backs", "both_overlap", "both_pray", "both_folded",
+                           "both_fists", "both_tap_left", "both_tap_right", "both_cross_move", "both_cover_left",
+                           "both_cover_right", "both_away_palms_in", "both_away_backs_in", "both_fists_face",
+                           "both_clap")),
 ]
-SHORT_SET = ("1", "2", "3", "4", "5")
+# Short sessions (user, Dec 15 21:17; ranking from the training thread): a 3-4 minute quick session is the default,
+# the rest are optional add-ons, best value first. Moving takes beat holds; a new person or room doing only the quick
+# session beats one person doing everything.
+GROUPS = [
+    ("1", "Quick session", ("quick_palms", "quick_backs", "both_cross_right_first")),
+    ("2", "Other side", ("r_cross_palm", "l_cross_palm", "both_cross_left_first")),
+    ("3", "Near and far", ("both_sweep_use", "both_sweep_beyond")),
+    ("4", "Shapes", ("both_sweep_fists", "both_shapes")),
+    ("5", "Long sweeps", ("both_sweep_palms", "both_sweep_backs", "r_cross_back_sweep", "l_cross_back_sweep")),
+    ("6", "Hands touch", ("both_pray", "both_folded", "both_clap", "both_cover_left", "both_cover_right")),
+]
+SHORT_SET = ("1",)
 GUEST_ROLES = ("slam_left", "slam_right")   # the two lower cameras; the upper ones see the room and people
 GUEST_NODES = ("0", "3")                    # their nodes on the Frame, used when the tracker log names no roles
 GUEST_FPS = 30                              # one lit frame per group of three (HANDOVER.md, frame timing)
 BUSY_PHRASE = ("Another app is using a lot of the headset's power. Please close it, for a smooth recording and a "
                "steady picture.")
-PHRASES = (BUSY_PHRASE, "3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
+PHRASES = (BRIEF, BUSY_PHRASE, "3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
            "That was the last shot. Thank you.", "Once more, please.", "Look straight ahead. Both hands down, out of view.",
            "Group done.")
 AUTO_PAUSE_S = 4.0   # after the spoken instruction, time to get into position (user rule: no per-shot "ready")
@@ -934,11 +958,19 @@ def fifo_reader(q, path, stop):
             return
 
 
-def group_ids(key):
-    """Shot ids of a group, with the no-hands shot first."""
-    for k, _, ids in GROUPS:
+SWAP_FIRST = {"both_cross_right_first": "both_cross_left_first", "both_cross_left_first": "both_cross_right_first"}
+
+
+def group_ids(key, person=None):
+    """Shot ids of a group, with the no-hands shot first. Even person numbers (p2, p4, ...) get the crossing take with
+    the other hand first, so right-first and left-first come out about even (training thread)."""
+    for k, _, ids in GROUPS + LEGACY_GROUPS:
         if k == str(key):
-            return ["ref"] + list(ids)
+            ids = list(ids)
+            m = re.match(r"p(\d+)$", person or "")
+            if m and int(m.group(1)) % 2 == 0:
+                ids = [SWAP_FIRST.get(i, i) for i in ids]
+            return ["ref"] + ids
     raise KeyError(key)
 
 
@@ -990,7 +1022,7 @@ def run(args):
     ids = FIRST_SET if args.set == "first" else [s["id"] for s in SHOTS]
     if args.group:
         try:
-            ids = group_ids(args.group)
+            ids = group_ids(args.group, args.person)
         except KeyError:
             print(f"unknown group {args.group}", file=sys.stderr)
             return 2
@@ -1086,6 +1118,9 @@ def run(args):
         threading.Thread(target=fifo_reader, args=(q, ctl, stop), daemon=True).start()
         if not args.no_stdin:
             threading.Thread(target=reader, args=(q, sys.stdin), daemon=True).start()
+        if args.brief and not args.quiet:
+            print("   " + BRIEF, flush=True)
+            rp.speak(BRIEF)
         while args.auto:
             try:
                 cmd = q.get_nowait().strip().lower()
@@ -1198,7 +1233,9 @@ def main(argv=None):
     r.add_argument("--no-compress", action="store_true",
                    help="leave the clips unpacked (about 2x the space, far less work on the headset while it is worn)")
     r.add_argument("--quiet", action="store_true", help="no voice, beeps or countdown (tests)")
-    r.add_argument("--group", choices=[g[0] for g in GROUPS], help="one shot group (the app's groups), ref first")
+    r.add_argument("--group", choices=[g[0] for g in GROUPS + LEGACY_GROUPS],
+                   help="one shot group (the app's groups 1-6, or the old hold groups h1-h8), ref first")
+    r.add_argument("--brief", action="store_true", help="say the rules for every take once, before the first take")
     r.add_argument("--auto", action="store_true", help="hands-free: instruction, pause, 3-2-1, clip, check, next")
     r.add_argument("--pause", type=float, default=AUTO_PAUSE_S, help="--auto: seconds to get into position")
     r.add_argument("--start", choices=("timer", "hand"), default="timer",
