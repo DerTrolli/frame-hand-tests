@@ -1,0 +1,120 @@
+"""Checks for finder.py on made-up pictures: python3 -m unittest test_finder (needs numpy, opencv, torch; CPU is enough)."""
+import csv
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import finder as fd
+
+
+def fake_hand(img, cx, cy, r, right):
+    """A bright blob with a 'thumb' on one side: the side is only readable from the shape, as with real hands."""
+    import cv2
+    cv2.circle(img, (cx, cy), r, 220, -1)
+    cv2.circle(img, (cx + (r if right else -r), cy - r // 2), max(2, r // 2), 220, -1)
+
+
+class Pieces(unittest.TestCase):
+    def test_targets_and_decode_round_trip(self):
+        import torch
+        pos = [[0.25, 0.25, 0.5, 0.5, 1], [0.6, 0.7, 0.7, 0.9, 0]]
+        heat, reg, side, pm, sm, ign = fd.targets(pos, [[0.0, 0.0, 0.1, 0.1]], 128)
+        self.assertEqual(int(pm.sum()), 2)
+        self.assertEqual(ign[0, 0], 1)
+        out = np.concatenate([np.where(pm > 0, 8.0, -8.0)[None], np.where(side > 0, 8.0, -8.0)[None], reg])[None]
+        dets = fd.decode(torch.from_numpy(out.astype(np.float32)), 0.5)[0]
+        self.assertEqual(len(dets), 2)
+        for d in dets:
+            want = next(p for p in pos if (d[5] > 0.5) == (p[4] == 1))
+            np.testing.assert_allclose(d[:4], want[:4], atol=0.01)
+        self.assertEqual(fd.score_frame(dets, pos, []), (2, 0, 0, 2, 2))
+        self.assertEqual(fd.score_frame([[0.0, 0.0, 0.08, 0.08, 0.9, 0.5]], pos, [[0.0, 0.0, 0.1, 0.1]]), (0, 2, 0, 0, 0))
+        self.assertEqual(fd.score_frame([[0.8, 0.1, 0.9, 0.2, 0.9, 0.5]], pos, [])[2], 1)
+
+    def test_mirror_swaps_the_side(self):
+        class Rng:                       # always mirror, no turn, no zoom, no shift, no blur
+            def random(self):
+                return 0.0
+            def uniform(self, a, b, n=None):
+                return np.zeros(n) if n else (1.0 if (a, b) in ((0.8, 1.25), (0.6, 1.5), (0.7, 1.4)) else 0.0)
+            def choice(self, v):
+                return 3
+            def normal(self, m, s, shape):
+                return np.zeros(shape)
+        img = np.zeros((64, 64), np.uint8)
+        img[10:20, 8:16] = 200
+        x, pos, ign = fd.augment(img, [[8 / 64, 10 / 64, 16 / 64, 20 / 64, 0]], [], Rng())
+        self.assertEqual(pos[0][4], 1)
+        np.testing.assert_allclose(pos[0][:4], [48 / 64, 10 / 64, 56 / 64, 20 / 64], atol=0.02)
+        self.assertGreater(x[12:18, 50:54].mean(), 0.5)
+
+    def test_split_is_stable(self):
+        v = [fd.is_val("20261214_214317_C_sitting-g1", t) for t in ("r_palm", "l_palm", "both_wide", "ref", "r_back")]
+        self.assertEqual(v, [fd.is_val("20261214_214317_C_sitting-g1", t) for t in ("r_palm", "l_palm", "both_wide", "ref", "r_back")])
+
+
+class EndToEnd(unittest.TestCase):
+    def test_prepare_then_train_learns_made_up_hands(self):
+        rng = np.random.default_rng(0)
+        with tempfile.TemporaryDirectory() as td:
+            shots, boxes, cache, run = [os.path.join(td, n) for n in ("shots", "boxes", "cache", "run")]
+            w = h = 256
+            rows_sum = []
+            for s in range(2):
+                session = f"20261214_00000{s}_C_test-g{s + 1}"
+                os.makedirs(os.path.join(boxes, session))
+                for t in range(12):
+                    hands = {} if t == 0 else ({"right": "cameras"} if t % 2 else {"left": "cameras"})
+                    take = "ref" if t == 0 else f"{'r' if t % 2 else 'l'}_pose{t}"
+                    d = os.path.join(shots, session, take)
+                    os.makedirs(d)
+                    rows, lines = [], []
+                    with open(os.path.join(d, "cam3.raw"), "wb") as f:
+                        for i in range(16):
+                            img = rng.integers(20, 90, (h, w)).astype(np.uint8)
+                            img[200:210, :] = 230                                    # a bright strip that is not a hand
+                            bx = []
+                            if hands:
+                                r = int(rng.integers(12, 22))
+                                cx, cy = int(rng.integers(40, 216)), int(rng.integers(40, 170))
+                                fake_hand(img, cx, cy, r, "right" in hands)
+                                bx = [dict(box=[cx - 1.6 * r, cy - 1.1 * r, cx + 1.6 * r, cy + 1.1 * r], score=0.3, role="hand",
+                                           track=0, side=next(iter(hands)))]
+                            rows.append(("3", i, i * 11_000_000, w, h, f.tell()))
+                            f.write(img.tobytes())
+                            lines.append(dict(node="3", role="slam_left", frame=i, seq=i, timestamp_ns=0, width=w, height=h,
+                                              boxes=bx if i != 5 else [], raw=[[0, 195, 60, 215, 0.2]]))
+                    with open(os.path.join(d, "frames.csv"), "w", newline="") as f:
+                        wr = csv.writer(f)
+                        wr.writerow(["node", "seq", "timestamp_ns", "width", "height", "file_offset"])
+                        wr.writerows(rows)
+                    with open(os.path.join(boxes, session, take + ".jsonl"), "w") as f:
+                        f.write("\n".join(json.dumps(x) for x in lines) + "\n")
+                    rows_sum.append(dict(session=session, take=take, hands=hands, cameras={}))
+            with open(os.path.join(boxes, "summary.json"), "w") as f:
+                json.dump(rows_sum, f)
+            self.assertEqual(fd.main(["prepare", shots, boxes, "--out", cache, "--size", "128"]), 0)
+            with open(os.path.join(cache, "index.json")) as f:
+                idx = json.load(f)
+            by = {(t["session"][-2:], t["take"]): t["frames"] for t in idx["takes"]}
+            self.assertEqual(by[("g1", "ref")], 16)
+            self.assertEqual(by[("g1", "r_pose1")], 15)              # the frame whose hand has no box is left out
+            self.assertEqual(fd.main(["train", cache, "--out", run, "--epochs", "14", "--batch", "32", "--workers", "0",
+                                      "--eval-every", "7", "--lr", "0.004", "--device", "cpu"]), 0)
+            with open(os.path.join(run, "metrics.json")) as f:
+                m = json.load(f)
+            c = m["check"]
+            self.assertGreater(c["recall"], 0.8, c)
+            self.assertGreater(c["precision"], 0.8, c)
+            self.assertGreater(c["side_acc"], 0.8, c)
+            self.assertTrue(os.path.exists(os.path.join(run, "best.pt")))
+            self.assertTrue(os.path.exists(os.path.join(run, "check_0.jpg")))
+
+
+if __name__ == "__main__":
+    unittest.main()

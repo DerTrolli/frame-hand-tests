@@ -1,0 +1,510 @@
+#!/usr/bin/env python3
+"""Round 1 of the Frame's own hand finder: a small network that marks each hand in a camera picture and says
+left or right. Trained on the PC from the teacher's boxes (owl_label.py); the headset only ever runs the result.
+
+    prepare  recordings + teacher boxes -> small training pictures in a cache folder (once per label set)
+    train    cache -> model (best.pt, model.onnx), metrics.json, sheets with predictions to look at
+
+What the numbers mean: the model is scored on takes it never saw in training (every fifth take), against the TEACHER's
+boxes, not against hand-checked truth. Left/right is scored on one-hand shots only, where the shot sheet knows the side.
+
+    python3 finder.py prepare /var/home/trolli/hand-shots /var/home/trolli/hand-boxes --out /var/home/trolli/hand-cache
+    python3 finder.py train /var/home/trolli/hand-cache --out /var/home/trolli/hand-runs/r1
+"""
+import argparse
+import json
+import math
+import os
+import sys
+import time
+import zlib
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+STRIDE = 8
+SIDES = {"left": 0, "right": 1}
+
+
+# --------------------------------------------------------------------------
+# prepare
+# --------------------------------------------------------------------------
+def frame_labels(line, want):
+    """One owl_label line -> (hand boxes [x0, y0, x1, y1, side] in 0..1, ignore boxes) or None if the frame is unusable.
+    Usable: every hand of the shot has a kept box. Everything else the teacher saw becomes an 'ignore' area: the
+    model is neither rewarded nor punished there (resting hand in the lap, flickering boxes)."""
+    import autolabel as al
+    w, h = line["width"], line["height"]
+    hands = [b for b in line["boxes"] if b["role"] == "hand"]
+    if len(hands) != want:
+        return None
+    norm = lambda b: [b[0] / w, b[1] / h, b[2] / w, b[3] / h]
+    pos = [norm(b["box"]) + [SIDES.get(b.get("side"), -1)] for b in hands]
+    ign = [norm(b["box"]) for b in line["boxes"] if b["role"] != "hand"]
+    ign += [norm(r) for r in line.get("raw", []) if all(al.iou(r, b["box"]) < 0.3 for b in hands)]
+    return pos, ign
+
+
+def prepare(a):
+    import cv2
+    import autolabel as al
+    with open(os.path.join(a.boxes, "summary.json")) as f:
+        rows = json.load(f)
+    os.makedirs(a.out, exist_ok=True)
+    index, total, skipped = [], 0, 0
+    for n, r in enumerate(sorted(rows, key=lambda r: (r["session"], r["take"])), 1):
+        tdir = os.path.join(a.shots, r["session"], r["take"])
+        jpath = os.path.join(a.boxes, r["session"], r["take"].replace("/", "_") + ".jsonl")
+        if not (os.path.isfile(jpath) and os.path.isfile(os.path.join(tdir, "frames.csv"))):
+            print(f"[{n}/{len(rows)}] missing files for {r['session']} {r['take']}", flush=True)
+            continue
+        idx = al.read_index(tdir)
+        want = len(r["hands"])
+        imgs, labels, clips = [], [], {}
+        try:
+            with open(jpath) as f:
+                for raw in f:
+                    line = json.loads(raw)
+                    lab = frame_labels(line, want)
+                    if lab is None:
+                        skipped += 1
+                        continue
+                    node = line["node"]
+                    if node not in clips:
+                        clips[node] = al.Clip(tdir, node)
+                    _, _, w, h, off = idx[node][line["frame"]]
+                    im = clips[node].frame(w, h, off)
+                    if im is None:
+                        skipped += 1
+                        continue
+                    imgs.append(cv2.resize(im, (a.size, a.size), interpolation=cv2.INTER_AREA))
+                    labels.append(dict(pos=lab[0], ign=lab[1], role=line["role"], frame=line["frame"]))
+        finally:
+            for c in clips.values():
+                c.close()
+        if not imgs:
+            print(f"[{n}/{len(rows)}] {r['session']} {r['take']}: no usable frame", flush=True)
+            continue
+        name = f"{r['session']}__{r['take'].replace('/', '_')}.npz"
+        np.savez(os.path.join(a.out, name), imgs=np.stack(imgs), labels=json.dumps(labels))
+        index.append(dict(file=name, session=r["session"], take=r["take"], hands=r["hands"], frames=len(imgs)))
+        total += len(imgs)
+        print(f"[{n}/{len(rows)}] {r['session']} {r['take']}: {len(imgs)} frames", flush=True)
+    with open(os.path.join(a.out, "index.json"), "w") as f:
+        json.dump(dict(size=a.size, takes=index), f, indent=1)
+    print(f"done: {total} frames from {len(index)} takes in {a.out} ({skipped} frames skipped: a hand without a box)")
+    return 0 if total else 1
+
+
+# --------------------------------------------------------------------------
+# data
+# --------------------------------------------------------------------------
+def is_val(session, take):
+    """Every fifth take, chosen by name so that the split never changes between runs."""
+    return zlib.crc32(f"{session}/{take}".encode()) % 5 == 0
+
+
+def load_cache(cache, only=None):
+    with open(os.path.join(cache, "index.json")) as f:
+        index = json.load(f)
+    items = []
+    for t in index["takes"]:
+        if only and not any(s in t["session"] for s in only):
+            continue
+        z = np.load(os.path.join(cache, t["file"]))
+        labels = json.loads(str(z["labels"]))
+        imgs = z["imgs"]
+        for k, lab in enumerate(labels):
+            items.append(dict(img=imgs[k], pos=lab["pos"], ign=lab["ign"], session=t["session"], take=t["take"],
+                              role=lab["role"], val=is_val(t["session"], t["take"])))
+    return index["size"], items
+
+
+def warp_boxes(boxes, m, size):
+    """Axis-aligned boxes (0..1) through a 2x3 pixel transform; returns (new box, kept fraction of its area) pairs."""
+    out = []
+    for b in boxes:
+        x0, y0, x1, y1 = [v * size for v in b[:4]]
+        pts = np.array([[x0, y0, 1], [x1, y0, 1], [x1, y1, 1], [x0, y1, 1]], np.float32) @ m.T
+        nx0, ny0, nx1, ny1 = pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max()
+        full = max(1e-6, (nx1 - nx0) * (ny1 - ny0))
+        cx0, cy0, cx1, cy1 = max(0, nx0), max(0, ny0), min(size, nx1), min(size, ny1)
+        frac = max(0, cx1 - cx0) * max(0, cy1 - cy0) / full
+        out.append(([cx0 / size, cy0 / size, cx1 / size, cy1 / size] + list(b[4:]), frac))
+    return out
+
+
+def augment(img, pos, ign, rng):
+    """Mirror (left and right swap with it), small turn/zoom/shift, brightness, contrast curve, noise, blur."""
+    import cv2
+    size = img.shape[0]
+    pos, ign = [list(p) for p in pos], [list(g) for g in ign]
+    if rng.random() < 0.5:
+        img = img[:, ::-1]
+        pos = [[1 - p[2], p[1], 1 - p[0], p[3], {0: 1, 1: 0}.get(p[4], -1)] for p in pos]
+        ign = [[1 - g[2], g[1], 1 - g[0], g[3]] for g in ign]
+    ang, sc = rng.uniform(-15, 15), rng.uniform(0.8, 1.25)
+    m = cv2.getRotationMatrix2D((size / 2, size / 2), ang, sc)
+    m[:, 2] += rng.uniform(-0.08, 0.08, 2) * size
+    img = cv2.warpAffine(np.ascontiguousarray(img), m, (size, size), flags=cv2.INTER_LINEAR, borderValue=0)
+    m = m.astype(np.float32)
+    ign = [b for b, frac in warp_boxes(ign, m, size) if frac > 0.05]
+    new_pos = []
+    for b, frac in warp_boxes(pos, m, size):
+        if frac >= 0.6:
+            new_pos.append(b)
+        elif frac > 0.05:
+            ign.append(b[:4])            # a hand mostly pushed out of the picture: do not judge that spot
+    x = img.astype(np.float32) / 255.0
+    x = np.clip(x * rng.uniform(0.6, 1.5), 0, 1) ** rng.uniform(0.7, 1.4)
+    if rng.random() < 0.3:
+        k = int(rng.choice([3, 5]))
+        x = cv2.GaussianBlur(x, (k, k), 0)
+    x = np.clip(x + rng.normal(0, rng.uniform(0, 0.025), x.shape).astype(np.float32), 0, 1)
+    return x, new_pos, ign
+
+
+def targets(pos, ign, size):
+    """Training targets on the output grid: heat (1), side (1), box size and centre offset (4), and their masks."""
+    g = size // STRIDE
+    heat = np.zeros((g, g), np.float32)
+    reg = np.zeros((4, g, g), np.float32)
+    side = np.zeros((g, g), np.float32)
+    pos_mask = np.zeros((g, g), np.float32)
+    side_mask = np.zeros((g, g), np.float32)
+    ignore = np.zeros((g, g), np.float32)
+    for b in ign:
+        x0, y0, x1, y1 = [int(np.clip(v * g, 0, g)) for v in (b[0], b[1], b[2] + 1.0 / g, b[3] + 1.0 / g)]
+        ignore[y0:y1, x0:x1] = 1
+    ys, xs = np.mgrid[0:g, 0:g].astype(np.float32)
+    for b in pos:
+        cx, cy = (b[0] + b[2]) / 2 * g, (b[1] + b[3]) / 2 * g
+        bw, bh = max(1e-3, (b[2] - b[0]) * g), max(1e-3, (b[3] - b[1]) * g)
+        ix, iy = int(np.clip(cx, 0, g - 1)), int(np.clip(cy, 0, g - 1))
+        sigma = max(0.8, 0.18 * math.sqrt(bw * bh))
+        heat = np.maximum(heat, np.exp(-((xs - ix) ** 2 + (ys - iy) ** 2) / (2 * sigma * sigma)))
+        ignore[max(0, iy - 1):iy + 2, max(0, ix - 1):ix + 2] = 0
+        pos_mask[iy, ix] = 1
+        reg[:, iy, ix] = (math.log(bw), math.log(bh), cx - ix - 0.5, cy - iy - 0.5)
+        if b[4] in (0, 1):
+            side[iy, ix], side_mask[iy, ix] = b[4], 1
+    return heat, reg, side, pos_mask, side_mask, ignore
+
+
+def make_dataset(items, size, train, seed):
+    import torch
+
+    class DS(torch.utils.data.Dataset):
+        def __len__(self):
+            return len(items)
+
+        def __getitem__(self, i):
+            it = items[i]
+            if train:
+                rng = np.random.default_rng((seed, i, int(torch.randint(0, 2 ** 31, (1,)).item())))
+                x, pos, ign = augment(it["img"], it["pos"], it["ign"], rng)
+            else:
+                x, pos, ign = it["img"].astype(np.float32) / 255.0, it["pos"], it["ign"]
+            t = targets(pos, ign, size)
+            return (torch.from_numpy(np.ascontiguousarray(x))[None],) + tuple(torch.from_numpy(v) for v in t) + (i,)
+
+    return DS()
+
+
+# --------------------------------------------------------------------------
+# model
+# --------------------------------------------------------------------------
+def build_model(width=1.0):
+    import torch.nn as nn
+    import torch.nn.functional as F
+
+    def c(v):
+        return max(8, int(round(v * width / 8)) * 8)
+
+    def conv(i, o, s=1):
+        return nn.Sequential(nn.Conv2d(i, o, 3, s, 1, bias=False), nn.BatchNorm2d(o), nn.ReLU6(inplace=True))
+
+    def ds(i, o, s=1):
+        return nn.Sequential(nn.Conv2d(i, i, 3, s, 1, groups=i, bias=False), nn.BatchNorm2d(i), nn.ReLU6(inplace=True),
+                             nn.Conv2d(i, o, 1, bias=False), nn.BatchNorm2d(o), nn.ReLU6(inplace=True))
+
+    class Finder(nn.Module):
+        """Input: grey picture 1 x S x S in 0..1. Output: 6 x S/8 x S/8 = hand heat, side (right), log w, log h, dx, dy."""
+
+        def __init__(self):
+            super().__init__()
+            self.s2 = conv(1, c(16), 2)
+            self.s4 = nn.Sequential(ds(c(16), c(32), 2), ds(c(32), c(32)))
+            self.s8 = nn.Sequential(ds(c(32), c(64), 2), ds(c(64), c(64)), ds(c(64), c(64)))
+            self.s16 = nn.Sequential(ds(c(64), c(128), 2), ds(c(128), c(128)), ds(c(128), c(128)), ds(c(128), c(128)))
+            self.s32 = nn.Sequential(ds(c(128), c(128), 2), ds(c(128), c(128)))
+            self.l16 = nn.Conv2d(c(128), c(64), 1)
+            self.l32 = nn.Conv2d(c(128), c(64), 1)
+            self.mix = nn.Sequential(ds(c(64), c(64)), ds(c(64), c(64)))
+            self.head = nn.Conv2d(c(64), 6, 1)
+            nn.init.constant_(self.head.bias, 0)
+            self.head.bias.data[0] = -4.0          # start with "no hand anywhere"
+
+        def forward(self, x):
+            f8 = self.s8(self.s4(self.s2(x)))
+            f16 = self.s16(f8)
+            f32 = self.s32(f16)
+            up = lambda t: F.interpolate(t, size=f8.shape[-2:], mode="nearest")
+            return self.head(self.mix(f8 + up(self.l16(f16)) + up(self.l32(f32))))
+
+    return Finder()
+
+
+def loss_fn(out, heat, reg, side, pos_mask, side_mask, ignore):
+    import torch
+    import torch.nn.functional as F
+    out = out.float()
+    p = torch.sigmoid(out[:, 0]).clamp(1e-4, 1 - 1e-4)
+    is_pos = heat.eq(1) & pos_mask.bool()
+    keep = 1 - ignore
+    pos_l = -(torch.log(p) * (1 - p) ** 2) * is_pos
+    neg_l = -(torch.log(1 - p) * p ** 2 * (1 - heat) ** 4) * (~is_pos) * keep
+    npos = pos_mask.sum().clamp(min=1)
+    l_heat = (pos_l.sum() + neg_l.sum()) / npos
+    l_reg = (F.l1_loss(out[:, 2:6], reg, reduction="none") * pos_mask[:, None]).sum() / npos
+    l_side = (F.binary_cross_entropy_with_logits(out[:, 1], side, reduction="none") * side_mask).sum() / side_mask.sum().clamp(min=1)
+    return l_heat + 0.5 * l_reg + l_side, dict(heat=float(l_heat), reg=float(l_reg), side=float(l_side))
+
+
+def decode(out, thr, top=4):
+    """Network output (B x 6 x g x g, torch) -> per picture a list of [x0, y0, x1, y1, score, p_right] in 0..1."""
+    import torch
+    import torch.nn.functional as F
+    out = out.float()
+    p = torch.sigmoid(out[:, 0])
+    peak = (F.max_pool2d(p[:, None], 3, 1, 1)[:, 0] == p) & (p >= thr)
+    g = p.shape[-1]
+    res = []
+    for b in range(p.shape[0]):
+        ys, xs = torch.nonzero(peak[b], as_tuple=True)
+        sc = p[b, ys, xs]
+        order = torch.argsort(sc, descending=True)[:top]
+        dets = []
+        for k in order.tolist():
+            y, x = int(ys[k]), int(xs[k])
+            lw, lh, dx, dy = out[b, 2:6, y, x].tolist()
+            cx, cy, bw, bh = x + 0.5 + dx, y + 0.5 + dy, math.exp(min(lw, 6)), math.exp(min(lh, 6))
+            dets.append([(cx - bw / 2) / g, (cy - bh / 2) / g, (cx + bw / 2) / g, (cy + bh / 2) / g, float(sc[k]),
+                         float(torch.sigmoid(out[b, 1, y, x]))])
+        res.append(dets)
+    return res
+
+
+# --------------------------------------------------------------------------
+# scoring
+# --------------------------------------------------------------------------
+def inside(cx, cy, b):
+    return b[0] <= cx <= b[2] and b[1] <= cy <= b[3]
+
+
+def score_frame(dets, pos, ign):
+    """Counts for one picture: hands found, hands missed, false boxes, side right, side judged."""
+    used, tp, fp, side_ok, side_n = set(), 0, 0, 0, 0
+    for d in dets:
+        cx, cy = (d[0] + d[2]) / 2, (d[1] + d[3]) / 2
+        hit = next((k for k, b in enumerate(pos) if k not in used and inside(cx, cy, b)), None)
+        if hit is not None:
+            used.add(hit)
+            tp += 1
+            if pos[hit][4] in (0, 1):
+                side_n += 1
+                side_ok += int((d[5] >= 0.5) == (pos[hit][4] == 1))
+        elif not any(inside(cx, cy, b) for b in list(ign) + [p[:4] for p in pos]):
+            fp += 1
+    return tp, len(pos) - tp, fp, side_ok, side_n
+
+
+def evaluate(model, items, size, device, thrs, batch=64):
+    import torch
+    model.eval()
+    outs = []
+    with torch.no_grad():
+        for k in range(0, len(items), batch):
+            x = torch.from_numpy(np.stack([it["img"] for it in items[k:k + batch]])).float().div(255)[:, None].to(device)
+            outs.append(model(x).float().cpu())
+    out = torch.cat(outs) if outs else None
+    table = {}
+    for thr in thrs:
+        dets = decode(out, thr) if out is not None else []
+        tot = dict(tp=0, fn=0, fp=0, side_ok=0, side_n=0, frames=0, empty_frames=0, empty_alarm=0)
+        groups = {}
+        for it, d in zip(items, dets):
+            tp, fn, fp, so, sn = score_frame(d, it["pos"], it["ign"])
+            g = groups.setdefault(it["session"].split("_", 2)[-1], dict(tp=0, fn=0, fp=0, side_ok=0, side_n=0, frames=0))
+            for t in (tot, g):
+                t["tp"] += tp; t["fn"] += fn; t["fp"] += fp; t["side_ok"] += so; t["side_n"] += sn; t["frames"] += 1
+            if not it["pos"]:
+                tot["empty_frames"] += 1
+                tot["empty_alarm"] += int(fp > 0)
+        for t in [tot] + list(groups.values()):
+            t["recall"] = round(t["tp"] / max(1, t["tp"] + t["fn"]), 4)
+            t["precision"] = round(t["tp"] / max(1, t["tp"] + t["fp"]), 4)
+            t["side_acc"] = round(t["side_ok"] / max(1, t["side_n"]), 4)
+        tot["f1"] = round(2 * tot["recall"] * tot["precision"] / max(1e-9, tot["recall"] + tot["precision"]), 4)
+        tot["groups"] = groups
+        table[str(thr)] = tot
+    return table, out
+
+
+def sheets(path, items, out, thr, size, n=48, seed=0):
+    import cv2
+    rng = np.random.default_rng(seed)
+    pick = sorted(rng.choice(len(items), size=min(n, len(items)), replace=False).tolist())
+    dets = decode(out[pick], thr)
+    pics = []
+    for i, d in zip(pick, dets):
+        it = items[i]
+        o = cv2.cvtColor(cv2.resize(it["img"], (384, 384)), cv2.COLOR_GRAY2BGR)
+        px = lambda b: tuple(int(v * 384) for v in b[:4])
+        for b in it["ign"]:
+            x0, y0, x1, y1 = px(b)
+            cv2.rectangle(o, (x0, y0), (x1, y1), (110, 110, 110), 1)
+        for b in it["pos"]:
+            x0, y0, x1, y1 = px(b)
+            cv2.rectangle(o, (x0, y0), (x1, y1), (255, 255, 255), 1)
+        for b in d:
+            x0, y0, x1, y1 = px(b)
+            col = (255, 160, 0) if b[5] >= 0.5 else (0, 200, 255)
+            cv2.rectangle(o, (x0, y0), (x1, y1), col, 2)
+            cv2.putText(o, f"{'R' if b[5] >= 0.5 else 'L'} {b[4]:.2f}", (x0, max(12, y0 - 3)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, col, 1)
+        cv2.putText(o, f"{it['session'][-10:]} {it['take']} {it['role'][5:]}", (4, 380), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (255, 255, 255), 1)
+        pics.append(o)
+    for k in range(0, len(pics), 24):
+        chunk = pics[k:k + 24] + [np.zeros_like(pics[0])] * (-len(pics[k:k + 24]) % 6)
+        cv2.imwrite(f"{path}_{k // 24}.jpg", np.vstack([np.hstack(chunk[r:r + 6]) for r in range(0, len(chunk), 6)]),
+                    [cv2.IMWRITE_JPEG_QUALITY, 80])
+
+
+# --------------------------------------------------------------------------
+# train
+# --------------------------------------------------------------------------
+def train(a):
+    import torch
+    try:
+        import cv2
+        cv2.setNumThreads(0)
+    except ImportError:
+        pass
+    torch.manual_seed(a.seed)
+    np.random.seed(a.seed)
+    os.makedirs(a.out, exist_ok=True)
+    size, items = load_cache(a.cache, a.sessions)
+    tr = [it for it in items if not it["val"]]
+    va = [it for it in items if it["val"]]
+    if not tr or not va:
+        print(f"not enough data: {len(tr)} training and {len(va)} check pictures", file=sys.stderr)
+        return 1
+    device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    model = build_model(a.width).to(device)
+    params = sum(p.numel() for p in model.parameters())
+    print(f"{len(tr)} training pictures, {len(va)} check pictures (takes never trained on), picture {size} px, "
+          f"{params / 1e3:.0f}k weights, {device}", flush=True)
+    dl = torch.utils.data.DataLoader(make_dataset(tr, size, True, a.seed), batch_size=a.batch, shuffle=True, drop_last=len(tr) > a.batch,
+                                     num_workers=a.workers, persistent_workers=a.workers > 0, pin_memory=device == "cuda")
+    opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
+    steps = max(1, a.epochs * len(dl))
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=steps, pct_start=0.1)
+    scaler = torch.amp.GradScaler(device, enabled=device == "cuda")
+    thrs = (0.2, 0.3, 0.4, 0.5, 0.6)
+    best, history, t0 = None, [], time.time()
+    for ep in range(1, a.epochs + 1):
+        model.train()
+        agg, nb = {}, 0
+        for x, heat, reg, side, pm, sm, ign, _ in dl:
+            x, heat, reg, side, pm, sm, ign = [t.to(device, non_blocking=True) for t in (x, heat, reg, side, pm, sm, ign)]
+            with torch.autocast(device, enabled=device == "cuda"):
+                out = model(x)
+            loss, parts = loss_fn(out, heat, reg, side, pm, sm, ign)
+            opt.zero_grad(set_to_none=True)
+            scaler.scale(loss).backward()
+            scaler.unscale_(opt)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
+            scaler.step(opt)
+            scaler.update()
+            sched.step()
+            for k, v in parts.items():
+                agg[k] = agg.get(k, 0.0) + v
+            nb += 1
+        row = dict(epoch=ep, **{k: round(v / max(1, nb), 4) for k, v in agg.items()}, minutes=round((time.time() - t0) / 60, 1))
+        if ep % a.eval_every == 0 or ep == a.epochs:
+            table, _ = evaluate(model, va, size, device, thrs)
+            thr, m = max(table.items(), key=lambda kv: kv[1]["f1"])
+            # one number to pick the epoch: finding hands counts fully, naming the side half (later epoch wins a tie)
+            row.update(thr=float(thr), recall=m["recall"], precision=m["precision"], side_acc=m["side_acc"], f1=m["f1"],
+                       pick=round(m["f1"] + 0.5 * m["side_acc"], 4))
+            if best is None or row["pick"] >= best["pick"]:
+                best = dict(row)
+                torch.save(dict(model=model.state_dict(), width=a.width, size=size, thr=float(thr)), os.path.join(a.out, "best.pt"))
+        history.append(row)
+        print(json.dumps(row), flush=True)
+        with open(os.path.join(a.out, "history.json"), "w") as f:
+            json.dump(history, f, indent=1)
+    ck = torch.load(os.path.join(a.out, "best.pt"), map_location=device)
+    model.load_state_dict(ck["model"])
+    table, out = evaluate(model, va, size, device, thrs)
+    train_table, _ = evaluate(model, tr[:: max(1, len(tr) // 3000)], size, device, (ck["thr"],))
+    sheets(os.path.join(a.out, "check"), va, out, ck["thr"], size, seed=a.seed)
+    model.eval().cpu()
+    x1 = torch.rand(1, 1, size, size)
+    torch.set_num_threads(1)
+    with torch.no_grad():
+        for _ in range(3):
+            model(x1)
+        t = time.time()
+        for _ in range(20):
+            model(x1)
+    cpu_ms = round((time.time() - t) / 20 * 1000, 2)
+    onnx_note = "written"
+    try:
+        torch.onnx.export(model, x1, os.path.join(a.out, "model.onnx"), input_names=["image"], output_names=["out"], opset_version=17,
+                          dynamo=False)
+    except Exception as e:
+        onnx_note = f"not written: {e!r}"
+    metrics = dict(best_epoch=best["epoch"], threshold=ck["thr"], check=table[str(ck["thr"])], check_by_threshold=table,
+                   train_sample=train_table[str(ck["thr"])], weights=params, picture=size, pc_cpu_ms_one_thread=cpu_ms,
+                   training_pictures=len(tr), check_pictures=len(va), onnx=onnx_note, minutes=round((time.time() - t0) / 60, 1),
+                   args={k: v for k, v in vars(a).items() if k != "fn"})
+    with open(os.path.join(a.out, "metrics.json"), "w") as f:
+        json.dump(metrics, f, indent=1)
+    m = metrics["check"]
+    print(f"done: best epoch {best['epoch']}, threshold {ck['thr']}: finds {m['recall'] * 100:.1f}% of the teacher's hands, "
+          f"{m['precision'] * 100:.1f}% of its boxes are hands, side right in {m['side_acc'] * 100:.1f}% of one-hand shots, "
+          f"false alarm in {m['empty_alarm']}/{m['empty_frames']} no-hands pictures. {params / 1e3:.0f}k weights, "
+          f"{cpu_ms} ms per picture on one PC core. onnx {onnx_note}. Results: {a.out}")
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("prepare")
+    p.add_argument("shots")
+    p.add_argument("boxes")
+    p.add_argument("--out", required=True)
+    p.add_argument("--size", type=int, default=384)
+    p.set_defaults(fn=prepare)
+    t = sub.add_parser("train")
+    t.add_argument("cache")
+    t.add_argument("--out", required=True)
+    t.add_argument("--sessions", nargs="*", help="only sessions whose name contains one of these")
+    t.add_argument("--epochs", type=int, default=60)
+    t.add_argument("--batch", type=int, default=64)
+    t.add_argument("--lr", type=float, default=2e-3)
+    t.add_argument("--width", type=float, default=1.0)
+    t.add_argument("--workers", type=int, default=8)
+    t.add_argument("--eval-every", type=int, default=5)
+    t.add_argument("--seed", type=int, default=1)
+    t.add_argument("--device", default=None)
+    t.set_defaults(fn=train)
+    a = ap.parse_args(argv)
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
