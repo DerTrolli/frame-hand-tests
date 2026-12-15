@@ -332,6 +332,26 @@ tt install trolli-tab --from "$T/kit091.tar.gz"
 check "tab: reports the kit's own version, not component.conf's" '[ "$RC" = 0 ] && echo "$OUT" | grep -q "Trolli Tools tab installed (0.9.1)"'
 tt list
 check "tab: a kit built elsewhere offers no bogus update" 'echo "$OUT" | grep -q "^trolli-tab .*installed 0.9.1$"'
+# Reinstalling the same kit over a folder with leftovers (old voice file, old sums, a stray
+# handrec.new) while the shell sits inside that folder: the result is exactly the kit.
+mkdir -p "$H/voice" "$H.new/x"; echo old >"$H/voice/old.wav"; echo stale >"$H/SHA256SUMS"
+OUT="$(cd "$H" && bash "$TT_ROOT/trolli-tools" install trolli-tab --from "$T/kit091.tar.gz" 2>&1)"; RC=$?
+check "tab: reinstall from inside the folder leaves exactly the kit" '[ "$RC" = 0 ] && [ ! -e "$H/voice/old.wav" ] && [ ! -e "$H.new" ] && cmp -s "$K/SHA256SUMS" "$H/SHA256SUMS" && [ "$(find "$H" -type f | wc -l)" = 5 ]'
+check "tab: install reports the checked file count" 'echo "$OUT" | grep -q "installed in .* (4 files, checksums OK)"'
+mkdir -p "$T/gone"; cp "$T/kit091.tar.gz" "$T/gone/kit.tar.gz"
+OUT="$(cd "$T/gone" && rm -rf "$T/gone" && bash "$TT_ROOT/trolli-tools" install trolli-tab --from kit.tar.gz 2>&1)"; RC=$?
+check "tab: relative --from in a deleted folder explains itself" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "folder no longer exists"'
+mkdir -p "$T/gone2"
+OUT="$(cd "$T/gone2" && rm -rf "$T/gone2" && bash "$TT_ROOT/trolli-tools" install trolli-tab --from "$T/kit091.tar.gz" 2>&1)"; RC=$?
+check "tab: full --from path works from a deleted folder" '[ "$RC" = 0 ] && cmp -s "$K/SHA256SUMS" "$H/SHA256SUMS"'
+# A kit whose install.sh changes its own files is caught.
+printf '#!/bin/sh
+echo extra >"$(dirname "$0")/extra.txt"
+' >"$K/install.sh"
+(cd "$K" && sha256sum VERSION trolli-tab install.sh uninstall.sh >SHA256SUMS)
+tar -czf "$T/kitbad.tar.gz" -C "$T/p/tab" hand-rec-kit-0.3
+tt install trolli-tab --from "$T/kitbad.tar.gz"
+check "tab: install that does not match the kit fails loudly" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "INSTALL CHECK FAILED: 5 files installed, the kit has 4"'
 tt uninstall trolli-tab
 check "tab: uninstall closes it, runs the kit uninstall, removes files" '[ "$RC" = 0 ] && grep -q "^trolli-tab stop$" "$FAKE_NET/tab.log" && grep -q "^kit-uninstall" "$FAKE_NET/tab.log" && [ ! -e "$H" ]'
 teardown

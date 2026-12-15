@@ -184,7 +184,7 @@ run_adapter() {  # run_adapter ID SCRIPT TMPDIR [args]
   mkdir -p "$STATE/$id"
   TT_STATE="$STATE/$id" TT_PAYLOAD="$tmp/payload" TT_VERSION="$(latest_version "$id")" \
     TT_INSTALLED="$(installed_ids | tr '\n' ' ')" TT_TOKEN="${TT_TOKEN:-}" TT_YES="$YES" \
-    bash "$script" "$@"
+    bash -c 'cd / && exec bash "$@"' bash "$script" "$@"
 }
 
 # up_to_date ID: installed and at the newest version.
@@ -400,12 +400,17 @@ main() {
   while [ $# -gt 0 ]; do
     case "$1" in
       -y|--yes) YES=1 ;;
-      --from) [ $# -ge 2 ] || die "--from needs a file"; TT_FROM="$(readlink -f "$2")"; shift ;;
+      --from) [ $# -ge 2 ] || die "--from needs a file"
+              case "$2" in /*) TT_FROM="$2" ;; *) pwd -P >/dev/null 2>&1 || die "This shell's folder no longer exists (it was replaced). Run: cd ~ and try again, or give --from a full path."
+                               TT_FROM="$(readlink -f "$2")" ;; esac; shift ;;
       *) args+=("$1") ;;
     esac
     shift
   done
   set -- "${args[@]+"${args[@]}"}"
+  # Work from a folder that is never replaced: a shell sitting inside a tool's folder
+  # (e.g. ~/.local/share/trolli-tools/handrec) must not affect an install of that tool.
+  cd "$HOME" 2>/dev/null || cd /
   [ "$(id -u)" -ne 0 ] || [ "${TT_ALLOW_ROOT:-}" = 1 ] || die "Run Trolli Tools as your normal user (steamos), not with sudo."
   command -v curl >/dev/null || die "curl is missing."
   cmd="${1:-menu}"; [ $# -gt 0 ] && shift
