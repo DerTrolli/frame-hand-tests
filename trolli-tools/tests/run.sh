@@ -300,7 +300,7 @@ tar -czf "$T/nosums.tar.gz" -C "$T/p/tab" hand-rec-kit-0.3
 tar -czf "$T/kit.tar.gz" -C "$T/p/tab" hand-rec-kit-0.3
 echo tampered >>"$K/install.sh"; tar -czf "$T/bad.tar.gz" -C "$T/p/tab" hand-rec-kit-0.3
 tt list
-check "tab: listed with its version" 'echo "$OUT" | grep -q "^trolli-tab .*not installed (0.3 available)"'
+check "tab: listed with its version" 'echo "$OUT" | grep -q "^trolli-tab .*not installed (0.4.0 available)"'
 tt install trolli-tab
 check "tab: without --from says where it comes from" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "install trolli-tab --from FILE.tar.gz"'
 tt install trolli-tab --from "$T/nosums.tar.gz"
@@ -323,6 +323,15 @@ tt try trolli-tab 99
 check "tab: try capped at 60 minutes" '[ "$RC" != 0 ]'
 tt mode gaze+touch
 check "mode goes to the new tab" '[ "$RC" = 0 ] && grep -q "^trolli-tab mode gaze+touch$" "$FAKE_NET/tab.log"'
+# A newer kit than component.conf knows (0.9.1), with the earlier tampering undone.
+echo "0.9.1" >"$K/VERSION"
+printf '#!/bin/sh\necho "kit-install $*" >>"$FAKE_NET/tab.log"\n' >"$K/install.sh"
+(cd "$K" && sha256sum VERSION trolli-tab install.sh uninstall.sh >SHA256SUMS)
+tar -czf "$T/kit091.tar.gz" -C "$T/p/tab" hand-rec-kit-0.3
+tt install trolli-tab --from "$T/kit091.tar.gz"
+check "tab: reports the kit's own version, not component.conf's" '[ "$RC" = 0 ] && echo "$OUT" | grep -q "Trolli Tools tab installed (0.9.1)"'
+tt list
+check "tab: a kit built elsewhere offers no bogus update" 'echo "$OUT" | grep -q "^trolli-tab .*installed 0.9.1$"'
 tt uninstall trolli-tab
 check "tab: uninstall closes it, runs the kit uninstall, removes files" '[ "$RC" = 0 ] && grep -q "^trolli-tab stop$" "$FAKE_NET/tab.log" && grep -q "^kit-uninstall" "$FAKE_NET/tab.log" && [ ! -e "$H" ]'
 teardown

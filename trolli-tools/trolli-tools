@@ -106,6 +106,8 @@ found_note() {
 # Newest version: latest.sh if the tool has one (asks GitHub), else component.conf.
 latest_version() {
   local id="$1" l="$TT_ROOT/components/$1/latest.sh"
+  # A tool built elsewhere (install --from) has no newer version to offer once installed.
+  if [ "$(conf_get "$id" payload_from)" = local ] && installed_version "$id"; then return 0; fi
   if [ -f "$l" ]; then TT_TOKEN="${TT_TOKEN:-}" timeout 15 bash "$l" 2>/dev/null </dev/null | head -n1
   else conf_get "$id" version; fi
 }
@@ -211,9 +213,12 @@ do_install() {
   info "installing $name..."
   log "install $id start"
   run_adapter "$id" install.sh "$tmp"; rc=$?
+  # The version is what was installed: the payload's VERSION (first word), else component.conf.
+  ver=""
+  [ -f "$tmp/payload/VERSION" ] && ver="$(head -n1 "$tmp/payload/VERSION" | cut -d' ' -f1)"
   rm -rf "$tmp"
   if [ "$rc" -ne 0 ]; then log "install $id failed rc=$rc"; warn "$name: install failed (exit $rc). Details above; log: $LOG"; return 1; fi
-  ver="$(latest_version "$id")"
+  [ -n "$ver" ] || ver="$(latest_version "$id")"
   [ -n "$ver" ] && printf '%s\n' "$ver" >"$STATE/$id/version"
   log "install $id ok ${ver:-}"
   info "${G}$name installed${ver:+ ($ver)}.$N"

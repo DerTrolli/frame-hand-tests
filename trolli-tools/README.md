@@ -19,7 +19,7 @@ If the repository is ever private again, set `TT_TOKEN` to a read-only fine-grai
 | Gaze select | Look and pinch to click; double blink toggles it; Trolli Tools dashboard tab | beta (try mode) |
 | Touch | Tap and scroll SteamVR panels with your finger | beta (installs switched off) |
 | Hand driver | Shared driver that Gaze select and Touch need (installed for you) | beta |
-| Trolli Tools tab | Dashboard tab: hand tracking, touch and gaze switches, settings, "Record training data" | 0.3 (kit built on the PC: `trolli-tools install trolli-tab --from FILE.tar.gz`) |
+| Trolli Tools tab | Dashboard tab: hand tracking, touch and gaze switches, settings, "Record training data" | kit built on the PC: `trolli-tools install trolli-tab --from FILE.tar.gz`) |
 | 3D hands fix | Touching or folded hands drawn as one 3D picture in the SteamVR menu (UmeFrame patch 0005) | beta |
 | Hand tracking | Improved hand tracking | in development |
 
@@ -41,7 +41,7 @@ trolli-tools mode              # show the input mode
 trolli-tools mode gaze+touch   # hand, gaze, touch or gaze+touch (same as --set; needs Gaze select)
 ```
 
-Trolli Tools checks for a newer version of itself each time it starts (one small request; it downloads only when something changed). It never needs sudo.
+Trolli Tools checks for a newer version of itself each time it starts (one small request; it downloads only when something changed). It never needs sudo. Over a plain `ssh frame '...'` command, `~/.local/bin` may not be on PATH: use `~/.local/bin/trolli-tools`.
 
 ## How it works
 
