@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Hand Recording: an in-headset app that records training clips of other people's hands (and the owner's).
+"""Trolli Tools: the one SteamVR dashboard tab for the Frame's hand tools. The home page switches the input mode
+(hand laser, gaze select, touch), turns the hand tracker on or off, holds the settings, and opens Hand Recording: an
+in-headset recorder of training clips of other people's hands (and the owner's).
 
 A dashboard tab "Hand Recording" walks a person through: their number (no names), room, light and position, the
 consent text (spoken), and which shot groups to record. Recording runs hands-free: the hand tracking is off, so a card
@@ -9,6 +11,7 @@ Whatever was recorded is kept, even if the person stops after a few groups; they
 Between people, finished sessions can be moved to the SD card (verified, and only while nobody wears the headset).
 
     python3 handrec.py run                 start the app (needs SteamVR; handrec-panel next to this file)
+    python3 handrec.py mode hand|gaze|touch|gaze+touch   set the shared input mode (no SteamVR needed)
     python3 handrec.py stop                stop a running recording from SSH (keeps what was recorded)
     python3 handrec.py render OUT          draw every screen and card as PNGs (review on a PC, no SteamVR)
     python3 handrec.py move-to-sd [--yes]  move finished sessions to the SD card from SSH
@@ -34,11 +37,12 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, REC)
 import texts  # noqa: E402
 import theme  # noqa: E402
+import trollimode  # noqa: E402
 from canvas import Canvas, Font, Image  # noqa: E402
 import record_poses as rp  # noqa: E402
 import record_shots as rs  # noqa: E402
 
-VERSION = "0.1"
+VERSION = "0.2"
 PERSONS = [f"p{i}" for i in range(1, 11)]
 PLACES = [f"room{i}" for i in range(1, 7)]
 LIGHTS = [("C", "Lights on, room lights"), ("E", "Dim, one lamp"), ("A", "Daylight, facing window"),
@@ -47,6 +51,51 @@ POSITIONS = ("sitting", "standing")
 GROUP_TITLE = {k: t for k, t, _ in rs.GROUPS}
 BYTES_PER_S = rs.GUEST_FPS * 2 * rp.EST_BYTES_PER_FRAME     # guest capture, about 65 MB/s
 PROMPT_S = 6.0                                               # per shot on top of the clip: voice, pause, check
+
+
+class Settings:
+    """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
+    DEFAULTS = dict(start="hand", pause=2.0, voice=True)
+
+    def __init__(self, path=None):
+        self.path = path or os.environ.get("HANDREC_CONFIG") or os.path.expanduser("~/.config/trolli-tools/handrec.json")
+        self.v = dict(self.DEFAULTS)
+        try:
+            self.v.update({k: v for k, v in json.load(open(self.path)).items() if k in self.DEFAULTS})
+        except (OSError, ValueError):
+            pass
+
+    def __getitem__(self, k):
+        return self.v[k]
+
+    def set(self, k, v):
+        self.v[k] = v
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            with open(self.path + ".tmp", "w") as f:
+                json.dump(self.v, f, indent=1)
+            os.replace(self.path + ".tmp", self.path)
+        except OSError:
+            pass
+
+
+def installed(tool):
+    """Whether gaze select or touch is installed (the installer's own status checks)."""
+    home = os.path.expanduser("~")
+    if tool == "gaze":
+        return (os.path.exists(os.path.join(home, ".local/share/trolli-tools/gaze/VERSION")) or
+                os.path.exists(os.path.join(home, "gazepinch/gazed.py")))
+    return (os.path.exists(os.path.join(home, ".local/bin/touchd")) and
+            os.path.exists(os.path.join(home, ".config/systemd/user/touchd.service")))
+
+
+def tracker_active():
+    if os.environ.get("FHT_NO_SYSTEMCTL") == "1":
+        return True
+    try:
+        return subprocess.run(["systemctl", "--user", "is-active", "--quiet", "fht-trackerd"], timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return True
 
 
 def default_root():
@@ -280,6 +329,20 @@ class Panel:
             self.p.kill()
 
 
+class FakeMode:
+    """Stands in for /dev/shm/trolli-mode in tests and `render`."""
+
+    def __init__(self, mode=0):
+        self.m = mode
+
+    def read(self):
+        return self.m, 0
+
+    def press(self, button):
+        self.m = 0 if button == 0 else self.m ^ (1 if button == 1 else 2)
+        return self.m
+
+
 class FakePanel:
     """For tests and `render`: remembers the commands."""
 
@@ -297,8 +360,13 @@ class FakePanel:
 # The app
 # --------------------------------------------------------------------------
 class App:
-    def __init__(self, assets, panel, root, recorder_args=(), speak=None, tracker=None, voice=True):
+    def __init__(self, assets, panel, root, recorder_args=(), speak=None, tracker=None, voice=True, settings=None,
+                 mode=None, is_installed=None, tracker_on=None):
         self.a, self.panel, self.root = assets, panel, root
+        self.settings = settings or Settings()
+        self.mode_file = mode
+        self.is_installed = is_installed or installed
+        self.tracker_on = tracker_on if tracker_on is not None else tracker_active()
         self.recorder_args = list(recorder_args)
         self.speak_fn = speak or rp.speak
         self.tracker = tracker or rp.systemctl
@@ -327,7 +395,7 @@ class App:
 
     # ---- voice: one sentence at a time; a new screen drops what has not been said yet
     def say(self, text):
-        if not self.voice_on:
+        if not self.voice_on or not self.settings["voice"]:
             return
         while True:
             try:
@@ -364,7 +432,7 @@ class App:
 
     def header(self, cv, title, sub=None):
         cv.text(self.a.font("title"), 60, 44, title)
-        cv.text(self.a.font("dim"), theme.MENU_W - 60, 62, "Hand Recording " + VERSION, anchor="r")
+        cv.text(self.a.font("dim"), theme.MENU_W - 60, 62, "Trolli Tools " + VERSION, anchor="r")
         y = 44 + self.a.font("title").h + 14
         if sub:
             y = cv.paragraph(self.a.font("body"), 60, y, sub, theme.MENU_W - 120)
@@ -376,16 +444,70 @@ class App:
         return " · ".join(b for b in bits if b)
 
     # ---- screens: each draws its text and returns its buttons
+    def mode(self):
+        if self.mode_file is None:
+            try:
+                self.mode_file = trollimode.TrolliMode(os.environ.get("TROLLI_MODE_FILE", trollimode.SHM))
+            except OSError:
+                return None
+        m, _ = self.mode_file.read()
+        return m if 0 <= m <= 3 else 0
+
     def screen_home(self, cv):
-        self.header(cv, "Hand Recording", "Record short camera clips of hands, to teach the headset's hand tracking. "
-                                          "Each person takes about 4 minutes.")
+        self.header(cv, "Trolli Tools")
+        f = self.a.font("dim")
+        m = self.mode()
+        self.shown_mode = m
+        out = []
+        cv.text(f, 60, 130, "Input")
+        tiles = [("mode:hand", "Hand laser", "point and pinch", m == 0, True),
+                 ("mode:gaze", "Gaze select", "look and pinch", m is not None and bool(m & 1), self.is_installed("gaze")),
+                 ("mode:touch", "Touch", "poke the panels", m is not None and bool(m & 2), self.is_installed("touch"))]
+        for (bid, x, y, w, h), (_, title, sub, on, inst) in zip(row([t[0] for t in tiles], 60, 164, 1160, 130), tiles):
+            out.append((bid, x, y, w, h, title, ("on · " if on else "") + sub if inst else "not installed",
+                        "on" if on and inst else "normal"))
+        cv.text(f, 60, 318, "Hand tracking")
+        out.append(("tracker", 60, 352, 560, 120, "Hand tracking on" if self.tracker_on else "Hand tracking off",
+                    "tap to switch off" if self.tracker_on else "tap to switch on",
+                    "done" if self.tracker_on else "red"))
+        out.append(("settings", 660, 352, 560, 120, "Settings", "how shots start, voice"))
+        cv.text(f, 60, 496, "Training data")
+        out.append(("start", 60, 530, 740, 150, "Record hand training data", "pick your number, room and groups", "on"))
+        out.append(("storage", 840, 530, 380, 150, "Storage", "and SD card"))
         free = shutil.disk_usage(self.root if os.path.isdir(self.root) else os.path.expanduser("~")).free
         people = int(free / (BYTES_PER_S * sum(group_seconds(g) for g in rs.SHORT_SET)))
-        cv.text(self.a.font("dim"), 60, 640, f"Free space on the headset: {free / 1e9:.0f} GB, enough for about "
-                                             f"{people} people with groups 1 to 5.")
-        return [("start", 60, 300, 1160, 180, "Start a recording", "Pick your number, room and light", "on"),
-                ("storage", 60, 510, 560, 110, "Storage and SD card"),
-                ("quit_app", 660, 510, 560, 110, "Close the app")]
+        cv.text(f, 60, 712, f"Free on the headset: {free / 1e9:.0f} GB, about {people} people with groups 1 to 5.")
+        return out
+
+    def screen_tracker_off(self, cv):
+        self.header(cv, "Switch hand tracking off?", "Your hands stop working as controllers until it is switched on "
+                                                     "again: then press the button with a controller, or restart "
+                                                     "SteamVR. Recording switches it off and on by itself.")
+        return [("home", 60, 560, 560, 140, "Keep it on", "", "done"),
+                ("tracker_off", 660, 560, 560, 140, "Switch off", "hands stop working", "red")]
+
+    def screen_settings(self, cv):
+        y = self.header(cv, "Settings")
+        f = self.a.font("dim")
+        out = []
+        cv.text(f, 60, y, "Each shot starts")
+        for (bid, x, yy, w, h), (k, t, sub) in zip(row(["set:start:hand", "set:start:timer"], 60, y + 34, 1160, 110),
+                                                   [("hand", "When the pose is held still", "like the eye calibration"),
+                                                    ("timer", "After a short pause", "no waiting for the hand")]):
+            out.append((bid, x, yy, w, h, t, sub, "on" if self.settings["start"] == k else "normal"))
+        y += 170
+        cv.text(f, 60, y, "Time to get into position")
+        for bid, x, yy, w, h in row([f"set:pause:{v}" for v in (1, 2, 4, 6)], 60, y + 34, 760, 90):
+            v = float(bid.rsplit(":", 1)[1])
+            out.append((bid, x, yy, w, h, f"{v:.0f} s", "", "on" if self.settings["pause"] == v else "normal"))
+        y += 150
+        cv.text(f, 60, y, "Voice")
+        for bid, x, yy, w, h in row(["set:voice:on", "set:voice:off"], 60, y + 34, 560, 90):
+            on = bid.endswith("on")
+            out.append((bid, x, yy, w, h, "On" if on else "Off", "", "on" if self.settings["voice"] == on else "normal"))
+        out.append(("home", 60, 680, 300, 90, "Back"))
+        out.append(("quit_app", 920, 680, 300, 90, "Close the tab"))
+        return out
 
     def screen_person(self, cv):
         y = self.header(cv, "Who is recording?", "Pick a number. No names are stored. Keep the same number in every "
@@ -518,10 +640,13 @@ class App:
             meta += f" ({group_pos[0]} of {group_pos[1]})"
         x, mw = 40 + pic + 40, W - (40 + pic + 40) - 40
         cv.text(self.a.font("card_meta"), x, 50, meta, max_w=mw)
-        cv.text(self.a.font("card_meta"), x, 50 + self.a.font("card_meta").h + 4,
-                f"Shot {min(st.get('index') or 1, total)} of {total}", max_w=mw)
+        if st.get("phase") != "intro":
+            cv.text(self.a.font("card_meta"), x, 50 + self.a.font("card_meta").h + 4,
+                    f"Shot {min(st.get('index') or 1, total)} of {total}", max_w=mw)
         hands = st.get("hands") or {}
         head = "Both hands" if len(hands) == 2 else f"{next(iter(hands)).capitalize()} hand" if hands else "No hands"
+        if st.get("phase") == "intro":
+            head = GROUP_TITLE.get(g, "")
         cv.text(self.a.font("card_head"), x, 130, head, max_w=mw)
         text = st.get("instruction") or ""
         for p in ("Right hand, ", "Left hand, "):
@@ -530,6 +655,10 @@ class App:
         cv.paragraph(self.a.font("card_text"), x, 200, text, mw, gap=1.25)
         phase = st.get("phase")
         bar = {"ready": ("bar_wait", theme.CARD, "Hands down, look ahead" if shot == "ref" else "Get into position"),
+               "intro": ("bar_wait", theme.CARD, "Starting…"),
+               "waiting": {"show": ("bar_wait", theme.CARD, "Hands down, out of view" if shot == "ref"
+                                    else "Copy the picture and hold still"),
+                           }.get(st.get("hint"), ("bar_count", theme.ACCENT, "Hold still…")),
                "countdown": ("bar_count", theme.ACCENT, "3 · 2 · 1"),
                "recording": ("bar_rec", theme.RED, f"Recording · hold still · {st.get('seconds')} s"),
                "recorded": ("bar_ok", theme.GREEN, "Good") if st.get("ok") else ("bar_wait", theme.CARD, "Checking…"),
@@ -567,7 +696,30 @@ class App:
         kind, _, arg = bid.partition(":")
         if self.screen == "running":
             return
-        if bid == "start":
+        if kind == "mode":
+            mf = self.mode() is not None and self.mode_file
+            if mf and (arg == "hand" or self.is_installed(arg)):
+                mf.press({"hand": 0, "gaze": 1, "touch": 2}[arg])
+            self.show()
+        elif bid == "tracker":
+            if self.tracker_on:
+                self.go("tracker_off")
+            else:
+                self.tracker("start")
+                self.tracker_on = True
+                self.go("home")
+        elif bid == "tracker_off":
+            self.tracker("stop")
+            self.tracker_on = False
+            self.go("home")
+        elif bid == "settings":
+            self.go("settings")
+        elif kind == "set":
+            key, _, val = arg.partition(":")
+            self.settings.set(key, {"start": val, "pause": float(val) if key == "pause" else val,
+                                    "voice": val == "on"}[key])
+            self.show()
+        elif bid == "start":
             self.new_visit()
             self.go("person", texts.WELCOME)
         elif bid == "home":
@@ -648,7 +800,9 @@ class App:
         return [sys.executable, os.path.join(REC, "record_shots.py"), "run", "--light", self.light, "--group", g,
                 "--auto", "--guest", "--person", self.person, "--place", self.place, "--position", self.position,
                 "--consent", consent_file, "--out", out, "--no-stdin", "--no-compress", "--tracker-stopped",
-                "--leave-tracker-stopped", "--connect-timeout", "15"] + self.recorder_args
+                "--leave-tracker-stopped", "--connect-timeout", "15", "--start", self.settings["start"],
+                "--pause", str(self.settings["pause"])] + (["--quiet"] if not self.settings["voice"] else []) \
+            + self.recorder_args
 
     def run_groups(self, groups):
         os.makedirs(self.root, exist_ok=True)
@@ -656,6 +810,7 @@ class App:
         json.dump(self.consent, open(consent_file, "w"), indent=1)
         self.say(texts.START)
         self.voice_wait()
+        was_on = self.tracker_on
         self.tracker("stop")
         self.panel.send("place")
         self.last_outcome = "finished"
@@ -664,6 +819,11 @@ class App:
                 if self.stop_requested:
                     self.last_outcome = "stopped"
                     break
+                ids = rs.group_ids(g)
+                self.show_card(dict(group=g, phase="intro", shot=ids[1], total=len(ids), index=0, kept=0,
+                                    hands={}, instruction=texts.group_intro(g, GROUP_TITLE[g], len(ids) - 1)), (k + 1, len(groups)))
+                self.say(texts.group_intro(g, GROUP_TITLE[g], len(ids) - 1))
+                self.voice_wait()
                 name = "_".join((datetime.now().strftime("%Y%m%d_%H%M%S"), self.light, self.person, self.place,
                                  f"g{g}"))
                 out = os.path.join(self.root, name)
@@ -675,7 +835,8 @@ class App:
                     break
                 self.selected.discard(g)
         finally:
-            self.tracker("start")
+            if was_on:
+                self.tracker("start")
             self.panel.send("card-hide")
             self.screen = "done"
             self.show()
@@ -757,6 +918,10 @@ class App:
             if self.screen == "storage" and self.mover and time.time() - last_refresh > 2:
                 last_refresh = time.time()
                 self.show()
+            elif self.screen == "home" and time.time() - last_refresh > 1:   # a double blink changes the mode too
+                last_refresh = time.time()
+                if self.mode() != getattr(self, "shown_mode", None):
+                    self.show()
         self.stop_requested = True
         if self.run_thread:
             self.run_thread.join(timeout=60)
@@ -792,6 +957,14 @@ def cmd_run(args):
     return 0
 
 
+def cmd_mode(args):
+    names = {v: k for k, v in trollimode.NAMES.items()}
+    m = trollimode.TrolliMode(os.environ.get("TROLLI_MODE_FILE", trollimode.SHM))
+    m.set(names[args.name])
+    print("mode " + args.name)
+    return 0
+
+
 def cmd_stop(_):
     p = os.path.join(runtime_dir(), "ctl")
     try:
@@ -809,17 +982,27 @@ def cmd_render(args):
     """Every screen and a card per phase as PNGs, with made-up state, for a look on a PC."""
     os.makedirs(args.out, exist_ok=True)
     os.environ["HANDREC_RUNTIME"] = args.out
-    app = App(Assets(assets_dir()), FakePanel(), args.root, voice=False)
+    app = App(Assets(assets_dir()), FakePanel(), args.root, voice=False,
+              settings=Settings(os.path.join(args.out, "settings.json")), mode=FakeMode(), tracker_on=True,
+              is_installed=lambda t: t == "gaze")
     app.person, app.place, app.light = "p3", "room2", "C"
     app.results = {"1": (4, 4, "finished")}
     app.visit_sessions = ["x"]
-    for s in ("home", "person", "place", "consent", "groups", "running", "done", "confirm_delete", "storage"):
+    for s in ("home", "tracker_off", "settings", "person", "place", "consent", "groups", "running", "done",
+              "confirm_delete", "storage"):
         app.screen = s
         app.draw_screen().png(os.path.join(args.out, f"screen_{s}.png"), level=6)
     st = dict(group="1", shot="r_back", index=3, total=5, kept=2, seconds=5, hands={"right": "away"},
               instruction=next(s["text"] for s in rs.SHOTS if s["id"] == "r_back"))
     for ph in ("ready", "countdown", "recording", "again", "kept"):
         app.draw_card(dict(st, phase=ph), (1, 5)).png(os.path.join(args.out, f"card_{ph}.png"), level=6)
+    for hint in ("show", "still"):
+        app.draw_card(dict(st, phase="waiting", hint=hint), (1, 5)).png(
+            os.path.join(args.out, f"card_waiting_{hint}.png"), level=6)
+    ids = rs.group_ids("2")
+    app.draw_card(dict(group="2", phase="intro", shot=ids[1], total=len(ids), index=0, kept=0, hands={},
+                       instruction=texts.group_intro("2", GROUP_TITLE["2"], len(ids) - 1)), (2, 5)).png(
+        os.path.join(args.out, "card_intro.png"), level=6)
     app.draw_card(dict(st, phase="ready", shot="ref", hands={}, index=1, kept=0, instruction=rs.REF["text"]),
                   (1, 5)).png(os.path.join(args.out, "card_ref.png"), level=6)
     for name in os.listdir(args.out):
@@ -852,6 +1035,8 @@ def main(argv=None):
     r.add_argument("--open", action="store_true", help="open the dashboard on the app's tab")
     r.add_argument("--minutes", type=float, default=0, help="close the app after this long (first trials)")
     sub.add_parser("stop")
+    md = sub.add_parser("mode")
+    md.add_argument("name", choices=sorted(trollimode.NAMES.values()))
     rd = sub.add_parser("render")
     rd.add_argument("out")
     mv = sub.add_parser("move-to-sd")
@@ -860,7 +1045,7 @@ def main(argv=None):
     for p in (r, rd, mv):
         p.add_argument("--root", default=default_root())
     a = ap.parse_args(argv)
-    return {"run": cmd_run, "stop": cmd_stop, "render": cmd_render, "move-to-sd": cmd_move}[a.what](a)
+    return {"run": cmd_run, "stop": cmd_stop, "render": cmd_render, "move-to-sd": cmd_move, "mode": cmd_mode}[a.what](a)
 
 
 if __name__ == "__main__":

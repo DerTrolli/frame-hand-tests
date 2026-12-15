@@ -9,12 +9,30 @@ CONSENT = ("This records short infrared video clips of your hands from the heads
 WELCOME = "Hand recording. Pick your number, then the room and the light."
 CONSENT_ASK = "Please listen to how your recording is used. If you agree, press I agree."
 GROUPS_ASK = "Pick the groups you want to record, then press start. Groups one to five take about four minutes."
-START = ("Starting. The hand tracking switches off while recording. Follow the voice and the picture. "
-         "After each shot the next one starts by itself.")
+START = ("Starting. Hand tracking switches off while recording. Follow the voice and the picture. "
+         "Each shot starts when your hand is still.")
 FIRST_REF = "First, look straight ahead and put both hands down, out of view."
 BREAK = "Short break. Hand tracking is back on."
 PAUSED = "Paused, because no hands were seen. Hand tracking is back on."
 ALL_DONE = "All done. Thank you! Your recording is saved."
 DELETED = "Your recording was deleted."
 
+NUMBERS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+
+
+def group_intro(key, title, shots):
+    """Spoken before a group; the card shows the same."""
+    n = NUMBERS[int(key)] if key.isdigit() and int(key) < len(NUMBERS) else key
+    return f"Group {n}: {title.lower()}. {shots} shots. For each one, copy the picture and hold still."
+
+
+def group_intros():
+    import record_shots as rs
+    return tuple(group_intro(k, t, len(ids)) for k, t, ids in rs.GROUPS)
+
+
 ALL = (CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, START, FIRST_REF, BREAK, PAUSED, ALL_DONE, DELETED)
+
+
+def all_sentences():
+    return ALL + group_intros()

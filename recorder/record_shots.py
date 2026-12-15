@@ -147,6 +147,8 @@ PHRASES = ("3, 2, 1.", "Check passed.", "Please check this one.", "Kept.", "Agai
            "That was the last shot. Thank you.", "Once more, please.", "Look straight ahead. Both hands down, out of view.",
            "Group done.")
 AUTO_PAUSE_S = 4.0   # after the spoken instruction, time to get into position (user rule: no per-shot "ready")
+READY_TIMEOUT_S = 20.0   # --start hand: the countdown starts anyway after this long
+READY_SAMPLES = 3        # --start hand: this many still looks in a row (4 a second) start the countdown
 
 
 def build_shots():
@@ -403,6 +405,8 @@ class Session:
         self.kept, self.retakes = [], 0
         self.expect_cameras, self.group, self.attempt, self.no_hand_streak = expect_cameras, group, 0, 0
         self.view_resets = 0
+        self.start_mode, self.ready_timeout, self.watch = "timer", READY_TIMEOUT_S, None
+        self.hint = None
         self.manifest = dict(tool="record_shots.py", version=VERSION, light=light, light_name=LIGHTS[light][0],
                              started=datetime.now().isoformat(timespec="seconds"), cameras={}, poses=[])
         self.manifest.update(tags or {})
@@ -419,11 +423,13 @@ class Session:
         self.seq = getattr(self, "seq", 0) + 1
         s = self.shots[self.i] if self.i < len(self.shots) else None
         L = self.last if self.phase in ("recorded", "kept", "again") else None
+        hint = self.hint if self.phase == "waiting" else None
         st = dict(done=self.done, seq=self.seq, index=self.i + 1, total=len(self.shots), shot=s and s["id"], phase=self.phase,
                   instruction=s and s["text"], title=s and s["title"], seconds=s and s["seconds"],
                   hands=s and s["hands"], group=self.group, attempt=self.attempt, kept=len(self.kept),
                   kept_ids=list(self.kept), ok=L and L["ok"],
-                  failed=[c[0] for c in L["checks"] if c[1] is False] if L else [], time=time.time(), text=text)
+                  failed=[c[0] for c in L["checks"] if c[1] is False] if L else [], hint=hint, time=time.time(),
+                  text=text)
         tmp = os.path.join(self.sdir, "status.json.tmp")
         with open(tmp, "w") as f:
             json.dump(st, f, indent=1)
@@ -525,6 +531,52 @@ class Session:
         self.i += 1
         self.attempt = 0
 
+    def look(self):
+        """node -> brightness grid of the live picture (between clips), for the nodes being recorded."""
+        out = {}
+        nodes = self.watch or [str(n) for n in sorted(self.recv.nodes)]
+        for node in nodes:
+            snap = self.recv.snapshot(int(node))
+            if snap:
+                w, h, img = snap
+                out[node] = grid_of(img, w, h)
+        return out
+
+    def wait_ready(self, s, sleep=time.sleep, clock=time.monotonic):
+        """--start hand: the countdown starts once the pose is held up and still (no hands and still for a no-hands
+        shot), like the eye calibration waiting for the user. With this session's no-hands picture the hand must be
+        seen; before it exists, a still picture is enough. Gives up waiting after ready_timeout (the check after
+        the clip still decides). Returns "ready" or "timeout"."""
+        t0, prev, still = clock(), None, 0
+        ref = self.ref
+        while clock() - t0 < self.ready_timeout:
+            grids = self.look()
+            if not grids:
+                sleep(0.25)
+                continue
+            if ref is not None and all(n in ref for n in grids):
+                act = activity(grids, {n: ref[n] for n in grids})
+                frac = mean(act)
+                present = frac >= MIN_SMALL if s["hands"] else frac < 0.02
+                cur = act
+                same = prev is not None and (overlap(prev, cur) >= 0.6 if any(cur) or any(prev) else True)
+            else:
+                present = True
+                cur = [v for n in sorted(grids) for v in grids[n]]
+                same = prev is not None and len(prev) == len(cur) and mean([abs(a - b) for a, b in zip(prev, cur)]) < 6
+            still = still + 1 if present and same else 0
+            hint = "still" if still else "show" if not present else "move"
+            if hint != self.hint:
+                self.hint = hint
+                self.phase = "waiting"
+                self.status({"show": "show the pose" if s["hands"] else "hands down, out of view",
+                             "move": "hold still", "still": "hold still"}[hint], final=False)
+            if still >= READY_SAMPLES:
+                return "ready"
+            prev = cur
+            sleep(0.25)
+        return "timeout"
+
     def auto_shot(self, pause=AUTO_PAUSE_S, sleep=time.sleep):
         """Hands-free: one shot from instruction to kept (user rule for recordings: run all shots in one go, a short
         pause, no per-shot "ready"). A failed check is retaken once; the second take is kept with its failed checks
@@ -535,6 +587,9 @@ class Session:
             return "finished"
         self.status(self.announce())
         sleep(pause)
+        if self.start_mode == "hand":
+            self.hint = None
+            self.last_ready = self.wait_ready(self.shots[self.i], sleep=sleep)
         self.status(self.record(auto=True))
         s, L = self.shots[self.i], self.last
         failed = {c[0] for c in L["checks"] if c[1] is False}
@@ -688,7 +743,7 @@ def run(args):
     nodes = [x.strip() for x in args.cameras.split(",")] if args.cameras else (guest_nodes(roles) if args.guest else None)
     frames = args.frames or ("lit30" if args.guest else "all")
     tags = dict(person=args.person or "", place=args.place or "", position=args.position or "", tag=args.tag or "",
-                group=args.group or "", capture=dict(cameras=nodes or "all", frames=frames,
+                group=args.group or "", start=args.start if args.auto else "", capture=dict(cameras=nodes or "all", frames=frames,
                                                      mode="guest" if args.guest else "full"))
     if args.consent:
         try:
@@ -725,6 +780,7 @@ def run(args):
         time.sleep(0.5)
         sess = Session(sdir, args.light, shots, recv, comp, roles, quiet=args.quiet, tags=tags,
                        expect_cameras=len(nodes) if nodes else None, group=args.group)
+        sess.start_mode, sess.ready_timeout, sess.watch = args.start, args.ready_timeout, nodes
         threading.Thread(target=fifo_reader, args=(q, ctl, stop), daemon=True).start()
         if not args.no_stdin:
             threading.Thread(target=reader, args=(q, sys.stdin), daemon=True).start()
@@ -843,6 +899,9 @@ def main(argv=None):
     r.add_argument("--group", choices=[g[0] for g in GROUPS], help="one shot group (the app's groups), ref first")
     r.add_argument("--auto", action="store_true", help="hands-free: instruction, pause, 3-2-1, clip, check, next")
     r.add_argument("--pause", type=float, default=AUTO_PAUSE_S, help="--auto: seconds to get into position")
+    r.add_argument("--start", choices=("timer", "hand"), default="timer",
+                   help="--auto: start each clip after the pause (timer) or once the pose is held still (hand)")
+    r.add_argument("--ready-timeout", type=float, default=READY_TIMEOUT_S, help="--start hand: wait at most this long")
     r.add_argument("--guest", action="store_true",
                    help="lower cameras only, one lit frame per group of three (about 65 MB/s instead of 200)")
     r.add_argument("--cameras", help="comma separated camera nodes to keep (default: all, --guest: the lower two)")

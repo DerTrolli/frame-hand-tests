@@ -209,6 +209,7 @@ class Receiver(threading.Thread):
         self.lit_every_ns = 0    # 0 = keep every frame
         self.peak = {}           # node -> recent brightest sampled level
         self.last_kept = {}      # node -> timestamp of the last kept frame
+        self.recent = {}         # node -> buffer indexes of the last 3 frames (live view between clips)
 
     def set_filter(self, nodes=None, lit_every_ns=0):
         with self.lock:
@@ -298,6 +299,9 @@ class Receiver(threading.Thread):
 
     def _on_frame(self, m):
         node, index, seq, ts = m[2], m[3], m[4], m[6]
+        r3 = self.recent.setdefault(node, [])
+        r3.append(index)
+        del r3[:-3]
         rec = self.rec
         if rec is None:
             return
@@ -337,6 +341,28 @@ class Receiver(threading.Thread):
             tr = rec_now["ts"]
             tr[0] = ts if tr[0] is None else min(tr[0], ts)
             tr[1] = ts if tr[1] is None else max(tr[1], ts)
+
+    def snapshot(self, node):
+        """(width, height, luma bytes) of the brightest of the node's last three frames, or None. A live look
+        between clips (the cameras alternate lit and black frames); the buffer may be refilled while it is read,
+        which only blurs a picture used for "is a hand there and still"."""
+        best = None
+        for idx in list(self.recent.get(node, ())):
+            b = self.bufs.get((node, idx))
+            if b is None:
+                continue
+            w, h, st, o, mm = b.width, b.height, b.stride, b.data_off, b.mm
+            if o + (h - 1) * st + w > len(mm):
+                continue
+            lvl = sum(mm[o:o + (h - 1) * st + w:4099])
+            if best is None or lvl > best[0]:
+                best = (lvl, b)
+        if best is None:
+            return None
+        b = best[1]
+        w, h, st, o, mm = b.width, b.height, b.stride, b.data_off, b.mm
+        img = mm[o:o + w * h] if st == w else b"".join(mm[o + y * st:o + y * st + w] for y in range(h))
+        return w, h, img
 
     def start_recording(self, d):
         os.makedirs(d, exist_ok=True)

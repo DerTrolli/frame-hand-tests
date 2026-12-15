@@ -188,5 +188,40 @@ class EndToEnd(unittest.TestCase):
             self.assertTrue(rs.clip_frames(os.path.join(out, "ref")))
 
 
+class Ready(unittest.TestCase):
+    """--start hand: the countdown waits for the pose to be held up and still."""
+
+    def session(self, pictures):
+        class Recv:
+            nodes = {0: {}, 1: {}}
+
+            def __init__(self):
+                self.k = 0
+
+            def snapshot(self, node):
+                img = pictures[min(self.k // 2, len(pictures) - 1)]
+                self.k += 1
+                return W, H, img
+        with tempfile.TemporaryDirectory() as td:
+            sess = rs.Session(td, "C", [shot("r_palm")], Recv(), None, {}, quiet=True)
+            sess.ref = REF
+            sess.watch = ["0", "1"]
+            t = [0.0]
+            r = sess.wait_ready(shot("r_palm"), sleep=lambda d: t.__setitem__(0, t[0] + d), clock=lambda: t[0])
+            return r, t[0]
+
+    def test_starts_when_the_hand_is_held_still(self):
+        none, hand = picture(), picture(60, RIGHT)
+        r, waited = self.session([none] * 6 + [hand] * 10)
+        self.assertEqual(r, "ready")
+        self.assertTrue(1.5 <= waited <= 3.0, waited)
+
+    def test_moving_hand_does_not_start(self):
+        a, b = picture(60, RIGHT), picture(60, LEFT)
+        r, waited = self.session([a, b] * 200)
+        self.assertEqual(r, "timeout")
+        self.assertGreaterEqual(waited, rs.READY_TIMEOUT_S)
+
+
 if __name__ == "__main__":
     unittest.main()

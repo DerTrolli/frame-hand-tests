@@ -26,6 +26,7 @@ QUERY = {theme.FONT_REGULAR: "Inter:style=Regular", theme.FONT_BOLD: "Inter:styl
 
 
 def find_font(name, font_dir=None):
+    font_dir = font_dir or os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
     if font_dir:
         for ext in (".ttf", ".otf"):
             p = os.path.join(font_dir, name + ext)
@@ -112,6 +113,54 @@ def pick_takes(root, ids):
     return {k: v[1] for k, v in best.items()}
 
 
+def read_frame(tdir, node, seq):
+    """(w, h, luma bytes) of one frame of a take, by camera node and sequence number."""
+    import csv
+    import zlib
+    with open(os.path.join(tdir, "frames.csv")) as f:
+        row = next((r for r in csv.DictReader(f) if r["node"] == str(node) and r["seq"] == str(seq)), None)
+    if row is None:
+        return None
+    w, h, off = int(row["width"]), int(row["height"]), int(row["file_offset"])
+    raw = os.path.join(tdir, f"cam{node}.raw")
+    if os.path.exists(raw):
+        with open(raw, "rb") as f:
+            f.seek(off)
+            return w, h, f.read(w * h)
+    data = zlib.decompress(open(raw + ".z", "rb").read())
+    return w, h, data[off:off + w * h]
+
+
+def boxed_picture(sdir, shot_id, boxes_root, size, nodes=("0", "3")):
+    """A square around the teacher's hand boxes (train/owl_label.py output), from the lower-camera frame with the
+    most hand boxes nearest the middle of the take. None without boxes."""
+    path = os.path.join(boxes_root, os.path.basename(sdir), shot_id + ".jsonl")
+    try:
+        lines = [json.loads(x) for x in open(path)]
+    except (OSError, ValueError):
+        return None
+    lines = [x for x in lines if str(x.get("node")) in nodes and any(b.get("role") == "hand" for b in x["boxes"])]
+    if not lines:
+        return None
+    mid = len(lines) // 2
+    best = max(enumerate(lines), key=lambda kv: (sum(b["role"] == "hand" for b in kv[1]["boxes"]), -abs(kv[0] - mid)))[1]
+    fr = read_frame(os.path.join(sdir, shot_id), best["node"], best["seq"])
+    if fr is None:
+        return None
+    w, h, img = fr
+    bs = [b["box"] for b in best["boxes"] if b["role"] == "hand"]
+    x0, y0 = min(b[0] for b in bs), min(b[1] for b in bs)
+    x1, y1 = max(b[2] for b in bs), max(b[3] for b in bs)
+    side = int(min(max(x1 - x0, y1 - y0) * 1.6, w, h))
+    side = max(side, min(360, w, h))
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    ox = int(min(max(cx - side / 2, 0), w - side))
+    oy = int(min(max(cy - side / 2, 0), h - side))
+    im = Image.frombytes("L", (w, h), bytes(img)).crop((ox, oy, ox + side, oy + side))
+    im = ImageOps.autocontrast(im, cutoff=1).rotate(ROTATE.get(str(best["node"]), 0))
+    return im.resize((size, size), Image.LANCZOS).convert("RGB")
+
+
 def pose_picture(sdir, shot_id, size, nodes=("0", "3")):
     """A square around everything that differs from the session's no-hands shot, from the lower camera that sees
     the most of it, turned the way the wearer sees the room, contrast stretched. None if nothing differs."""
@@ -127,7 +176,7 @@ def pose_picture(sdir, shot_id, size, nodes=("0", "3")):
                  if abs(a - b) > max(10.0, 0.18 * b)]
         if len(cells) >= 2 and (best is None or len(cells) > len(best[1])):
             best = (node, cells)
-    if best is None:
+    if best is None or len(best[1]) > 0.45 * rs.GX * rs.GY:   # the head moved: no tight crop possible
         return None
     node, cells = best
     w, h, imgs = frames[node]
@@ -150,7 +199,7 @@ def stand_in(title, size, font_path):
     return im
 
 
-def poses(out, shots_root, font_dir=None):
+def poses(out, shots_root, font_dir=None, boxes_root=None):
     import record_shots as rs
     pdir = os.path.join(out, "poses")
     os.makedirs(pdir, exist_ok=True)
@@ -161,7 +210,8 @@ def poses(out, shots_root, font_dir=None):
     for s in rs.SHOTS:
         img, src = None, None
         if s["id"] in found:
-            img = pose_picture(found[s["id"]], s["id"], theme.PICTURE)
+            img = boxed_picture(found[s["id"]], s["id"], boxes_root, theme.PICTURE) if boxes_root else None
+            img = img or pose_picture(found[s["id"]], s["id"], theme.PICTURE)
             src = os.path.basename(found[s["id"]]) if img else None
         if img is None:
             img = stand_in("No hands" if s["id"] == "ref" else s["title"], theme.PICTURE, font)
@@ -177,11 +227,12 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--shots-root")
     ap.add_argument("--font-dir")
+    ap.add_argument("--boxes-root", help="teacher boxes (train/owl_label.py --out), for tight crops around the hands")
     a = ap.parse_args()
     if a.what == "fonts":
         fonts(a.out, a.font_dir)
     else:
-        poses(a.out, a.shots_root, a.font_dir)
+        poses(a.out, a.shots_root, a.font_dir, a.boxes_root)
 
 
 if __name__ == "__main__":

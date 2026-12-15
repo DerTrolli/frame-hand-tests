@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# trolli-tab: the Trolli Tools tab (input mode, hand tracking, settings) and the hand training recorder.
+#   trolli-tab run [--minutes N]   start the tab as user unit "handrec" (SteamVR's autostart calls this)
+#   trolli-tab try [N]             start it for N minutes (default 10) and open the dashboard on it
+#   trolli-tab stop                close it (a recording stops after its shot; the hand tracker comes back on)
+#   trolli-tab mode hand|gaze|touch|gaze+touch   set the shared input mode
+#   trolli-tab status              running or not
+set -euo pipefail
+here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+case "${1:-}" in
+  run) shift; exec "$here/handrec/start.sh" "$@" ;;
+  try) m="${2:-10}"
+       case "$m" in ''|*[!0-9]*) echo "minutes must be a whole number" >&2; exit 2 ;; esac
+       exec "$here/handrec/start.sh" --minutes "$m" --open ;;
+  stop) systemctl --user stop handrec 2>/dev/null || true; echo "stopped" ;;
+  mode) exec /usr/bin/env python3 "$here/handrec/handrec.py" mode "${2:?hand, gaze, touch or gaze+touch}" ;;
+  status) systemctl --user is-active handrec 2>/dev/null || true ;;
+  *) sed -n '2,8p' "$0" >&2; exit 2 ;;
+esac

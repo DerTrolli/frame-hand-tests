@@ -1,5 +1,5 @@
-// handrec-panel: the SteamVR side of the hand recording app (handrec.py). It owns two overlays:
-//   - a dashboard tab "Hand Recording" (menus; clicked with the hand laser while the tracker runs),
+// handrec-panel: the SteamVR side of the Trolli Tools app (handrec.py). It owns two overlays:
+//   - the dashboard tab "Trolli Tools" (menus; clicked with the hand laser while the tracker runs),
 //   - a floating card in front of the head (the current shot while recording, when there is no hand laser).
 // The app draws every picture as a PNG and sends one command per line on stdin; this helper answers on stdout.
 //   stdin:  menu <png> | card <png> | card-hide | place | open | quit
@@ -7,10 +7,15 @@
 // "worn" comes from the headset's proximity sensor: the app starts heavy jobs (copies to the SD card) only when off.
 // Pictures are loaded with SetOverlayFromFile only: SetOverlayRaw crashed vrcompositor on the Frame (gaze thread).
 //   handrec-panel <width> <height> <icon.png>
+//   handrec-panel --install <launcher>   register the tab with SteamVR so it starts with it (app key trolli.tools,
+//                                        the same key and manifest file as the older gaze tab, which it replaces)
+//   handrec-panel --uninstall            undo that
 #include <openvr.h>
 #include <poll.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
+#include <climits>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -23,7 +28,7 @@
 
 namespace {
 
-constexpr const char* kKey = "trolli.handrec";
+constexpr const char* kKey = "trolli.tools";
 constexpr float kDashWidthM = 2.0f, kCardWidthM = 1.0f, kCardDistM = 1.3f, kCardUpM = 0.08f;
 
 void say(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -60,9 +65,71 @@ bool read_lines(std::string& buf, std::string& line, bool& have) {
     return true;
 }
 
+std::string config_dir() {
+    if (const char* c = std::getenv("TROLLI_CONFIG")) return c;
+    const char* home = std::getenv("HOME");
+    return std::string(home ? home : "/tmp") + "/.config/trolli-tools";
+}
+
+int install(const char* launcher) {
+    vr::EVRInitError err = vr::VRInitError_None;
+    vr::VR_Init(&err, vr::VRApplication_Utility);
+    if (err != vr::VRInitError_None) {
+        std::fprintf(stderr, "SteamVR not reachable: %s\n", vr::VR_GetVRInitErrorAsEnglishDescription(err));
+        return 1;
+    }
+    const std::string dir = config_dir();
+    ::mkdir(dir.c_str(), 0755);
+    const std::string manifest = dir + "/trolli-tools.vrmanifest";
+    auto* apps = vr::VRApplications();
+    int rc = 0;
+    if (launcher) {
+        char real[PATH_MAX];
+        if (!::realpath(launcher, real)) {
+            std::fprintf(stderr, "no launcher at %s\n", launcher);
+            vr::VR_Shutdown();
+            return 1;
+        }
+        FILE* f = std::fopen(manifest.c_str(), "w");
+        if (!f) {
+            std::fprintf(stderr, "can't write %s\n", manifest.c_str());
+            vr::VR_Shutdown();
+            return 1;
+        }
+        std::fprintf(f,
+                     "{\n  \"source\": \"builtin\",\n  \"applications\": [{\n"
+                     "    \"app_key\": \"%s\",\n    \"launch_type\": \"binary\",\n"
+                     "    \"binary_path_linux\": \"%s\",\n    \"arguments\": \"run\",\n"
+                     "    \"is_dashboard_overlay\": true,\n"
+                     "    \"strings\": {\"en_us\": {\"name\": \"Trolli Tools\",\n"
+                     "      \"description\": \"Hand laser, gaze select, touch, hand tracking and training recordings\"}}\n"
+                     "  }]\n}\n",
+                     kKey, real);
+        std::fclose(f);
+        apps->RemoveApplicationManifest(manifest.c_str());   // an older gaze tab registered the same file
+        vr::EVRApplicationError e = apps->AddApplicationManifest(manifest.c_str(), false);
+        if (e == vr::VRApplicationError_None) e = apps->SetApplicationAutoLaunch(kKey, true);
+        if (e != vr::VRApplicationError_None) {
+            std::fprintf(stderr, "SteamVR said: %s\n", apps->GetApplicationsErrorNameFromEnum(e));
+            rc = 1;
+        } else {
+            std::printf("registered: Trolli Tools starts with SteamVR (%s)\n", manifest.c_str());
+        }
+    } else {
+        apps->SetApplicationAutoLaunch(kKey, false);
+        apps->RemoveApplicationManifest(manifest.c_str());
+        std::remove(manifest.c_str());
+        std::printf("unregistered: Trolli Tools no longer starts with SteamVR\n");
+    }
+    vr::VR_Shutdown();
+    return rc;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc >= 3 && !std::strcmp(argv[1], "--install")) return install(argv[2]);
+    if (argc >= 2 && !std::strcmp(argv[1], "--uninstall")) return install(nullptr);
     if (argc < 4) {
         std::fprintf(stderr, "usage: handrec-panel <width> <height> <icon.png>\n");
         return 2;
@@ -77,7 +144,8 @@ int main(int argc, char** argv) {
     auto* ov = vr::VROverlay();
     vr::VROverlayHandle_t dash = vr::k_ulOverlayHandleInvalid, thumb = vr::k_ulOverlayHandleInvalid,
                           card = vr::k_ulOverlayHandleInvalid;
-    vr::EVROverlayError oe = ov->CreateDashboardOverlay(kKey, "Hand Recording", &dash, &thumb);
+    vr::VRApplications()->IdentifyApplication(uint32_t(::getpid()), kKey);   // started by the app, not by SteamVR
+    vr::EVROverlayError oe = ov->CreateDashboardOverlay(kKey, "Trolli Tools", &dash, &thumb);
     if (oe != vr::VROverlayError_None) {
         say("error no dashboard tab: %s (already running?)", ov->GetOverlayErrorNameFromEnum(oe));
         vr::VR_Shutdown();
@@ -88,7 +156,7 @@ int main(int argc, char** argv) {
     vr::HmdVector2_t scale{{float(W), float(H)}};
     ov->SetOverlayMouseScale(dash, &scale);
     ov->SetOverlayFromFile(thumb, argv[3]);
-    oe = ov->CreateOverlay("trolli.handrec.card", "Hand Recording card", &card);
+    oe = ov->CreateOverlay("trolli.tools.card", "Trolli Tools card", &card);
     if (oe == vr::VROverlayError_None) {
         ov->SetOverlayWidthInMeters(card, kCardWidthM);
         ov->SetOverlaySortOrder(card, 10);

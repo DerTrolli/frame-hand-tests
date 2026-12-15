@@ -25,7 +25,7 @@ import texts as app_texts  # noqa: E402
 
 def all_texts():
     return sorted({p["text"] for ps in rp.SETS.values() for p in ps} | set(rp.FIXED_PHRASES) | set(rs.all_phrases())
-                  | set(app_texts.ALL) | {app_texts.CONSENT_ASK + " " + app_texts.CONSENT})
+                  | set(app_texts.all_sentences()) | {app_texts.CONSENT_ASK + " " + app_texts.CONSENT})
 
 
 def kokoro(url, text, path, voice, speed, timeout=120):

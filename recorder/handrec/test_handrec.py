@@ -96,9 +96,12 @@ class Pictures(unittest.TestCase):
             self.assertEqual(png_size(os.path.join(td, "card_kept.png")), (theme.CARD_W, theme.CARD_H))
 
     def test_buttons_stay_on_the_screen_and_do_not_overlap(self):
-        app = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), tempfile.gettempdir(), voice=False)
+        td = tempfile.mkdtemp()
+        app = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False,
+                          settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(), tracker_on=True)
         app.person, app.place, app.results, app.visit_sessions = "p1", "room1", {"1": (4, 4, "finished")}, ["x"]
-        for s in ("home", "person", "place", "consent", "groups", "done", "confirm_delete", "storage"):
+        for s in ("home", "tracker_off", "settings", "person", "place", "consent", "groups", "done", "confirm_delete",
+                  "storage"):
             app.screen = s
             app.draw_screen()
             bs = app.buttons
@@ -163,12 +166,44 @@ class Flow(unittest.TestCase):
         self.root = os.path.join(self.td, "hand-shots")
         self.tracker = []
         self.panel = handrec.FakePanel()
-        self.app = handrec.App(handrec.Assets(ASSETS), self.panel, self.root, recorder_args=["--quiet", "--pause", "0"],
-                               tracker=self.tracker.append, voice=False)
+        self.mode = handrec.FakeMode()
+        self.settings = handrec.Settings(os.path.join(self.td, "settings.json"))
+        self.app = handrec.App(handrec.Assets(ASSETS), self.panel, self.root,
+                               recorder_args=["--quiet", "--pause", "0", "--ready-timeout", "0.3"],
+                               tracker=self.tracker.append, voice=False, settings=self.settings, mode=self.mode,
+                               tracker_on=True, is_installed=lambda t: t == "gaze")
 
     def tearDown(self):
         shutil.rmtree(self.td, ignore_errors=True)
         os.environ.pop("HANDREC_RUNTIME", None)
+
+    def test_home_switches(self):
+        a = self.app
+        a.go("home")
+        click_id(a, "mode:gaze")
+        self.assertEqual(self.mode.m, 1)
+        click_id(a, "mode:touch")                                # not installed: nothing changes
+        self.assertEqual(self.mode.m, 1)
+        click_id(a, "mode:hand")
+        self.assertEqual(self.mode.m, 0)
+        click_id(a, "tracker")
+        self.assertEqual((a.screen, self.tracker), ("tracker_off", []))   # asks first
+        click_id(a, "tracker_off")
+        self.assertEqual((a.screen, self.tracker, a.tracker_on), ("home", ["stop"], False))
+        click_id(a, "tracker")
+        self.assertEqual((self.tracker, a.tracker_on), (["stop", "start"], True))
+
+    def test_settings_are_kept(self):
+        a = self.app
+        a.go("settings")
+        click_id(a, "set:start:timer")
+        click_id(a, "set:pause:4")
+        click_id(a, "set:voice:off")
+        again = handrec.Settings(self.settings.path)
+        self.assertEqual((again["start"], again["pause"], again["voice"]), ("timer", 4.0, False))
+        cmd = a.recorder_cmd("1", "/x", "/c")
+        self.assertEqual(cmd[cmd.index("--start") + 1], "timer")
+        self.assertIn("--quiet", cmd)
 
     def test_menu_path_needs_place_and_consent(self):
         a = self.app
@@ -234,6 +269,8 @@ class Flow(unittest.TestCase):
         dirs = self.record(["5", "1"])
         a = self.app
         self.assertEqual(self.tracker, ["stop", "start"])            # once around all groups
+        intros = [c for c in self.panel.sent if c.startswith("card ")]
+        self.assertTrue(intros)
         self.assertEqual(len(dirs), 2)
         self.assertEqual(a.screen, "done")
         self.assertEqual(sorted(a.results), ["1", "5"])
@@ -276,6 +313,26 @@ class Flow(unittest.TestCase):
         self.assertLess(len(man["poses"]), len(rs.group_ids("8")))
         self.assertEqual(a.last_outcome, "stopped")
         self.assertEqual(self.tracker, ["stop", "start"])
+
+
+class Mode(unittest.TestCase):
+    def test_mode_command_writes_the_shared_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            kit = os.path.join(td, "kit")                     # the kit's layout: trolli-tab next to handrec/
+            os.makedirs(kit)
+            shutil.copy(os.path.join(HERE, "trolli-tab"), kit)
+            os.symlink(HERE, os.path.join(kit, "handrec"))
+            for f in ("record_poses.py", "record_shots.py"):
+                os.symlink(os.path.join(REC, f), os.path.join(kit, f))
+            env = dict(os.environ, TROLLI_MODE_FILE=os.path.join(td, "mode"), TROLLI_CONFIG=os.path.join(td, "cfg"))
+            for name, want in (("gaze+touch", 3), ("hand", 0), ("touch", 2)):
+                r = subprocess.run([os.path.join(kit, "trolli-tab"), "mode", name], env=env, capture_output=True,
+                                   text=True, timeout=30)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                data = open(os.path.join(td, "mode"), "rb").read()
+                self.assertEqual(struct.unpack_from("<II", data, 0)[0], 0x314D5254)
+                self.assertEqual(struct.unpack_from("<I", data, 8)[0], want)
+            self.assertEqual(open(os.path.join(td, "cfg", "mode")).read().strip(), "touch")
 
 
 class Storage(unittest.TestCase):
