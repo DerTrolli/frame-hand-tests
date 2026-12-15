@@ -258,9 +258,14 @@ class Mover(threading.Thread):
 # --------------------------------------------------------------------------
 # Pictures
 # --------------------------------------------------------------------------
+def private_dir():
+    """The owner's real pose pictures live outside the installed kit, so reinstalls and updates keep them."""
+    return os.environ.get("HANDREC_PRIVATE") or os.path.expanduser("~/.local/share/trolli-tools/handrec-private")
+
+
 class Assets:
-    def __init__(self, folder):
-        self.folder, self.fonts, self.pics = folder, {}, {}
+    def __init__(self, folder, private=None):
+        self.folder, self.private, self.fonts, self.pics = folder, private, {}, {}
 
     def font(self, style):
         if style not in self.fonts:
@@ -269,11 +274,15 @@ class Assets:
 
     def pose(self, shot_id):
         if shot_id not in self.pics:
-            p = os.path.join(self.folder, "poses", shot_id + ".rgb")
-            try:
-                self.pics[shot_id] = Image(p)
-            except (OSError, ValueError):
-                self.pics[shot_id] = None
+            self.pics[shot_id] = None
+            for root in (self.private, self.folder):           # real pictures first, then the kit's stand-ins
+                if not root:
+                    continue
+                try:
+                    self.pics[shot_id] = Image(os.path.join(root, "poses", shot_id + ".rgb"))
+                    break
+                except (OSError, ValueError):
+                    pass
         return self.pics[shot_id]
 
 
@@ -973,7 +982,7 @@ def cmd_run(args):
         print("handrec-panel did not start: " + " ".join(first), file=sys.stderr)
         panel.close()
         return 1
-    app = App(Assets(assets_dir()), panel, args.root)
+    app = App(Assets(assets_dir(), private_dir()), panel, args.root)
     signal.signal(signal.SIGTERM, lambda *_: setattr(app, "quit", True))
     try:
         if args.open:

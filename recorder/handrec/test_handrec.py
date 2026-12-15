@@ -359,6 +359,23 @@ class Focus(unittest.TestCase):
         self.assertTrue(all(isinstance(v, str) and v for v in shipped.values()))
 
 
+class Private(unittest.TestCase):
+    def test_private_pictures_win_over_stand_ins(self):
+        with tempfile.TemporaryDirectory() as td:
+            os.makedirs(os.path.join(td, "poses"))
+            src = os.path.join(ASSETS, "poses", "r_palm.rgb")
+            if not os.path.exists(src):
+                self.skipTest("no stand-in pictures built")
+            with open(src, "rb") as f:
+                data = f.read()
+            with open(os.path.join(td, "poses", "r_palm.rgb"), "wb") as f:   # same size, all white
+                f.write(data[:8] + b"\xff" * (len(data) - 8))
+            a = handrec.Assets(ASSETS, td)
+            self.assertEqual(a.pose("r_palm").data[:3], b"\xff\xff\xff")
+            self.assertIsNotNone(a.pose("l_palm"))                        # falls back to the kit's stand-in
+            self.assertIsNotNone(handrec.Assets(ASSETS, os.path.join(td, "none")).pose("r_palm"))
+
+
 class Mode(unittest.TestCase):
     def test_mode_command_writes_the_shared_file(self):
         with tempfile.TemporaryDirectory() as td:

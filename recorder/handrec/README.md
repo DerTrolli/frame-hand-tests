@@ -87,3 +87,9 @@ ssh frame hand-rec-kit/trolli-tab try 15                       # first trial: cl
 measured camera timing, clicks through the menus, records two groups against the fake camera feed, stops a run, deletes
 a visit, and moves sessions to a fake SD card. `panel/build.sh` runs the helper's own checks (card placement, mouse y).
 `python3 handrec.py render OUT` writes every screen and card as PNGs for a look on a PC.
+
+### Real pose pictures (owner's headset only)
+
+The kit ships stand-in pose pictures. If `~/.local/share/trolli-tools/handrec-private/poses/` exists (or `HANDREC_PRIVATE`
+points elsewhere), pictures found there are shown first, so reinstalls and updates of the kit keep them. Recordings
+are written to `~/hand-shots` (`HANDREC_ROOT`), never inside the installed kit, which uninstall removes.
