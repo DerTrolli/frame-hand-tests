@@ -120,3 +120,56 @@ class Listener:
         self.stop_ev.set()
         if self.proc:
             self.proc.terminate()
+
+
+def _vosk(model_dir, rate, words=WORDS):
+    lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pylib")
+    if os.path.isdir(lib) and lib not in sys.path:
+        sys.path.insert(0, lib)
+    import vosk
+    vosk.SetLogLevel(-1)
+    return vosk.KaldiRecognizer(vosk.Model(model_dir), rate, json.dumps(list(words) + ["[unk]"]))
+
+
+def main(argv=None):
+    """check FILE.wav ...   : the command word heard in each WAV (16-bit mono, any rate), for the PC test
+       listen [SECONDS]      : print words heard from the microphone (headset check, default 30 s)"""
+    import argparse
+    import wave
+    ap = argparse.ArgumentParser(description=main.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("what", choices=("check", "listen"))
+    ap.add_argument("args", nargs="*")
+    ap.add_argument("--model", default=default_model())
+    a = ap.parse_args(argv)
+    if a.what == "check":
+        for path in a.args:
+            w = wave.open(path)
+            kr = _vosk(a.model, w.getframerate())
+            data = w.readframes(w.getnframes())
+            if w.getnchannels() != 1 or w.getsampwidth() != 2:
+                print(f"{path}: needs 16-bit mono")
+                continue
+            t0 = time.time()
+            for k in range(0, len(data), 8000):
+                kr.AcceptWaveform(data[k:k + 8000])
+            text = json.loads(kr.FinalResult()).get("text", "")
+            print(f"{os.path.basename(path)}\t{pick(text) or '-'}\t({text!r}, {time.time() - t0:.2f} s)")
+        return 0
+    lis = Listener(a.model)
+    why = lis.start()
+    if why:
+        print("can't listen:", why)
+        return 1
+    lis.ask()
+    end = time.time() + float(a.args[0] if a.args else 30)
+    print("say: " + ", ".join(WORDS))
+    while time.time() < end:
+        w = lis.wait(0.5)
+        if w:
+            print(time.strftime("%H:%M:%S"), w, flush=True)
+    lis.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
