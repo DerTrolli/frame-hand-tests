@@ -22,7 +22,7 @@ import record_poses as rp  # noqa: E402
 
 VERSION = "0.11"
 IR_LED = "/sys/class/leds/mp3317-scene-illum-ir/brightness"
-G, GY = 16, 12
+GX, GY = 16, 12
 MIN_HAND = 0.04    # the two side-template shots (r_palm, l_palm)
 MIN_SMALL = 0.02   # every other hand shot: a fist with the thumb up measured 2.5-3.6% on the Frame
 
@@ -186,7 +186,7 @@ def sheet_markdown():
 # --------------------------------------------------------------------------
 # Image checks (plain Python, no numpy on the headset)
 # --------------------------------------------------------------------------
-def grid_of(img, w, h, gx=G, gy=GY, step=8):
+def grid_of(img, w, h, gx=GX, gy=GY, step=8):
     """Mean brightness of a gx x gy grid, from every `step`-th pixel."""
     g = []
     for cy in range(gy):
@@ -248,7 +248,7 @@ def clip_grids(frames):
     out = {}
     for node, (w, h, imgs) in frames.items():
         gs = [grid_of(i, w, h) for i in imgs]
-        out[node] = [mean([g[c] for g in gs]) for c in range(G * GY)]
+        out[node] = [mean([g[c] for g in gs]) for c in range(GX * GY)]
     return out
 
 
@@ -350,12 +350,12 @@ def write_zoom(path, frames, grids, ref, size=448):
         w, h, imgs = frames[node]
         if ref is None or node not in ref or node not in grids:
             continue
-        cells = [(i % G, i // GX) for i, (a, b) in enumerate(zip(grids[node], ref[node])) if abs(a - b) > max(10.0, 0.18 * b)]
+        cells = [(i % GX, i // GX) for i, (a, b) in enumerate(zip(grids[node], ref[node])) if abs(a - b) > max(10.0, 0.18 * b)]
         if len(cells) < 2:
             continue
-        x0, x1 = min(c[0] for c in cells) * w // G, (max(c[0] for c in cells) + 1) * w // GX
+        x0, x1 = min(c[0] for c in cells) * w // GX, (max(c[0] for c in cells) + 1) * w // GX
         y0, y1 = min(c[1] for c in cells) * h // GY, (max(c[1] for c in cells) + 1) * h // GY
-        side = min(max(x1 - x0, y1 - y0, size // 2) + w // G, w, h)   # a square with a margin, inside the picture
+        side = min(max(x1 - x0, y1 - y0, size // 2) + w // GX, w, h)   # a square with a margin, inside the picture
         x0 = min(max((x0 + x1 - side) // 2, 0), w - side)
         y0 = min(max((y0 + y1 - side) // 2, 0), h - side)
         img = imgs[len(imgs) // 2]
@@ -617,7 +617,7 @@ def run(args):
         recv = rp.Receiver(sock_path)
         print(f"Waiting for the cameras on {sock_path} ...")
         if not recv.wait_connection(args.connect_timeout):
-            print("ERROR: no camera connection (is the camtap shim loaded into RService?).", file=sys.stderr)
+            print("ERROR: no camera connection (is the camtap shim loaded into XRService?).", file=sys.stderr)
             return 1
         recv.start()
         time.sleep(0.5)
