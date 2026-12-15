@@ -15,7 +15,7 @@ kit="$out/$name"
 rm -rf "$kit" && mkdir -p "$kit/handrec/assets" "$kit/handrec/fonts"
 "$here/panel/build.sh" >/dev/null
 cp "$here/panel/build/handrec-panel" "$OPENVR/bin/linuxarm64/libopenvr_api.so" "$kit/handrec/"
-cp "$rec"/record_shots.py "$rec"/record_poses.py "$rec"/scoring.py "$rec"/fht_wire.py "$rec"/make_voice.py "$kit/"
+cp "$rec"/record_shots.py "$rec"/record_poses.py "$rec"/scoring.py "$rec"/fht_wire.py "$rec"/make_voice.py "$rec"/voicecmd.py "$kit/"
 cp "$here"/trolli-tab "$here"/install.sh "$here"/uninstall.sh "$kit/"
 cp "$here"/start.sh "$here"/handrec.py "$here"/canvas.py "$here"/theme.py "$here"/texts.py "$here"/trollimode.py \
    "$here"/make_assets.py "$here"/README.md "$here"/focus.json "$kit/handrec/"
@@ -40,6 +40,21 @@ if [ "${1:?shots root, or - for stand-ins}" != "-" ]; then
   python3 "$k/handrec/make_assets.py" poses "$k/handrec/assets" --shots-root "$1" "${boxes[@]}"
 fi
 python3 "$k/make_voice.py" --kokoro "${2:?Kokoro URL}" --out "$k/voice" | tail -1
+# 4. optional, VOSK_PY=3.x (the Frame's python3 version): offline voice commands ("yes", "next", ...). Vosk + cffi
+#    wheels for arm64 into pylib/, the small English model (about 40 MB) into vosk-model/.
+if [ -n "${VOSK_PY:-}" ]; then
+  tmp="$(mktemp -d)"
+  python3 -m pip download vosk cffi --platform manylinux2014_aarch64 --platform manylinux_2_17_aarch64 \
+    --python-version "$VOSK_PY" --only-binary=:all: --no-deps -d "$tmp/w" -q
+  # pure-python helpers (srt has no wheel on PyPI: build them here, they run anywhere)
+  python3 -m pip wheel pycparser srt tqdm requests websockets charset-normalizer idna urllib3 certifi \
+    --no-deps --no-binary charset-normalizer -w "$tmp/w" -q
+  mkdir -p "$k/pylib" && for w in "$tmp"/w/*.whl; do python3 -m zipfile -e "$w" "$k/pylib"; done
+  curl -fsSL -o "$tmp/m.zip" https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+  python3 -m zipfile -e "$tmp/m.zip" "$tmp/m" && rm -rf "$k/vosk-model" && mv "$tmp"/m/vosk-model-small-en-us-0.15 "$k/vosk-model"
+  rm -rf "$tmp"
+  echo "voice commands: $(ls "$k/pylib" | grep -c .) python entries, model $(du -sh "$k/vosk-model" | cut -f1)"
+fi
 "$k/seal.sh"
 FIN
 cat > "$kit/seal.sh" <<'SEAL'

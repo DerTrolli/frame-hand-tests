@@ -426,7 +426,7 @@ BUSY_PHRASE = ("Another app is using a lot of the headset's power. Please close 
                "steady picture.")
 CAMERA_LOST = "The cameras paused. Look around a little. I'll wait."     # no "standby": read as a false alarm (B3)
 CAMERA_BACK = "The cameras are back. We'll do that take again."
-PHRASES = (BRIEF, BUSY_PHRASE, "3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
+PHRASES = (BRIEF, "Ready? Say yes.", "Say yes when you're ready. Or say next to skip.", "Stopped. What was recorded is kept.", BUSY_PHRASE, "3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
            "That was the last shot. Thank you.", "Once more, please.", "Look straight ahead. Both hands down, out of view.",
            "Group done.", "Hold still.", CAMERA_LOST, CAMERA_BACK,
            "The cameras did not come back. The recording stops here. What was recorded is kept.",
@@ -801,9 +801,20 @@ class Session:
     def say(self, text):
         print("   " + text, flush=True)
         if not self.quiet:
-            rp.speak(text)
+            self.speak(text)
         else:
             self.read_wait(text)
+
+    def speak(self, text):
+        """Our own voice; a voice-command listener ignores words meanwhile (its "Say yes" must not count)."""
+        lis = getattr(self, "listener", None)
+        if lis:
+            lis.speaking(True)
+        try:
+            return rp.speak(text)
+        finally:
+            if lis:
+                lis.speaking(False)
 
     def read_wait(self, text):
         """Without voice but with someone reading the card (--read-pace): as long as saying it would take. Dec 15 B2
@@ -859,10 +870,37 @@ class Session:
         self.status(f"{s['id']}: listen", final=False)      # the card shows the text WHILE it is said
         print("\n" + "=" * 70 + f"\n  [{self.i + 1}/{len(self.shots)}] {s['id']}: {s['text']}\n" + "=" * 70, flush=True)
         if not self.quiet and s["text"]:
-            rp.speak(s["text"])
+            self.speak(s["text"])
         elif s["text"]:
             self.read_wait(s["text"])
         return f"Shot {self.i + 1}/{len(self.shots)} {s['id']} ({s['seconds']} s): {s['text']}  -> go when in position"
+
+    ASK = "Ready? Say yes."
+    ASK_AGAIN = "Say yes when you're ready. Or say next to skip."
+    ASK_TRIES, ASK_WAIT_S = 6, 20.0
+
+    def ask_ready(self):
+        """Voice start (Trolli, B3): after the instructions, ask and wait for "yes" (or "next", "again", "stop").
+        Nobody answering for about two minutes = stop (the person left)."""
+        lis = self.listener
+        self.phase = "asking"
+        self.status(self.ASK, final=False)
+        lis.ask()
+        try:
+            self.speak(self.ASK)
+            for k in range(self.ASK_TRIES):
+                w = lis.wait(self.ASK_WAIT_S)
+                if w:
+                    print(f"   heard: {w}", flush=True)
+                    self.manifest.setdefault("voice_commands", []).append(
+                        dict(shot=self.shots[self.i]["id"], word=w, time=round(time.time(), 1)))
+                    return "go" if w == "yes" else w
+                if k + 1 < self.ASK_TRIES:
+                    self.status(self.ASK_AGAIN, final=False)
+                    self.speak(self.ASK_AGAIN)
+            return "stop"
+        finally:
+            lis.close_ask()
 
     def record(self, auto=False):
         s = self.shots[self.i]
@@ -1077,7 +1115,21 @@ class Session:
             return "finished"
         piece = continues(self.shots[self.i])
         self.status(self.announce())
-        if not piece:                   # a later piece starts at once: the hands are up and holding still
+        if not piece and self.start_mode == "voice" and getattr(self, "listener", None):
+            w = self.ask_ready()
+            if w == "stop":
+                return "stopped"
+            if w == "again":            # say the instructions once more
+                return "next"
+            if w == "next":             # skip this take, all its pieces
+                skipped = self.shots[self.i]["id"]
+                self.i += 1
+                while self.i < len(self.shots) and continues(self.shots[self.i]):
+                    self.i += 1
+                self.manifest.setdefault("skipped", []).append(dict(id=skipped, why="voice: next"))
+                rp.write_manifest(self.sdir, self.manifest)
+                return "next"
+        elif not piece:                 # a later piece starts at once: the hands are up and holding still
             sleep(pause)
             # Not for staged takes: they start with the hands behind the back, so "wait for the hand" would only
             # stand still for 20 seconds (found Dec 15 evening).
@@ -1358,6 +1410,15 @@ def run(args):
         sess.read_pace = getattr(args, "read_pace", False)
         sess.min_fps = {"lit15": 12, "lit30": 24}.get(frames, 20)
         sess.start_mode, sess.ready_timeout, sess.watch = args.start, args.ready_timeout, nodes
+        if args.start == "voice":
+            import voicecmd
+            lis = voicecmd.Listener()
+            why = None if args.quiet else lis.start()
+            if args.quiet or why:
+                print(f"voice commands off: {why or 'quiet run'}; starting by hand instead", file=sys.stderr, flush=True)
+                sess.start_mode = "hand"
+            else:
+                sess.listener = lis
         sess.keep_all = args.keep_all
         threading.Thread(target=fifo_reader, args=(q, ctl, stop), daemon=True).start()
         if not args.no_stdin:
@@ -1396,6 +1457,10 @@ def run(args):
                 break
             if r == "paused":
                 outcome = "no hands"
+                break
+            if r == "stopped":
+                outcome = "stopped"
+                sess.say("Stopped. What was recorded is kept.")
                 break
         if not args.auto:
             sess.status(sess.announce())
@@ -1495,7 +1560,7 @@ def main(argv=None):
                    "retakes, no stop when no hand is seen")
     r.add_argument("--auto", action="store_true", help="hands-free: instruction, pause, 3-2-1, clip, check, next")
     r.add_argument("--pause", type=float, default=AUTO_PAUSE_S, help="--auto: seconds to get into position")
-    r.add_argument("--start", choices=("timer", "hand"), default="timer",
+    r.add_argument("--start", choices=("timer", "hand", "voice"), default="timer",
                    help="--auto: start each clip after the pause (timer) or once the pose is held still (hand)")
     r.add_argument("--ready-timeout", type=float, default=READY_TIMEOUT_S, help="--start hand: wait at most this long")
     r.add_argument("--guest", action="store_true",

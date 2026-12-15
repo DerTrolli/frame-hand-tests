@@ -579,9 +579,11 @@ class App:
         f = self.a.font("dim")
         out = []
         cv.text(f, 60, y, "Each shot starts")
-        for (bid, x, yy, w, h), (k, t, sub) in zip(row(["set:start:hand", "set:start:timer"], 60, y + 34, 1160, 110),
-                                                   [("hand", "When the pose is held still", "like the eye calibration"),
-                                                    ("timer", "After a short pause", "no waiting for the hand")]):
+        for (bid, x, yy, w, h), (k, t, sub) in zip(row(["set:start:voice", "set:start:hand", "set:start:timer"], 60,
+                                                       y + 34, 1160, 110),
+                                                   [("voice", "When you say yes", "also: next, again, stop"),
+                                                    ("hand", "When the pose is held still", "like the eye calibration"),
+                                                    ("timer", "After a short pause", "no waiting")]):
             out.append((bid, x, yy, w, h, t, sub, "on" if self.settings["start"] == k else "normal"))
         y += 170
         cv.text(f, 60, y, "Time to get into position")
@@ -838,6 +840,8 @@ class App:
             head = st.get("head") or "Please wait"
         elif piece and phase == "ready" or more:
             head = "Keep your hands up"
+        elif phase == "asking":
+            head = "Ready? Say \u201cyes\u201d"         # voice start: the words you can say are on the status bar
         if alert:
             head = alert[0]
         hy = 34 + 2 * (mf.h + 4) + 16
@@ -873,6 +877,7 @@ class App:
         bar = {"ready": ("bar_wait", theme.CARD, "Hold still · next part" if piece else
                          "Hands down, look ahead" if shot == "ref" else "Listen, then get ready"),
                "starting": ("bar_wait", theme.CARD, "Please wait"),
+               "asking": ("bar_count", theme.ACCENT, "Say: yes · next · again · stop"),
                "intro": ("bar_wait", theme.CARD, "Listen"),
                "brief": ("bar_wait", theme.CARD, "Listen · the recording starts after this"),
                "note": ("bar_wait", theme.CARD, st.get("bar") or "Working…"),

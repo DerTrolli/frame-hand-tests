@@ -254,6 +254,57 @@ class Ready(unittest.TestCase):
         self.assertGreaterEqual(waited, rs.READY_TIMEOUT_S)
 
 
+
+class VoiceCommands(unittest.TestCase):
+    """Say yes to start a take (Trolli, B3). Fake recognizer and audio: no Vosk, no microphone."""
+
+    def listener(self, phrases):
+        import io
+        import voicecmd
+        chunks = iter(phrases)
+        lis = voicecmd.Listener(recognizer=lambda d: next(chunks, None), audio=io.BytesIO(b"x" * 4000 * len(phrases)))
+        return lis
+
+    def test_pick(self):
+        import voicecmd
+        self.assertEqual(voicecmd.pick("[unk] yes"), "yes")
+        self.assertIsNone(voicecmd.pick("[unk]"))
+        self.assertIsNone(voicecmd.pick(""))
+
+    def test_words_only_count_while_asking_and_not_while_speaking(self):
+        import voicecmd
+        lis = voicecmd.Listener(recognizer=lambda d: None, audio=None)
+        lis.open = False
+        lis.heard.put("yes")
+        lis.ask()                                  # old words are dropped
+        self.assertIsNone(lis.wait(0.01))
+        lis.speaking(True)
+        self.assertGreater(lis.quiet_until, 1e12)
+        lis.speaking(False)
+        self.assertLess(lis.quiet_until, time.monotonic() + 1.0)
+
+    def test_session_asks_and_acts(self):
+        class Lis:
+            def __init__(self, words):
+                self.words = list(words)
+            def ask(self):
+                pass
+            def close_ask(self):
+                pass
+            def speaking(self, on):
+                pass
+            def wait(self, timeout):
+                return self.words.pop(0) if self.words else None
+        s = object.__new__(rs.Session)
+        s.shots, s.i, s.manifest, s.quiet = [dict(id="a", text="x")], 0, {}, True
+        s.status = lambda *a, **k: None
+        s.speak = lambda t: True
+        s.ASK_WAIT_S = 0.0
+        for words, want in ((["yes"], "go"), ([None, "next"], "next"), (["stop"], "stop"), ([], "stop"),
+                            (["again"], "again")):
+            s.listener = Lis(words)
+            self.assertEqual(s.ask_ready(), want)
+
 if __name__ == "__main__":
     unittest.main()
 

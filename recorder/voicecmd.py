@@ -1,0 +1,122 @@
+"""Spoken commands between takes: "yes", "next", "again", "stop" (Trolli, Dec 16 after run B3).
+
+Offline: Vosk (Kaldi) with a small English model, limited to these few words, fed 16 kHz mono from PipeWire
+(`pw-record`) or PulseAudio (`parec`). Nothing leaves the headset and no audio is stored.
+
+The recorder listens only while it waits for an answer; during a clip and while its own voice plays, words are
+ignored (its own "Say yes" must not start the take). Without Vosk, a model or a recorder program, `Listener.start`
+returns why, and the recorder falls back to its other start modes.
+"""
+import json
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+WORDS = ("yes", "next", "again", "stop")
+RATE = 16000
+ECHO_S = 0.6        # after our own speech ends, ignore this long (room echo)
+
+
+def default_model():
+    return os.environ.get("HANDREC_VOSK_MODEL") or os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                "vosk-model")
+
+
+def mic_command():
+    if shutil.which("pw-record"):
+        return ["pw-record", "--rate", str(RATE), "--channels", "1", "--format", "s16", "-"]
+    if shutil.which("parec"):
+        return ["parec", "--rate", str(RATE), "--channels", "1", "--format", "s16le", "--raw"]
+    return None
+
+
+def pick(text, words=WORDS):
+    """The command word in a recognised phrase, or None ("[unk]" and anything else is ignored)."""
+    for w in (text or "").lower().split():
+        if w in words:
+            return w
+    return None
+
+
+class Listener:
+    def __init__(self, model_dir=None, words=WORDS, recognizer=None, audio=None):
+        """`recognizer` (accept(bytes) -> final text or None) and `audio` (file-like with read(n)) are for tests."""
+        self.model_dir, self.words = model_dir or default_model(), tuple(words)
+        self.rec, self.audio, self.proc = recognizer, audio, None
+        self.heard = queue.Queue()
+        self.open = False           # listening for an answer right now
+        self.quiet_until = 0.0
+        self.stop_ev = threading.Event()
+
+    def start(self):
+        """None when listening, else the reason it can't."""
+        if self.rec is None:
+            lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pylib")     # the kit's own copy
+            if os.path.isdir(lib) and lib not in sys.path:
+                sys.path.insert(0, lib)
+            try:
+                import vosk
+            except ImportError:
+                return "vosk is not installed"
+            if not os.path.isdir(self.model_dir):
+                return f"no speech model in {self.model_dir}"
+            vosk.SetLogLevel(-1)
+            kr = vosk.KaldiRecognizer(vosk.Model(self.model_dir), RATE, json.dumps(list(self.words) + ["[unk]"]))
+
+            def accept(data):
+                if kr.AcceptWaveform(data):
+                    return json.loads(kr.Result()).get("text", "")
+                return None
+            self.rec = accept
+        if self.audio is None:
+            cmd = mic_command()
+            if cmd is None:
+                return "no pw-record or parec"
+            try:
+                self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            except OSError as e:
+                return f"microphone: {e}"
+            self.audio = self.proc.stdout
+        threading.Thread(target=self._run, daemon=True).start()
+        return None
+
+    def _run(self):
+        while not self.stop_ev.is_set():
+            data = self.audio.read(4000)
+            if not data:
+                break
+            text = self.rec(data)
+            w = pick(text, self.words) if text else None
+            if w and self.open and time.monotonic() >= self.quiet_until:
+                self.heard.put(w)
+
+    def speaking(self, on):
+        """Our own voice plays (on) or just ended (off): no words count meanwhile."""
+        self.quiet_until = float("inf") if on else time.monotonic() + ECHO_S
+
+    def ask(self):
+        """Start listening for an answer; earlier words are dropped."""
+        while not self.heard.empty():
+            self.heard.get_nowait()
+        self.open = True
+
+    def wait(self, timeout):
+        """The next command word, or None after `timeout` seconds."""
+        try:
+            return self.heard.get(timeout=timeout)
+        except queue.Empty:
+            return None
+        finally:
+            pass
+
+    def close_ask(self):
+        self.open = False
+
+    def stop(self):
+        self.stop_ev.set()
+        if self.proc:
+            self.proc.terminate()
