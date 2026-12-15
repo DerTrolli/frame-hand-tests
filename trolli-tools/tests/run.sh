@@ -189,6 +189,13 @@ unset TT_NO_SELF_UPDATE
 echo 7.7.7 >"$T/root/VERSION"; mkhub "$(printf 'f%.0s' {1..40})"
 OUT="$(bash "$HOME/.local/bin/trolli-tools" list 2>&1)"
 check "self-update works without a token" 'echo "$OUT" | grep -q "updated to 7.7.7"'
+# A self-update on the same call must carry on with that call, --from and --yes included.
+mkdir -p "$T/kit/hand-rec-kit-0.4.1"; KK="$T/kit/hand-rec-kit-0.4.1"
+echo 0.4.1 >"$KK/VERSION"; printf '#!/bin/sh\nexit 0\n' >"$KK/trolli-tab"
+(cd "$KK" && sha256sum VERSION trolli-tab >SHA256SUMS); tar -czf "$T/kit041.tar.gz" -C "$T/kit" hand-rec-kit-0.4.1
+echo 7.7.8 >"$T/root/VERSION"; mkhub "$(printf '1%.0s' {1..40})"
+OUT="$(cd "$T/kit" && bash "$HOME/.local/bin/trolli-tools" install trolli-tab --from ../kit041.tar.gz --yes 2>&1)"; RC=$?
+check "self-update then continues the same --from install" '[ "$RC" = 0 ] && echo "$OUT" | grep -q "updated to 7.7.8" && echo "$OUT" | grep -q "Trolli Tools tab installed (0.4.1)"'
 teardown
 
 # 6c. the bundled real payloads unpack and pass their own checksums

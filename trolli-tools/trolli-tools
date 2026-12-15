@@ -421,6 +421,9 @@ main() {
   esac
   # Update check on every start: if the hub changed, run the new copy.
   if [ "${TT_NO_SELF_UPDATE:-0}" != 1 ] && [ -z "${TT_UPDATED:-}" ] && self_update; then
+    # the options too (--from already resolved to a full path, since we are in $HOME now)
+    [ -n "${TT_FROM:-}" ] && args+=(--from "$TT_FROM")
+    [ "$YES" = 1 ] && args+=(--yes)
     TT_UPDATED=1 exec "$TT_HOME/hub/trolli-tools" "${args[@]+"${args[@]}"}"
   fi
   case "$cmd" in
