@@ -4,7 +4,7 @@
 // The app draws every picture as a PNG and sends one command per line on stdin; this helper answers on stdout.
 //   stdin:  menu <png> | card <png> | card-hide | place | open | keepawake on|off | quit
 //   stdout: ready | click <x> <y> (pixels, origin top left) | dashboard 1|0 | worn 1|0 | standby 1|0 |
-//           activity <0-4> | keepawake <seconds before> <seconds now> | card <shown 0|1> <degrees from gaze, -1> |
+//           activity <0-4> | moving | keepawake <seconds before> <seconds now> | card <shown 0|1> <degrees from gaze, -1> |
 //           error ... | bye
 // "keepawake on" (only when asked; user OK needed): SteamVR's power/turnOffScreensTimeout goes up for the run, so a
 // still head (sweeps) does not send the headset to standby, which switched the cameras off (Dec 15). The old value
@@ -17,10 +17,12 @@
 //   handrec-panel --uninstall            undo that
 #include <openvr.h>
 #include <poll.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <climits>
+#include <cmath>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -42,34 +44,74 @@ std::string orig_path() {
     return d + "/keepawake.orig";
 }
 
-// Puts back the timeout saved by keep_awake(true); true if something was restored.
+volatile sig_atomic_t g_stop = 0;   // SIGTERM/SIGINT/SIGHUP: leave the loop, restore, tear down (systemctl stop)
+void on_signal(int) { g_stop = 1; }
+
+float screens_timeout() {
+    vr::EVRSettingsError e = vr::VRSettingsError_None;
+    const float v = vr::VRSettings()->GetFloat(vr::k_pch_Power_Section, vr::k_pch_Power_TurnOffScreensTimeout_Float, &e);
+    return e == vr::VRSettingsError_None ? v : -1.f;
+}
+
+// Puts the screen-off timeout back: the key is removed (SteamVR's default again), and only an explicit older value
+// that differs from the default is written back. Also repairs a leak without a saved value (the timeout still at
+// our kAwakeS, Dec 15 run B2). Returns true if something was changed.
 bool restore_awake() {
-    FILE* f = std::fopen(orig_path().c_str(), "r");
-    if (!f) return false;
-    float v = 0;
-    const int n = std::fscanf(f, "%f", &v);
-    std::fclose(f);
-    if (n == 1 && vr::VRSettings()) {
-        vr::EVRSettingsError e = vr::VRSettingsError_None;
+    if (!vr::VRSettings()) return false;
+    float v = -1.f;
+    bool saved = false;
+    if (FILE* f = std::fopen(orig_path().c_str(), "r")) {
+        saved = std::fscanf(f, "%f", &v) == 1;
+        std::fclose(f);
+    }
+    const float now = screens_timeout();
+    if (!saved && std::fabs(now - kAwakeS) > 0.5f) {
+        std::remove(orig_path().c_str());
+        return false;                                        // nothing of ours to undo
+    }
+    vr::EVRSettingsError e = vr::VRSettingsError_None;
+    vr::VRSettings()->RemoveKeyInSection(vr::k_pch_Power_Section, vr::k_pch_Power_TurnOffScreensTimeout_Float, &e);
+    const float def = screens_timeout();
+    if (saved && v >= 0 && std::fabs(v - def) > 0.01f && std::fabs(v - kAwakeS) > 0.5f) {
         vr::VRSettings()->SetFloat(vr::k_pch_Power_Section, vr::k_pch_Power_TurnOffScreensTimeout_Float, v, &e);
         if (e != vr::VRSettingsError_None) return false;
     }
     std::remove(orig_path().c_str());
-    return n == 1;
+    return true;
 }
 
-// Raises the standby timeout; returns {before, now} (before < 0: could not read).
+// Raises the standby timeout; returns {before, now} (before < 0: could not read, nothing changed). The old value is
+// saved first; if it cannot be saved, nothing is changed (the restore must always be possible).
 std::pair<float, float> keep_awake() {
-    vr::EVRSettingsError e = vr::VRSettingsError_None;
-    float before = vr::VRSettings()->GetFloat(vr::k_pch_Power_Section, vr::k_pch_Power_TurnOffScreensTimeout_Float, &e);
-    if (e != vr::VRSettingsError_None) before = -1;
-    if (before >= 0 && access(orig_path().c_str(), F_OK) != 0) {   // never overwrite a saved original
+    const float before = screens_timeout();
+    if (before < 0) return {-1.f, -1.f};
+    if (access(orig_path().c_str(), F_OK) != 0) {          // never overwrite a saved original
+        const std::string dir = orig_path().substr(0, orig_path().rfind('/'));
+        for (size_t i = 1; i <= dir.size(); ++i)            // mkdir -p
+            if (i == dir.size() || dir[i] == '/') mkdir(dir.substr(0, i).c_str(), 0755);
         FILE* f = std::fopen(orig_path().c_str(), "w");
-        if (f) { std::fprintf(f, "%g\n", before); std::fclose(f); }
+        if (!f) return {before, -1.f};
+        std::fprintf(f, "%g\n", before);
+        std::fclose(f);
     }
+    vr::EVRSettingsError e = vr::VRSettingsError_None;
     vr::VRSettings()->SetFloat(vr::k_pch_Power_Section, vr::k_pch_Power_TurnOffScreensTimeout_Float, kAwakeS, &e);
-    float now = vr::VRSettings()->GetFloat(vr::k_pch_Power_Section, vr::k_pch_Power_TurnOffScreensTimeout_Float, &e);
-    return {before, now};
+    return {before, screens_timeout()};
+}
+
+int restore_only() {
+    vr::EVRInitError err = vr::VRInitError_None;
+    vr::VR_Init(&err, vr::VRApplication_Utility);
+    if (err != vr::VRInitError_None) {
+        std::printf("keepawake restore: SteamVR not reachable (%s); the next start restores it\n",
+                    vr::VR_GetVRInitErrorAsEnglishDescription(err));
+        return 1;
+    }
+    const bool changed = restore_awake();
+    std::printf("keepawake restore: %s, screen-off timeout now %g s\n", changed ? "restored" : "nothing to restore",
+                screens_timeout());
+    vr::VR_Shutdown();
+    return 0;
 }
 
 constexpr const char* kKey = "trolli.tools";
@@ -174,6 +216,12 @@ int install(const char* launcher) {
 int main(int argc, char** argv) {
     if (argc >= 3 && !std::strcmp(argv[1], "--install")) return install(argv[2]);
     if (argc >= 2 && !std::strcmp(argv[1], "--uninstall")) return install(nullptr);
+    if (argc >= 2 && !std::strcmp(argv[1], "--restore-awake")) return restore_only();
+    struct sigaction sa {};
+    sa.sa_handler = on_signal;
+    sigaction(SIGTERM, &sa, nullptr);
+    sigaction(SIGINT, &sa, nullptr);
+    sigaction(SIGHUP, &sa, nullptr);
     if (argc < 4) {
         std::fprintf(stderr, "usage: handrec-panel <width> <height> <icon.png>\n");
         return 2;
@@ -186,8 +234,10 @@ int main(int argc, char** argv) {
         return 1;
     }
     auto* ov = vr::VROverlay();
-    vr::VROverlayHandle_t dash = vr::k_ulOverlayHandleInvalid, thumb = vr::k_ulOverlayHandleInvalid,
-                          card = vr::k_ulOverlayHandleInvalid;
+    vr::VROverlayHandle_t dash = vr::k_ulOverlayHandleInvalid, thumb = vr::k_ulOverlayHandleInvalid;
+    // Two card overlays: a new picture goes into the hidden one, which is shown on top before the old one hides, so
+    // the card never blinks out (Dec 15 B2: one overlay reloaded and re-shown every second looked like flicker).
+    vr::VROverlayHandle_t cards[2] = {vr::k_ulOverlayHandleInvalid, vr::k_ulOverlayHandleInvalid};
     vr::VRApplications()->IdentifyApplication(uint32_t(::getpid()), kKey);   // started by the app, not by SteamVR
     vr::EVROverlayError oe = ov->CreateDashboardOverlay(kKey, "Trolli Tools", &dash, &thumb);
     if (oe != vr::VROverlayError_None) {
@@ -200,23 +250,32 @@ int main(int argc, char** argv) {
     vr::HmdVector2_t scale{{float(W), float(H)}};
     ov->SetOverlayMouseScale(dash, &scale);
     ov->SetOverlayFromFile(thumb, argv[3]);
-    oe = ov->CreateOverlay("trolli.tools.card", "Trolli Tools card", &card);
-    if (oe == vr::VROverlayError_None) {
-        ov->SetOverlayWidthInMeters(card, kCardWidthM);
-        ov->SetOverlaySortOrder(card, 10);
-    } else {
-        say("error no card overlay: %s", ov->GetOverlayErrorNameFromEnum(oe));
+    for (int i = 0; i < 2; ++i) {
+        oe = ov->CreateOverlay(i ? "trolli.tools.card2" : "trolli.tools.card", "Trolli Tools card", &cards[i]);
+        if (oe == vr::VROverlayError_None) {
+            ov->SetOverlayWidthInMeters(cards[i], kCardWidthM);
+            ov->SetOverlaySortOrder(cards[i], 10);
+        } else {
+            say("error no card overlay: %s", ov->GetOverlayErrorNameFromEnum(oe));
+            cards[i] = vr::k_ulOverlayHandleInvalid;
+        }
     }
+    const bool have_card = cards[0] != vr::k_ulOverlayHandleInvalid && cards[1] != vr::k_ulOverlayHandleInvalid;
     say("ready");
     say("worn %d", vr::VRSystem()->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd) ==
                            vr::k_EDeviceActivityLevel_UserInteraction ? 1 : 0);
 
     if (restore_awake()) say("keepawake restored");   // a run that crashed left the timeout raised
     std::string buf, line;
-    bool card_wanted = false, card_placed = false, dash_was = false, quit = false, awake_on = false;
-    int activity_was = -1, card_report_was = -1, ticks = 0;
-    float card_pos[3] = {0.f, 0.f, 0.f};
-    while (!quit) {
+    bool card_wanted = false, card_new = false, recenter = false, dash_was = false, quit = false, awake_on = false;
+    int activity_was = -1, card_report_was = -1, ticks = 0, front = 0, hide_old_in = -1;
+    std::string card_file;
+    float head_was[3] = {0.f, 0.f, 0.f}, look_was[3] = {0.f, 0.f, -1.f};
+    bool have_head = false;
+    handrec::CardPlacer placer;
+    placer.dist = kCardDistM;
+    placer.up = kCardUpM;
+    while (!quit && !g_stop) {
         bool have = false;
         for (;;) {
             if (!read_lines(buf, line, have)) {  // the app closed our stdin: it is gone
@@ -227,25 +286,29 @@ int main(int argc, char** argv) {
             const handrec::Command c = handrec::parse(line);
             if (c.verb == "menu" && !c.arg.empty()) {
                 ov->SetOverlayFromFile(dash, c.arg.c_str());
-            } else if (c.verb == "card" && !c.arg.empty() && card != vr::k_ulOverlayHandleInvalid) {
-                const vr::EVROverlayError fe = ov->SetOverlayFromFile(card, c.arg.c_str());
-                if (fe != vr::VROverlayError_None) say("error card picture: %s", ov->GetOverlayErrorNameFromEnum(fe));
+            } else if (c.verb == "card" && !c.arg.empty() && have_card) {
+                if (c.arg != card_file) card_new = true;     // the same picture again: nothing to do
+                card_file = c.arg;
                 card_wanted = true;
-            } else if (c.verb == "card-hide" && card != vr::k_ulOverlayHandleInvalid) {
-                card_wanted = card_placed = false;
-                ov->HideOverlay(card);
+            } else if (c.verb == "card-hide" && have_card) {
+                card_wanted = card_new = false;
+                card_file.clear();
+                placer.placed = false;                       // the next card starts in front of the head again
+                for (auto h : cards) ov->HideOverlay(h);
             } else if (c.verb == "place") {
-                card_placed = false;
+                recenter = true;                             // a new take: glide back in front if looked away
             } else if (c.verb == "open") {
                 ov->ShowDashboard(kKey);
             } else if (c.verb == "keepawake" && c.arg == "on") {
                 const auto r = keep_awake();
-                awake_on = true;
-                say("keepawake %g %g", r.first, r.second);
+                awake_on = r.second >= 0;
+                if (r.second < 0) say("error keepawake: could not save the old timeout (%s); nothing changed",
+                                      orig_path().c_str());
+                else say("keepawake %g %g", r.first, r.second);
             } else if (c.verb == "keepawake" && c.arg == "off") {
-                restore_awake();
+                const bool ch = restore_awake();
                 awake_on = false;
-                say("keepawake off");
+                say("keepawake off %s %g", ch ? "restored" : "unchanged", screens_timeout());
             } else if (c.verb == "quit") {
                 quit = true;
             }
@@ -256,33 +319,53 @@ int main(int argc, char** argv) {
             say("dashboard %d", dash_now ? 1 : 0);
             dash_was = dash_now;
         }
-        if (card != vr::k_ulOverlayHandleInvalid) {
+        if (have_card) {
             // While the dashboard is open it shows the same card; the floating one would only stand in front of it.
             if (card_wanted && !dash_now) {
-                if (!card_placed) {
-                    vr::TrackedDevicePose_t pose{};
-                    vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0.f, &pose, 1);
-                    if (pose.bPoseIsValid) {
-                        float m[3][4];
-                        handrec::place_card(pose.mDeviceToAbsoluteTracking.m, kCardDistM, kCardUpM, m);
+                vr::TrackedDevicePose_t pose{};
+                vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0.f, &pose, 1);
+                if (pose.bPoseIsValid) {
+                    const auto& hm = pose.mDeviceToAbsoluteTracking.m;
+                    if (recenter) placer.recenter(hm);
+                    recenter = false;
+                    float m[3][4];
+                    if (placer.step(hm, m)) {
                         vr::HmdMatrix34_t t{};
                         std::memcpy(t.m, m, sizeof m);
-                        ov->SetOverlayTransformAbsolute(card, vr::TrackingUniverseStanding, &t);
-                        card_placed = true;
-                        for (int k = 0; k < 3; ++k) card_pos[k] = m[k][3];
+                        for (auto h : cards) ov->SetOverlayTransformAbsolute(h, vr::TrackingUniverseStanding, &t);
                     }
                 }
-                if (card_placed && !ov->IsOverlayVisible(card)) ov->ShowOverlay(card);
-            } else if (ov->IsOverlayVisible(card)) {
-                ov->HideOverlay(card);
+                if (placer.placed && card_new) {
+                    const int back = 1 - front;
+                    const bool any = ov->IsOverlayVisible(cards[front]);
+                    const vr::EVROverlayError fe = ov->SetOverlayFromFile(cards[back], card_file.c_str());
+                    if (fe != vr::VROverlayError_None) {
+                        say("error card picture: %s", ov->GetOverlayErrorNameFromEnum(fe));
+                    } else {
+                        ov->SetOverlaySortOrder(cards[back], 11);   // on top of the old one until it hides
+                        ov->SetOverlaySortOrder(cards[front], 10);
+                        ov->ShowOverlay(cards[back]);
+                        if (any) hide_old_in = 2;                   // ~60 ms: the new texture is up first
+                        front = back;
+                    }
+                    card_new = false;
+                }
+                if (placer.placed && !ov->IsOverlayVisible(cards[front]) && !card_file.empty())
+                    ov->ShowOverlay(cards[front]);                  // e.g. back from the dashboard
+                if (hide_old_in >= 0 && hide_old_in-- == 0) ov->HideOverlay(cards[1 - front]);
+            } else {
+                for (auto h : cards)
+                    if (ov->IsOverlayVisible(h)) ov->HideOverlay(h);
+                hide_old_in = -1;
+                if (!card_file.empty()) card_new = true;           // shown again later: load the latest picture
             }
             // "card <shown> <degrees from the gaze>": once a second while it should show (the dry run checks it).
             if (card_wanted && ++ticks % 33 == 0) {
                 vr::TrackedDevicePose_t pose{};
                 vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0.f, &pose, 1);
-                const int shown = ov->IsOverlayVisible(card) ? 1 : 0;
-                const int deg = pose.bPoseIsValid && card_placed
-                                    ? int(handrec::view_angle(pose.mDeviceToAbsoluteTracking.m, card_pos)) : -1;
+                const int shown = ov->IsOverlayVisible(cards[front]) ? 1 : 0;
+                const int deg = pose.bPoseIsValid && placer.placed
+                                    ? int(handrec::view_angle(pose.mDeviceToAbsoluteTracking.m, placer.pos)) : -1;
                 const int report = shown * 1000 + (deg < 0 ? 999 : deg / 10);
                 if (report != card_report_was || ticks % 330 == 0) say("card %d %d", shown, deg);
                 card_report_was = report;
@@ -306,6 +389,23 @@ int main(int argc, char** argv) {
                 quit = true;
             }
         }
+        // "moving": the head moved (over 3 degrees or 3 cm in a second). A second presence signal: SteamVR's "worn"
+        // dropped for over a minute while Trolli wore the headset (Dec 15 run B); a headset on a desk does not move.
+        if (ticks % 33 == 0) {
+            vr::TrackedDevicePose_t hp{};
+            vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0.f, &hp, 1);
+            if (hp.bPoseIsValid) {
+                const auto& hm = hp.mDeviceToAbsoluteTracking.m;
+                float d2 = 0.f;
+                for (int k = 0; k < 3; ++k) d2 += (hm[k][3] - head_was[k]) * (hm[k][3] - head_was[k]);
+                const float pt[3] = {head_was[0] + look_was[0], head_was[1] + look_was[1], head_was[2] + look_was[2]};
+                const bool moved = have_head && (d2 > 0.0009f || handrec::view_angle(hm, pt) > 3.f);
+                if (moved) say("moving");
+                for (int k = 0; k < 3; ++k) head_was[k] = hm[k][3], look_was[k] = -hm[k][2];
+                have_head = true;
+            }
+        }
+        if (!card_wanted) ++ticks;
         const int act = int(vr::VRSystem()->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd));
         if (act != activity_was) {
             say("activity %d", act);
@@ -313,12 +413,13 @@ int main(int argc, char** argv) {
         }
         sleep_ms(30);
     }
-    if (awake_on) restore_awake();
+    if (awake_on || access(orig_path().c_str(), F_OK) == 0) restore_awake();
+    if (g_stop) say("stopped by signal");
     // Gentle teardown, as gazedot does it.
-    if (card != vr::k_ulOverlayHandleInvalid) {
-        ov->HideOverlay(card);
+    if (have_card) {
+        for (auto h : cards) ov->HideOverlay(h);
         sleep_ms(100);
-        ov->DestroyOverlay(card);
+        for (auto h : cards) ov->DestroyOverlay(h);
     }
     ov->HideOverlay(dash);
     sleep_ms(150);

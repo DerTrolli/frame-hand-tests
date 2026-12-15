@@ -870,3 +870,54 @@ class Presence(unittest.TestCase):
             a.handle(["worn", "0"])
             self.assertFalse(a.presence_check(0.0))
             self.assertFalse(a.presence_check(500.0))
+
+    def test_moving_head_counts_as_worn(self):
+        """Dec 15 run B: SteamVR's "worn" dropped for over a minute while Trolli wore the headset and moved."""
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            a.handle(["worn", "0"])
+            a.presence_check(0.0)
+            for t in range(5, 300, 5):
+                a.moved_t = float(t)
+                a.presence_check(float(t))
+            self.assertIsNone(a.presence_alert)
+            self.assertFalse(a.stop_requested)
+            a.presence_check(400.0)                     # head still on a desk for 3 min: asked, then stopped
+            self.assertFalse(a.stop_requested)
+            a.presence_check(530.0)
+            self.assertTrue(a.stop_requested)
+
+
+class CardSends(unittest.TestCase):
+    """B2 (Dec 15): every card send blinked. The same picture is never sent twice."""
+
+    def test_same_picture_not_sent(self):
+        with tempfile.TemporaryDirectory() as td:
+            os.environ["HANDREC_RUNTIME"] = td
+            a = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False,
+                            settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
+                            tracker=lambda *_: None, tracker_on=True, is_installed=lambda t: False)
+            st = dict(group=1, phase="starting", shot="ref", total=5, index=1)
+            a.show_card(st)
+            a.show_card(st)
+            self.assertEqual(len([s for s in a.panel.sent if s.startswith("card ")]), 1)
+            a.show_card(dict(st, index=2))
+            self.assertEqual(len([s for s in a.panel.sent if s.startswith("card ")]), 2)
+
+
+class SettingsOverride(unittest.TestCase):
+    """B2 (Dec 15): `record --no-voice` was saved, so the next run had no sound."""
+
+    def test_override_never_saved(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "s.json")
+            s = handrec.Settings(p)
+            s.override("voice", False)
+            self.assertFalse(s["voice"])
+            s.set("room", 3)
+            self.assertTrue(json.load(open(p))["voice"])
+            self.assertTrue(handrec.Settings(p)["voice"])
+            s.set("voice", False)                       # a real choice in the menu is saved
+            self.assertFalse(handrec.Settings(p)["voice"])
+
+

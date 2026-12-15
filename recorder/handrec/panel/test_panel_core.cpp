@@ -37,5 +37,32 @@ int main() {
         assert(std::fabs(view_angle(head, side) - 90.f) < 0.1f && view_angle(head, back) > 179.f);
     }
     std::puts("panel_core: all checks passed");
+    {   // CardPlacer: placed once, still for small turns, glides (no jump) after a big turn, settles in front.
+        CardPlacer cp;
+        float h0[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 1.6f}, {0, 0, 1, 0}};
+        float o[3][4];
+        assert(cp.step(h0, o) && near(o[2][3], -1.3f));
+        assert(!cp.step(h0, o));                                       // nothing changed: no new transform
+        const float a = 0.35f;                                         // ~20 degrees left: stays put
+        float h1[3][4] = {{std::cos(a), 0, std::sin(a), 0}, {0, 1, 0, 1.6f}, {-std::sin(a), 0, std::cos(a), 0}};
+        assert(!cp.step(h1, o));
+        float h2[3][4] = {{0, 0, 1, 0}, {0, 1, 0, 1.6f}, {-1, 0, 0, 0}};   // 90 degrees left: glide
+        assert(cp.step(h2, o));
+        float prev = o[0][3];
+        assert(prev > -0.5f);                                          // first tick moves only a little
+        int n = 1;
+        while (cp.gliding && n < 200) {
+            cp.step(h2, o);
+            assert(o[0][3] <= prev + 1e-5f);                           // always toward the goal, no overshoot
+            prev = o[0][3];
+            ++n;
+        }
+        assert(!cp.gliding && n > 10 && n < 120 && near(o[0][3], -1.3f) && std::fabs(o[2][3]) < 1e-3f);
+        assert(!cp.step(h2, o));
+        cp.recenter(h2);                                               // already in front: no move
+        assert(!cp.gliding);
+        float h3[3][4] = {{1, 0, 0, 0.8f}, {0, 1, 0, 1.6f}, {0, 0, 1, 0}};  // walked 0.8 m: glide along
+        assert(cp.step(h3, o) && cp.gliding);
+    }
     return 0;
 }

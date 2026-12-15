@@ -69,15 +69,21 @@ class Settings:
     def __init__(self, path=None):
         self.path = path or os.environ.get("HANDREC_CONFIG") or os.path.expanduser("~/.config/trolli-tools/handrec.json")
         self.v = dict(self.DEFAULTS)
+        self.over = {}        # this run only (command line): read first, never written to the file
         try:
             self.v.update({k: v for k, v in json.load(open(self.path)).items() if k in self.DEFAULTS})
         except (OSError, ValueError):
             pass
 
     def __getitem__(self, k):
-        return self.v[k]
+        return self.over[k] if k in self.over else self.v[k]
+
+    def override(self, k, v):
+        """A value for this run only, e.g. `record --no-voice`. B2 (Dec 15) saved voice=false this way."""
+        self.over[k] = v
 
     def set(self, k, v):
+        self.over.pop(k, None)
         self.v[k] = v
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
@@ -877,10 +883,16 @@ class App:
         with self.lock:
             if getattr(self, "presence_alert", None) and not st.get("alert"):
                 st = dict(st, alert=self.presence_alert)
-            p = self._png(self.draw_card(st, group_pos, now=time.time()), "card")
+            cv = self.draw_card(st, group_pos, now=time.time())
+            digest = hashlib.sha1(cv.px).digest()
+            if digest == getattr(self, "_card_digest", None):
+                return False                    # the same picture: nothing sent (each send used to blink, B2)
+            self._card_digest = digest
+            p = self._png(cv, "card")
             self.panel.send("card " + p)
             if self.dash_open:
                 self.panel.send("menu " + p)    # an open dashboard shows the same card
+            return True
 
     # ---- input
     def click(self, x, y):
@@ -1016,7 +1028,8 @@ class App:
                 "--consent", consent_file, "--out", out, "--no-stdin", "--no-compress",
                 "--connect-timeout", "30", "--start", self.settings["start"],
                 "--pause", str(self.settings["pause"]), "--frames", APP_FRAMES] \
-            + (["--quiet"] if not self.settings["voice"] else []) + (["--brief"] if not self.briefed else []) \
+            + (["--quiet"] + ([] if "--keep-all" in self.recorder_args else ["--read-pace"])
+                 if not self.settings["voice"] else []) + (["--brief"] if not self.briefed else []) \
             + self.recorder_args
 
     def run_groups(self, groups):
@@ -1081,7 +1094,7 @@ class App:
             self.say(texts.NOTHING if nothing and self.last_outcome != "finished" else
                      {"finished": texts.ALL_DONE, "no hands": texts.PAUSED}.get(self.last_outcome, texts.BREAK))
 
-    ASK_AFTER_S, STOP_AFTER_S = 60.0, 120.0
+    ASK_AFTER_S, STOP_AFTER_S, MOVING_S = 60.0, 120.0, 10.0
 
     def presence_check(self, now=None):
         """Keep-awake keeps the screens on even without anyone wearing the headset (burn-in, user's worry). SteamVR's
@@ -1091,7 +1104,8 @@ class App:
         if not getattr(self, "awake", False):
             return False
         now = time.time() if now is None else now
-        if self.worn is not False:
+        moving = now - getattr(self, "moved_t", -1e9) < self.MOVING_S
+        if self.worn is not False or moving:      # a moving head is worn, whatever the presence sensor says
             self.off_since = None
             if self.presence_alert:
                 self.presence_alert = None
@@ -1196,6 +1210,8 @@ class App:
             return True
         if ev[0] == "click" and len(ev) == 3:
             self.click(int(ev[1]), int(ev[2]))
+        elif ev[0] == "moving":
+            self.moved_t = time.time()          # not logged: once a second while the head moves
         elif ev[0] == "worn" and len(ev) == 2:
             self.worn = ev[1] == "1"
             log(f"worn {ev[1]}")
@@ -1208,6 +1224,7 @@ class App:
         elif ev[0] == "dashboard" and len(ev) == 2:
             self.dash_open = ev[1] == "1"
             if self.dash_open and self.screen == "running" and self.card_state is not None:
+                self._card_digest = None        # the tab needs the picture even if the card has it already
                 self.show_card(self.card_state, self.card_pos)
         elif ev[0] == "activity" and len(ev) == 2:
             self.activity = ev[1]
@@ -1394,9 +1411,9 @@ def cmd_record(args):
     extra = (["--keep-all"] if args.keep_all else [])
     app = App(Assets(assets_dir(), private_dir()), panel, args.root, recorder_args=extra, voice=not args.no_voice)
     if args.keepawake:
-        app.settings.v["keepawake"] = True       # this run only, not saved
+        app.settings.override("keepawake", True)       # this run only, not saved
     if args.no_voice:
-        app.settings.v["voice"] = False          # the recorder too (--quiet), this run only, not saved
+        app.settings.override("voice", False)          # the recorder too (--quiet), this run only, not saved
     app.person, app.place, app.light, app.position = args.person, args.place, args.light, "sitting"
     app.consent = dict(spoken=False, how="command line run", time=datetime.now().isoformat(timespec="seconds"))
     app.screen = "running"
@@ -1410,7 +1427,8 @@ def cmd_record(args):
                 ev = panel.events.get(timeout=0.5)
             except queue.Empty:
                 continue
-            log("panel: " + " ".join(ev))
+            if ev[:1] != ["moving"]:
+                log("panel: " + " ".join(ev))
             if not app.handle(ev):
                 app.stop_requested = True
     threading.Thread(target=pump, daemon=True).start()
@@ -1430,6 +1448,16 @@ def cmd_record(args):
         panel.close()
     log(f"run ended: {app.last_outcome}; results {app.results}")
     return 0 if app.last_outcome == "finished" else 1
+
+
+def cmd_keepawake(args):
+    """Puts SteamVR's screen-off timeout back after a run (for ExecStopPost: a hard stop of the app can skip it).
+    Safe to call any time: it changes nothing unless a run of ours left it raised."""
+    exe = panel_exe()
+    if not os.path.exists(exe):
+        print(f"no panel helper at {exe}", file=sys.stderr)
+        return 1
+    return subprocess.run([exe, "--restore-awake"], timeout=60).returncode
 
 
 def cmd_selftest(args):
@@ -1585,6 +1613,8 @@ def main(argv=None):
     rc.add_argument("--no-voice", action="store_true")
     rc.add_argument("--fake", action="store_true", help="no SteamVR panel (tests)")
     rc.add_argument("--minutes", type=float, default=0, help="stop after the current take once this long")
+    ka = sub.add_parser("keepawake", help="put SteamVR's screen-off timeout back (after a hard stop)")
+    ka.add_argument("--restore", action="store_true", required=True)
     mv = sub.add_parser("move-to-sd")
     mv.add_argument("--sd")
     mv.add_argument("--yes", action="store_true")
@@ -1592,7 +1622,8 @@ def main(argv=None):
         p.add_argument("--root", default=default_root())
     a = ap.parse_args(argv)
     return {"run": cmd_run, "stop": cmd_stop, "render": cmd_render, "move-to-sd": cmd_move, "mode": cmd_mode,
-            "selftest": cmd_selftest, "record": cmd_record}[a.what](a)
+            "selftest": cmd_selftest, "record": cmd_record,
+            "keepawake": cmd_keepawake}[a.what](a)
 
 
 if __name__ == "__main__":

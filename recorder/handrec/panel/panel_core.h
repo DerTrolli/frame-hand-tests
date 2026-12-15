@@ -36,6 +36,73 @@ inline float view_angle(const float head[3][4], const float point[3]) {
     return std::acos(c) * 57.29578f;
 }
 
+// Where the floating card stands, kept steady (Dec 15 B2: re-placing it in front of the head every second looked like
+// flicker). It is placed once; it moves only when the head looks more than `turn_deg` away from it or walks more than
+// `walk_m` from where it was placed, and then glides there (a fraction of the way each tick) instead of jumping.
+struct CardPlacer {
+    float dist = 1.3f, up = 0.08f, turn_deg = 35.f, walk_m = 0.5f, ease = 0.12f;
+    bool placed = false, gliding = false;
+    float yaw = 0.f, pos[3] = {0.f, 0.f, 0.f}, anchor[3] = {0.f, 0.f, 0.f};
+
+    static float head_yaw(const float head[3][4]) {
+        const float fx = -head[0][2], fz = -head[2][2];
+        if (fx * fx + fz * fz < 1e-8f) return 0.f;
+        return std::atan2(-fx, -fz);          // the card's yaw: its +Z = (sin, 0, cos) points back at the head
+    }
+    void goal(const float head[3][4], float& gy, float g[3]) const {
+        float m[3][4];
+        place_card(head, dist, up, m);
+        gy = head_yaw(head);
+        for (int k = 0; k < 3; ++k) g[k] = m[k][3];
+    }
+    void matrix(float out[3][4]) const {
+        const float s = std::sin(yaw), c = std::cos(yaw);
+        const float rot[3][3] = {{c, 0.f, s}, {0.f, 1.f, 0.f}, {-s, 0.f, c}};
+        for (int r = 0; r < 3; ++r) {
+            for (int k = 0; k < 3; ++k) out[r][k] = rot[r][k];
+            out[r][3] = pos[r];
+        }
+    }
+    // Ask for a gentle re-centre (a new take): glides only if the card is off to the side by more than `deg`.
+    void recenter(const float head[3][4], float deg = 20.f) {
+        if (placed && view_angle(head, pos) > deg) gliding = true;
+    }
+    // One tick (~30 ms). Returns true when `out` holds a new transform to apply.
+    bool step(const float head[3][4], float out[3][4]) {
+        float gy, g[3];
+        goal(head, gy, g);
+        if (!placed) {
+            yaw = gy;
+            for (int k = 0; k < 3; ++k) pos[k] = g[k], anchor[k] = head[k][3];
+            placed = true;
+            gliding = false;
+            matrix(out);
+            return true;
+        }
+        if (!gliding) {
+            float dx = head[0][3] - anchor[0], dz = head[2][3] - anchor[2];
+            if (view_angle(head, pos) > turn_deg || std::sqrt(dx * dx + dz * dz) > walk_m) gliding = true;
+            else return false;
+        }
+        float dy = gy - yaw;                                   // the short way round
+        while (dy > 3.14159265f) dy -= 6.28318531f;
+        while (dy < -3.14159265f) dy += 6.28318531f;
+        yaw += dy * ease;
+        float left = 0.f;
+        for (int k = 0; k < 3; ++k) {
+            pos[k] += (g[k] - pos[k]) * ease;
+            left += (g[k] - pos[k]) * (g[k] - pos[k]);
+        }
+        if (std::sqrt(left) < 0.01f && std::fabs(dy) < 0.01f) {   // there: settle
+            yaw = gy;
+            for (int k = 0; k < 3; ++k) pos[k] = g[k], anchor[k] = head[k][3];
+            gliding = false;
+        }
+        matrix(out);
+        return true;
+    }
+};
+
 // OpenVR counts mouse y from the bottom of the overlay; the app's layouts count from the top.
 inline int top_y(float mouse_y, int height) { return int(std::lround(float(height) - mouse_y)); }
 

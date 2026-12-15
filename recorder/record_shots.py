@@ -805,6 +805,14 @@ class Session:
         print("   " + text, flush=True)
         if not self.quiet:
             rp.speak(text)
+        else:
+            self.read_wait(text)
+
+    def read_wait(self, text):
+        """Without voice but with someone reading the card (--read-pace): as long as saying it would take. Dec 15 B2
+        ran voiceless and recorded before Trolli could read what to do."""
+        if getattr(self, "read_pace", False) and text:
+            time.sleep(len(text.split()) / SPEECH_WPS + 0.4)
 
     def status(self, text, final=True):
         """status.json for `send` and the app. `done` counts answers to commands; `seq` counts every update (the
@@ -855,6 +863,8 @@ class Session:
         print("\n" + "=" * 70 + f"\n  [{self.i + 1}/{len(self.shots)}] {s['id']}: {s['text']}\n" + "=" * 70, flush=True)
         if not self.quiet and s["text"]:
             rp.speak(s["text"])
+        elif s["text"]:
+            self.read_wait(s["text"])
         return f"Shot {self.i + 1}/{len(self.shots)} {s['id']} ({s['seconds']} s): {s['text']}  -> go when in position"
 
     def record(self, auto=False):
@@ -1347,6 +1357,7 @@ def run(args):
         time.sleep(0.5)
         sess = Session(sdir, args.light, shots, recv, comp, roles, quiet=args.quiet, tags=tags,
                        expect_cameras=len(nodes) if nodes else None, group=args.group)
+        sess.read_pace = getattr(args, "read_pace", False)
         sess.start_mode, sess.ready_timeout, sess.watch = args.start, args.ready_timeout, nodes
         sess.keep_all = args.keep_all
         threading.Thread(target=fifo_reader, args=(q, ctl, stop), daemon=True).start()
@@ -1476,6 +1487,8 @@ def main(argv=None):
     r.add_argument("--no-compress", action="store_true",
                    help="leave the clips unpacked (about 2x the space, far less work on the headset while it is worn)")
     r.add_argument("--quiet", action="store_true", help="no voice, beeps or countdown (tests)")
+    r.add_argument("--read-pace", action="store_true",
+                   help="with --quiet: still wait as long as each sentence would take to say (someone reads the card)")
     r.add_argument("--group", choices=[g[0] for g in GROUPS + LEGACY_GROUPS],
                    help="one shot group (the app's groups 1-6, or the old hold groups h1-h8), ref first")
     r.add_argument("--brief", action="store_true", help="say the rules for every take once, before the first take")
