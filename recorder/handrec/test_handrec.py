@@ -316,7 +316,7 @@ class Flow(unittest.TestCase):
         self.assertEqual([p["id"] for p in man["poses"]][0], "ref")
         ex = poses["both_sweep_backs"]["extra"]
         self.assertEqual(ex["first"], "left")
-        self.assertEqual(len(ex["cues"]), 7)
+        self.assertEqual(len(ex["cues"]), len(rs.script_texts(next(s for s in rs.SHOTS if s["id"] == "both_sweep_backs")["script"])))
         self.assertTrue(ex["cues"][0][1].startswith("Now move your left hand"))
         self.assertEqual([c[1] for c in ex["cues"]], [c[1] for c in ex["planned_cues"]])
         times = [c[0] for c in ex["cues"]]
