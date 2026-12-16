@@ -879,7 +879,10 @@ class Session:
         try:
             self.speak(self.ASK)
             for k in range(self.ASK_TRIES):
-                w = lis.wait(self.ASK_WAIT_S)
+                end = time.time() + self.ASK_WAIT_S
+                w = lis.wait(0.25)
+                while w is None and not self.abort and time.time() < end:
+                    w = lis.wait(0.25)
                 if self.abort:
                     return "stop"
                 if w:
@@ -1423,8 +1426,15 @@ def run(args):
                 sess.listener = lis
 
                 def on_stop():
+                    if sess.abort:
+                        return
                     print("heard: stop", file=sys.stderr, flush=True)
                     sess.abort = True
+                    rp.stop_audio()                    # silence now: cut the sentence, drop queued cues
+                    while not sess.cue_q.empty():
+                        sess.cue_q.get_nowait()
+                    sess.phase = "stopped"
+                    sess.status("Stopped", final=False)
                     q.put("stop")
                 lis.on_stop = on_stop
         sess.keep_all = args.keep_all
@@ -1444,6 +1454,7 @@ def run(args):
             if cmd in ("quit", "q", "pause", "stop"):
                 outcome = "stopped"
                 if sess.abort:
+                    rp.unmute()
                     sess.say("Stopped. What was recorded is kept.")
                 break
             if recv.closed.is_set():
@@ -1470,6 +1481,7 @@ def run(args):
                 break
             if r == "stopped":
                 outcome = "stopped"
+                rp.unmute()
                 sess.say("Stopped. What was recorded is kept.")
                 break
         if not args.auto:

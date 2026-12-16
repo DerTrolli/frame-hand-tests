@@ -567,6 +567,8 @@ _TONES = {}
 
 def tone(freq=880, ms=150):
     """A short beep through PipeWire/PulseAudio (heard in the headset), if a player is there."""
+    if _PLAYING["muted"]:
+        return
     player = shutil.which("pw-play") or shutil.which("paplay")
     if not player or os.environ.get("FHT_NO_SYSTEMCTL"):
         print("\a", end="", flush=True)
@@ -614,18 +616,43 @@ def voice_file(text):
     return os.path.join(d, hashlib.sha1(text.encode()).hexdigest()[:16] + ".wav")
 
 
+_PLAYING = {"proc": None, "muted": False}
+
+
+def stop_audio():
+    """"stop" was said: cut the sentence being played and say nothing more (B5: the voice went on for 10 s)."""
+    _PLAYING["muted"] = True
+    p = _PLAYING["proc"]
+    if p is not None:
+        try:
+            p.kill()
+        except OSError:
+            pass
+
+
+def unmute():
+    _PLAYING["muted"] = False
+
+
 def speak(text):
     """Spoken prompt, waiting until it has been said (so beeps never talk over it). A pre-recorded WAV first (the Frame
     has no speech tool), then spd-say, espeak-ng or espeak, slowed down and at full volume. Without any of them the
     printed text is all there is."""
     if os.environ.get("FHT_NO_SYSTEMCTL") or not (text or "").strip():
         return False
+    if _PLAYING["muted"]:
+        return True
     wav = voice_file(text)
     if os.path.exists(wav):
         for player in ("pw-play", "paplay", "aplay"):
             if shutil.which(player):
                 try:
-                    subprocess.run([player, wav], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+                    p = subprocess.Popen([player, wav], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    _PLAYING["proc"] = p
+                    try:
+                        p.wait(timeout=60)
+                    finally:
+                        _PLAYING["proc"] = None
                     return True
                 except (OSError, subprocess.TimeoutExpired):
                     pass

@@ -77,9 +77,11 @@ class Listener:
             kr = vosk.KaldiRecognizer(vosk.Model(self.model_dir), RATE, json.dumps(list(self.words) + ["[unk]"]))
 
             def accept(data):
+                """(final text or None, partial text): "stop" also counts from a partial result, so it is heard
+                while our own voice keeps the phrase from ending."""
                 if kr.AcceptWaveform(data):
-                    return json.loads(kr.Result()).get("text", "")
-                return None
+                    return json.loads(kr.Result()).get("text", ""), ""
+                return None, json.loads(kr.PartialResult()).get("partial", "")
             self.rec = accept
             self.reset = kr.Reset
         if self.audio is None:
@@ -100,17 +102,20 @@ class Listener:
             if not data:
                 break
             deaf = time.monotonic() < self.quiet_until
-            if deaf:                    # our own voice: keep reading the mic, recognise nothing
-                self.was_deaf = True
-                continue
-            if self.was_deaf and self.reset:    # "Ready? Say yes" was heard as "yes" (PC test): start clean
+            if not deaf and self.was_deaf and self.reset:   # "Ready? Say yes" was heard as "yes" (PC test)
                 self.reset()
-            self.was_deaf = False
-            text = self.rec(data)
-            w = pick(text, self.words) if text else None
-            if w == "stop" and self.on_stop:
+            self.was_deaf = deaf
+            out = self.rec(data)
+            final, partial = out if isinstance(out, tuple) else (out, "")
+            # "stop" counts at any time, even while our voice plays (B5: ignored for 10 s); none of our own
+            # sentences says "stop". Other words only from a finished phrase, while asking and not speaking.
+            if self.on_stop and "stop" in ((final or "") + " " + (partial or "")).lower().split():
                 self.on_stop()
-            elif w and self.open:
+                if self.reset:
+                    self.reset()
+                continue
+            w = pick(final, self.words) if final else None
+            if w and w != "stop" and self.open and not deaf:
                 self.heard.put(w)
 
     def speaking(self, on):

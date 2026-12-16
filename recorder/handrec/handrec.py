@@ -877,6 +877,7 @@ class App:
         bar = {"ready": ("bar_wait", theme.CARD, "Hold still · next part" if piece else
                          "Hands down, look ahead" if shot == "ref" else "Listen, then get ready"),
                "starting": ("bar_wait", theme.CARD, "Please wait"),
+               "stopped": ("bar_rec", theme.RED, "Stopped · saving what was recorded"),
                "asking": ("bar_count", theme.ACCENT, "Say: yes · next · again · stop"),
                "intro": ("bar_wait", theme.CARD, "Listen"),
                "brief": ("bar_wait", theme.CARD, "Listen · the recording starts after this"),

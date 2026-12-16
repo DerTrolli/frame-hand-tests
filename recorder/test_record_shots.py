@@ -284,31 +284,29 @@ class VoiceCommands(unittest.TestCase):
         self.assertLess(lis.quiet_until, time.monotonic() + 1.0)
 
     def test_own_prompt_never_counts(self):
-        """Our "Ready? Say yes" must not start the take: while we speak nothing is recognised, then a clean start."""
-        import io
+        """Our "Ready? Say yes" must not start the take: words heard while we speak are dropped, then a clean start."""
         import voicecmd
-        fed, resets = [], []
+        resets = []
+        said = iter([None, "yes", None, None, "yes"])         # "yes" twice: once in our prompt, once from the person
 
         class Audio:
-            def __init__(self):
-                self.n = 0
+            n = 0
             def read(self, k):
-                self.n += 1
-                if self.n == 3:
-                    lis.speaking(False)
-                    lis.quiet_until = 0.0
-                time.sleep(0.01)
-                return b"x" * k if self.n <= 5 else b""
-        lis = voicecmd.Listener(recognizer=lambda d: fed.append(d) or ("yes" if len(fed) == 2 else None),
-                                audio=Audio())
+                Audio.n += 1
+                if Audio.n == 3:
+                    lis.quiet_until = 0.0                     # our sentence ended
+                return b"x" if Audio.n <= 5 else b""
+        lis = voicecmd.Listener(recognizer=lambda d: next(said, None), audio=Audio())
         lis.reset = lambda: resets.append(1)
         lis.ask()
         lis.speaking(True)
         lis._run()
-        self.assertEqual((len(fed), len(resets)), (3, 1))    # chunks 1-2 dropped while speaking, reset once
+        self.assertEqual(len(resets), 1)
         self.assertEqual(lis.wait(0.01), "yes")
+        self.assertIsNone(lis.wait(0.01))                     # only the person's one
 
     def test_stop_works_any_time(self):
+        """B5: "stop" was ignored while the voice played. It counts at any time, also from a partial phrase."""
         import voicecmd
         stops = []
 
@@ -317,9 +315,9 @@ class VoiceCommands(unittest.TestCase):
             def read(self, k):
                 Audio.n += 1
                 return b"x" if Audio.n <= 2 else b""
-        lis = voicecmd.Listener(recognizer=lambda d: "stop", audio=Audio())
+        lis = voicecmd.Listener(recognizer=lambda d: (None, "stop"), audio=Audio())
         lis.on_stop = lambda: stops.append(1)
-        lis.quiet_until = 0.0              # not asking (open False), not speaking: "stop" still counts
+        lis.speaking(True)                 # our voice plays, nobody asked: "stop" still counts
         lis._run()
         self.assertEqual(len(stops), 2)
         self.assertTrue(lis.heard.empty())
