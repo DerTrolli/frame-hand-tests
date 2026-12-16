@@ -244,6 +244,32 @@ class StartStopPause(unittest.TestCase):
         self.assertEqual(said.count(rs.Session.ASK_REST), 1)
         self.assertNotIn(rs.Session.ASK_AGAIN, said)
 
+    def test_stop_heard_before_the_ask_is_answered_first(self):
+        """C9 desk check: a stop during the take, then the ask was "said" muted before the stop question."""
+        s = object.__new__(rs.Session)
+        s.shots, s.i, s.abort, s.pause_req, s.stop_req, s.manifest, s.sdir = [rs.REF], 0, False, True, True, {}, None
+        said = []
+        s.status = lambda *a, **k: None
+        s.speak = lambda t, **k: said.append(t) or True
+
+        class Lis:
+            def ask(self):
+                pass
+
+            def close_ask(self):
+                pass
+
+            def wait(self, t):
+                return "yes"
+        s.listener = Lis()
+        orig = rs.rp.write_manifest, rs.rp.unmute
+        rs.rp.write_manifest, rs.rp.unmute = (lambda *a: None), (lambda: None)
+        try:
+            self.assertEqual(s.ask_ready(), "go")
+        finally:
+            rs.rp.write_manifest, rs.rp.unmute = orig
+        self.assertEqual(said, [rs.STOP_ASK])
+
     def test_pause_and_stop_are_wired_to_the_session(self):
         """3480958: the listener heard "pause" but nothing was connected to it (Trolli: pause never worked)."""
         import io, contextlib, queue as Q

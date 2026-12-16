@@ -1682,7 +1682,8 @@ class App:
             nothing = not sum(r[0] for r in self.results.values())
             self.say(texts.STOPPED_EARLY if nothing and self.last_outcome == "stopped" else
                      texts.NOTHING if nothing and self.last_outcome != "finished" else
-                     {"finished": texts.ALL_DONE, "no hands": texts.PAUSED}.get(self.last_outcome, texts.BREAK))
+                     {"finished": texts.ALL_DONE, "no hands": texts.PAUSED,
+                      "stopped": texts.STOPPED_DONE}.get(self.last_outcome, texts.BREAK))
 
     def pre_listen(self):
         """Before and between the recorder's runs the app listens for "stop" itself (Trolli, Dec 16: "stop" did

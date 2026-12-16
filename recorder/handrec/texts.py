@@ -17,6 +17,7 @@ START = ("Starting. Hand tracking switches off while we record. Tuck long hair b
 STOPPED_EARLY = "Okay, stopped. Nothing was recorded."      # "stop" before the first take (Trolli, Dec 16)
 FIRST_REF = "First, look straight ahead and put both hands down, out of view."
 BREAK = "Short break. Hand tracking is back on."
+STOPPED_DONE = "Stopped. Your finished takes are kept. Hand tracking is back on."   # C9: "Short break" sounded like more
 PAUSED = "Paused, because no hands were seen. Hand tracking is back on."
 ALL_DONE = "All done. Thank you! Your recording is saved."
 DELETED = "Your recording was deleted."
@@ -61,7 +62,7 @@ STILL_THERE = ("The headset thinks nobody is wearing it. If you are still here, 
 TAKEN_OFF = "The headset was taken off, so the recording stops here. What was recorded is kept."
 NEEDS_SIT = "This group needs you to sit down."
 NEEDS_STAND = "This group needs you to stand up."
-ALL = (NEEDS_SIT, NEEDS_STAND, STOPPED_EARLY, TURN, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, START, FIRST_REF, BREAK, PAUSED, ALL_DONE, DELETED, NOTHING,
+ALL = (NEEDS_SIT, NEEDS_STAND, STOPPED_EARLY, TURN, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, START, FIRST_REF, BREAK, STOPPED_DONE, PAUSED, ALL_DONE, DELETED, NOTHING,
        STILL_THERE, TAKEN_OFF)
 
 

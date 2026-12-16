@@ -1254,7 +1254,8 @@ class Session:
         self.status(self.ASK, final=False)
         lis.ask()
         try:
-            self.speak(self.ASK)
+            if not (getattr(self, "stop_req", False) or getattr(self, "pause_req", False)):
+                self.speak(self.ASK)    # a stop/pause already heard is answered first (C9: a muted ask was logged)
             rest_said = False
             k = 0
             while k < self.ASK_TRIES:       # a "pause" is not a try: only silence counts towards giving up
@@ -1766,9 +1767,12 @@ def calm_process(proc, pid, name):
     if any(p in low for p in STEAMVR_PARTS):
         return True
     try:
-        exe = open(os.path.join(proc, pid, "cmdline"), "rb").read().split(b"\0")[0].decode(errors="replace").lower()
+        cmd = open(os.path.join(proc, pid, "cmdline"), "rb").read().split(b"\0")
     except OSError:
         return False
+    exe = cmd[0].decode(errors="replace").lower()
+    if any(x in b" ".join(cmd) for x in (b"encode_session", b"hand-shots")):
+        return True     # our own compressor (encode_session.py and its ffmpeg); C9: it set off the busy warning
     return any(p in os.path.basename(exe) for p in STEAMVR_PARTS)
 
 
