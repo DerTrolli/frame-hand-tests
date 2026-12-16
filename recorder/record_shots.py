@@ -158,9 +158,8 @@ SHAPE_MOVES = (("Make a fist. Backs facing you.",
                ("Show both middle fingers.",
                 "Thumbs up.",
                 "Open your hands. Palms facing you."))
-BRIEF = ("A few rules for every take. Start with your hands behind your back. Keep the hand shape until I name a new "
-         "one. Look straight ahead. At the edge means at the edge of your view. Not past it. A high beep means the "
-         "next step. Two low beeps mean done.")
+BRIEF = ("Start with your hands behind your back. Keep each hand shape until I name a new one. "
+         "The edge means the edge of your view. A high beep means next, two low beeps mean done.")
 # User (Dec 15 20:39-20:41): "relaxed" and "to the sides" were unclear (read as beside the head), and the loose-hand
 # takes were too long. Short, simple moves; "outside your view" only where the hands really leave it.
 BEYOND_MOVES = (("Reach forward. Arms almost straight. Palms down.",
@@ -189,12 +188,12 @@ def cross_one_moves(hand):
 def crossed_moves(first):
     """Crossing at chest height only: crossed arms raised to the top edge were hard (Trolli, B3)."""
     a, b = first, "left" if first == "right" else "right"
-    return ((f"Cross your hands. {a.capitalize()} hand above. Don't touch.",
-             f"Now your {a} hand goes below.",
+    return ((f"Cross your hands. {a.capitalize()} hand higher. Don't touch.",
+             f"Switch. {a.capitalize()} hand lower.",
              "Uncross. Each hand to its own side."),
             ("Stretch your arms a bit further out.",
-             f"Cross them again. {a.capitalize()} hand above.",
-             f"Now your {a} hand goes below.",
+             f"Cross them again. {a.capitalize()} hand higher.",
+             f"Switch. {a.capitalize()} hand lower.",
              "Uncross. Each hand to its own side."))
 
 
@@ -275,7 +274,7 @@ def step_targets(script, first, one_hand=False, start=None):
             pos = dict(pos, **{other: CENTER[other]})
         elif "cross your hands" in t or "over to the" in t or "cross them again" in t:
             pos = {first: (CENTER[other][0], 0.42), other: (CENTER[first][0], 0.58)}
-        elif "goes below" in t:
+        elif "switch." in t and "hand lower" in t:
             pos = {first: (pos[first][0], 0.58), other: (pos[other][0], 0.42)}
         elif "uncross" in t:
             pos = dict(CENTER)
@@ -385,7 +384,7 @@ def more_follow(shot):
     return ex.get("part", 1) < ex.get("parts", 1)
 
 
-REF = dict(id="ref", text="No hands. Hands down, out of view. Keep still.",
+REF = dict(id="ref", text="Hands down, out of view. Keep still.",
            hands={}, seconds=3, title="No hands", side_check=False, extra={})
 FIRST_SET = ("ref", "r_palm", "l_palm", "r_back", "l_back", "both_palms", "both_backs")
 # Groups for the in-headset app (recorder/handrec) and `run --group N`. Groups 1-5 are the short guest set (about 20

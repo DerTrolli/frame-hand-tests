@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The hand recording app: pictures, the guest-mode frame filter, the menu flow, and whole recordings against the fake
 camera feed (no SteamVR: the panel is faked, clicks go to the same handler the dashboard's clicks go to)."""
-import json, os, shutil, struct, subprocess, sys, tempfile, threading, time, unittest, zlib
+import json, os, re, shutil, struct, subprocess, sys, tempfile, threading, time, unittest, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REC = os.path.dirname(HERE)
@@ -764,6 +764,46 @@ class Card(unittest.TestCase):
             a.screen, a.card_state, a.card_pos = "running", st, (1, 1)
             a.handle(["dashboard", "1"])
             self.assertTrue(any(x.startswith("menu ") for x in a.panel.sent[n:]))
+
+
+    def test_badge_follows_the_words(self):
+        two = {"left": "cameras", "right": "cameras"}
+        B = handrec.App.badge
+        self.assertEqual(B(two, ["Start with palms facing you."]), "PALMS")
+        self.assertEqual(B(two, ["Start with palms facing you.", "Make a fist. Backs facing you."]), "FISTS")
+        self.assertEqual(B(two, ["Palms facing you.", "Open your hands. Tap thumb and index finger together."]), "PINCH")
+        self.assertIsNone(B(two, ["Both hands, palms facing each other, clap slowly."]))
+        self.assertEqual(B({"right": "away"}, [""]), "BACK")
+        self.assertIsNone(B({"right": "sideways"}, [""]))
+
+    def test_one_bullet_form_and_no_title_repeat(self):
+        self.assertEqual(handrec.App.bullets("Hold still."), ["Hold still"])
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            for sid in ("quick_palms_1", "quick_palms_2"):     # the title never changes inside a take
+                st = self.state(sid, "kept")
+                head = re.sub(r" \(\d+/\d+\)$", "", st["title"]).split(",")[0]
+                a.draw_card(st, (1, 1))     # no "Keep your hands up" title any more
+                self.assertNotIn("Keep your hands", head)
+
+    def test_dots_never_hide_each_other(self):
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            cv = handrec.Canvas(600, 600, theme.BG)
+            a._dots = {}
+            a.draw_view(cv, dict(hands={"left": "cameras", "right": "cameras"},
+                                 targets={"left": (0.5, 0.5), "right": (0.5, 0.5)}), 0, 0, 500)
+            px = cv.px
+            count = lambda c: sum(1 for k in range(0, len(px), 3) if tuple(px[k:k + 3]) == tuple(c))  # noqa: E731
+            self.assertGreater(count(theme.BLUE), 1500)     # most of a 54 px dot each
+            self.assertGreater(count(theme.ACCENT), 1500)
+
+    def test_endings_show_no_hand_guide(self):
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            for ph in ("stopped", "finished"):
+                cv = a.draw_card(self.state("quick_backs_1", ph, 2), (1, 1))
+                self.assertFalse(any(tuple(cv.px[k:k + 3]) == tuple(theme.BLUE) for k in range(0, len(cv.px), 3)), ph)
 
 
 def shot_cues(sid):

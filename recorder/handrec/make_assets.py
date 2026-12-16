@@ -251,7 +251,7 @@ def stand_in(title, size, font_path):
     im = Image.new("RGB", (size, size), theme.PANEL)
     d = ImageDraw.Draw(im)
     f = ImageFont.truetype(font_path, 26)
-    d.multiline_text((size // 2, size // 2), title + "\n(no picture yet)", font=f, fill=theme.DIM, anchor="mm",
+    d.multiline_text((size // 2, size // 2), title, font=f, fill=theme.DIM, anchor="mm",
                      align="center", spacing=10)
     return im
 

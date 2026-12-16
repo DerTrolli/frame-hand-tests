@@ -38,7 +38,7 @@ Each pixel is about 0.04° at 1.3 m on the card (1120 px per metre). The tab is 
 | h2 | 34 | SemiBold | tab headings |
 | btn | 30 | SemiBold | buttons, badges, hand dots |
 | body / card_small | 28 | Regular | tab text, the brief |
-| card_meta | 26 | Regular | one meta row: "Group 1 · Quick session · Step 2 of 7" |
+| card_meta | 28 | Regular | one meta row: "Group 1 · Quick session · Step 2 of 7" |
 | dim / btn_sub / pic | 22-24 | Regular | hints on the tab and the view caption only |
 
 Anything read while moving is 28 px or more. Titles are never cut off: shorten the text instead.
@@ -60,19 +60,26 @@ Wording is 28 characters at most, as "State · detail", with "·" as the separat
 |---|---|---|
 | wait | CARD / TEXT | Please wait · Listen, then we record |
 | ask | ACCENT / INK | Say: yes · next · again · stop |
-| count | ACCENT / INK | Hold still · 3 · 2 · 1 |
-| recording | RED / TEXT | Recording · part 1 of 2 |
-| saved | GREEN / INK | Saved ✓ · Group done |
+| count (before a take) | ACCENT / INK | 3 · 2 · 1 |
+| count (inside a take) | RED / TEXT | Recording · 3 · 2 · 1 (it already records: stays red) |
+| recording | RED / TEXT | Recording · part 1 of 2 · Recording · 8 s |
+| checked / saved | GREEN / INK | Looks good · Saved ✓ · Group done |
 | warn | CARD + ACCENT outline / ACCENT | Waiting for the cameras |
-| stopped | RED / TEXT | Stopped · saving what was recorded |
+| stopped | CARD / TEXT | Stopped · saving (not red: red means recording) |
 
 ## 5. Badges, dots, bars
-- **Badge:** a pill in the title row that names the hand shape held, uppercase, 8 characters at most.
-  - PALM(S) is ACCENT/INK. BACK(S) is BLUE/TEXT. Also PALM DOWN, PALM UP and FIST.
-  - It is never a status.
+- **Badge:** a pill in the title row that names the hand shape held, uppercase, 10 characters at most.
+  - PALM(S), PALMS DOWN, PALMS UP are ACCENT/INK. BACK(S), FIST(S), PINCH, POINT, THUMB UP are BLUE/TEXT.
+  - It comes from the WORDS said so far in the take: the latest text that names a shape wins, and inside one
+    text a hand shape (fist, pinch, point) beats where the palm faces. So it never contradicts the bullets.
+  - No badge when no single shape applies (clap, palms together, middle fingers, open hands), on the ref,
+    and on stopped, done and camera alerts. It is never a status.
 - **Hand dots:** 54 px. L is BLUE with a white letter; R is ACCENT with an INK letter.
   - A dot is where the hand should be in the view box. Outside the frame means past the edge of your view.
   - A hidden hand has no dot; the caption says "Left hand behind your back".
+  - Each dot has a 3 px PANEL ring. Two dots never hide each other: closer than 62 px, both are pushed apart
+    along the line between them (crossing and uncrossing stay readable, which hand is higher stays visible).
+  - No dots on stopped, done or camera alerts.
 - **Bars:** the top bar shows group progress (ACCENT on LINE). The take bar is RED while recording and GREEN when kept.
   - There are no percentages on screen.
 
@@ -83,12 +90,16 @@ Bullets are 12 px DIM dots, never orange, because orange could be mistaken for t
 ## 7. Motion
 - The card stays put. It glides (eased) only after a head turn of more than 35° or a 0.5 m walk.
 - Dots glide to their next place over 1.2 s (smoothstep).
+- The title is the take's name for the whole take, parts included. "Hold still. The next part starts soon."
+  is instruction text, never a title. Only stop, done, ask and alerts change the title.
 - Text, bars and the clock change in place in one frame. The panel uses GL textures, so nothing blinks or reloads.
 - The clock ticks once a second.
 
 ## 8. Text rules
 - One idea per sentence, at most about 7 words, each ending in a full stop. No comma chains.
-- The card shows a sentence list as bullets.
+- Every step uses ONE form: bullets, one per sentence, also a single sentence ("• Hold still"). Plain text only
+  for a sentence over 70 characters (avoid those). The brief has 4 points at most.
+- No bullet repeats the title (the title already says "Crossing").
 - Use the imperative: "Hold still." "Move your right hand across."
 - Always say palm or back: "Palms facing you." "Backs of your hands facing you."
 - The card shows 3 lines at most.
@@ -106,6 +117,7 @@ Bullets are 12 px DIM dots, never orange, because orange could be mistaken for t
   - "Ready? Say yes." (the card shows: Ready? Say "yes");
   - "Say yes when you're ready. Or say next to skip.";
   - "Stopped. What was recorded is kept."
+- Crossing says higher / lower, not above / below (above read as "in front", design review).
 - Voice and card never contradict each other on hand, side, order or palm/back.
 - Kokoro bm_fable, speed 0.85, pre-rendered (offline). After a text changes, run make_voice.
 
@@ -121,3 +133,5 @@ Bullets are 12 px DIM dots, never orange, because orange could be mistaken for t
 - [ ] The voice is rendered (make_voice) and the Voice tests pass.
 - [ ] Red is used only for recording. There are no characters outside the font and no technical words.
 - [ ] `handrec.py render OUT` was checked: no "…" in titles, nothing overlaps the bars.
+- [ ] Whole takes were rendered frame by frame (every cue, +0.5 s mid-move, saving, kept) and looked at as a
+      sequence: dots never overlap, the badge matches the bullets, the title never changes mid-take.

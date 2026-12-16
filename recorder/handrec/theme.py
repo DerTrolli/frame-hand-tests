@@ -36,7 +36,7 @@ STYLES = {
     "btn_done_sub": (FONT_REGULAR, 22, INK, GREEN),
     "btn_red": (FONT_BOLD, 30, TEXT, RED),
     "btn_red_sub": (FONT_REGULAR, 22, TEXT, RED),
-    "card_meta": (FONT_REGULAR, 26, DIM, BG),
+    "card_meta": (FONT_REGULAR, 28, DIM, BG),
     "card_head": (FONT_BOLD, 44, TEXT, BG),
     "card_text": (FONT_REGULAR, 38, TEXT, BG),       # the instruction outranks the meta line
     "card_small": (FONT_REGULAR, 28, TEXT, BG),      # long texts (brief): never under 28 px in VR

@@ -801,11 +801,25 @@ class App:
         targets = self.anim_targets(st.get("targets") or {}, now)
         hidden = [h for h in ("left", "right") if h not in targets and h in (st.get("hands") or {})]
         d = 54
-        for hand, (tx, ty) in sorted(targets.items()):
+        pts = {}
+        for hand, (tx, ty) in targets.items():
             px = fx + min(max(tx, -0.02), 1.02) * fs
             py = fy + min(max(ty, -0.02), 1.02) * fs
-            px, py = int(min(max(px, x + d // 2), x + size - d // 2)), int(min(max(py, y + d // 2), y + size - d // 2))
+            pts[hand] = [min(max(px, x + d // 2), x + size - d // 2), min(max(py, y + d // 2), y + size - d // 2)]
+        if len(pts) == 2:       # never one dot hiding the other (crossing, uncrossing): push them apart
+            (ax, ay), (bx, by) = pts["left"], pts["right"]
+            dx, dy = bx - ax, by - ay
+            dist = (dx * dx + dy * dy) ** 0.5
+            gap = d + 8
+            if dist < gap:
+                ux, uy = (dx / dist, dy / dist) if dist > 1 else (0.0, 1.0 if by >= ay else -1.0)
+                push = (gap - dist) / 2
+                pts["left"] = [ax - ux * push, ay - uy * push]
+                pts["right"] = [bx + ux * push, by + uy * push]
+        for hand in sorted(pts):
+            px, py = int(pts[hand][0]), int(pts[hand][1])
             col, style = (theme.BLUE, "dot_l") if hand == "left" else (theme.ACCENT, "dot_r")
+            cv.rect(px - d // 2 - 3, py - d // 2 - 3, d + 6, d + 6, theme.PANEL, radius=d // 2 + 3)   # ring
             cv.rect(px - d // 2, py - d // 2, d, d, col, radius=d // 2)
             f = self.a.font(style)
             cv.text(f, px, py - f.h // 2, "L" if hand == "left" else "R", anchor="c")
@@ -840,6 +854,8 @@ class App:
         shot = st.get("shot") or "ref"
         phase = st.get("phase")
         alert = st.get("alert")
+        if phase in self.ENDINGS or phase == "camera_lost" or alert:    # no hand guide on a stop or problem
+            st = dict(st, targets=None, start_targets=None, hands={}, cues=None, cue=None)
         if phase == "camera_lost" and not alert:
             alert = ("Cameras stopped", rs.CAMERA_LOST, "Waiting for the cameras")
         piece = st.get("piece") and phase in ("ready", "recording", "saving")
@@ -852,15 +868,14 @@ class App:
             self.draw_view(cv, st, 40, 60, pic - 30, now=now)
         g = st.get("group") or ""
         meta = f"Group {g} · {GROUP_TITLE.get(g, '')}" if g in GROUP_TITLE else (st.get("title_meta") or "Recording")
-        if group_pos and group_pos[1] > 1:
-            meta += f" ({group_pos[0]} of {group_pos[1]})"
         x, mw = 40 + pic + 40, W - (40 + pic + 40) - 40
         mf = self.a.font("card_meta")
         if phase not in ("intro", "brief", "note", "starting") and not alert:
             meta += f" · Step {min(st.get('index') or 1, total)} of {total}"     # one counter (design review)
         cv.text(mf, x, 34, meta, max_w=mw)
         hands = st.get("hands") or {}
-        head = st.get("title") or ("Both hands" if len(hands) == 2 else
+        head = st.get("title") or next((s["title"] for s in rs.SHOTS if s["id"] == shot and s.get("title")), None) or (
+                                   "Both hands" if len(hands) == 2 else
                                    f"{next(iter(hands)).capitalize()} hand" if hands else "No hands")
         head = re.sub(r" \(\d+/\d+\)$", "", head).split(",")[0]   # the take's name only: parts and order are below
         if shot == "ref":
@@ -873,14 +888,17 @@ class App:
             head = "Before we start"
         elif phase == "note":
             head = st.get("head") or "Please wait"
-        elif piece and phase == "ready" or more:
-            head = "Keep your hands up"
+        elif phase == "stopped":
+            head = "Stopped"
+        elif phase in ("finished", "ended"):
+            head = "Group done"
         elif phase == "asking":
             head = 'Ready? Say "yes"'         # straight quotes: the font has no curly ones (B4 showed "?")
         if alert:
             head = alert[0]
         hy = 34 + (mf.h + 4) + 20
-        badge = self.badge(hands) if phase not in ("intro", "brief", "note", "starting") and shot != "ref" else None
+        badge = (self.badge(hands, self.said(st)) if phase not in ("intro", "brief", "note", "starting") + self.ENDINGS
+                 and shot != "ref" else None)
         if badge and not alert:    # PALM / BACK at a glance (Trolli, B6)
             bf = self.a.font("dot_r" if badge.startswith("PALM") else "dot_l")   # text drawn on the pill's colour
             bw_ = bf.width(badge) + 36
@@ -896,20 +914,27 @@ class App:
         if phase == "recording" and st.get("cues") and st.get("cue") is not None and not alert:
             text = st["cues"][st["cue"]] if st["cue"] < len(st["cues"]) else text   # the subtitle of what was said
         elif (piece and phase == "ready" or more) and not alert:
-            text = "Hold still where you are. The next part starts in a moment."
+            text = "Hold still. The next part starts soon."
         elif phase in ("saving", "kept") and st.get("staged") and not alert:
             text = "Saved. Hands down."
+        elif phase == "stopped" and not alert:
+            text = "What was recorded is kept."
+        elif phase in ("finished", "ended") and not alert:
+            text = "Hands down. Well done."
         elif phase == "starting" and not alert:
             text = "The hand tracking is off while we record. This takes a few seconds."
         if phase in ("brief", "note") and not alert:
             text = st.get("text") or text
-        for p in ("Right hand, ", "Left hand, "):
+        for p in ("Right hand, ", "Left hand, ", "Both hands, "):
             if text.startswith(p):
                 text = text[len(p)].upper() + text[len(p) + 1:]
         ty = hy + self.a.font("card_head").h + 20
         bx, by, bw, bh = 40, H - 120, W - 80, 80
         room = by - 16 - ty
-        bullets = self.bullets(text) if phase not in ("brief", "note") else None
+        bullets = self.bullets(text, most=6 if phase == "brief" else 4) if phase != "note" else None
+        name = re.sub(r" \(\d+/\d+\)$", "", st.get("title") or "").split(",")[0].lower()
+        if bullets and len(bullets) > 1 and bullets[0].lower() in (head.lower(), name):
+            bullets = bullets[1:]               # the title already says it (design review, full takes)
         for style in ("card_text", "body", "card_small"):                   # long texts (setup, brief): smaller
             font = self.a.font(style)
             if bullets:
@@ -922,6 +947,8 @@ class App:
             yy = ty
             for b in bullets:
                 wl = font.wrap(b, mw - 40)
+                if yy + font.h > by - 16:       # no room left: the rest is spoken anyway
+                    break
                 cv.rect(x + 6, yy + font.h // 2 - 6, 12, 12, theme.DIM, radius=6)    # not orange: not a hand dot
                 for ln in wl:
                     if yy + font.h > by - 16:
@@ -940,19 +967,19 @@ class App:
         bar = {"ready": ("bar_wait", theme.CARD, "Hold still · next part" if piece else
                          "Hands down, look ahead" if shot == "ref" else "Listen, then get ready"),
                "starting": ("bar_wait", theme.CARD, "Please wait"),
-               "stopped": ("bar_rec", theme.RED, "Stopped · saving what was recorded"),
+               "stopped": ("bar_wait", theme.CARD, "Stopped · saving"),
                "asking": ("bar_count", theme.ACCENT, "Say: yes · next · again · stop"),
                "intro": ("bar_wait", theme.CARD, "Listen"),
                "brief": ("bar_wait", theme.CARD, "Listen, then we record"),
                "note": ("bar_wait", theme.CARD, st.get("bar") or "Working…"),
                "waiting": {"show": ("bar_wait", theme.CARD, "Hands down, out of view" if shot == "ref"
-                                    else "Copy the picture and hold still"),
+                                    else "Copy the picture"),
                            }.get(st.get("hint"), ("bar_count", theme.ACCENT, "Hold still…")),
                "countdown": ("bar_count", theme.ACCENT, "3 · 2 · 1"),
-               "recording": ("bar_count", theme.ACCENT, "Hold still · 3 · 2 · 1") if step == "count"
+               "recording": ("bar_rec", theme.RED, "Recording · 3 · 2 · 1") if step == "count"
                else ("bar_rec", theme.RED, self.cue_text(st)),
                "saving": ("bar_wait", theme.CARD, "Hold still · saving" if more else "Saving…"),
-               "recorded": ("bar_ok", theme.GREEN, "Good") if st.get("ok") else ("bar_wait", theme.CARD, "Checking…"),
+               "recorded": ("bar_ok", theme.GREEN, "Looks good") if st.get("ok") else ("bar_wait", theme.CARD, "Checking…"),
                "again": ("bar_count", theme.ACCENT, "Once more, please"),
                "kept": ("bar_wait", theme.CARD, "Hold still · next part") if more else ("bar_ok", theme.GREEN, "Saved ✓"),
                "finished": ("bar_ok", theme.GREEN, "Group done"),
@@ -980,21 +1007,54 @@ class App:
                     else theme.GREEN, radius=5)
         return cv
 
-    @staticmethod
-    def badge(hands):
-        """The hand shape in one word, from the take's hands: what the palms do (style sheet: badges)."""
-        kinds = set((hands or {}).values())
-        names = {"cameras": "PALM", "away": "BACK", "down": "PALM DOWN", "up": "PALM UP", "sideways": "FIST"}
-        if not kinds or len(kinds) > 1 or next(iter(kinds)) not in names:
-            return None
-        word = names[next(iter(kinds))]
-        return word + ("S" if len(hands) == 2 and word in ("PALM", "BACK") else "")
+    ENDINGS = ("stopped", "finished", "ended")
+    # the shape a text names last wins; "" = a shape with no badge (middle fingers, open hands with no side named)
+    SHAPES = ((r"palms? (?:facing|towards?) you", "PALM"), (r"backs?(?: of your hands?)? (?:facing|towards?) you", "BACK"),
+              (r"palms? down", "PALM DOWN"), (r"palms? up", "PALM UP"), (r"\bfists?\b", "FIST"),
+              (r"pinch|tap thumb|thumb and index", "PINCH"), (r"\bpoint", "POINT"), (r"thumbs? up", "THUMB UP"),
+              (r"middle fingers?|open your hands|palms? together|interlock|clap", ""))
 
     @staticmethod
-    def bullets(text):
-        """Sentences as bullet points, when the text is a few short sentences; else None (plain text)."""
+    def said(st):
+        """What the person has been told so far in this take, oldest first: the take's text, then the cues said."""
+        out = [st.get("instruction") or ""]
+        cues, cue = st.get("cues") or [], st.get("cue")
+        if st.get("phase") == "recording" and cue is not None:
+            out += cues[:cue + 1]
+        elif st.get("phase") in ("saving", "recorded", "kept"):
+            out += cues
+        return out
+
+    @classmethod
+    def badge(cls, hands, said=()):
+        """The hand shape in a word or two, from the WORDS said so far (the last named shape wins), so the badge never
+        contradicts the text (design review: PALMS on a fist cue). Falls back to the take's hands when no shape
+        is named. None = no badge."""
+        best = None
+        for t in said:
+            # one text: a hand shape (fist, pinch...) beats where the palm faces ("Make a fist. Backs facing you.")
+            hits = [(w not in ("PALM", "BACK"), m.start(), w) for rx, w in cls.SHAPES
+                    for m in re.finditer(rx, (t or "").lower())]
+            if hits:
+                best = max(hits)[2]
+        if best is None:
+            kinds = set((hands or {}).values())
+            names = {"cameras": "PALM", "away": "BACK"}
+            if len(kinds) != 1 or next(iter(kinds)) not in names:
+                return None
+            best = names[next(iter(kinds))]
+        if not best:
+            return None
+        two = len(hands or {}) == 2
+        return {"PALM": "PALMS", "BACK": "BACKS", "FIST": "FISTS", "PALM DOWN": "PALMS DOWN",
+                "PALM UP": "PALMS UP"}.get(best, best) if two else best
+
+    @staticmethod
+    def bullets(text, most=4):
+        """Sentences as bullet points, also a single one (one form for every step: design review); None = plain text
+        (long sentences)."""
         parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", (text or "").strip()) if p.strip()]
-        if not 2 <= len(parts) <= 4 or any(len(p) > 70 for p in parts):
+        if not 1 <= len(parts) <= most or any(len(p) > 70 for p in parts):
             return None
         return [p.rstrip(".") for p in parts]
 
@@ -1004,7 +1064,7 @@ class App:
         if st.get("cues") or st.get("staged"):
             p = st.get("part"), st.get("parts")
             return "Recording" + (f" · part {p[0]} of {p[1]}" if p[0] and p[1] else "")
-        return f"Recording · hold still · {st.get('seconds')} s"
+        return f"Recording · {st.get('seconds')} s"
 
 
 
