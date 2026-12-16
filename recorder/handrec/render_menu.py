@@ -103,20 +103,28 @@ def walk(app, out, steps=WALK, save=True):
 def every_screen(app, out, save=True):
     """Each screen once (also those the walk doesn't reach) and each of its buttons clicked from a fresh state."""
     frames, problems = [], []
-    screens = ("home", "tracker_off", "settings", "person", "place", "consent", "groups", "running", "done",
-               "confirm_delete", "storage")
+    screens = ("home", "tracker_off", "settings", "person", "place", "consent", "groups",
+               *(f"groups:{f}" for f, _ in H.rs.FAMILIES), "groups/standing", "groups:general/standing",
+               "groups:focus/standing", "running", "done", "confirm_delete", "storage")
+
+    def open_screen(s):     # "groups:focus/standing" = the Focus tick list, standing
+        name, _, pos = s.partition("/")
+        app.screen, _, fam = name.partition(":")
+        app.family, app.position = fam or None, pos or "sitting"
+        app.selected = {g for g in H.rs.SHORT_SET if H.rs.group_available(g, app.position)}
+
     for s in screens:
-        app.screen = s
+        open_screen(s)
         cv = app.draw_screen()
         problems += specs_problems(app, s)
         if save:
-            p = os.path.join(out, f"screen_{s}.png")
+            p = os.path.join(out, "screen_" + s.replace(":", "_").replace("/", "_") + ".png")
             cv.png(p, level=6)
             frames.append((f"screen {s}", p))
         for b in list(app.buttons):
             if b.id in ("quit_app", "delete_yes", "move"):
                 continue
-            app.screen = s
+            open_screen(s)
             app.draw_screen()
             if not any(x.id == b.id for x in app.buttons):     # an earlier click here took it away (selection)
                 continue

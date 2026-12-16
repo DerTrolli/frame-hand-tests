@@ -10,8 +10,8 @@ CONSENT = ("This records short infrared video clips from the headset's four came
            "recording deleted at any time.")
 WELCOME = "Hand recording. Pick your number, then the room and the light."
 CONSENT_ASK = "Please listen to how your recording is used. If you agree, press I agree."
-GROUPS_ASK = ("Pick the groups you want to record, then press start. The quick session is already picked and "
-              "takes about seven minutes.")
+GROUPS_ASK = ("The quick session is already picked and takes about eight minutes. Press start, or tap a family "
+              "to add more groups.")
 START = ("Starting. Hand tracking switches off while we record. Tuck long hair behind your ears. "
          "It can cover the top cameras.")     # Philip, Dec 16: hair covered both upper cameras in every take
 STOPPED_EARLY = "Okay, stopped. Nothing was recorded."      # "stop" before the first take (Trolli, Dec 16)
@@ -28,8 +28,7 @@ NUMBERS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight
 def group_intro(key, title, shots, sweep=False):
     """Spoken before a group; the card shows the same."""
     n = NUMBERS[int(key)] if key.isdigit() and int(key) < len(NUMBERS) else key
-    how = ("Each take starts with your hands behind your back. Follow the voice; the card in front of you shows "
-           "where your hands go." if sweep
+    how = ("Follow the voice and the card." if sweep     # small groups (Dec 16): the brief explains the rest once
            else "For each one, copy the picture and hold still.")
     word = ("take" if sweep else "shot") + ("" if shots == 1 else "s")
     return f"Group {n}: {title.lower()}. {shots} {word}. {how}"

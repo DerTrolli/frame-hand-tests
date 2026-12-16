@@ -1,8 +1,11 @@
 {
-  "note": "Groups the current hand model is weakest at (training thread leave-one-session-out scores, Dec 15; lap from Trolli, Dec 16). Updated with each release; the menu marks them. Group numbers as in record_shots.GROUPS (Dec 16 families).",
+  "note": "Groups the current hand model is weakest at (training thread leave-one-session-out scores, Dec 15; lap from Trolli, Dec 16). Updated with each release; the menu marks them. Group numbers as in record_shots.GROUPS (small groups, Dec 16 evening).",
   "focus": {
-    "3": "hands in the lap and low, where they are most of the time (barely recorded before Dec 16)",
-    "4": "a hand on the other side of the view, and crossed hands (left/right at chance when unseen)",
-    "5": "hands near the face, high up and past the view edge (75% found when unseen)"
+    "5": "hands in the lap and low, where they are most of the time (barely recorded before Dec 16)",
+    "6": "hands lifting out of the lap into view",
+    "7": "a hand on the other side of the view (left/right at chance when unseen)",
+    "8": "crossed hands, the other hand on top",
+    "9": "hands near the face and high up (75% found when unseen)",
+    "10": "hands past the view edge"
   }
 }

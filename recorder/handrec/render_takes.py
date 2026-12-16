@@ -105,7 +105,7 @@ for g in [k for k, _, _ in rs.GROUPS if rs.group_available(k, POSTURE)]:
 # a camera-lost alert and stop
 td = os.path.join(OUT, "z_alerts"); os.makedirs(td, exist_ok=True)
 sh = shots["quick_backs_1"]; fr = []
-st0 = dict(group="1", shot="quick_backs_1", total=7, index=4, kept=3, staged=True, title=sh["title"], hands=sh["hands"],
+st0 = dict(group="2", shot="quick_backs_1", total=3, index=4, kept=3, staged=True, title=sh["title"], hands=sh["hands"],
            cues=[c["text"] for c in sh["cues"]], says=7, part=1, parts=2, targets=sh["targets"][2])
 fr.append(frame(td, 0, "camera lost", dict(st0, phase="camera_lost"), (1, 6), 1000.0))
 fr.append(frame(td, 1, "stopped", dict(st0, phase="stopped"), (1, 6), 1000.0))

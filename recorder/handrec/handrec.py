@@ -359,7 +359,8 @@ class Assets:
 
 class Button:
     KINDS = {"normal": ("btn", "btn_sub", theme.CARD), "on": ("btn_on", "btn_on_sub", theme.ACCENT),
-             "done": ("btn_done", "btn_done_sub", theme.GREEN), "red": ("btn_red", "btn_red_sub", theme.RED)}
+             "done": ("btn_done", "btn_done_sub", theme.GREEN), "red": ("btn_red", "btn_red_sub", theme.RED),
+             "off": ("dim", "dim", theme.BG)}     # can't be picked now (e.g. sitting only): outline, grey text
 
     def __init__(self, bid, x, y, w, h, label, sub="", kind="normal"):
         self.id, self.x, self.y, self.w, self.h = bid, x, y, w, h
@@ -370,7 +371,11 @@ class Button:
 
     def draw(self, cv, assets):
         st, sub_st, fill = self.KINDS[self.kind]
-        cv.rect(self.x, self.y, self.w, self.h, fill, radius=18)
+        if self.kind == "off":
+            cv.rect(self.x, self.y, self.w, self.h, theme.LINE, radius=18)
+            cv.rect(self.x + 3, self.y + 3, self.w - 6, self.h - 6, fill, radius=15)
+        else:
+            cv.rect(self.x, self.y, self.w, self.h, fill, radius=18)
         f, fs = assets.font(st), assets.font(sub_st)
         if self.sub:
             top = self.y + (self.h - f.h - fs.h - 4) // 2
@@ -733,50 +738,64 @@ class App:
         return [("agree", 800, 640, 420, 120, "I agree", "and want to record", "on")]
 
     def screen_groups(self, cv):
+        """Pick by family (Trolli, Dec 16 18:10 CET): first the Quick session or a family, then tick its small groups.
+        Ticks stay when going back to the families; Start is on both pages."""
         sel = [g for g, _, _ in rs.GROUPS if g in self.selected]
         mins = sum(group_minutes(g, self.position) for g in sel)
-        first = ("Every take is done standing. Lap and low needs a chair." if self.position == "standing"
-                 else "Group 1 is the quick session.")
+        fam = getattr(self, "family", None)
         note = getattr(self, "group_note", None)
-        tail = "" if self.position == "standing" else " Any number is fine, every finished group is kept."
-        y = self.header(cv, "Pick the groups", note or first + tail)
         out = []
-        fams = getattr(rs, "FAMILIES", (("all", ""),))
-        fam_of = getattr(rs, "GROUP_FAMILY", {})
-        rows = [(head, [x for x in rs.GROUPS if fam_of.get(x[0], "all") == key]) for key, head in fams]
-        rows = [(head, gs[i:i + 4]) for head, gs in rows for i in range(0, len(gs), 4) if gs]
-        hf = self.a.font("card_meta")
-        hh = hf.h + 6 if len(rows) > 1 else 0
-        th = min(145, (588 - y - 10) // len(rows) - 12 - hh)
-        tiles, yy = [], y + 10
-        for r, (head, gs) in enumerate(rows):       # one row per family (regroup thread, Dec 16), heading above it
-            if hh and (r == 0 or rows[r - 1][0] != head):
-                cv.text(hf, 60, yy, head)
-            yy += hh
-            tiles += [(60 + i * 295, yy, g) for i, g in enumerate(gs)]
-            yy += th + 12
-        for x, yy, (g, title, ids) in tiles:
-            res = self.results.get(g)
-            n = len(rs.group_takes(g, self.position))
-            unit = texts.unit(g, self.position, n)
-            sub = f"{n} {unit} · {fmt_min(group_minutes(g, self.position))}"
-            if g in self.focus:
-                sub = f"Needed · {fmt_min(group_minutes(g, self.position))}"
-            if res:
-                sub = f"done · {res[0]} of {res[1]} kept"
-            elif not rs.group_available(g, self.position):     # Trolli, Dec 16: no lap takes while standing
-                sub = "Sitting only" if rs.GROUP_POSTURE.get(g) == "sitting" else "Standing only"
-            kind = "on" if g in self.selected else "done" if res else "normal"
-            label = f"{g}. {title}"
-            if self.a.font("btn").width(label) > 275 - 24:
-                label = title           # "Top and edges" fits, "5. Top and edges" did not
-            out.append((f"group:{g}", x, yy, 275, th, label, sub, kind))
-        if self.focus:
-            out.append(("sel:focus", 60, 600, 270, 70, "Most needed"))
+        if fam is None:
+            quick = [g for g in rs.SHORT_SET if rs.group_available(g, self.position)]
+            first = ("The quick session is a good start. Picks from all families add up; the Start button counts them. "
+                     "Every finished group is kept.")
+            y = self.header(cv, "What to record?", note or first)
+            th = min(150, (580 - y - 20) // 2)
+            qm = sum(group_minutes(g, self.position) for g in quick)
+            out.append(("sel:short", 60, y + 10, 560, th, "Quick session",
+                        f"palms, backs, crossing · {fmt_min(qm)}", "on" if set(sel) == set(quick) else "normal"))
+            tiles = [(660, y + 10), (60, y + 20 + th), (660, y + 20 + th)]
+            for (x, yy), (key, head) in zip(tiles, rs.FAMILIES):
+                gs = [g for g, _, _ in rs.GROUPS if rs.GROUP_FAMILY.get(g) == key]
+                ok = [g for g in gs if rs.group_available(g, self.position)]
+                picked = [g for g in gs if g in self.selected]
+                sub = f"{len(ok)} groups · {len(picked) or 'none'} picked"      # same form on every family
+                out.append((f"fam:{key}", x, yy, 560, th, head, sub))      # orange = picked groups only
+            if sel:
+                out.append(("sel:none", 60, 600, 270, 70, "None"))
         else:
-            out.append(("sel:short", 60, 600, 270, 70, "Groups 1-5"))
-        out.append(("sel:all", 350, 600, 200, 70, "All"))
-        out.append(("sel:none", 570, 600, 200, 70, "None"))
+            head = dict(rs.FAMILIES).get(fam, "")
+            gs = [x for x in rs.GROUPS if rs.GROUP_FAMILY.get(x[0]) == fam]
+            y = self.header(cv, head, note or ("Tap the groups you want. Back keeps your picks." +
+                                               (" Needed = the hand model needs these most."
+                                                if any(g in self.focus for g, _, _ in gs) else "")))
+            rows = [gs[i:i + 4] for i in range(0, len(gs), 4)]
+            th = min(145, (588 - y - 10) // len(rows) - 12)
+            yy = y + 10
+            for row in rows:
+                for i, (g, title, ids) in enumerate(row):
+                    x = 60 + i * 295
+                    res = self.results.get(g)
+                    n = len(rs.group_takes(g, self.position))
+                    sub = f"{n} {texts.unit(g, self.position, n)} · {fmt_min(group_minutes(g, self.position))}"
+                    if g in self.focus:
+                        sub = f"Needed · {fmt_min(group_minutes(g, self.position))}"
+                    if res:
+                        sub = f"done · {res[0]} of {res[1]} kept"
+                    off = not rs.group_available(g, self.position)
+                    if off and not res:                 # Trolli, Dec 16: no lap takes while standing
+                        sub = "Sitting only" if rs.GROUP_POSTURE.get(g) == "sitting" else "Standing only"
+                    kind = "on" if g in self.selected else "done" if res else "off" if off else "normal"
+                    label = f"{g}. {title}"
+                    if self.a.font("btn").width(label) > 275 - 24:
+                        label = title
+                    out.append((f"group:{g}", x, yy, 275, th, label, sub, kind))
+                yy += th + 12
+            ok = {g for g, _, _ in gs if rs.group_available(g, self.position)}
+            if not ok <= self.selected:     # only what would change something
+                out.append(("sel:fam", 60, 600, 270, 70, "Pick all"))
+            if ok & self.selected:
+                out.append(("sel:famnone", 350 if out[-1][0] == "sel:fam" else 60, 600, 200, 70, "None"))
         if self.results:            # Back is in the top right; Finish only once something was recorded
             out.append(("done", 60, 690, 300, 80, "Finish"))
         if sel:
@@ -1365,6 +1384,8 @@ class App:
         return None
 
     def go(self, screen, voice=None):
+        if screen == "groups" and self.screen != "groups":
+            self.family = None              # the group screen always opens on the families
         self.screen = screen
         self.show()
         if voice:
@@ -1379,6 +1400,10 @@ class App:
             return
         if bid == "back" and self.screen == "review":
             self.review_act("done")
+            return
+        if bid == "back" and self.screen == "groups" and getattr(self, "family", None):
+            self.family, self.group_note = None, None       # a family's list goes back to the families
+            self.show()
             return
         if bid == "back":
             target = self.BACK.get(self.screen, "home")
@@ -1476,10 +1501,15 @@ class App:
                 self.hush()
                 self.say(texts.NEEDS_SIT if rs.GROUP_POSTURE.get(arg) == "sitting" else texts.NEEDS_STAND)
             self.show()
+        elif kind == "fam":
+            self.group_note, self.family = None, arg
+            self.show()
         elif kind == "sel":
             self.group_note = None
+            fam = {g for g, _, _ in rs.GROUPS if rs.GROUP_FAMILY.get(g) == getattr(self, "family", None)}
             self.selected = {"short": set(rs.SHORT_SET), "all": {g for g, _, _ in rs.GROUPS}, "none": set(),
-                             "focus": set(self.focus)}[arg]
+                             "focus": set(self.focus), "fam": self.selected | fam,
+                             "famnone": self.selected - fam}[arg]
             self.selected = {g for g in self.selected if rs.group_available(g, self.position)}
             self.show()
         elif bid == "groups":
@@ -1956,10 +1986,12 @@ def self_test(app, dwell=0.0, say=print):
     checks: the click lands on that control, the app reacts, and the dashboard gets a NEW picture file each time.
     Controls that stop the tracker, record, delete or move data are only hit-checked. Returns the failures."""
     fails = []
-    screens = ["home", "tracker_off", "settings", "person", "place", "consent", "groups", "done", "confirm_delete",
-               "storage"]
+    screens = ["home", "tracker_off", "settings", "person", "place", "consent", "groups",
+               *(f"groups:{f}" for f, _ in rs.FAMILIES), "done", "confirm_delete", "storage"]
 
     def setup(screen):
+        screen, _, app.family = screen.partition(":")      # "groups:focus" = the Focus family's tick list
+        app.family = app.family or None
         app.screen, app.person, app.place, app.light = screen, "p1", "room1", "C"
         app.sun, app.lamps, app.naming = False, True, False
         app.consent = dict(version=texts.CONSENT_VERSION, text=texts.CONSENT, person="p1", agreed_at="test", how="test")
@@ -1984,10 +2016,12 @@ def self_test(app, dwell=0.0, say=print):
             before_pic = app.panel.sent[-1] if app.panel.sent else ""
             already = next(b.kind for b in app.buttons if b.id == bid) == "on"   # pressing what is already chosen
             before = (app.screen, app.mode(), json.dumps(app.settings.v, sort_keys=True), sorted(app.selected),
-                      app.person, app.place, app.light, app.position, app.naming, getattr(app, "group_note", None))
+                      app.person, app.place, app.light, app.position, app.naming, getattr(app, "group_note", None),
+                      getattr(app, "family", None))
             app.handle(["click", str(cx), str(cy)])
             after = (app.screen, app.mode(), json.dumps(app.settings.v, sort_keys=True), sorted(app.selected),
-                     app.person, app.place, app.light, app.position, app.naming, getattr(app, "group_note", None))
+                     app.person, app.place, app.light, app.position, app.naming, getattr(app, "group_note", None),
+                     getattr(app, "family", None))
             pic = app.panel.sent[-1] if app.panel.sent else ""
             problems = []
             if not pic.startswith("menu ") or pic == before_pic:
@@ -2205,8 +2239,10 @@ def cmd_render(args):
 
     def staged_state(sid, phase, cue=None, **kw):
         sh = shots[sid]
-        return dict(dict(group="1", phase=phase, shot=sid, total=len(ids1), index=ids1.index(sid) + 1,
-                         kept=ids1.index(sid), staged=True, title=sh["title"], hands=sh["hands"],
+        g = next(k for k, _, _ in rs.GROUPS if sid in rs.group_ids(k, "p1"))
+        ids = rs.group_ids(g, "p1")
+        return dict(dict(group=g, phase=phase, shot=sid, total=len(ids), index=ids.index(sid) + 1,
+                         kept=ids.index(sid), staged=True, title=sh["title"], hands=sh["hands"],
                          instruction=sh["text"], cue=cue, cues=[c["text"] for c in sh["cues"]],
                          says=len(sh["cues"]), part=sh["extra"].get("part"), parts=sh["extra"].get("parts"),
                          piece=rs.continues(sh), since=now - 7,

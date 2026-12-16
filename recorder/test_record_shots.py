@@ -393,7 +393,7 @@ class Pieces(unittest.TestCase):
         self.assertIn("quick_palms_1", ids)
         self.assertIn("quick_palms_2", ids)
         self.assertLess(ids.index("quick_palms_1"), ids.index("quick_palms_2"))
-        self.assertIn("both_cross_left_first_1", rs.group_ids("1", "p2"))   # even person: left first
+        self.assertIn("both_cross_left_first_1", rs.group_ids("3", "p2"))   # even person: left first
 
     def test_two_hand_targets_name_both_hands_after_the_start(self):
         s = shot("quick_palms_1")

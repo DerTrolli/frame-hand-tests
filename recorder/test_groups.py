@@ -68,10 +68,16 @@ class Families(unittest.TestCase):
         self.assertEqual(fams, ["general", "focus", "shapes"])
         for f in fams:
             self.assertIn(f, rs.GROUP_FAMILY.values())
-        self.assertLessEqual(len(keys), 8)
+        self.assertLessEqual(len(keys), 16)
+        for g in keys:      # small focused groups (Trolli, Dec 16 18:10 CET): a few minutes each, both postures
+            for pos in ("sitting", "standing"):
+                if rs.group_available(g, pos):
+                    self.assertLess(handrec.group_minutes(g, pos), 4, (g, pos))
         self.assertEqual(keys, sorted(keys, key=lambda g: fams.index(rs.GROUP_FAMILY[g])))   # menu order = families
         self.assertEqual([rs.GROUP_FAMILY[g] for g in ("1", "2")], ["general", "general"])
-        self.assertEqual(rs.SHORT_SET, ("1",))
+        self.assertEqual(rs.SHORT_SET, ("1", "2", "3"))
+        for g in rs.SHORT_SET:          # the quick session works sitting and standing
+            self.assertTrue(rs.group_available(g, "sitting") and rs.group_available(g, "standing"), g)
 
     def test_focus_file_names_only_focus_groups(self):
         focus = handrec.load_focus()
@@ -108,7 +114,7 @@ class Families(unittest.TestCase):
     def test_standing_takes_never_say_lap(self):
         n = 0
         for g, s in staged_takes():
-            if rs.GROUP_FAMILY[g] == "general" and g == "2":
+            if g == "4":     # arms down, hands up: standing only
                 n += 1
                 text = " ".join([s["text"]] + rs.script_texts(s["script"])).lower()
                 self.assertNotIn("lap", text, s["id"])
@@ -354,9 +360,11 @@ class ShowWhatComes(unittest.TestCase):
 
     def test_lap_and_standing_groups(self):
         names = {g: ids for g, _, ids in rs.GROUPS}
-        self.assertIn("both_lap_pinch", names["1"])
-        self.assertTrue({"both_lap_rest", "both_low_use"} <= set(names["3"]))
-        self.assertTrue({"stand_palms", "both_hang", "both_hands_up"} <= set(names["2"]))
+        self.assertIn("both_lap_pinch", names["3"])
+        self.assertTrue({"both_lap_rest", "both_low_use"} <= set(names["5"]))
+        self.assertTrue({"both_hang", "both_hands_up"} <= set(names["4"]))
+        self.assertEqual(rs.group_takes("1", "standing"), ["stand_palms"])
+        self.assertEqual(rs.group_takes("3", "standing"), ["both_cross_right_first"])    # no lap taps standing
         self.assertTrue(rs.needs_rest(SHOTS["both_hands_up_1"]))          # arms up: rest between the parts
 
     def test_every_take_has_a_setup_with_shape_and_first_hand(self):
@@ -736,8 +744,9 @@ class Posture(unittest.TestCase):
                     self.assertNotRegex(t.lower(), r"\bstanding\b|arms? hang|let your .* arm hang", f"group {g}")
 
     def test_lap_group_is_sitting_only_and_standing_group_standing_only(self):
-        self.assertFalse(rs.group_available("3", "standing"))
-        self.assertFalse(rs.group_available("2", "sitting"))
+        self.assertFalse(rs.group_available("5", "standing"))
+        self.assertFalse(rs.group_available("6", "standing"))
+        self.assertFalse(rs.group_available("4", "sitting"))
         self.assertTrue(rs.group_available("1", "standing") and rs.group_available("1", "sitting"))
 
     def test_standing_twins_keep_the_path(self):
@@ -752,14 +761,15 @@ class Posture(unittest.TestCase):
             app.a = handrec.Assets(ASSETS)
             app.screen = "place"
             app.act("pos:standing")
-            self.assertEqual(app.selected, {"1"})
-            app.act("group:3")                          # lap and low: sitting only
-            self.assertNotIn("3", app.selected)
+            self.assertEqual(app.selected, {"1", "2", "3"})
+            app.act("fam:focus")
+            app.act("group:5")                          # hands in the lap: sitting only
+            self.assertNotIn("5", app.selected)
             app.act("sel:all")
-            self.assertNotIn("3", app.selected)
-            self.assertIn("2", app.selected)
+            self.assertNotIn("5", app.selected)
+            self.assertIn("4", app.selected)
             app.act("pos:sitting")
-            self.assertNotIn("2", app.selected)
+            self.assertNotIn("4", app.selected)
 
     def test_daylight_without_lamps_is_its_own_light(self):
         import handrec
@@ -1010,6 +1020,7 @@ class LapWords(unittest.TestCase):
                 self.assertNotRegex(t.lower(), r"\bknees?\b", x["id"])
                 if re.search(r"\btap\b", t.lower()):
                     self.assertRegex(t.lower(), r"finger", f"{x['id']}: {t}")
+                self.assertNotRegex(t.lower(), r"\btap\b.*\btwice\b", f"{x['id']}: {t}")   # Philip: just "tap"
 
     def test_fists_in_the_lap_say_where_the_hands_stay(self):
         says = rs.script_texts(SHOTS["both_lap_pinch"]["script"])

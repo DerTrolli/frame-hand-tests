@@ -256,7 +256,7 @@ LAP_REST_MOVES = (("Slide both hands forward on your thighs.",
 # One part (Trolli, Dec 16 18:09: shorter groups): taps, palms up, fists.
 LAP_PINCH_MOVES = (("Right hand. Tap thumb and index finger.",
                     "Left hand. Tap thumb and index finger.",
-                    "Both hands. Tap your fingers together twice.",
+                    "Both hands. Tap your fingers together.",
                     "Palms up. Tap your fingers together again.",
                     "Hands stay on your thighs. Make fists."),)
 LOW_USE_MOVES = (("Type on the keyboard.",
@@ -696,20 +696,26 @@ LEGACY_GROUPS = [
 # or room doing only group 1 beats one person doing everything. Every general take runs the default path: the square
 # over the whole view, into the lap (standing: in front of the hips) and straight up (sweeps/PROTOCOL.md, Dec 16).
 # Group numbers 2-6 meant other groups before Dec 16; training goes by take ids, not group numbers.
-GROUPS = [
-    ("1", "Quick session", ("quick_palms", "quick_backs", "both_lap_pinch", "both_cross_right_first")),
-    ("2", "Standing", ("stand_palms", "both_hang", "both_hands_up")),
-    ("3", "Lap and low", ("both_lap_rest", "r_lap_lift", "l_lap_lift", "both_low_use")),
-    ("4", "Crossing", ("r_cross_palm", "l_cross_palm", "both_cross_left_first")),
-    ("5", "Top, edges", ("both_top_near", "both_sweep_beyond")),
-    ("6", "Hands touch", ("both_pray", "both_folded", "both_clap", "both_cover_left", "both_cover_right")),
-    ("7", "Fist, pinch", ("both_sweep_fists", "both_sweep_pinch")),
-    ("8", "Fingers, use", ("both_shapes", "both_sweep_use")),
+GROUPS = [       # small focused groups, 1-3 min each, picked by family (Trolli, Dec 16 18:10 CET; SMALL-GROUPS.md)
+    ("1", "Palms", ("quick_palms",)),
+    ("2", "Backs", ("quick_backs",)),
+    ("3", "Crossing, taps", ("both_cross_right_first", "both_lap_pinch")),
+    ("4", "Arms hang, up", ("both_hang", "both_hands_up")),
+    ("5", "Hands in lap", ("both_lap_rest", "both_low_use")),
+    ("6", "Lift from lap", ("r_lap_lift", "l_lap_lift")),
+    ("7", "Other side", ("r_cross_palm", "l_cross_palm")),
+    ("8", "Reverse cross", ("both_cross_left_first",)),
+    ("9", "Top and close", ("both_top_near",)),
+    ("10", "Past edges", ("both_sweep_beyond",)),
+    ("11", "Hands touch", ("both_pray", "both_folded", "both_clap", "both_cover_left", "both_cover_right")),
+    ("12", "Fists", ("both_sweep_fists",)),
+    ("13", "Fingers", ("both_sweep_pinch", "both_shapes")),
+    ("14", "Using hands", ("both_sweep_use",)),
 ]
 FAMILIES = (("general", "General"), ("focus", "Focus"), ("shapes", "Hand shapes"))   # menu headings, in this order
-GROUP_FAMILY = {"1": "general", "2": "general", "3": "focus", "4": "focus", "5": "focus", "6": "focus",
-                "7": "shapes", "8": "shapes"}
-SHORT_SET = ("1",)
+GROUP_FAMILY = {**{g: "general" for g in ("1", "2", "3", "4")}, **{g: "focus" for g in ("5", "6", "7", "8", "9", "10", "11")},
+                **{g: "shapes" for g in ("12", "13", "14")}}
+SHORT_SET = ("1", "2", "3")     # the quick session: palms, backs, crossing (with the lap taps when sitting)
 GUEST_ROLES = ("slam_left", "slam_right")   # the two lower cameras; the upper ones see the room and people
 GUEST_NODES = ("0", "3")                    # their nodes on the Frame, used when the tracker log names no roles
 GUEST_FPS = 30                              # one lit frame per group of three (HANDOVER.md, frame timing)
@@ -1701,11 +1707,10 @@ SWAP_FIRST = {"both_cross_right_first": "both_cross_left_first", "both_cross_lef
 
 
 # Which posture each group is for (Trolli, Dec 16): the lap group needs a chair, arms hanging need standing.
-GROUP_POSTURE = {"2": "standing", "3": "sitting"}
-# Standing, the quick session swaps its lap take for arms hanging and does the square standing; the standing group
-# then keeps only what the quick session does not have yet.
-STANDING_TAKES = {"1": ("stand_palms", "quick_backs", "both_hang", "both_cross_right_first"),
-                  "2": ("both_hands_up",)}
+GROUP_POSTURE = {"4": "standing", "5": "sitting", "6": "sitting"}
+# Standing, palms are the standing twin and crossing runs without the lap taps (research thread, Dec 16); every take
+# with a lap stop becomes its "_st" twin (in front of the hips) in group_takes.
+STANDING_TAKES = {"1": ("stand_palms",), "3": ("both_cross_right_first",)}
 
 
 def group_available(key, posture=None):

@@ -236,11 +236,11 @@ class Flow(unittest.TestCase):
         click_id(a, "consent")
         self.assertEqual(a.screen, "groups")
         self.assertIn("not asked again", a.consent["how"])
-        self.assertEqual(a.selected, {"1"})               # the quick session, done standing (no lap takes)
-        first = sorted(a.selected)[0]
-        click_id(a, "group:" + first)
-        self.assertNotIn(first, a.selected)
-        click_id(a, "sel:none")
+        self.assertEqual(a.selected, {"1", "2", "3"})     # the quick session, done standing (no lap taps)
+        click_id(a, "fam:general")                        # families first, then the family's groups
+        click_id(a, "group:1")
+        self.assertNotIn("1", a.selected)
+        click_id(a, "sel:famnone")
         a.draw_screen()
         self.assertNotIn("go", [b.id for b in a.buttons])        # nothing to start
         self.assertTrue(self.panel.sent[-1].startswith("menu "))
@@ -336,7 +336,7 @@ class Flow(unittest.TestCase):
             self.assertFalse([f for f in os.listdir(os.path.join(dirs[0], p["id"])) if f.startswith("cam")])
 
     def test_staged_sweeps_store_the_real_cue_times(self):
-        dirs = self.record(["1"], seconds="0.15")
+        dirs = self.record(["2"], seconds="0.15")
         man = json.load(open(os.path.join(dirs[0], "manifest.json")))
         poses = {p["id"]: p for p in man["poses"]}
         self.assertEqual([p["id"] for p in man["poses"]][0], "ref")
@@ -352,14 +352,14 @@ class Flow(unittest.TestCase):
         self.assertEqual(times, sorted(times))
 
     def test_sweep_group_keeps_cues_and_first_hand(self):
-        dirs = self.record(["4"], seconds="0.15")
+        dirs = self.record(["8"], seconds="0.15")
         self.assertEqual(len(dirs), 1)
         self.assertIn("sweep", os.path.basename(dirs[0]))          # the trainer finds sweeps by session name
         man = json.load(open(os.path.join(dirs[0], "manifest.json")))
         poses = {p["id"]: p for p in man["poses"]}
         # a fake-camera "view" reset under load records the no-hands shot again, which then replaces the first one
         self.assertIn("ref", poses, (man.get("rejected"), man.get("outcome")))
-        # p2 is an even person number: group 4's crossing take comes right hand first (left first for odd numbers)
+        # p2 is an even person number: group 8's crossing take comes right hand first (left first for odd numbers)
         self.assertNotIn("both_cross_left_first_1", poses)
         self.assertIn("both_cross_right_first_2", poses)
         for sid, first in (("both_cross_right_first_1", "right"),):
@@ -368,7 +368,7 @@ class Flow(unittest.TestCase):
             self.assertEqual(extra["first"], first)
             self.assertTrue(extra["motion"].startswith("sweep"))
             self.assertTrue(extra["cues"] and all(len(c) == 2 for c in extra["cues"]))
-        self.assertIn("4", self.app.results)
+        self.assertIn("8", self.app.results)
 
     def test_record_command_dry_run(self):
         """`handrec.py record --keep-all` (the dry run with nobody in the headset): every take kept, the tracker
@@ -427,8 +427,8 @@ class Focus(unittest.TestCase):
     def test_focus_groups_are_marked_and_offered(self):
         with tempfile.TemporaryDirectory() as td:
             fp = os.path.join(td, "focus.json")
-            json.dump({"focus": {"4": "hands near the face", "99": "no such group"}}, open(fp, "w"))
-            self.assertEqual(handrec.load_focus(fp), {"4": "hands near the face"})
+            json.dump({"focus": {"9": "hands near the face", "99": "no such group"}}, open(fp, "w"))
+            self.assertEqual(handrec.load_focus(fp), {"9": "hands near the face"})
             app = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False,
                               settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
                               tracker_on=True)
@@ -438,11 +438,19 @@ class Focus(unittest.TestCase):
             app.screen = "groups"
             app.draw_screen()
             b = {x.id: x for x in app.buttons}
-            self.assertTrue(b["group:4"].sub.startswith("Needed"))
-            self.assertIn("sel:focus", b)
-            app.act("sel:all")
-            app.act("sel:focus")
-            self.assertEqual(app.selected, {"4"})
+            self.assertEqual(b["fam:focus"].sub, "7 groups · none picked")       # families first (Trolli, Dec 16 18:10 CET)
+            app.act("fam:focus")
+            app.draw_screen()
+            b = {x.id: x for x in app.buttons}
+            self.assertTrue(b["group:9"].sub.startswith("Needed"))
+            self.assertNotIn("group:1", b)                        # only this family's groups
+            app.act("sel:fam")
+            self.assertTrue({"1", "2", "3", "9", "11"} <= app.selected)   # quick session ticks are kept
+            self.assertNotIn("12", app.selected)
+            app.act("sel:famnone")
+            self.assertEqual(app.selected, {"1", "2", "3"})
+            app.act("back")
+            self.assertEqual((app.screen, app.family), ("groups", None))
         shipped = handrec.load_focus(os.path.join(HERE, "focus.json"))
         known = {g[0] for g in rs.GROUPS}
         self.assertTrue(shipped)                              # this release marks weak spots
@@ -705,8 +713,9 @@ class Card(unittest.TestCase):
 
     def state(self, sid, phase, cue=None, **kw):
         sh = next(s for s in rs.SHOTS if s["id"] == sid)
-        ids = rs.group_ids("1", "p1")
-        return dict(dict(group="1", phase=phase, shot=sid, total=len(ids), index=ids.index(sid) + 1, staged=True,
+        g = next(k for k, _, _ in rs.GROUPS if sid in rs.group_ids(k, "p1"))
+        ids = rs.group_ids(g, "p1")
+        return dict(dict(group=g, phase=phase, shot=sid, total=len(ids), index=ids.index(sid) + 1, staged=True,
                          title=sh["title"], hands=sh["hands"], instruction=sh["text"], cue=cue,
                          cues=[c["text"] for c in sh["cues"]], says=len(sh["cues"]), part=sh["extra"].get("part"),
                          parts=sh["extra"].get("parts"), piece=rs.continues(sh), more=rs.more_follow(sh),
