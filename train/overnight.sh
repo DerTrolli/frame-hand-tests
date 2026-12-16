@@ -13,6 +13,11 @@
 #   5  eval3              score r2_all on every new session (first test on another person's hands)
 #   6  seeds              the remaining round 2 runs (three seeds per held-out session, baselines)
 #   7  r1d                the stronger-augmentation runs on round 1 data (lowest priority)
+#
+# Light mode, for when somebody still uses the PC: while the file $O/LIGHT exists, training runs with 2 loader
+# workers instead of 4 and steps 2-5 (the teacher fills the graphics card) are put off: the script goes on with
+# step 6 and looks again after every run. Remove the file for full power; a run in progress keeps its setting.
+# Steps 2-5 run before step 7 in any case. While $O/PAUSE exists no new job starts (the current one finishes).
 set -u
 P=${P:-$HOME/handtrain/venv/bin/python}
 S=${S:-/var/home/trolli/hand-shots}
@@ -39,7 +44,11 @@ say() { echo "$(date '+%m-%d %H:%M') $*" | tee -a "$O/progress.txt"; }
 others() { pgrep -af '^[^ ]*python[0-9.]* +(-[^ ]+ +)*(owl_label\.py|finder\.py +(train|prepare|eval)|bystander\.py)' || true; }
 
 need() {   # free memory, and nobody else's heavy job (ours run one after the other, so anything found is foreign)
-    local waited=0
+    local waited=0 told=0
+    while [ -f "$O/PAUSE" ]; do
+        [ "$told" = 1 ] || { say "paused ($O/PAUSE exists)"; told=1; }
+        sleep 60
+    done
     while [ -n "$(others)" ]; do
         if [ "$waited" -ge "$WAIT_OTHERS_MIN" ]; then
             say "BLOCKED: another heavy job is still running after $WAIT_OTHERS_MIN min: $(others | head -3)"
@@ -52,6 +61,8 @@ need() {   # free memory, and nobody else's heavy job (ours run one after the ot
 }
 
 low() { nice -n 19 ionice -c3 "$@"; }
+light() { [ -f "$O/LIGHT" ]; }
+workers() { if light; then echo "${LIGHT_WORKERS:-2}"; else echo 4; fi; }
 
 run_dir() {   # prints the folder of a finished run of this name, or nothing
     local s
@@ -68,8 +79,9 @@ train() {     # train NAME ARGS...   skipped when finished; an interrupted run s
     done
     if [ -z "$out" ]; then say "FAILED $name: no free folder name left"; return 1; fi
     need
-    say "start $name -> $out"
-    if low "$P" finder.py train "$@" --out "$out" --workers 4 > "$O/log/$(basename "$out").log" 2>&1; then
+    local w; w=$(workers)
+    say "start $name -> $out ($w workers)"
+    if low "$P" finder.py train "$@" --out "$out" --workers "$w" > "$O/log/$(basename "$out").log" 2>&1; then
         say "done $name: $(grep '^done:' "$O/log/$(basename "$out").log" | tail -1 | cut -c1-200)"
     else
         say "FAILED $name (see $O/log/$(basename "$out").log)"
@@ -156,23 +168,36 @@ PY
 say "overnight run starts (pid $$), state in $O"
 step tests "$P" -m unittest test_finder test_owl_label test_autolabel || { summary; exit 2; }
 
+new_sessions() {   # steps 2-5; every step has its own marker, so calling this again is harmless
+    # shellcheck disable=SC2086
+    step label3 label3 && \
+        step sheets3 low "$P" bystander.py scan "$S" "$B3" --out "$Y3" --sessions $SES3 && \
+        step prepare3 low "$P" finder.py prepare "$S" "$B3" --out "$C3" && \
+        step eval3 eval3
+    summary
+}
+told_light=0
+when_free() {      # steps 2-5 as soon as light mode is off
+    [ -f "$O/state/eval3.done" ] && return 0
+    if light; then
+        [ "$told_light" = 1 ] || { say "light mode: new sessions (steps 2-5) put off until $O/LIGHT is removed"; told_light=1; }
+        return 0
+    fi
+    new_sessions
+}
+
 train r2_all "$C" "$C2"
 summary
-# shellcheck disable=SC2086
-step label3 label3 && \
-    step sheets3 low "$P" bystander.py scan "$S" "$B3" --out "$Y3" --sessions $SES3 && \
-    step prepare3 low "$P" finder.py prepare "$S" "$B3" --out "$C3" && \
-    step eval3 eval3
-summary
-
+when_free
 for s in 2 3 1; do
-    train "r2_lo_noceil-g4_s$s" "$C" "$C2" --holdout noceil-g4 --seed "$s"
-    train "r2_lo_noceil-g5_s$s" "$C" "$C2" --holdout noceil-g5 --seed "$s"
+    train "r2_lo_noceil-g4_s$s" "$C" "$C2" --holdout noceil-g4 --seed "$s"; when_free
+    train "r2_lo_noceil-g5_s$s" "$C" "$C2" --holdout noceil-g5 --seed "$s"; when_free
     summary
 done
-train r2_old_on_sweep "$C" "$C2" --holdout sweep
-for s in 2 3; do train "lo_noceil-g5_s$s" "$C" --holdout noceil-g5 --seed "$s"; done
+train r2_old_on_sweep "$C" "$C2" --holdout sweep; when_free
+for s in 2 3; do train "lo_noceil-g5_s$s" "$C" --holdout noceil-g5 --seed "$s"; when_free; done
 summary
+new_sessions       # by now it is morning: light mode or not
 
 for h in noceil-g5 noceil-g4; do
     train "d_shift30_$h" "$C" --holdout "$h" --shift 0.3
