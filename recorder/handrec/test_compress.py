@@ -1,0 +1,164 @@
+"""python3 -m unittest test_compress (no ffmpeg needed: a stand-in encoder)."""
+import json
+import os
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import compress  # noqa: E402
+
+FAKE = textwrap.dedent('''
+    import json, os, sys, time
+    s = sys.argv[1]
+    open(os.path.join(os.path.dirname(s), "argv.txt"), "a").write(" ".join(sys.argv[1:]) + "\\n")
+    takes = sorted(r for r, _, fs in os.walk(s) if "frames.csv" in fs)
+    for k, t in enumerate(takes):
+        print(f"PROGRESS {k} {len(takes)} {t}", flush=True)
+        time.sleep(float(os.environ.get("FAKE_SLEEP", "0.05")))
+        json.dump({"codec": "av1_crf35", "cameras": {"0": {"bytes": 1}}}, open(os.path.join(t, "compressed.json"), "w"))
+    print(f"PROGRESS {len(takes)} {len(takes)} done", flush=True)
+    sys.exit(int(os.environ.get("FAKE_RC", "0")))
+''')
+
+
+def make_session(root, name, takes=2):
+    s = os.path.join(root, name)
+    for k in range(takes):
+        t = os.path.join(s, f"t{k}")
+        os.makedirs(t)
+        open(os.path.join(t, "frames.csv"), "w").write("node,width,height,file_offset\n0,4,4,0\n")
+        open(os.path.join(t, "cam0.raw"), "wb").write(b"\0" * 16)
+    return s
+
+
+class Compress(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.root = os.path.join(self.td.name, "shots")
+        self.ob = os.path.join(self.td.name, "outbox")
+        self.enc = os.path.join(self.td.name, "fake_encode.py")
+        open(self.enc, "w").write(FAKE)
+        self.mode = "light"
+        self.comps = []
+
+    def tearDown(self):
+        for c in self.comps:            # stop the workers before their folders go away
+            c.close()
+            c.join(5)
+        os.environ.pop("FAKE_SLEEP", None)
+        os.environ.pop("FAKE_RC", None)
+        self.td.cleanup()
+
+    def comp(self, **kw):
+        c = compress.Compressor(mode=lambda: self.mode, encoder=self.enc, outbox=self.ob, poll_s=0.05, **kw)
+        c.start()
+        self.comps.append(c)
+        return c
+
+    def wait(self, cond, s=10):
+        t0 = time.time()
+        while not cond() and time.time() - t0 < s:
+            time.sleep(0.05)
+        self.assertTrue(cond())
+
+    def test_needs_compress(self):
+        s = make_session(self.root, "a")
+        self.assertTrue(compress.needs_compress(s))
+        for t in ("t0", "t1"):
+            json.dump({"cameras": {"0": {}}}, open(os.path.join(s, t, "compressed.json"), "w"))
+        self.assertFalse(compress.needs_compress(s))
+
+    def test_raw_kept_by_default_and_light_uses_one_thread(self):
+        s = make_session(self.root, "a")
+        c = self.comp()
+        c.add(s)
+        self.wait(lambda: s in c.finished)
+        argv = open(os.path.join(self.root, "argv.txt")).read()
+        self.assertIn("--keep-raw", argv)
+        self.assertIn("--threads 1", argv)
+        self.assertIn("--cpus 0-3", argv)
+
+    def test_outbox_only_after_the_visit_is_over(self):
+        s = make_session(self.root, "a")
+        c = self.comp()
+        c.add(s)
+        self.wait(lambda: s in c.finished)
+        self.assertEqual(compress.outbox_list(self.ob, stale_s=0)["ready"], [])   # "Delete my recording" still possible
+        c.release([s])
+        ready = compress.outbox_list(self.ob, stale_s=0)["ready"]
+        self.assertEqual([r["name"] for r in ready], ["a"])
+        compress.outbox_mark_sent("a", self.ob)
+        self.assertEqual(compress.outbox_list(self.ob, stale_s=0)["ready"], [])
+        with self.assertRaises(ValueError):
+            compress.outbox_mark_sent("../x", self.ob)
+
+    def test_no_pull_while_it_may_be_worn(self):
+        c = self.comp()
+        self.wait(lambda: os.path.exists(os.path.join(self.ob, "state.json")))
+        self.assertFalse(compress.outbox_list(self.ob)["may_send"])
+        self.mode = "full"
+        time.sleep(0.2)
+        self.assertTrue(compress.outbox_list(self.ob)["may_send"])
+        c.close()
+
+    def test_paused_while_a_take_records(self):
+        os.environ["FAKE_SLEEP"] = "0.6"
+        s = make_session(self.root, "a", takes=3)
+        c = self.comp()
+        c.add(s)
+        self.wait(lambda: c.proc is not None)
+        self.mode = "hold"
+        self.wait(lambda: c.paused)
+        self.assertIn("paused", c.text())
+        time.sleep(1.0)
+        self.assertNotIn(s, c.finished)          # stopped, not done
+        self.mode = "light"
+        self.wait(lambda: s in c.finished, 15)
+
+    def test_nothing_starts_while_holding(self):
+        s = make_session(self.root, "a")
+        self.mode = "hold"
+        c = self.comp()
+        c.add(s)
+        time.sleep(0.4)
+        self.assertIsNone(c.proc)
+        self.mode = "full"
+        self.wait(lambda: s in c.finished)
+        self.assertIn("--threads 4", open(os.path.join(self.root, "argv.txt")).read())
+
+    def test_failed_session_never_goes_out(self):
+        os.environ["FAKE_RC"] = "1"
+        s = make_session(self.root, "a")
+        c = self.comp()
+        c.add(s, released=True)
+        self.wait(lambda: s in c.failed)
+        self.assertEqual(compress.outbox_list(self.ob, stale_s=0)["ready"], [])
+
+    def test_cancel_before_delete(self):
+        os.environ["FAKE_SLEEP"] = "1.0"
+        s = make_session(self.root, "a", takes=3)
+        c = self.comp()
+        c.add(s, released=True)
+        self.wait(lambda: c.proc is not None)
+        c.cancel(s)
+        self.wait(lambda: not c.busy, 15)
+        self.assertNotIn(s, c.finished)
+        self.assertEqual(compress.outbox_list(self.ob, stale_s=0)["ready"], [])
+
+    def test_pending_from_an_earlier_run(self):
+        a = make_session(self.root, "a")
+        b = make_session(self.root, "b")
+        for t in ("t0", "t1"):
+            json.dump({"cameras": {"0": {}}}, open(os.path.join(b, t, "compressed.json"), "w"))
+        c = self.comp()
+        c.add_pending(self.root)
+        self.wait(lambda: a in c.finished)
+        names = sorted(r["name"] for r in compress.outbox_list(self.ob, stale_s=0)["ready"])
+        self.assertEqual(names, ["a", "b"])        # earlier visits are over
+
+
+if __name__ == "__main__":
+    unittest.main()

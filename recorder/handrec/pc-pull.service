@@ -1,0 +1,10 @@
+[Unit]
+Description=Trolli Tools: pull compressed hand recordings from the headset
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+# Copy pc_pull.sh to ~/.local/bin; set DEST/NAS/FRAME here if the defaults don't fit
+Environment=DEST=%h/hand-shots-compressed
+ExecStart=%h/.local/bin/pc_pull.sh

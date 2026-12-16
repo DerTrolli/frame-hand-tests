@@ -37,6 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REC = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, REC)
+import compress  # noqa: E402
 import texts  # noqa: E402
 import theme  # noqa: E402
 import trollimode  # noqa: E402
@@ -65,7 +66,8 @@ PROMPT_S = 6.0                                               # per shot on top o
 
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
-    DEFAULTS = dict(start="hand", pause=2.0, voice=True, room=0, keepawake=True, card="near", names={})   # keepawake: user OK Dec 15 22:59 CET, runs only
+    DEFAULTS = dict(start="hand", pause=2.0, voice=True, room=0, keepawake=True, card="near", names={},
+                    compress=True, delete_raw=False)   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
         self.path = path or os.environ.get("HANDREC_CONFIG") or os.path.expanduser("~/.config/trolli-tools/handrec.json")
@@ -446,6 +448,7 @@ class App:
         self.speaking = False
         self.worn = None
         self.mover = None
+        self.compressor = None            # compresses each session right after it is recorded (Trolli, B7)
         self.confirm = None
         self.new_visit()
         self.run_thread, self.proc, self.stop_requested = None, None, False
@@ -724,6 +727,9 @@ class App:
                     ("finish", 660, 420, 560, 130, "Finish", "next person or room", "on")]
         y = self.header(cv, "Saved", f"{self.who()}. {kept} shots in {len(self.results)} group{'s' if len(self.results) != 1 else ''} are saved. {why}")
         line = ", ".join(f"group {g}: {r[0]} of {r[1]}" for g, r in sorted(self.results.items()))
+        ct = self.compressor.text() if self.compressor else None
+        if ct:
+            line += f". {ct}. You can take the headset off."
         cv.paragraph(self.a.font("dim"), 60, y, line, theme.MENU_W - 120)
         return [("groups", 60, 420, 560, 130, "Record more groups", "same person and room"),
                 ("finish", 660, 420, 560, 130, "Save and finish", "next person or room", "on"),
@@ -1187,12 +1193,16 @@ class App:
         elif bid == "done":
             self.go("done")
         elif bid == "finish":
+            if self.compressor:             # the visit is over: its sessions may go to the PC once compressed
+                self.compressor.release(list(self.visit_sessions))
             self.new_visit()
             self.go("home", texts.ALL_DONE)
         elif bid == "delete":
             self.go("confirm_delete")
         elif bid == "delete_yes":
             for d in self.visit_sessions:
+                if self.compressor:
+                    self.compressor.cancel(d)
                 if os.path.dirname(os.path.abspath(d)) == os.path.abspath(self.root):
                     shutil.rmtree(d, ignore_errors=True)
             self.new_visit()
@@ -1202,7 +1212,8 @@ class App:
         elif bid == "move":
             sd = find_sd()
             if sd:
-                self.mover = Mover(self.root, sd, worn=lambda: self.worn is not False)
+                busy = ([self.compressor.current] + list(self.compressor.queue)) if self.compressor else []
+                self.mover = Mover(self.root, sd, worn=lambda: self.worn is not False, skip=busy)
                 self.mover.start()
             self.show()
         elif bid == "move_stop" and self.mover:
@@ -1274,6 +1285,8 @@ class App:
                 outcome = self.run_one(g, out, consent_file, (k + 1, len(groups)))
                 if os.path.isdir(out):
                     self.visit_sessions.append(out)
+                    if self.compressor:
+                        self.compressor.add(out)
                 self.last_outcome = outcome
                 if outcome != "finished":
                     break
@@ -1447,10 +1460,33 @@ class App:
             return False
         return True
 
+    SET_DOWN_S = 60.0
+
+    def compress_mode(self, now=None):
+        """hold while a take records, full once the headset is set down (not worn, head still a minute) and no run
+        is on, light otherwise (it may be worn: one encoder thread)."""
+        now = now or time.time()
+        running = self.screen == "running"
+        if running and (self.card_state or {}).get("phase") in ("recording", "countdown", "waiting"):
+            return "hold"
+        if not running and self.worn is False and now - getattr(self, "moved_t", -1e9) > self.SET_DOWN_S:
+            return "full"
+        return "light"
+
+    def start_compressor(self):
+        if not self.settings["compress"] or not compress.encoder_path() or not shutil.which("ffmpeg"):
+            log("compress: off" + ("" if self.settings["compress"] else " (setting)"))
+            return
+        self.compressor = compress.Compressor(mode=self.compress_mode, delete_raw=bool(self.settings["delete_raw"]))
+        self.compressor.add_pending(self.root)
+        self.compressor.start()
+        log("compress: on, keeping raw files" if not self.settings["delete_raw"] else "compress: on, deleting raw")
+
     def loop(self, ctl, minutes=0):
         """Until "Close the app", SteamVR quits, or the time box (minutes) runs out. A recording in progress is
         stopped after its current shot; the tracker always comes back on."""
         self.quit = False
+        self.start_compressor()
         self.go("home")
         last_refresh, t0 = 0, time.time()
         while not self.quit:
@@ -1469,7 +1505,8 @@ class App:
                 cmd = ""
             if "stop" in cmd:
                 self.stop_requested = True
-            if self.screen == "storage" and self.mover and time.time() - last_refresh > 2:
+            if self.screen in ("storage", "done") and (self.mover or self.compressor) and \
+                    time.time() - last_refresh > 2:
                 last_refresh = time.time()
                 self.show()
             elif self.screen == "home" and time.time() - last_refresh > 1:   # a double blink changes the mode too
@@ -1479,6 +1516,11 @@ class App:
         self.stop_requested = True
         if self.run_thread:
             self.run_thread.join(timeout=60)
+        if self.compressor:         # a stopped encode resumes on the next start (encode_session.py reruns)
+            self.compressor.close()
+            if self.compressor.proc:
+                self.compressor._signal(signal.SIGCONT)
+                self.compressor._signal(signal.SIGTERM)
 
 
 RECORDER_CPUS = {0, 1, 2, 3}
@@ -1629,6 +1671,8 @@ def cmd_record(args):
         app.settings.override("start", args.start)
     if args.no_voice:
         app.settings.override("voice", False)          # the recorder too (--quiet), this run only, not saved
+    if args.no_compress:
+        app.settings.override("compress", False)
     app.person, app.place, app.light, app.position = args.person, args.place, args.light, "sitting"
     app.consent = dict(spoken=False, how="command line run", time=datetime.now().isoformat(timespec="seconds"))
     app.screen = "running"
@@ -1652,14 +1696,29 @@ def cmd_record(args):
         timer = threading.Timer(args.minutes * 60, lambda: setattr(app, "stop_requested", True))
         timer.daemon = True
         timer.start()
-    signal.signal(signal.SIGTERM, lambda *_: setattr(app, "stop_requested", True))
+    def on_term(*_):
+        app.stop_requested = app.quit = True        # quit also ends the wait for the compressor
+    signal.signal(signal.SIGTERM, on_term)
+    app.start_compressor()
     try:
         app.run_groups(list(args.group))
         app.voice_wait()
+        if app.compressor:      # a command line run is its own visit: over now
+            app.compressor.release(list(app.visit_sessions))
+            last = None
+            while app.compressor.busy and not getattr(app, "quit", False):
+                t = app.compressor.text()
+                if t != last:
+                    log(f"{t} ({app.compress_mode()})")
+                    last = t
+                time.sleep(1)
+            log(f"compressed: {len(app.compressor.finished)} ok, {len(app.compressor.failed)} failed")
     finally:
         done.set()
         if timer:
             timer.cancel()
+        if app.compressor:
+            app.compressor.close()
         panel.close()
     log(f"run ended: {app.last_outcome}; results {app.results}")
     return 0 if app.last_outcome == "finished" else 1
@@ -1790,6 +1849,20 @@ def cmd_render(args):
     return 0
 
 
+def cmd_outbox(args):
+    """For the PC's puller over SSH: compressed sessions it may take, and whether it may take them now."""
+    if args.sent:
+        try:
+            compress.outbox_mark_sent(args.sent)
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            return 1
+        print("marked " + args.sent)
+        return 0
+    print(json.dumps(compress.outbox_list()))
+    return 0
+
+
 def cmd_move(args):
     sd = args.sd or find_sd()
     if not sd:
@@ -1815,6 +1888,8 @@ def main(argv=None):
     sub.add_parser("stop")
     md = sub.add_parser("mode")
     md.add_argument("name", choices=sorted(trollimode.NAMES.values()))
+    ob = sub.add_parser("outbox", help="compressed sessions for the PC (JSON); --sent NAME after a verified copy")
+    ob.add_argument("--sent")
     rd = sub.add_parser("render")
     rd.add_argument("out")
     st = sub.add_parser("selftest", help="press every control once (scratch settings and mode file)")
@@ -1829,6 +1904,7 @@ def main(argv=None):
     rc.add_argument("--keep-all", action="store_true", help="dry run: keep every take, never stop for missing hands")
     rc.add_argument("--keepawake", action="store_true", help="raise SteamVR's standby timeout for this run")
     rc.add_argument("--no-voice", action="store_true")
+    rc.add_argument("--no-compress", action="store_true", help="don't compress the sessions after recording")
     rc.add_argument("--start", choices=("voice", "hand", "timer"), help="how takes start, this run only")
     rc.add_argument("--fake", action="store_true", help="no SteamVR panel (tests)")
     rc.add_argument("--minutes", type=float, default=0, help="stop after the current take once this long")
@@ -1840,7 +1916,7 @@ def main(argv=None):
     for p in (r, rd, mv, rc):
         p.add_argument("--root", default=default_root())
     a = ap.parse_args(argv)
-    return {"run": cmd_run, "stop": cmd_stop, "render": cmd_render, "move-to-sd": cmd_move, "mode": cmd_mode,
+    return {"run": cmd_run, "stop": cmd_stop, "render": cmd_render, "outbox": cmd_outbox, "move-to-sd": cmd_move, "mode": cmd_mode,
             "selftest": cmd_selftest, "record": cmd_record,
             "keepawake": cmd_keepawake}[a.what](a)
 
