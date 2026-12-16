@@ -1,0 +1,102 @@
+"""python3 -m unittest test_encode_session (needs ffmpeg with libsvtav1 and ffv1)."""
+import csv
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import encode_session as es  # noqa: E402
+
+HAVE = shutil.which("ffmpeg") and shutil.which("ffprobe")
+
+
+def make_take(tdir, n=20, w=160, h=120, packed=("3",)):
+    os.makedirs(tdir)
+    rows = []
+    for node in ("0", "3"):
+        data = bytearray()
+        for k in range(n):
+            img = bytearray((x * 3 + y + k) % 200 for y in range(h) for x in range(w))
+            rows.append((node, k, k * 1000, w, h, len(data)))
+            data += img
+        name = f"cam{node}.raw" + (".z" if node in packed else "")
+        with open(os.path.join(tdir, name), "wb") as f:
+            f.write(zlib.compress(bytes(data), 1) if node in packed else data)
+    with open(os.path.join(tdir, "frames.csv"), "w", newline="") as f:
+        wr = csv.writer(f)
+        wr.writerow(["node", "seq", "timestamp_ns", "width", "height", "file_offset"])
+        wr.writerows(rows)
+
+
+@unittest.skipUnless(HAVE, "needs ffmpeg and ffprobe")
+class EncodeSession(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.s = os.path.join(self.tmp, "20261216_100000_C_guest")
+        make_take(os.path.join(self.s, "ref"))
+        make_take(os.path.join(self.s, "r_palm"))
+        make_take(os.path.join(self.s, "rejected", "r_palm_take1"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_lossless_removes_raw_and_rerun_is_a_no_op(self):
+        self.assertEqual(es.main([self.s, "--codec", "ffv1", "--threads", "1"]), 0)
+        for t in ("ref", "r_palm", "rejected/r_palm_take1"):
+            d = os.path.join(self.s, t)
+            files = sorted(os.listdir(d))
+            self.assertEqual(files, ["cam0.ffv1.mkv", "cam3.ffv1.mkv", "compressed.json", "frames.csv"], t)
+            info = json.load(open(os.path.join(d, "compressed.json")))
+            self.assertEqual(info["cameras"]["3"]["frames"], 20)
+            self.assertEqual(info["cameras"]["0"]["spot_psnr"], [99.0, 99.0, 99.0])
+            self.assertEqual(info["cameras"]["0"]["sha256"], es.sha256(os.path.join(d, "cam0.ffv1.mkv")))
+        self.assertEqual(es.main([self.s, "--codec", "ffv1"]), 0)
+        # the trainer reads a compressed take like a raw one
+        try:
+            sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "train"))
+            import autolabel
+        except ImportError:                      # no numpy here (the Frame)
+            autolabel = None
+        if autolabel:
+            ref = os.path.join(self.tmp, "ref_copy")
+            make_take(ref)
+            c, r = autolabel.Clip(os.path.join(self.s, "r_palm"), "3"), autolabel.Clip(ref, "3")
+            for k in (0, 7, 19):
+                self.assertTrue((c.frame(160, 120, k * 160 * 120) == r.frame(160, 120, k * 160 * 120)).all())
+        with self.assertRaises(SystemExit):
+            es.main([self.s, "--codec", "nope"])
+
+    def test_av1_keep_raw(self):
+        self.assertEqual(es.main([self.s, "--codec", "av1_crf35", "--keep-raw", "--threads", "2"]), 0)
+        d = os.path.join(self.s, "r_palm")
+        self.assertTrue(os.path.isfile(os.path.join(d, "cam0.raw")))
+        self.assertTrue(os.path.isfile(os.path.join(d, "cam3.raw.z")))
+        info = json.load(open(os.path.join(d, "compressed.json")))
+        self.assertGreater(min(info["cameras"]["0"]["spot_psnr"]), 28)
+        self.assertLess(info["cameras"]["0"]["bytes"], info["cameras"]["0"]["raw_bytes"])
+        # a second codec over a compressed take is refused, nothing is touched
+        self.assertEqual(es.main([self.s, "--codec", "ffv1"]), 1)
+        self.assertTrue(os.path.isfile(os.path.join(d, "cam0.raw")))
+
+    def test_broken_take_keeps_its_raw_and_others_go_on(self):
+        bad = os.path.join(self.s, "r_palm", "cam0.raw")
+        with open(bad, "r+b") as f:
+            f.truncate(160 * 120 * 15)               # 15 of 20 frames
+        out = es.main([self.s, "--codec", "ffv1", "--threads", "1"])
+        self.assertEqual(out, 1)
+        self.assertTrue(os.path.isfile(bad))
+        self.assertFalse(any(f.endswith(".part") for f in os.listdir(os.path.join(self.s, "r_palm"))))
+        self.assertFalse(os.path.exists(os.path.join(self.s, "ref", "cam0.raw")))      # the good take is done
+
+    def test_bad_quality_is_refused(self):
+        self.assertEqual(es.main([self.s, "--codec", "av1_crf35", "--min-psnr", "98"]), 1)
+        self.assertTrue(os.path.isfile(os.path.join(self.s, "ref", "cam0.raw")))
+        self.assertFalse(os.path.exists(os.path.join(self.s, "ref", "cam0.av1_crf35.mkv")))
+
+
+if __name__ == "__main__":
+    unittest.main()
