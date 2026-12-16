@@ -385,6 +385,34 @@ class Pieces(unittest.TestCase):
         self.assertEqual(set(s["targets"][1]), {"left", "right"})
 
 
+class B7Feedback(unittest.TestCase):
+    def test_crossing_uncrosses_before_the_other_hand_goes_on_top(self):
+        for sid in ("both_cross_right_first_1", "both_cross_right_first_2", "both_cross_left_first_1"):
+            sh = next(s for s in rs.SHOTS if s["id"] == sid)
+            texts = [c["text"] for c in sh["cues"]]
+            self.assertFalse(any("switch" in t.lower() or "lower" in t.lower() for t in texts), sid)
+            tops = []
+            for t, tg in zip(texts, sh["targets"]):
+                if "higher" in t:
+                    top = min(tg, key=lambda h: tg[h][1])
+                    self.assertIn(top.capitalize() + " hand higher", t)
+                    self.assertTrue(tg[top][0] > 0.5 if top == "left" else tg[top][0] < 0.5)   # on the other side
+                    tops.append(top)
+                    self.assertIn("Uncross", texts[texts.index(t) + 1])
+            self.assertEqual(len(set(tops)), 2, sid)        # each hand on top once
+
+    def test_dot_size_follows_distance(self):
+        sh = {s["id"]: s for s in rs.SHOTS}
+        far = sh["quick_palms_2"]["targets"][0]
+        self.assertTrue(all(v[2] < 1 for v in far.values()))
+        near = [tg for c, tg in zip(sh["r_cross_palm_2"]["cues"], sh["r_cross_palm_2"]["targets"])
+                if "close to your face" in c["text"].lower()][0]
+        self.assertGreaterEqual(near["right"][2], 2.0)
+        back = [tg for c, tg in zip(sh["both_sweep_beyond_1"]["cues"], sh["both_sweep_beyond_1"]["targets"])
+                if "half arm" in c["text"].lower()][0]
+        self.assertTrue(all(len(v) == 2 for v in back.values()))     # normal distance = plain (x, y)
+
+
 class CameraLoss(unittest.TestCase):
     """Dec 15: SteamVR standby switched the cameras off and the run went on without a word."""
 

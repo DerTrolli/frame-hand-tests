@@ -80,6 +80,8 @@ Wording is 28 characters at most, as "State · detail", with "·" as the separat
   - Each dot has a 3 px PANEL ring. Two dots never hide each other: closer than 62 px, both are pushed apart
     along the line between them (crossing and uncrossing stay readable, which hand is higher stays visible).
   - No dots on stopped, done or camera alerts.
+  - Dot size is the distance: 54 px at half arm's length, 2x for "close to your face", 0.75x for "a bit further
+    out", 0.6x for arms stretched out (third number in the step's target). Size glides with the position.
 - **Bars:** the top bar shows group progress (ACCENT on LINE). The take bar is RED while recording and GREEN when kept.
   - There are no percentages on screen.
 
@@ -117,7 +119,8 @@ Bullets are 12 px DIM dots, never orange, because orange could be mistaken for t
   - "Ready? Say yes." (the card shows: Ready? Say "yes");
   - "Say yes when you're ready. Or say next to skip.";
   - "Stopped. What was recorded is kept."
-- Crossing says higher / lower, not above / below (above read as "in front", design review).
+- Crossing says "X hand higher", never above / below. Crossed arms can't swap which hand is on top in place
+  (Trolli, B7): always "Uncross" before "Cross again. Y hand higher."
 - Voice and card never contradict each other on hand, side, order or palm/back.
 - Kokoro bm_fable, speed 0.85, pre-rendered (offline). After a text changes, run make_voice.
 

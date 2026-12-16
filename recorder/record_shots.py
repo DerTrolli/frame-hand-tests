@@ -187,13 +187,16 @@ def cross_one_moves(hand):
 
 def crossed_moves(first):
     """Crossing at chest height only: crossed arms raised to the top edge were hard (Trolli, B3)."""
-    a, b = first, "left" if first == "right" else "right"
-    return ((f"Cross your hands. {a.capitalize()} hand higher. Don't touch.",
-             f"Switch. {a.capitalize()} hand lower.",
+    # Trolli (B7): crossed arms can't swap which hand is on top in place. Uncross first, then cross the other way.
+    a, b = first.capitalize(), ("left" if first == "right" else "right").capitalize()
+    return ((f"Cross your hands. {a} hand higher. Don't touch.",
+             "Uncross. Each hand to its own side.",
+             f"Cross again. {b} hand higher.",
              "Uncross. Each hand to its own side."),
             ("Stretch your arms a bit further out.",
-             f"Cross them again. {a.capitalize()} hand higher.",
-             f"Switch. {a.capitalize()} hand lower.",
+             f"Cross your hands. {a} hand higher.",
+             "Uncross. Each hand to its own side.",
+             f"Cross again. {b} hand higher.",
              "Uncross. Each hand to its own side."))
 
 
@@ -261,9 +264,12 @@ CENTER = {"left": (0.33, 0.5), "right": (0.67, 0.5)}
 
 def step_targets(script, first, one_hand=False, start=None):
     """Where the hands should be after each spoken step, as (x, y) in the view (0..1, outside = beyond): the card
-    draws them as dots, like the eye calibration. A hand that is not listed is hidden behind the back."""
+    draws them as dots, like the eye calibration. A hand that is not listed is hidden behind the back.
+    A third number is the distance as dot size (Trolli, B7): bigger = closer to the face, smaller = arms out;
+    left out at the normal half arm's length (1.0)."""
     other = "left" if first == "right" else "right"
-    pos, out = {k: tuple(v) for k, v in (start or {}).items()}, []
+    pos, out = {k: tuple(v)[:2] for k, v in (start or {}).items()}, []
+    depth = {k: (tuple(v) + (1.0,))[2] for k, v in (start or {}).items()}
     for st in script:
         if st[0] != "say":
             continue
@@ -272,10 +278,10 @@ def step_targets(script, first, one_hand=False, start=None):
             pos = {first: (0.5, 0.5) if one_hand else CENTER[first]}
         elif t.startswith(other) and " hand in" in t and not one_hand:
             pos = dict(pos, **{other: CENTER[other]})
-        elif "cross your hands" in t or "over to the" in t or "cross them again" in t:
-            pos = {first: (CENTER[other][0], 0.42), other: (CENTER[first][0], 0.58)}
-        elif "switch." in t and "hand lower" in t:
-            pos = {first: (pos[first][0], 0.58), other: (pos[other][0], 0.42)}
+        elif "cross your hands" in t or "over to the" in t or "cross again" in t or "cross them again" in t:
+            top = other if f"{other} hand higher" in t else first
+            low = "left" if top == "right" else "right"
+            pos = {top: (CENTER[low][0], 0.42), low: (CENTER[top][0], 0.58)}
         elif "uncross" in t:
             pos = dict(CENTER)
         elif "above the top edge" in t:
@@ -296,8 +302,18 @@ def step_targets(script, first, one_hand=False, start=None):
             pos = {first: (0.94 if other == "right" else 0.06, 0.5)}
         elif "center" in t or "middle" in t or "back in" in t or "bring them back" in t:
             pos = {k: ((0.5, 0.5) if one_hand else CENTER[k]) for k in pos}
-        out.append({k: [round(x, 2), round(y, 2)] for k, (x, y) in pos.items()})
+        z = NEAR if "close to your face" in t else FAR if ("stretch your arms out" in t or "reach forward" in t or
+                                                           "arms almost straight" in t) else \
+            FURTHER if "further out" in t else 1.0 if "half arm's length" in t else None
+        if z is not None:
+            depth = {k: z for k in pos}
+        out.append({k: [round(x, 2), round(y, 2)] + ([depth[k]] if depth.get(k, 1.0) != 1.0 else [])
+                    for k, (x, y) in pos.items()})
+        depth = {k: depth.get(k, 1.0) for k in pos}
     return out
+
+
+NEAR, FURTHER, FAR = 2.0, 0.75, 0.6     # dot size for close to the face / a bit further out / arms stretched
 
 
 def staged_intro(n, what, kind="Sweep"):

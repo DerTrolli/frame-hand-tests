@@ -757,6 +757,7 @@ class App:
         return out
 
     # ---- the card while recording
+    DOT = 54          # hand dot size at half arm's length
     ANIM_S = 1.2      # hand dots glide to their next place this long (Trolli, B6: show the move, don't jump)
 
     def anim_targets(self, targets, now):
@@ -765,7 +766,7 @@ class App:
         dots = getattr(self, "_dots", {})
         out, moving = {}, False
         for hand, to in targets.items():
-            to = (float(to[0]), float(to[1]))
+            to = (float(to[0]), float(to[1]), float(to[2]) if len(to) > 2 else 1.0)   # x, y, size (distance)
             d = dots.get(hand)
             if d is None or now is None:
                 d = dots[hand] = (to, to, now or 0.0)
@@ -781,12 +782,12 @@ class App:
         return out
 
     def _dot_at(self, d, now):
-        (fx, fy), (tx, ty), t0 = d
+        fr, to, t0 = d
         if now is None:
-            return (tx, ty)
+            return to
         k = min(1.0, max(0.0, (now - t0) / self.ANIM_S))
         k = k * k * (3 - 2 * k)                 # smoothstep
-        return (tx, ty) if k >= 1.0 else (fx + (tx - fx) * k, fy + (ty - fy) * k)
+        return to if k >= 1.0 else tuple(a + (b - a) * k for a, b in zip(fr, to))
 
     def draw_view(self, cv, st, x, y, size, now=None):
         """The view as a box, with a dot where each hand should be now (blue L, orange R), like the eye calibration.
@@ -800,9 +801,12 @@ class App:
         cv.rect(fx + fs // 2 - 14, fy + fs // 2 - 1, 28, 2, theme.LINE)
         targets = self.anim_targets(st.get("targets") or {}, now)
         hidden = [h for h in ("left", "right") if h not in targets and h in (st.get("hands") or {})]
-        d = 54
-        pts = {}
-        for hand, (tx, ty) in targets.items():
+        pts, dd = {}, {}
+        for hand, t in targets.items():
+            tx, ty = t[0], t[1]
+            # the dot's size is the distance (Trolli, B7): 54 px at half arm's length, up to 2x close to the face,
+            # smaller with the arms stretched out
+            d = dd[hand] = int(min(max(self.DOT * (t[2] if len(t) > 2 else 1.0), 30), 2.2 * self.DOT)) // 2 * 2
             px = fx + min(max(tx, -0.02), 1.02) * fs
             py = fy + min(max(ty, -0.02), 1.02) * fs
             pts[hand] = [min(max(px, x + d // 2), x + size - d // 2), min(max(py, y + d // 2), y + size - d // 2)]
@@ -810,14 +814,14 @@ class App:
             (ax, ay), (bx, by) = pts["left"], pts["right"]
             dx, dy = bx - ax, by - ay
             dist = (dx * dx + dy * dy) ** 0.5
-            gap = d + 8
+            gap = (dd["left"] + dd["right"]) / 2 + 8
             if dist < gap:
                 ux, uy = (dx / dist, dy / dist) if dist > 1 else (0.0, 1.0 if by >= ay else -1.0)
                 push = (gap - dist) / 2
                 pts["left"] = [ax - ux * push, ay - uy * push]
                 pts["right"] = [bx + ux * push, by + uy * push]
         for hand in sorted(pts):
-            px, py = int(pts[hand][0]), int(pts[hand][1])
+            px, py, d = int(pts[hand][0]), int(pts[hand][1]), dd[hand]
             col, style = (theme.BLUE, "dot_l") if hand == "left" else (theme.ACCENT, "dot_r")
             cv.rect(px - d // 2 - 3, py - d // 2 - 3, d + 6, d + 6, theme.PANEL, radius=d // 2 + 3)   # ring
             cv.rect(px - d // 2, py - d // 2, d, d, col, radius=d // 2)
