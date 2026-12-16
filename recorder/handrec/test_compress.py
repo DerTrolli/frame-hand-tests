@@ -119,6 +119,44 @@ class Compress(unittest.TestCase):
         self.mode = "light"
         self.wait(lambda: s in c.finished, 15)
 
+    def test_hold_really_stops_the_cpu_load_of_the_encoder_and_its_children(self):
+        """C9 desk check: ffmpeg used 111% of a core while a group recorded. A held encoder (and the ffmpeg it runs, a
+        child process) must use no CPU at all; measured from /proc, not from our own flag."""
+        if not os.path.isdir("/proc/self/task"):
+            self.skipTest("needs /proc")
+        burn = os.path.join(self.td.name, "burn.py")
+        pidf = os.path.join(self.td.name, "child.pid")
+        open(burn, "w").write(textwrap.dedent(f'''
+            import os, subprocess, sys, time
+            c = subprocess.Popen([sys.executable, "-c", "while True: pass"])     # stands in for ffmpeg
+            open({pidf!r}, "w").write(str(c.pid))
+            while True:
+                time.sleep(0.05)
+        '''))
+        c = self.comp()
+        c.encoder = burn
+        c.add(make_session(self.root, "a"))
+        self.wait(lambda: os.path.exists(pidf) and open(pidf).read().strip())
+        child = open(pidf).read().strip()
+
+        def cpu_s(dt=0.5):
+            def ticks():
+                f = open(f"/proc/{child}/stat").read().rsplit(")", 1)[1].split()
+                return int(f[11]) + int(f[12])
+            a = ticks()
+            time.sleep(dt)
+            return (ticks() - a) / os.sysconf("SC_CLK_TCK") / dt
+        self.assertGreater(cpu_s(), 0.3)                 # it really burns before
+        self.mode = "hold"
+        self.wait(lambda: c.paused)
+        time.sleep(0.2)
+        self.assertLess(cpu_s(1.0), 0.02)                # and nothing while held
+        self.mode = "light"
+        self.wait(lambda: not c.paused)
+        self.assertGreater(cpu_s(), 0.3)                 # and goes on afterwards
+        c.close()
+        c._signal(__import__("signal").SIGKILL)
+
     def test_nothing_starts_while_holding(self):
         s = make_session(self.root, "a")
         self.mode = "hold"

@@ -1886,14 +1886,14 @@ class App:
     SET_DOWN_S = 60.0
 
     def compress_mode(self, now=None):
-        """hold while a take records, full once the headset is set down (not worn, head still a minute) and no run
+        """hold while a run is on, full once the headset is set down (not worn, head still a minute) and no run
         is on, light otherwise (it may be worn: one encoder thread)."""
         now = now or time.time()
         running = self.screen == "running"
         if self.screen == "review":     # files may be deleted right now: the encoder waits
             return "hold"
-        if running and (self.card_state or {}).get("phase") in ("recording", "countdown", "waiting"):
-            return "hold"
+        if running:     # the whole run, also the brief, asks and the gaps between groups (C9: ffmpeg at 111% while
+            return "hold"   # group 3 recorded, because only recording/countdown phases held it)
         if not running and self.worn is False and now - getattr(self, "moved_t", -1e9) > self.SET_DOWN_S:
             return "full"
         return "light"

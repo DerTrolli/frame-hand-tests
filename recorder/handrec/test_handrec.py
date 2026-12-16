@@ -458,6 +458,23 @@ class Focus(unittest.TestCase):
         self.assertTrue(all(isinstance(v, str) and v for v in shipped.values()))
 
 
+class CompressHolds(unittest.TestCase):
+    def test_compressor_holds_for_the_whole_run(self):
+        """C9: the encoder ran at 111% of a core between takes. Every phase of a run holds it, set down = full."""
+        with tempfile.TemporaryDirectory() as td:
+            os.environ["HANDREC_RUNTIME"] = td
+            app = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False,
+                              settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
+                              tracker=lambda *_: None, tracker_on=True, is_installed=lambda t: False)
+            app.screen = "running"
+            for ph in (None, "starting", "brief", "practice", "asking", "ready", "recording", "saving", "kept",
+                       "paused", "stopask", "finished"):
+                app.card_state = {"phase": ph} if ph else None
+                self.assertEqual(app.compress_mode(), "hold", ph)
+            app.screen, app.worn, app.moved_t = "done", False, 0
+            self.assertEqual(app.compress_mode(now=10 ** 6), "full")
+
+
 class Private(unittest.TestCase):
     def test_private_pictures_win_over_stand_ins(self):
         with tempfile.TemporaryDirectory() as td:
