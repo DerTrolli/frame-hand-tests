@@ -252,15 +252,20 @@ def encode_ffmpeg(codec, src, w, h, offs, path):
     if os.path.splitext(path)[1] == ".jxl":
         os.makedirs(path, exist_ok=True)
     c0, t0 = child_cpu(), time.time()
-    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    try:
-        for off in offs:
-            p.stdin.write(src.frame(w, h, off) or bytes(w * h))
-        p.stdin.close()
-    except BrokenPipeError:
-        pass
-    err = p.stderr.read().decode(errors="replace")
-    rc = p.wait()
+    # ffmpeg's messages go to a file, not a pipe: a full stderr pipe would block ffmpeg while we block on its stdin
+    # (that hung one encode for 6 h on the PC, Dec 16)
+    import tempfile
+    with tempfile.TemporaryFile() as errf:
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errf)
+        try:
+            for off in offs:
+                p.stdin.write(src.frame(w, h, off) or bytes(w * h))
+            p.stdin.close()
+        except BrokenPipeError:
+            pass
+        rc = p.wait()
+        errf.seek(0)
+        err = errf.read().decode(errors="replace")
     if rc != 0:
         raise RuntimeError(f"{codec}: ffmpeg exit {rc}: {err.strip()[-400:]}")
     return time.time() - t0, child_cpu() - c0
