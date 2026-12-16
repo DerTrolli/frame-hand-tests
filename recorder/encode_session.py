@@ -102,7 +102,7 @@ def ffmpeg():
     return os.environ.get("FFMPEG", "ffmpeg"), os.environ.get("FFPROBE", "ffprobe")
 
 
-def encode(src, w, h, n, out, codec, threads, cpus):
+def encode(src, w, h, n, out, codec, threads, cpus, timeout=None):
     ext, opts, tkind, _ = CODECS[codec]
     topt = {"svt": ["-svtav1-params", f"lp={threads}"], "ff": ["-threads", str(threads)], None: []}[tkind]
     cmd = [ffmpeg()[0], "-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray",
@@ -120,7 +120,7 @@ def encode(src, w, h, n, out, codec, threads, cpus):
         except BrokenPipeError:
             pass
         try:
-            rc = p.wait(timeout=max(120, n))         # far longer than any healthy encode of n frames
+            rc = p.wait(timeout=timeout)             # None = no limit (the app pauses us with SIGSTOP while recording)
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()
@@ -206,7 +206,7 @@ def do_take(tdir, a):
             raise RuntimeError(f"camera {node}: no raw file and no finished output")
         t0 = time.time()
         part = out + ".part"
-        encode(src, w, h, n, part, a.codec, a.threads, a.cpus)
+        encode(src, w, h, n, part, a.codec, a.threads, a.cpus, max(120, n * a.timeout_per_frame) if a.timeout_per_frame else None)
         spot = check(part, src, w, h, n, CODECS[a.codec][3], a.min_psnr)
         os.replace(part, out)
         cams[node] = dict(file=os.path.basename(out), frames=n, width=w, height=h, bytes=os.path.getsize(out),
@@ -234,6 +234,8 @@ def main(argv=None):
     ap.add_argument("--cpus", help="run the encoder on these CPUs only (taskset list, e.g. 0-3)")
     ap.add_argument("--keep-raw", action="store_true")
     ap.add_argument("--min-psnr", type=float, default=MIN_PSNR)
+    ap.add_argument("--timeout-per-frame", type=float, default=1.0,
+                    help="kill a stuck encoder after max(120 s, frames x this); 0 = never (use when the run gets paused)")
     a = ap.parse_args(argv)
     takes = sorted(os.path.relpath(r, a.session) for r, _, fs in os.walk(a.session) if "frames.csv" in fs)
     if not takes:

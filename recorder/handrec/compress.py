@@ -180,7 +180,9 @@ class Compressor(threading.Thread):
         gentle = (["nice", "-n", "19"] if shutil.which("nice") else []) + (["ionice", "-c", "3"] if shutil.which("ionice")
                                                                            else [])
         cmd = gentle + [sys.executable, self.encoder, session, "--codec", self.codec,
-               "--threads", str(threads), "--cpus", "0-3"] + ([] if self.delete_raw else ["--keep-raw"])
+               "--threads", str(threads), "--cpus", "0-3",
+               "--timeout-per-frame", "0"]                # no wall-clock kill: we SIGSTOP it while a take records
+        cmd += [] if self.delete_raw else ["--keep-raw"]  # originals stay (Trolli's rule)
         print("compress: " + " ".join(cmd), file=sys.stderr)
         self.proc = self.popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                start_new_session=True)

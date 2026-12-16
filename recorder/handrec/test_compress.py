@@ -80,6 +80,7 @@ class Compress(unittest.TestCase):
         self.assertIn("--keep-raw", argv)
         self.assertIn("--threads 1", argv)
         self.assertIn("--cpus 0-3", argv)
+        self.assertIn("--timeout-per-frame 0", argv)
 
     def test_outbox_only_after_the_visit_is_over(self):
         s = make_session(self.root, "a")
