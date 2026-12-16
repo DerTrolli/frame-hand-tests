@@ -999,3 +999,18 @@ class CrossingSaysPalmsOrBacks(unittest.TestCase):
             says = rs.script_texts(SHOTS[sid]["script"])
             line = next(t for t in says if t.startswith("Cross your hands"))
             self.assertEqual(handrec.App.badge(SHOTS[sid]["hands"], [SHOTS[sid]["text"], line]), want)
+
+
+class LapWords(unittest.TestCase):
+    """Philip, Dec 16: one lap word (thighs), never knees; every tap names the fingers."""
+
+    def test_no_knees_and_taps_name_the_fingers(self):
+        for x in rs.SHOTS:
+            for t in rs.script_texts(x.get("script") or []) + [x["text"] or ""]:
+                self.assertNotRegex(t.lower(), r"\bknees?\b", x["id"])
+                if re.search(r"\btap\b", t.lower()):
+                    self.assertRegex(t.lower(), r"finger", f"{x['id']}: {t}")
+
+    def test_fists_in_the_lap_say_where_the_hands_stay(self):
+        says = rs.script_texts(SHOTS["both_lap_pinch_2"]["script"])
+        self.assertIn("Hands stay on your thighs. Make fists.", says)

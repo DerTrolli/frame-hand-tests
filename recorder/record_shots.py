@@ -248,18 +248,20 @@ LOW_STARTS = {     # where: (first hand's line, other hand's line)
     "belly": ("{A} hand in front of your belly. Hold still.", "{B} hand in beside it."),
     "hang": ("Let your {a} arm hang at your side. Hold still.", "Now your {b} arm too."),
 }
-LAP_REST_MOVES = (("Slide both hands to your knees.",
+# One place word for the lap: thighs (Philip, Dec 16: "knees" and "lap" sent his hands to different spots, and
+# "tap twice" could mean tapping the knees). Fingers are named in every tap.
+LAP_REST_MOVES = (("Slide both hands forward on your thighs.",
                    "Slide back towards your hips.",
                    "Turn both palms up."),
                   ("Palms down again.",
-                   "Both hands to the middle of your lap. Don't touch.",
-                   "Back onto your thighs."),)
+                   "Both hands inward on your thighs. Don't touch.",
+                   "Back to the outside of your thighs."),)
 LAP_PINCH_MOVES = (("Right hand. Tap thumb and index finger.",
                     "Left hand. Tap thumb and index finger.",
-                    "Both hands. Tap twice."),
-                   ("Palms up. Tap both again.",
-                    "Hands on your knees. Tap both.",
-                    "Make a fist with both hands."),)
+                    "Both hands. Tap your fingers together twice."),
+                   ("Palms up. Tap your fingers together again.",
+                    "Slide forward on your thighs. Tap your fingers together.",
+                    "Hands stay on your thighs. Make fists."),)
 LOW_USE_MOVES = (("Type on the keyboard.",
                   "Point forward from the hip. Both hands.",
                   "Tap thumb and index finger. Both hands."),
@@ -466,6 +468,8 @@ def step_targets(script, first, one_hand=False, start=None):
             pos = {k: (0.0 if k == "left" else 1.0, y) for k, (_, y) in pos.items()}
         elif "shoulder height" in t:
             pos = {k: (CENTER[k][0], 0.3) for k in pos}
+        elif "inward on your thighs" in t:
+            pos = {k: (0.42 if k == "left" else 0.58, LOW_Y["thigh"]) for k in pos}
         elif "middle of your lap" in t:
             pos = {k: (0.5 if one_hand else 0.44 if k == "left" else 0.56, LOW_Y["thigh"]) for k in pos}
         elif re.search(r"onto your (left|right) thigh", t) and pos and not t.startswith(("left", "right")):
