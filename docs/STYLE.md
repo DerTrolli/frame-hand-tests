@@ -1,0 +1,123 @@
+# Trolli Tools style sheet
+
+This sheet applies to every Trolli Tools screen: the floating card and the dashboard tab. The values live in
+`recorder/handrec/theme.py`. Change them here and there together. It was set on Dec 16, 2026, from the hand
+recording card Trolli liked, after a fresh-eyes review and a design review.
+
+Design rule: it must read at a glance, with your hands moving, at 1.3 m. The look is dark and calm, with one accent colour.
+
+## 1. Colour tokens (RGB)
+| Token | Value | Role |
+|---|---|---|
+| BG | 22,24,30 | card and tab background |
+| PANEL | 34,37,45 | view box, picture frames |
+| CARD | 46,50,60 | buttons, idle status bar |
+| LINE | 70,75,88 | dividers, empty bar tracks |
+| FRAME | 120,126,140 | the view box frame ("edge of your view") |
+| TEXT | 242,243,246 | primary text |
+| DIM | 160,165,178 | secondary text, bullets |
+| ACCENT | 255,153,51 | the one primary action, countdown, progress, the right hand, warnings |
+| GREEN | 62,168,104 | done, saved, on |
+| RED | 214,64,64 | **recording only** |
+| BLUE | 64,140,230 | the left hand only |
+| INK | 22,24,30 | text on ACCENT and GREEN |
+
+Rules:
+- Text on ACCENT and GREEN uses INK.
+- Red means recording and nothing else. A problem shows as the *warn* bar: CARD fill, a 4 px ACCENT outline and ACCENT text.
+- Never rely on colour alone: every state also has words.
+
+## 2. Type scale (Inter Regular / SemiBold)
+Each pixel is about 0.04° at 1.3 m on the card (1120 px per metre). The tab is 640 px per metre.
+| Style | px | Weight | Use |
+|---|---|---|---|
+| title | 52 | SemiBold | tab screen title |
+| card_head | 44 | SemiBold | card title: the take's name only, 16 characters at most |
+| bar_* | 40 | SemiBold | status bar |
+| card_text | 38 | Regular | the instruction (it outranks the title) |
+| h2 | 34 | SemiBold | tab headings |
+| btn | 30 | SemiBold | buttons, badges, hand dots |
+| body / card_small | 28 | Regular | tab text, the brief |
+| card_meta | 26 | Regular | one meta row: "Group 1 · Quick session · Step 2 of 7" |
+| dim / btn_sub / pic | 22-24 | Regular | hints on the tab and the view caption only |
+
+Anything read while moving is 28 px or more. Titles are never cut off: shorten the text instead.
+
+## 3. Layout, spacing, radii
+- Base unit 8 px. The card margin is 40 px; the tab margin is 60 px.
+- Card regions:
+  - top progress bar (16 px);
+  - view box at x 40 (390 px) on the left;
+  - text column at x 500: meta row, title with the badge on its right, then 1-3 instruction lines;
+  - status bar 40-1080 × 480-560 with a clock on the right;
+  - take bar under it.
+- Radii: card corners 36 (transparent outside), bars and buttons 16, view box 12-16, badges and dots fully round.
+- The card is 85% opaque, never lower. It stands slightly below eye level, 1.3 m away (near) or 1.8 m (far).
+
+## 4. Status bar
+Wording is 28 characters at most, as "State · detail", with "·" as the separator.
+| State | Look | Wording |
+|---|---|---|
+| wait | CARD / TEXT | Please wait · Listen, then we record |
+| ask | ACCENT / INK | Say: yes · next · again · stop |
+| count | ACCENT / INK | Hold still · 3 · 2 · 1 |
+| recording | RED / TEXT | Recording · part 1 of 2 |
+| saved | GREEN / INK | Saved ✓ · Group done |
+| warn | CARD + ACCENT outline / ACCENT | Waiting for the cameras |
+| stopped | RED / TEXT | Stopped · saving what was recorded |
+
+## 5. Badges, dots, bars
+- **Badge:** a pill in the title row that names the hand shape held, uppercase, 8 characters at most.
+  - PALM(S) is ACCENT/INK. BACK(S) is BLUE/TEXT. Also PALM DOWN, PALM UP and FIST.
+  - It is never a status.
+- **Hand dots:** 54 px. L is BLUE with a white letter; R is ACCENT with an INK letter.
+  - A dot is where the hand should be in the view box. Outside the frame means past the edge of your view.
+  - A hidden hand has no dot; the caption says "Left hand behind your back".
+- **Bars:** the top bar shows group progress (ACCENT on LINE). The take bar is RED while recording and GREEN when kept.
+  - There are no percentages on screen.
+
+## 6. Characters
+Use ASCII plus `· – — … ° ✓ ×`. The font has no curly quotes, emoji or arrows: write "yes" with straight quotes.
+Bullets are 12 px DIM dots, never orange, because orange could be mistaken for the R dot.
+
+## 7. Motion
+- The card stays put. It glides (eased) only after a head turn of more than 35° or a 0.5 m walk.
+- Dots glide to their next place over 1.2 s (smoothstep).
+- Text, bars and the clock change in place in one frame. The panel uses GL textures, so nothing blinks or reloads.
+- The clock ticks once a second.
+
+## 8. Text rules
+- One idea per sentence, at most about 7 words, each ending in a full stop. No comma chains.
+- The card shows a sentence list as bullets.
+- Use the imperative: "Hold still." "Move your right hand across."
+- Always say palm or back: "Palms facing you." "Backs of your hands facing you."
+- The card shows 3 lines at most.
+- Never use: standby, relax, technical words (SSH, file names, ids), or "piece", "clip" and "sweep" on screen.
+- Vocabulary:
+  - take: one recording, which may have parts;
+  - part: one file of a take;
+  - group: a set of takes;
+  - step: the counter.
+- No presence or "are you there" warnings on screen. They were always false alarms (B3-B5).
+
+## 9. Voice
+- The spoken text is close to the card text, not identical: the voice keeps full sentences, and the card drops filler.
+- Prompts:
+  - "Ready? Say yes." (the card shows: Ready? Say "yes");
+  - "Say yes when you're ready. Or say next to skip.";
+  - "Stopped. What was recorded is kept."
+- Voice and card never contradict each other on hand, side, order or palm/back.
+- Kokoro bm_fable, speed 0.85, pre-rendered (offline). After a text changes, run make_voice.
+
+## 10. Naming
+- A group is "Group N · Name". The name is sentence case, 1-3 words ("Quick session", "Near and far").
+- A take title is the action only ("Palms", "Crossing", "Hand shapes"). No hand order and no "(1/2)".
+
+## 11. Checklist for a new group or instruction
+- [ ] The group name has 1-3 words, and each take title is at most 16 characters.
+- [ ] Every sentence is short and imperative, and palm or back is named.
+- [ ] The card shows at most 3 lines, at 28 px or more.
+- [ ] Hand dots are given for every step, and a hidden hand has a caption.
+- [ ] The voice is rendered (make_voice) and the Voice tests pass.
+- [ ] Red is used only for recording. There are no characters outside the font and no technical words.
+- [ ] `handrec.py render OUT` was checked: no "…" in titles, nothing overlaps the bars.

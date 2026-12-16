@@ -795,7 +795,7 @@ class App:
         m = 30
         fx, fy, fs = x + m, y + m, size - 2 * m
         for (rx, ry, rw, rh) in ((fx, fy, fs, 3), (fx, fy + fs - 3, fs, 3), (fx, fy, 3, fs), (fx + fs - 3, fy, 3, fs)):
-            cv.rect(rx, ry, rw, rh, theme.LINE)
+            cv.rect(rx, ry, rw, rh, theme.FRAME)
         cv.rect(fx + fs // 2 - 1, fy + fs // 2 - 14, 2, 28, theme.LINE)
         cv.rect(fx + fs // 2 - 14, fy + fs // 2 - 1, 28, 2, theme.LINE)
         targets = self.anim_targets(st.get("targets") or {}, now)
@@ -849,20 +849,20 @@ class App:
         if img:
             cv.image(img, 40, 46)
         else:
-            self.draw_view(cv, st, 40 + 15, 60, pic - 30, now=now)
+            self.draw_view(cv, st, 40, 60, pic - 30, now=now)
         g = st.get("group") or ""
         meta = f"Group {g} · {GROUP_TITLE.get(g, '')}" if g in GROUP_TITLE else (st.get("title_meta") or "Recording")
         if group_pos and group_pos[1] > 1:
             meta += f" ({group_pos[0]} of {group_pos[1]})"
         x, mw = 40 + pic + 40, W - (40 + pic + 40) - 40
         mf = self.a.font("card_meta")
-        cv.text(mf, x, 34, meta, max_w=mw)
         if phase not in ("intro", "brief", "note", "starting") and not alert:
-            cv.text(mf, x, 34 + mf.h + 4, f"Step {min(st.get('index') or 1, total)} of {total} · "
-                    f"{int(round(run_p * 100))}% done", max_w=mw)
+            meta += f" · Step {min(st.get('index') or 1, total)} of {total}"     # one counter (design review)
+        cv.text(mf, x, 34, meta, max_w=mw)
         hands = st.get("hands") or {}
         head = st.get("title") or ("Both hands" if len(hands) == 2 else
                                    f"{next(iter(hands)).capitalize()} hand" if hands else "No hands")
+        head = re.sub(r" \(\d+/\d+\)$", "", head).split(",")[0]   # the take's name only: parts and order are below
         if shot == "ref":
             head = "No hands"
         if phase == "intro":
@@ -879,7 +879,7 @@ class App:
             head = 'Ready? Say "yes"'         # straight quotes: the font has no curly ones (B4 showed "?")
         if alert:
             head = alert[0]
-        hy = 34 + 2 * (mf.h + 4) + 16
+        hy = 34 + (mf.h + 4) + 20
         badge = self.badge(hands) if phase not in ("intro", "brief", "note", "starting") and shot != "ref" else None
         if badge and not alert:    # PALM / BACK at a glance (Trolli, B6)
             bf = self.a.font("dot_r" if badge.startswith("PALM") else "dot_l")   # text drawn on the pill's colour
@@ -891,12 +891,14 @@ class App:
         else:
             cv.text(self.a.font("card_head"), x, hy, head, max_w=mw)
         text = alert[1] if alert else st.get("instruction") or ""
+        if not text and st.get("cues"):         # a later part has no intro: show its first move ("Stretch ...")
+            text = st["cues"][0]
         if phase == "recording" and st.get("cues") and st.get("cue") is not None and not alert:
             text = st["cues"][st["cue"]] if st["cue"] < len(st["cues"]) else text   # the subtitle of what was said
         elif (piece and phase == "ready" or more) and not alert:
             text = "Hold still where you are. The next part starts in a moment."
         elif phase in ("saving", "kept") and st.get("staged") and not alert:
-            text = "Well done. Hands down and relax for a moment."
+            text = "Saved. Hands down."
         elif phase == "starting" and not alert:
             text = "The hand tracking is off while we record. This takes a few seconds."
         if phase in ("brief", "note") and not alert:
@@ -920,7 +922,7 @@ class App:
             yy = ty
             for b in bullets:
                 wl = font.wrap(b, mw - 40)
-                cv.rect(x + 6, yy + font.h // 2 - 6, 12, 12, theme.ACCENT, radius=6)
+                cv.rect(x + 6, yy + font.h // 2 - 6, 12, 12, theme.DIM, radius=6)    # not orange: not a hand dot
                 for ln in wl:
                     if yy + font.h > by - 16:
                         break
@@ -941,7 +943,7 @@ class App:
                "stopped": ("bar_rec", theme.RED, "Stopped · saving what was recorded"),
                "asking": ("bar_count", theme.ACCENT, "Say: yes · next · again · stop"),
                "intro": ("bar_wait", theme.CARD, "Listen"),
-               "brief": ("bar_wait", theme.CARD, "Listen · the recording starts after this"),
+               "brief": ("bar_wait", theme.CARD, "Listen, then we record"),
                "note": ("bar_wait", theme.CARD, st.get("bar") or "Working…"),
                "waiting": {"show": ("bar_wait", theme.CARD, "Hands down, out of view" if shot == "ref"
                                     else "Copy the picture and hold still"),
@@ -956,9 +958,12 @@ class App:
                "finished": ("bar_ok", theme.GREEN, "Group done"),
                "ended": ("bar_ok", theme.GREEN, "Group done"),
                }.get(phase, ("bar_wait", theme.CARD, "Please wait"))
-        if alert:
-            bar = ("bar_rec", theme.RED, alert[2] if len(alert) > 2 else "Paused")
-        cv.rect(bx, by, bw, bh, bar[1], radius=16)
+        if alert:       # a problem: orange outline on grey, never red (red means recording)
+            bar = ("bar_warn", theme.CARD, alert[2] if len(alert) > 2 else "Paused")
+            cv.rect(bx, by, bw, bh, theme.ACCENT, radius=16)
+            cv.rect(bx + 4, by + 4, bw - 8, bh - 8, theme.CARD, radius=12)
+        else:
+            cv.rect(bx, by, bw, bh, bar[1], radius=16)
         f = self.a.font(bar[0])
         clock = None
         if now is not None and st.get("since"):
