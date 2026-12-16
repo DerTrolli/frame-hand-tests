@@ -11,6 +11,10 @@ a very short exposure (a video codec predicts each frame from the one before; mi
     import  encoded files made elsewhere (named like the dumped streams) -> same measurements as `encode`
     score   finder model (best.pt from a run that never trained on these takes) on every codec's pictures vs raw:
             the usual scores against the teacher's boxes, and how often the detections are the same as on raw
+    cache   one codec's decoded pictures -> a normal finder training cache (finder.py train works on it)
+    eval    a trained model on one cache's check pictures (to test a model trained on compressed pictures on raw)
+
+Several encode runs (one codec each) can share one --out folder; finished streams are skipped on a rerun.
 
     P=~/handtrain/venv/bin/python
     $P codec_test.py encode /var/home/trolli/hand-shots --session sitting-g1 --takes ref l_palm both_backs --out OUT
@@ -51,8 +55,19 @@ for crf in (10, 20, 30, 40):
     # SVT-AV1 takes 4:2:0 only; the grey picture goes into Y and the empty colour planes cost almost nothing
     CODECS[f"av1_crf{crf}"] = ("libsvtav1", "yuv420p", "mkv",
                                ["-preset", "8", "-crf", str(crf), "-svtav1-params", "lp=4"], False)
+# The Frame's hardware HEVC (Qualcomm iris, v4l2m2m) emulated with x265: Main 8-bit 4:2:0 (it takes NV12 only), a fixed
+# QP (the Frame sets qmin = qmax; it has no constant-quality mode), no B-frames (it allows 0 or 1), a key frame every 60.
+# Picture damage at a given QP is close to the hardware's; the hardware's files are usually larger (measure on the Frame).
+for qp in (16, 22, 26, 30, 34):
+    CODECS[f"hevc_hw_qp{qp}"] = ("libx265", "yuv420p", "mkv",
+                                 ["-preset", "ultrafast", "-x265-params",
+                                  f"qp={qp}:bframes=0:keyint=60:min-keyint=60:scenecut=0:pools=4:log-level=error"], False)
+# Software AV1 at a fast preset: what the Frame's CPU could run after a session ("compress and send")
+for crf in (20, 30, 35, 40, 45):
+    CODECS[f"av1_p10_crf{crf}"] = ("libsvtav1", "yuv420p", "mkv",
+                                   ["-preset", "10", "-crf", str(crf), "-svtav1-params", "lp=4"], False)
 PY_CODECS = ("zlib1", "zstd19")          # byte compressors on the plain stream (zlib 1 = the recorder's --compress)
-DEFAULT = ["zlib1", "zstd19", "ffv1", "jxl_lossless", "x265_lossless", "x265_crf4", "x265_crf10", "x265_crf16",
+DEFAULT = ["raw", "zlib1", "zstd19", "ffv1", "jxl_lossless", "x265_lossless", "x265_crf4", "x265_crf10", "x265_crf16",
            "x265_crf22", "x265_crf28", "av1_crf10", "av1_crf20", "av1_crf30", "av1_crf40"]
 
 
@@ -106,6 +121,50 @@ def find_takes(shots, session, takes):
     return out
 
 
+def box_rows(boxes):
+    with open(os.path.join(boxes, "summary.json")) as f:
+        return json.load(f)
+
+
+def select_takes(a):
+    """[(session, take, tdir)]: one session's named takes, or every labelled take of a boxes folder (filtered)."""
+    if not a.boxes:
+        if not (a.session and a.takes):
+            raise SystemExit("give --session and --takes, or --boxes")
+        return find_takes(a.shots, a.session, a.takes)
+    skip = {r["session"] for r in box_rows(a.not_in)} if a.not_in else set()
+    by = {}
+    for r in box_rows(a.boxes):
+        if r["session"] in skip or (a.sessions and not any(x in r["session"] for x in a.sessions)):
+            continue
+        by.setdefault(r["session"], []).append(r["take"])
+    out = []
+    for session, takes in sorted(by.items()):
+        takes = sorted(set(takes))
+        if a.max_takes and len(takes) > a.max_takes:
+            rest = [t for t in takes if t != "ref"]
+            n = a.max_takes - ("ref" in takes)
+            takes = (["ref"] if "ref" in takes else []) + [rest[round(k * (len(rest) - 1) / max(1, n - 1))] for k in range(n)]
+        for t in takes:
+            tdir = os.path.join(a.shots, session, t)
+            if os.path.isfile(os.path.join(tdir, "frames.csv")):
+                out.append((session, t, tdir))
+            else:
+                print(f"no recording for {session} {t}", flush=True)
+    if not out:
+        raise SystemExit("no takes selected")
+    return out
+
+
+def label_nodes(boxes, session, take):
+    """Camera nodes the teacher labelled in a take (the only ones training uses)."""
+    nodes = set()
+    with open(os.path.join(boxes, session, take.replace("/", "_") + ".jsonl")) as f:
+        for ln in f:
+            nodes.add(str(json.loads(ln)["node"]))
+    return nodes
+
+
 def streams(tdir, split=True, nodes=None):
     """[(node, parity, w, h, [offsets])]: one stream per camera and exposure (parity of the frame in its camera)."""
     out = []
@@ -133,7 +192,8 @@ def stream_name(session, take, node, parity):
 class Meter:
     """Compares decoded frames with the source one at a time and keeps the finder-size pictures."""
 
-    def __init__(self, size):
+    def __init__(self, size, every=1):
+        self.every, self.seen = max(1, every), 0
         self.size, self.sq, self.sq_small, self.px, self.px_small = size, 0.0, 0.0, 0, 0
         self.maxerr, self.frames, self.bad, self.smalls, self.changed = 0, 0, 0, [], 0
 
@@ -145,11 +205,13 @@ class Meter:
             self.smalls.append(np.zeros((self.size, self.size), np.uint8))
             return
         b = np.frombuffer(dec, np.uint8).reshape(h, w)
-        d = a.astype(np.int16) - b.astype(np.int16)
-        self.sq += float(np.square(d, dtype=np.int32).sum())
-        self.px += d.size
-        self.maxerr = max(self.maxerr, int(np.abs(d).max()))
-        self.changed += int(np.count_nonzero(d))
+        self.seen += 1
+        if (self.seen - 1) % self.every == 0:
+            d = a.astype(np.int16) - b.astype(np.int16)
+            self.sq += float(np.square(d, dtype=np.int32).sum())
+            self.px += d.size
+            self.maxerr = max(self.maxerr, int(np.abs(d).max()))
+            self.changed += int(np.count_nonzero(d))
         sa = cv2.resize(a, (self.size, self.size), interpolation=cv2.INTER_AREA)
         sb = cv2.resize(b, (self.size, self.size), interpolation=cv2.INTER_AREA)
         ds = sa.astype(np.int16) - sb.astype(np.int16)
@@ -218,8 +280,8 @@ def decode_ffmpeg(path, w, h):
     p.wait()
 
 
-def measure_file(path, src, w, h, offs, size):
-    m = Meter(size)
+def measure_file(path, src, w, h, offs, size, every=1):
+    m = Meter(size, every)
     dec = decode_ffmpeg(path, w, h)
     for off in offs:
         m.add(src.frame(w, h, off), next(dec, None), w, h)
@@ -256,7 +318,7 @@ def available(codecs):
                 have.append(c)
             except ImportError:
                 missing.append(c)
-        elif c in PY_CODECS:
+        elif c in PY_CODECS or c == "raw":
             have.append(c)
         elif c in CODECS and f" {CODECS[c][0]} " in out:
             have.append(c)
@@ -319,25 +381,45 @@ def cmd_encode(a):
     codecs, missing = available(a.codecs)
     if missing:
         print(f"skipped (encoder not available here): {', '.join(missing)}", flush=True)
-    takes = find_takes(a.shots, a.session, a.takes)
-    with open(os.path.join(a.out, "takes.json"), "w") as f:
-        json.dump(dict(shots=a.shots, takes=[[s, t] for s, t, _ in takes], size=a.size, split=not a.no_split,
-                       codecs=codecs, skipped=missing), f, indent=1)
-    log = open(os.path.join(a.out, "streams.jsonl"), "a")
+    if "raw" not in codecs:            # the raw finder pictures are the yardstick; made once per --out folder
+        codecs = ["raw"] + codecs
+    takes = select_takes(a)
+    tj = os.path.join(a.out, "takes.json")
+    old = json.load(open(tj)) if os.path.isfile(tj) else {}
+    known = [tuple(x) for x in old.get("takes", [])]
+    allt = known + [(s, t) for s, t, _ in takes if (s, t) not in known]
+    with open(tj, "w") as f:
+        json.dump(dict(shots=a.shots, takes=[list(x) for x in allt], size=a.size, split=not a.no_split,
+                       codecs=sorted(set(old.get("codecs", [])) | set(codecs)), skipped=missing), f, indent=1)
+    sp = os.path.join(a.out, "streams.jsonl")
+    done = set()
+    if os.path.isfile(sp):                    # a stopped run picks up where it was
+        with open(sp) as f:
+            done = {(r["codec"], r["stream"]) for r in map(json.loads, f)}
+    log = open(sp, "a")
+    t_start, n_take = time.time(), 0
     for session, take, tdir in takes:
+        n_take += 1
+        nodes = a.nodes or (label_nodes(a.boxes, session, take) if a.boxes else None)
         srcs = {}
-        for node, par, w, h, offs in streams(tdir, not a.no_split, a.nodes):
+        for node, par, w, h, offs in streams(tdir, not a.no_split, nodes):
             name = stream_name(session, take, node, par)
+            todo = [c for c in codecs if (c, name) not in done and not (c == "raw" and
+                    os.path.isfile(os.path.join(a.out, "small", "raw", name + ".npy")))]
+            if not todo:
+                continue
             for k in [k for k in srcs if k != node]:
                 srcs.pop(k).close()
             if node not in srcs:
                 srcs[node] = Source(tdir, node)
             src = srcs[node]
-            # brightness of the stream, to show the parity split separates the two exposures
+            # brightness of the stream, to show whether the parity split separates two exposures
             bright = round(float(np.mean([np.frombuffer(src.frame(w, h, o) or bytes(1), np.uint8)[::997].mean()
                                           for o in offs[:: max(1, len(offs) // 20)]])), 1)
-            save_smalls(a.out, "raw", name, [_small(src.frame(w, h, o), w, h, a.size) for o in offs])
-            for codec in codecs:
+            for codec in todo:
+                if codec == "raw":
+                    save_smalls(a.out, "raw", name, [_small(src.frame(w, h, o), w, h, a.size) for o in offs])
+                    continue
                 base = dict(codec=codec, stream=name, session=session, take=take, node=node, parity=par, w=w, h=h,
                             frames=len(offs), raw_bytes=len(offs) * w * h, mean_brightness=bright, where="PC")
                 if codec in PY_CODECS:
@@ -352,7 +434,7 @@ def cmd_encode(a):
                     except RuntimeError as e:
                         print(f"  {name} {codec}: FAILED {e}", flush=True)
                         continue
-                    fid, smalls = measure_file(path, src, w, h, offs, a.size)
+                    fid, smalls = measure_file(path, src, w, h, offs, a.size, a.psnr_every)
                     save_smalls(a.out, codec, name, smalls)
                     row = dict(base, bytes=file_bytes(path), encode_s=round(wall, 3), encode_cpu_s=round(cpu, 3), **fid)
                     if CODECS[codec][4] and fid["max_err"] != 0:
@@ -360,12 +442,15 @@ def cmd_encode(a):
                 row["ratio"] = round(row["raw_bytes"] / max(1, row["bytes"]), 2)
                 log.write(json.dumps(row) + "\n")
                 log.flush()
-                print(f"  {name} {codec}: {row['ratio']}x, {row['frames'] / max(1e-9, row['encode_s']):.1f} fps, "
-                      f"psnr {row.get('psnr')}, max err {row.get('max_err')}", flush=True)
+                print(f"  [{n_take}/{len(takes)} {(time.time() - t_start) / 60:.0f} min] {name} {codec}: {row['ratio']}x, "
+                      f"{row['frames'] / max(1e-9, row['encode_s']):.1f} fps, psnr {row.get('psnr')}, max err {row.get('max_err')}",
+                      flush=True)
         for v in srcs.values():
             v.close()
     log.close()
-    write_report(a.out)
+    if os.path.getsize(sp):
+        write_report(a.out)
+    print(f"encode done: {len(takes)} takes, {', '.join(codecs)}, {(time.time() - t_start) / 60:.0f} min", flush=True)
     return 0
 
 
@@ -378,7 +463,7 @@ def cmd_dump(a):
     """Plain grey streams + list.tsv (name, width, height, frames) to encode elsewhere."""
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "list.tsv"), "w") as lst:
-        for session, take, tdir in find_takes(a.shots, a.session, a.takes):
+        for session, take, tdir in select_takes(a):
             for node, par, w, h, offs in streams(tdir, not a.no_split, a.nodes):
                 name = stream_name(session, take, node, par)
                 src = Source(tdir, node)
@@ -428,35 +513,29 @@ def cmd_import(a):
     return 0
 
 
-def cmd_score(a):
-    import torch
-    import autolabel
-    import finder
-    torch.set_num_threads(a.threads)
-    info = json.load(open(os.path.join(a.out, "takes.json")))
-    size = info["size"]
-    # the teacher's boxes for just these takes (plus the session's ref take, which gives the rest spots)
-    bdir = os.path.join(a.out, "boxes")
-    rows = json.load(open(os.path.join(a.boxes, "summary.json")))
-    want = {(s, t) for s, t in info["takes"]}
-    sub = [r for r in rows if (r["session"], r["take"]) in want]
+def boxes_subset(out, boxes, takes):
+    """A boxes folder with only these takes, plus each session's ref take (its boxes give the rest spots)."""
+    bdir = os.path.join(out, "boxes")
+    want = {tuple(x) for x in takes}
+    sessions = {x[0] for x in want}
+    sub = [r for r in box_rows(boxes) if (r["session"], r["take"]) in want or (r["session"] in sessions and r["take"] == "ref")]
     if not sub:
         raise SystemExit("none of the takes has teacher boxes")
     for r in sub:
         d = os.path.join(bdir, r["session"])
         os.makedirs(d, exist_ok=True)
         fn = r["take"].replace("/", "_") + ".jsonl"
-        if not os.path.exists(os.path.join(d, fn)):
-            os.symlink(os.path.join(a.boxes, r["session"], fn), os.path.join(d, fn))
+        if not os.path.lexists(os.path.join(d, fn)):
+            os.symlink(os.path.join(os.path.abspath(boxes), r["session"], fn), os.path.join(d, fn))
     with open(os.path.join(bdir, "summary.json"), "w") as f:
         json.dump(sub, f)
+    return bdir
 
-    codecs = sorted(c for c in os.listdir(os.path.join(a.out, "small")) if c != "raw")
-    if a.codecs:
-        codecs = [c for c in codecs if c in a.codecs]
 
+def small_clip_class(out, info):
     class SmallClip:
-        """Stands in for autolabel.Clip: hands finder.prepare the decoded finder-size picture of the current codec."""
+        """Stands in for autolabel.Clip: hands finder.prepare the decoded finder-size picture of the current codec.
+        Frames that were not encoded (other cameras, takes left out) come back as None, so prepare skips them."""
         codec = "raw"
 
         def __init__(self, tdir, node):
@@ -465,9 +544,9 @@ def cmd_score(a):
             self.pos = {}
             for par in ((0, 1) if info["split"] else (None,)):
                 name = stream_name(session, take, node, par)
-                fn = os.path.join(a.out, "small", SmallClip.codec, name + ".npy")
+                fn = os.path.join(out, "small", SmallClip.codec, name + ".npy")
                 if not os.path.isfile(fn):
-                    continue                          # camera not encoded (--nodes): prepare skips its frames
+                    continue
                 arr = np.load(fn, mmap_mode="r")
                 ks = [k for k in range(len(idx)) if par is None or k % 2 == par]
                 for j, k in enumerate(ks[: len(arr)]):
@@ -479,15 +558,78 @@ def cmd_score(a):
 
         def close(self):
             pass
+    return SmallClip
 
-    real_clip, autolabel.Clip = autolabel.Clip, SmallClip
+
+def build_cache(out, info, bdir, codec, cache, exclude=None, quiet=True):
+    """finder.prepare on the decoded pictures of one codec -> a normal training cache folder."""
+    import autolabel
+    import finder
+    if os.path.isfile(os.path.join(cache, "index.json")):
+        return
+    SmallClip = small_clip_class(out, info)
+    SmallClip.codec = codec
+    real, autolabel.Clip = autolabel.Clip, SmallClip
     try:
-        return _score(a, info, size, bdir, codecs, SmallClip, finder, torch)
+        ns = argparse.Namespace(shots=info["shots"], boxes=bdir, out=cache, size=info["size"], exclude=exclude)
+        if quiet:
+            with open(os.devnull, "w") as dn:
+                so, sys.stdout = sys.stdout, dn
+                try:
+                    finder.prepare(ns)
+                finally:
+                    sys.stdout = so
+        else:
+            finder.prepare(ns)
     finally:
-        autolabel.Clip = real_clip
+        autolabel.Clip = real
 
 
-def _score(a, info, size, bdir, codecs, SmallClip, finder, torch):
+def cmd_cache(a):
+    info = json.load(open(os.path.join(a.out, "takes.json")))
+    bdir = boxes_subset(a.out, a.boxes, info["takes"])
+    build_cache(a.out, info, bdir, a.codec, a.cache, a.exclude, quiet=False)
+    print(f"cache for {a.codec} in {a.cache}")
+    return 0
+
+
+def cmd_eval(a):
+    """A trained model on the check pictures of one cache (same split or holdout as in training)."""
+    import torch
+    import finder
+    torch.set_num_threads(a.threads)
+    ck = torch.load(a.model, map_location="cpu")
+    model = finder.build_model(ck.get("width", 1.0))
+    model.load_state_dict(ck["model"])
+    device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    model.to(device)
+    size, items = finder.load_cache(a.cache, None, a.holdout)
+    va = items if a.all else [it for it in items if it["val"]]
+    table, _ = finder.evaluate(model, va, size, device, (float(ck["thr"]),))
+    m = table[str(float(ck["thr"]))]
+    res = dict(model=a.model, cache=a.cache, holdout=a.holdout, all=a.all, threshold=float(ck["thr"]),
+               **{k: m[k] for k in ("recall", "precision", "side_acc", "f1", "frames", "empty_frames", "empty_alarm")})
+    os.makedirs(os.path.dirname(os.path.abspath(a.out_json)), exist_ok=True)
+    with open(a.out_json, "w") as f:
+        json.dump(res, f, indent=1)
+    print(json.dumps(res))
+    return 0
+
+
+def cmd_score(a):
+    import torch
+    import finder
+    torch.set_num_threads(a.threads)
+    info = json.load(open(os.path.join(a.out, "takes.json")))
+    size = info["size"]
+    bdir = boxes_subset(a.out, a.boxes, info["takes"])
+    codecs = sorted(c for c in os.listdir(os.path.join(a.out, "small")) if c != "raw")
+    if a.codecs:
+        codecs = [c for c in codecs if c in a.codecs]
+    return _score(a, info, size, bdir, codecs, finder, torch)
+
+
+def _score(a, info, size, bdir, codecs, finder, torch):
     ck = torch.load(a.model, map_location="cpu")
     model = finder.build_model(ck.get("width", 1.0))
     model.load_state_dict(ck["model"])
@@ -497,16 +639,8 @@ def _score(a, info, size, bdir, codecs, SmallClip, finder, torch):
 
     results, raw_dets = {}, None
     for codec in ["raw"] + codecs:
-        SmallClip.codec = codec
         cache = os.path.join(a.out, "cache", codec)
-        if not os.path.isfile(os.path.join(cache, "index.json")):
-            ns = argparse.Namespace(shots=info["shots"], boxes=bdir, out=cache, size=size, exclude=None)
-            with open(os.devnull, "w") as dn:
-                so, sys.stdout = sys.stdout, dn
-                try:
-                    finder.prepare(ns)
-                finally:
-                    sys.stdout = so
+        build_cache(a.out, info, bdir, codec, cache)
         _, items = finder.load_cache(cache)
         items.sort(key=lambda it: (it["session"], it["take"], it["role"], it["frame"]))
         for it in items:
@@ -582,14 +716,20 @@ def main(argv=None):
     for name in ("encode", "dump"):
         p = sp.add_parser(name)
         p.add_argument("shots")
-        p.add_argument("--session", required=True, help="part of the session folder name; must match one session")
-        p.add_argument("--takes", nargs="+", required=True)
+        p.add_argument("--session", help="part of the session folder name; must match one session (with --takes)")
+        p.add_argument("--takes", nargs="+")
+        p.add_argument("--boxes", help="instead of --session/--takes: every take this owl_label.py folder labelled "
+                       "(cameras: the labelled ones)")
+        p.add_argument("--sessions", nargs="*", help="with --boxes: only sessions whose name contains one of these")
+        p.add_argument("--not-in", help="with --boxes: leave out sessions this other boxes folder has (= only new ones)")
+        p.add_argument("--max-takes", type=int, default=0, help="with --boxes: at most N takes per session (ref + spread)")
         p.add_argument("--out", required=True)
         p.add_argument("--nodes", nargs="*", help="only these camera nodes")
         p.add_argument("--no-split", action="store_true", help="one stream per camera instead of one per exposure")
         if name == "encode":
-            p.add_argument("--codecs", nargs="+", default=DEFAULT, choices=list(CODECS) + list(PY_CODECS))
+            p.add_argument("--codecs", nargs="+", default=DEFAULT, choices=["raw"] + list(CODECS) + list(PY_CODECS))
             p.add_argument("--size", type=int, default=384)
+            p.add_argument("--psnr-every", type=int, default=1, help="full-size error on every Nth frame (speed)")
         else:
             p.add_argument("--max-frames", type=int, default=0, help="first N frames of each stream only")
     p = sp.add_parser("import")
@@ -606,8 +746,23 @@ def main(argv=None):
     p.add_argument("--model", required=True, help="best.pt of a run that never trained on these takes")
     p.add_argument("--codecs", nargs="*")
     p.add_argument("--threads", type=int, default=4)
+    p = sp.add_parser("cache", help="a finder training cache from one codec's decoded pictures")
+    p.add_argument("boxes")
+    p.add_argument("out", help="the encode --out folder")
+    p.add_argument("--codec", required=True, help="raw or a codec that encode ran")
+    p.add_argument("--cache", required=True, help="new folder for the cache")
+    p.add_argument("--exclude", help="bystander.py exclude.json (reviewed)")
+    p = sp.add_parser("eval", help="a trained model on one cache's check pictures")
+    p.add_argument("model")
+    p.add_argument("cache", nargs="+")
+    p.add_argument("--holdout", nargs="*")
+    p.add_argument("--all", action="store_true", help="every picture, not only the check ones")
+    p.add_argument("--out-json", required=True)
+    p.add_argument("--device")
+    p.add_argument("--threads", type=int, default=4)
     a = ap.parse_args(argv)
-    return dict(encode=cmd_encode, dump=cmd_dump, score=cmd_score)[a.cmd](a) if a.cmd != "import" else cmd_import(a)
+    return dict(encode=cmd_encode, dump=cmd_dump, score=cmd_score, cache=cmd_cache, eval=cmd_eval,
+                **{"import": cmd_import})[a.cmd](a)
 
 
 if __name__ == "__main__":

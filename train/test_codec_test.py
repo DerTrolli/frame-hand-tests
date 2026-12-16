@@ -183,6 +183,53 @@ class Score(unittest.TestCase):
                 self.assertEqual(int(np.abs(x["img"].astype(int) - y["img"]).max()), 0, (x["take"], x["frame"], y["take"], y["frame"]))
                 self.assertEqual((x["pos"], x["ign"]), (y["pos"], y["ign"]))
 
+            # the overnight path: every labelled take of a boxes folder, one codec per run into one folder, a training
+            # cache per codec, training on it, and the trained model checked on the raw cache
+            out2 = os.path.join(td, "out2")
+            have, _ = ct.available(["hevc_hw_qp30", "av1_p10_crf40"])
+            for c in have:
+                self.assertEqual(ct.main(["encode", shots, "--boxes", boxes, "--sessions", "test-g1", "--out", out2,
+                                          "--size", "64", "--psnr-every", "3", "--codecs", c]), 0)
+            self.assertEqual(ct.main(["encode", shots, "--boxes", boxes, "--sessions", "test-g1", "--out", out2,
+                                      "--size", "64", "--codecs"] + have), 0)          # rerun: nothing left to do
+            rows = [json.loads(ln) for ln in open(os.path.join(out2, "streams.jsonl"))]
+            self.assertEqual(len(rows), 3 * 2 * len(have))                              # 3 takes x 2 exposures, once each
+            self.assertEqual(sorted(json.load(open(os.path.join(out2, "takes.json")))["takes"]),
+                             [[session, "l_pose2"], [session, "r_pose1"], [session, "ref"]])
+            for c in ["raw"] + have:
+                self.assertEqual(ct.main(["cache", boxes, out2, "--codec", c, "--cache", os.path.join(td, "c_" + c)]), 0)
+            _, a = fd.load_cache(os.path.join(td, "c_raw"))
+            self.assertEqual(len(a), 36)
+            if have:
+                c = have[0]
+                _, b = fd.load_cache(os.path.join(td, "c_" + c))
+                self.assertEqual(sorted(map(key, a)), sorted(map(key, b)))
+                self.assertEqual(fd.main(["train", os.path.join(td, "c_" + c), "--out", os.path.join(td, "run"),
+                                          "--epochs", "2", "--batch", "16", "--workers", "0", "--eval-every", "1",
+                                          "--device", "cpu", "--width", "0.5"]), 0)
+                ej = os.path.join(td, "ev", "on_raw.json")
+                self.assertEqual(ct.main(["eval", os.path.join(td, "run", "best.pt"), os.path.join(td, "c_raw"),
+                                          "--out-json", ej, "--device", "cpu"]), 0)
+                ev = json.load(open(ej))
+                with open(os.path.join(td, "run", "metrics.json")) as f:
+                    self.assertEqual(ev["frames"], json.load(f)["check"]["frames"])
+
+    def test_select_takes_new_sessions_and_spread(self):
+        with tempfile.TemporaryDirectory() as td:
+            b1, b2, shots = (os.path.join(td, n) for n in ("b1", "b2", "shots"))
+            rows1 = [dict(session="S_old", take="ref")]
+            rows2 = rows1 + [dict(session="S_new", take=t) for t in ["ref"] + [f"t{k:02d}" for k in range(10)]]
+            for b, rows in ((b1, rows1), (b2, rows2)):
+                os.makedirs(b)
+                json.dump(rows, open(os.path.join(b, "summary.json"), "w"))
+            for r in rows2:
+                d = os.path.join(shots, r["session"], r["take"])
+                os.makedirs(d, exist_ok=True)
+                open(os.path.join(d, "frames.csv"), "w").close()
+            import argparse
+            a = argparse.Namespace(shots=shots, boxes=b2, not_in=b1, sessions=None, max_takes=4, session=None, takes=None)
+            self.assertEqual([t for _, t, _ in ct.select_takes(a)], ["ref", "t00", "t04", "t09"])
+
 
 class Matching(unittest.TestCase):
     def test_same_dets(self):
