@@ -845,6 +845,36 @@ def train(a):
     return 0
 
 
+def evaluate_run(a):
+    """Scores a finished training run on other pictures, without training again: e.g. a model trained on reviewed
+    sessions, checked on a new person's sessions. One row per session."""
+    import torch
+    device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    ck = torch.load(os.path.join(a.run, "best.pt"), map_location=device)
+    size, items = load_cache(a.cache, a.sessions, None)
+    if not items:
+        print("no pictures match", file=sys.stderr)
+        return 1
+    if size != ck["size"]:
+        print(f"the run wants {ck['size']} px pictures, the cache has {size}", file=sys.stderr)
+        return 1
+    model = build_model(ck["width"]).to(device)
+    model.load_state_dict(ck["model"])
+    table, out = evaluate(model, items, size, device, (ck["thr"],))
+    m = table[str(ck["thr"])]
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+    with open(a.out, "w") as f:
+        json.dump(dict(run=a.run, threshold=ck["thr"], pictures=len(items), all=m), f, indent=1)
+    if a.sheets:
+        sheets(a.sheets, items, out, ck["thr"], size)
+    rows = [("all", m)] + sorted(m["groups"].items())
+    for name, g in rows:
+        print(f"{name}: {g['frames']} pictures, finds {g['recall'] * 100:.1f}%, boxes right {g['precision'] * 100:.1f}%, "
+              f"side right {g['side_acc'] * 100:.1f}% of {g['side_n']} sided hands")
+    print(f"done: {a.out}")
+    return 0
+
+
 def baseline(a):
     """Scores MediaPipe's boxes (autolabel.py output) with the same yardstick, on the same check pictures as a run."""
     size, items = load_cache(a.cache, None, a.holdout)
@@ -917,6 +947,14 @@ def main(argv=None):
     t.add_argument("--seed", type=int, default=1)
     t.add_argument("--device", default=None)
     t.set_defaults(fn=train)
+    e = sub.add_parser("eval", help="score a finished run on other pictures, no training")
+    e.add_argument("run", help="training run folder with best.pt")
+    e.add_argument("cache", nargs="+")
+    e.add_argument("--out", required=True, help="json file to write")
+    e.add_argument("--sessions", nargs="*", help="only sessions whose name contains one of these")
+    e.add_argument("--sheets", help="file name start for pictures with the model's boxes, e.g. <folder>/check")
+    e.add_argument("--device", default=None)
+    e.set_defaults(fn=evaluate_run)
     b = sub.add_parser("baseline")
     b.add_argument("cache")
     b.add_argument("labels", help="autolabel.py output folder (MediaPipe)")

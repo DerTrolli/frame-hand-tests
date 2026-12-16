@@ -231,6 +231,14 @@ class EndToEnd(unittest.TestCase):
                     ln["hands"] = [dict(box=b["box"], score=0.9, mp_side="left") for b in ln.pop("boxes")]
                     g.write(json.dumps(ln) + "\n")
             bj = os.path.join(td, "baseline.json")
+            ej = os.path.join(td, "ev", "g2.json")
+            self.assertEqual(fd.main(["eval", run, cache, "--out", ej, "--sessions", "test-g2", "--device", "cpu",
+                                      "--sheets", os.path.join(td, "ev", "check")]), 0)
+            with open(ej) as f:
+                ev = json.load(f)
+            self.assertEqual(list(ev["all"]["groups"]), ["C_test-g2"])
+            self.assertGreater(ev["all"]["recall"], 0.8)
+            self.assertTrue(os.path.isfile(os.path.join(td, "ev", "check_0.jpg")))
             self.assertEqual(fd.main(["baseline", cache, mp, "--out", bj, "--holdout", "test-g2"]), 0)
             with open(bj) as f:
                 bl = json.load(f)
