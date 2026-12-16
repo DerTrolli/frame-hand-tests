@@ -980,3 +980,22 @@ class FalseStopsGerman(unittest.TestCase):
         outs = [(None, "[unk]"), (None, "[unk] stop"), (None, "stop"), (None, "stop [unk]"), (None, "[unk] stop"),
                 ("[unk] stop [unk]", "")]
         self.assertEqual(f.run_listener(outs), [])
+
+
+class CrossingSaysPalmsOrBacks(unittest.TestCase):
+    """Philip, Dec 16: in the first crossing take he was unsure whether palms or backs were wanted."""
+
+    def test_every_crossing_line_names_the_side_facing_him(self):
+        n = 0
+        for x in rs.SHOTS:
+            for t in rs.script_texts(x.get("script") or []):
+                if re.match(r"(cross your hands|cross again|cross them again)\b", t.lower()):
+                    n += 1
+                    self.assertRegex(t, r"(Palms?|Backs?) facing you", f"{x['id']}: {t}")
+        self.assertGreater(n, 0)
+
+    def test_badge_matches_the_crossing_line(self):
+        for sid, want in (("both_cross_right_first_1", "PALMS"), ("both_cross_left_first_1", "BACKS")):
+            says = rs.script_texts(SHOTS[sid]["script"])
+            line = next(t for t in says if t.startswith("Cross your hands"))
+            self.assertEqual(handrec.App.badge(SHOTS[sid]["hands"], [SHOTS[sid]["text"], line]), want)

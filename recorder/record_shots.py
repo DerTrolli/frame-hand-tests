@@ -390,6 +390,13 @@ def with_lap_shape(ms, shape):
             m = f"{first.rstrip('.')}. {f if f else 'Same hand shape.'}" + (f" {rest}" if rest else "")
             # Philip, Dec 16: kept his hands just inside his view, not knowing the cameras see the lap too
             m = m.replace("Keep looking ahead.", "Out of view is fine.")
+        elif re.match(r"(cross your hands|cross again|cross them again)\b", low) and "facing" not in low:
+            # Philip, Dec 16: unsure in the crossing take whether palms or backs were wanted: say it every time
+            f = facing(shape)
+            if f:
+                f = re.sub(r"(still )?facing (you|up).*$", "facing you.", f)
+                first, _, rest = m.partition(". ")
+                m = f"{first.rstrip('.')}. {f}" + (f" {rest}" if rest else "")
         elif far and lapped and low.startswith("straight up."):
             # Philip, Dec 16: after the stretched square, "back to the center" with growing dots did not tell him
             # to bend his arms again; say it
