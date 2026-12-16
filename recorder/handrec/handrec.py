@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import queue
+import re
 import shutil
 import signal
 import subprocess
@@ -496,13 +497,16 @@ class App:
         """Every picture gets a new file name: SteamVR's SetOverlayFromFile keeps showing the picture it once loaded
         for a path, so reusing names (menu-0/menu-1) froze the tab on two old pictures. Keeps the last few."""
         self.seq += 1
-        old = os.path.join(self.rt, f"{kind}-{self.seq - 6}.png")
+        ext = "rgba" if getattr(self, "gl", False) else "png"     # the panel's GL path: updated in place, no blink
+        old = os.path.join(self.rt, f"{kind}-{self.seq - 6}.{ext}")
         if os.path.exists(old) and not os.environ.get("HANDREC_KEEP_CARDS"):     # dry run: keep all for review
             try:
                 os.remove(old)
             except OSError:
                 pass
-        return cv.png(os.path.join(self.rt, f"{kind}-{self.seq}.png"), radius=self.CARD_RADIUS if kind == "card" else 0)
+        path = os.path.join(self.rt, f"{kind}-{self.seq}.{ext}")
+        radius = self.CARD_RADIUS if kind == "card" else 0
+        return cv.rgba(path, radius) if ext == "rgba" else cv.png(path, radius=radius)
 
     def show(self):
         with self.lock:
@@ -753,7 +757,38 @@ class App:
         return out
 
     # ---- the card while recording
-    def draw_view(self, cv, st, x, y, size):
+    ANIM_S = 1.2      # hand dots glide to their next place this long (Trolli, B6: show the move, don't jump)
+
+    def anim_targets(self, targets, now):
+        """Where each dot is drawn at `now`: it glides from where it was to its new target (eased). Sets
+        self.animating while any dot is still moving, so the card is redrawn a few times a second."""
+        dots = getattr(self, "_dots", {})
+        out, moving = {}, False
+        for hand, to in targets.items():
+            to = (float(to[0]), float(to[1]))
+            d = dots.get(hand)
+            if d is None or now is None:
+                d = dots[hand] = (to, to, now or 0.0)
+            elif d[1] != to:
+                cur = self._dot_at(d, now)
+                d = dots[hand] = (cur, to, now)
+            out[hand] = self._dot_at(d, now)
+            moving = moving or out[hand] != to
+        for hand in list(dots):
+            if hand not in targets:
+                del dots[hand]
+        self._dots, self.animating = dots, moving
+        return out
+
+    def _dot_at(self, d, now):
+        (fx, fy), (tx, ty), t0 = d
+        if now is None:
+            return (tx, ty)
+        k = min(1.0, max(0.0, (now - t0) / self.ANIM_S))
+        k = k * k * (3 - 2 * k)                 # smoothstep
+        return (tx, ty) if k >= 1.0 else (fx + (tx - fx) * k, fy + (ty - fy) * k)
+
+    def draw_view(self, cv, st, x, y, size, now=None):
         """The view as a box, with a dot where each hand should be now (blue L, orange R), like the eye calibration.
         A hand the step does not name stays behind the back. Dots past the edge sit on the edge, half outside."""
         cv.rect(x, y, size, size, theme.PANEL, radius=12)
@@ -763,7 +798,7 @@ class App:
             cv.rect(rx, ry, rw, rh, theme.LINE)
         cv.rect(fx + fs // 2 - 1, fy + fs // 2 - 14, 2, 28, theme.LINE)
         cv.rect(fx + fs // 2 - 14, fy + fs // 2 - 1, 28, 2, theme.LINE)
-        targets = st.get("targets") or {}
+        targets = self.anim_targets(st.get("targets") or {}, now)
         hidden = [h for h in ("left", "right") if h not in targets and h in (st.get("hands") or {})]
         d = 54
         for hand, (tx, ty) in sorted(targets.items()):
@@ -814,7 +849,7 @@ class App:
         if img:
             cv.image(img, 40, 46)
         else:
-            self.draw_view(cv, st, 40 + 15, 60, pic - 30)
+            self.draw_view(cv, st, 40 + 15, 60, pic - 30, now=now)
         g = st.get("group") or ""
         meta = f"Group {g} · {GROUP_TITLE.get(g, '')}" if g in GROUP_TITLE else (st.get("title_meta") or "Recording")
         if group_pos and group_pos[1] > 1:
@@ -845,7 +880,16 @@ class App:
         if alert:
             head = alert[0]
         hy = 34 + 2 * (mf.h + 4) + 16
-        cv.text(self.a.font("card_head"), x, hy, head, max_w=mw)
+        badge = self.badge(hands) if phase not in ("intro", "brief", "note", "starting") and shot != "ref" else None
+        if badge and not alert:    # PALM / BACK at a glance (Trolli, B6)
+            bf = self.a.font("dot_r" if badge.startswith("PALM") else "dot_l")   # text drawn on the pill's colour
+            bw_ = bf.width(badge) + 36
+            cv.rect(x + mw - bw_, hy - 4, bw_, bf.h + 16, theme.ACCENT if badge.startswith("PALM") else theme.BLUE,
+                    radius=(bf.h + 16) // 2)
+            cv.text(bf, x + mw - bw_ // 2, hy + 4, badge, anchor="c")
+            cv.text(self.a.font("card_head"), x, hy, head, max_w=mw - bw_ - 16)
+        else:
+            cv.text(self.a.font("card_head"), x, hy, head, max_w=mw)
         text = alert[1] if alert else st.get("instruction") or ""
         if phase == "recording" and st.get("cues") and st.get("cue") is not None and not alert:
             text = st["cues"][st["cue"]] if st["cue"] < len(st["cues"]) else text   # the subtitle of what was said
@@ -863,11 +907,28 @@ class App:
         ty = hy + self.a.font("card_head").h + 20
         bx, by, bw, bh = 40, H - 120, W - 80, 80
         room = by - 16 - ty
+        bullets = self.bullets(text) if phase not in ("brief", "note") else None
         for style in ("card_text", "body", "card_small"):                   # long texts (setup, brief): smaller
             font = self.a.font(style)
-            if len(font.wrap(text, mw)) * font.h * 1.25 <= room:
+            if bullets:
+                n = sum(len(font.wrap(b, mw - 40)) for b in bullets)
+            else:
+                n = len(font.wrap(text, mw))
+            if n * font.h * 1.25 <= room:
                 break
-        lines = font.wrap(text, mw)
+        if bullets:     # short points instead of a wall of text (Trolli, B6): one dot per sentence
+            yy = ty
+            for b in bullets:
+                wl = font.wrap(b, mw - 40)
+                cv.rect(x + 6, yy + font.h // 2 - 6, 12, 12, theme.ACCENT, radius=6)
+                for ln in wl:
+                    if yy + font.h > by - 16:
+                        break
+                    cv.text(font, x + 40, yy, ln, max_w=mw - 40)
+                    yy += int(font.h * 1.25)
+            lines = []
+        else:
+            lines = font.wrap(text, mw)
         fit = max(1, int(room // (font.h * 1.25)))
         if len(lines) > fit:                    # never into the bar: the rest is spoken anyway
             lines = lines[:fit - 1] + [lines[fit - 1].rstrip(" .,") + " …"]
@@ -915,6 +976,24 @@ class App:
         return cv
 
     @staticmethod
+    def badge(hands):
+        """The hand shape in one word, from the take's hands: what the palms do (style sheet: badges)."""
+        kinds = set((hands or {}).values())
+        names = {"cameras": "PALM", "away": "BACK", "down": "PALM DOWN", "up": "PALM UP", "sideways": "FIST"}
+        if not kinds or len(kinds) > 1 or next(iter(kinds)) not in names:
+            return None
+        word = names[next(iter(kinds))]
+        return word + ("S" if len(hands) == 2 and word in ("PALM", "BACK") else "")
+
+    @staticmethod
+    def bullets(text):
+        """Sentences as bullet points, when the text is a few short sentences; else None (plain text)."""
+        parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", (text or "").strip()) if p.strip()]
+        if not 2 <= len(parts) <= 4 or any(len(p) > 70 for p in parts):
+            return None
+        return [p.rstrip(".") for p in parts]
+
+    @staticmethod
     def cue_text(st):
         """The recording bar. The spoken words are the big text above it, so the bar only says that it records."""
         if st.get("cues") or st.get("staged"):
@@ -922,8 +1001,7 @@ class App:
             return "Recording" + (f" · part {p[0]} of {p[1]}" if p[0] and p[1] else "")
         return f"Recording · hold still · {st.get('seconds')} s"
 
-    STANDBY_ALERT = ("Headset in standby", "The headset went to sleep, so the cameras are off. Move your head a "
-                     "little and look around to wake it.", "Waiting for the headset")
+
 
     def show_card(self, st, group_pos=None):
         with self.lock:
@@ -1149,7 +1227,10 @@ class App:
     STOP_AFTER_S, MOVING_S = 300.0, 10.0
     CARD_RADIUS = 36  # rounded card corners (Trolli, B4)
     FRAME_S = 0.8     # a moving pose's pictures change this often on the card
-    CLOCK_S = 5.0     # clock redraw between status changes (B3: one new picture a second was wasteful)
+    CLOCK_S = 5.0     # files: each redraw reloads the picture (blinks), so rarely
+
+    def clock_s(self):
+        return 1.0 if getattr(self, "gl", False) else self.CLOCK_S      # GL: updated in place, every second     # clock redraw between status changes (B3: one new picture a second was wasteful)
 
     def presence_check(self, now=None):
         """Keep-awake keeps the screens on even when nobody wears the headset. SteamVR's "worn" is unreliable (it
@@ -1229,7 +1310,8 @@ class App:
                     self.panel.send("place")        # each take's card in front of where the head looks now
                 self.show_card(st, pos)
                 shown = time.time()
-            elif (self.presence_check() or time.time() - shown >= self.CLOCK_S or     # the clock ticks: never frozen
+            elif (self.presence_check() or time.time() - shown >= self.clock_s() or   # the clock ticks: never frozen
+                  (getattr(self, "animating", False) and time.time() - shown >= 0.12) or  # dots glide
                   (len(self.a.pose_frames(self.card_state.get("shot") or "ref")) > 1 and
                    time.time() - shown >= self.FRAME_S)):                          # a moving pose plays
                 self.show_card(self.card_state, pos)
@@ -1267,6 +1349,11 @@ class App:
             self.settings.set("names", names)
             log(f"name for {ev[1]} set")          # the name itself stays out of the journal
             self.show()
+        elif ev[0] == "gl":
+            self.gl = ev[1:2] == ["1"]
+            log("pictures: " + ("GL textures (no blink)" if self.gl else "files (" + " ".join(ev[2:]) + ")"))
+            if self.gl:
+                self.show()                     # the tab again, through the new path
         elif ev[0] == "moving":
             self.moved_t = time.time()          # not logged: once a second while the head moves
         elif ev[0] == "worn" and len(ev) == 2:
@@ -1610,14 +1697,17 @@ def cmd_render(args):
                      ("take_next_part", staged_state("quick_palms_2", "ready")),
                      ("take_far", staged_state("quick_palms_2", "recording", 2)),
                      ("take_crossed", staged_state("both_cross_right_first_1", "recording", 2)),
+                     ("take_asking", dict(staged_state("both_cross_right_first_1", "asking"))),
+                     ("take_uncross", staged_state("both_cross_right_first_1", "recording", 4)),
                      ("take_kept", staged_state("quick_palms_2", "kept", 5)),
                      ("camera_lost", staged_state("quick_backs_1", "camera_lost")),
-                     ("standby", dict(staged_state("quick_backs_1", "recording", 3), alert=App.STANDBY_ALERT)),
                      ("starting", dict(group="1", phase="starting", shot="ref", total=len(ids1), index=1,
                                        since=now - 3)),
                      ("brief", dict(group="1", phase="brief", shot="ref", total=len(ids1), index=1, text=rs.BRIEF,
                                     since=now - 20))):
-        app.draw_card(st, (1, 1), now=now).png(os.path.join(args.out, f"card_{name}.png"), level=6)
+        app._dots = {}          # each preview shows the dots where they end up
+        app.draw_card(st, (1, 1), now=now).png(os.path.join(args.out, f"card_{name}.png"), level=6,
+                                               radius=App.CARD_RADIUS)
     ids = rs.group_ids("2")
     app.draw_card(dict(group="2", phase="intro", shot=ids[1], total=len(ids), index=0, kept=0, hands={},
                        instruction=texts.group_intro("2", GROUP_TITLE["2"], len(GROUP_IDS["2"]), True)), (2, 5)).png(

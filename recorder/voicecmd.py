@@ -18,7 +18,7 @@ import time
 
 WORDS = ("yes", "next", "again", "stop")
 RATE = 16000
-ECHO_S = 1.0        # after our own speech ends, ignore this long (room echo)
+ECHO_S = 0.3        # after our own speech ends, ignore this long (B6: "yes" 1 s after the prompt was missed)
 
 
 def default_model():

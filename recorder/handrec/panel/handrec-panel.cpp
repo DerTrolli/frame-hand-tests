@@ -10,7 +10,9 @@
 // still head (sweeps) does not send the headset to standby, which switched the cameras off (Dec 15). The old value
 // is kept in ~/.config/trolli-tools/keepawake.orig and put back on "off", on quit, and at the next start after a crash.
 // "worn" comes from the headset's proximity sensor: the app starts heavy jobs (copies to the SD card) only when off.
-// Pictures are loaded with SetOverlayFromFile only: SetOverlayRaw crashed vrcompositor on the Frame (gaze thread).
+// Pictures: raw RGBA files (.rgba) go into OpenGL textures (SetOverlayTexture: no blink on update); PNG files, or
+// everything when EGL/GL are missing, are loaded with SetOverlayFromFile. Never SetOverlayRaw: it crashed vrcompositor
+// on the Frame (gaze thread). Says "gl 1" or "gl 0 <why>" after "ready"; HANDREC_NO_GL=1 forces files.
 //   handrec-panel <width> <height> <icon.png>
 //   handrec-panel --install <launcher>   register the tab with SteamVR so it starts with it (app key trolli.tools,
 //                                        the same key and manifest file as the older gaze tab, which it replaces)
@@ -31,7 +33,9 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
+#include "gl_texture.h"
 #include "panel_core.h"
 
 namespace {
@@ -115,7 +119,7 @@ int restore_only() {
 }
 
 constexpr const char* kKey = "trolli.tools";
-constexpr float kDashWidthM = 2.0f, kCardWidthM = 1.0f, kCardDistM = 1.3f, kCardUpM = 0.08f, kCardAlpha = 0.85f;
+constexpr float kDashWidthM = 2.0f, kCardWidthM = 1.0f, kCardDistM = 1.3f, kCardUpM = -0.04f, kCardAlpha = 0.85f;
 // Eye level (0.22 m up was too high, B4) and a little see-through so the hands behind it show (B3).
 
 void say(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -282,7 +286,38 @@ int main(int argc, char** argv) {
         }
     }
     const bool have_card = cards[0] != vr::k_ulOverlayHandleInvalid && cards[1] != vr::k_ulOverlayHandleInvalid;
+    glt::Gl gl;
+    const bool use_gl = !std::getenv("HANDREC_NO_GL") && gl.start();
+    glt::GLuint dash_tex[2] = {0, 0}, card_tex[2] = {0, 0};
+    int dash_k = 0, card_k = 0;
+    if (use_gl) {
+        for (int i = 0; i < 2; ++i) dash_tex[i] = gl.texture(), card_tex[i] = gl.texture();
+    }
+    // GL textures start at the bottom row; the app's pictures start at the top: flip with the texture bounds
+    // (HANDREC_GL_FLIP=0 turns that off if a picture shows upside down).
+    const bool flip = !(std::getenv("HANDREC_GL_FLIP") && std::string(std::getenv("HANDREC_GL_FLIP")) == "0");
+    std::vector<unsigned char> px;
+    auto gl_show = [&](vr::VROverlayHandle_t h, glt::GLuint* tex, int& k, const std::string& path) -> bool {
+        int w = 0, hh = 0;
+        if (!glt::read_rgba(path, w, hh, px)) {
+            say("error picture file %s", path.c_str());
+            return false;
+        }
+        k = 1 - k;                                   // alternate textures: never rewrite the one SteamVR shows
+        gl.upload(tex[k], w, hh, px.data());
+        vr::Texture_t t{reinterpret_cast<void*>(uintptr_t(tex[k])), vr::TextureType_OpenGL, vr::ColorSpace_Auto};
+        if (flip) {
+            vr::VRTextureBounds_t b{0.f, 1.f, 1.f, 0.f};
+            ov->SetOverlayTextureBounds(h, &b);
+        }
+        const vr::EVROverlayError e = ov->SetOverlayTexture(h, &t);
+        if (e != vr::VROverlayError_None) say("error overlay texture: %s", ov->GetOverlayErrorNameFromEnum(e));
+        return e == vr::VROverlayError_None;
+    };
+    auto is_raw = [&](const std::string& p) { return use_gl && p.size() > 5 && p.compare(p.size() - 5, 5, ".rgba") == 0; };
     say("ready");
+    if (use_gl) say("gl 1");
+    else say("gl 0 %s", gl.why.empty() ? "off" : gl.why.c_str());
     say("worn %d", vr::VRSystem()->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd) ==
                            vr::k_EDeviceActivityLevel_UserInteraction ? 1 : 0);
 
@@ -305,7 +340,9 @@ int main(int argc, char** argv) {
             }
             if (!have) break;
             const handrec::Command c = handrec::parse(line);
-            if (c.verb == "menu" && !c.arg.empty()) {
+            if (c.verb == "menu" && is_raw(c.arg)) {
+                gl_show(dash, dash_tex, dash_k, c.arg);      // in place: the tab never blinks
+            } else if (c.verb == "menu" && !c.arg.empty()) {
                 // The SDK has no overlay-relative placement any more: copy the tab's own pose, if SteamVR gives it.
                 vr::ETrackingUniverseOrigin org = vr::TrackingUniverseStanding;
                 vr::HmdMatrix34_t dm{};
@@ -405,7 +442,12 @@ int main(int argc, char** argv) {
                         for (auto h : cards) ov->SetOverlayTransformAbsolute(h, vr::TrackingUniverseStanding, &t);
                     }
                 }
-                if (placer.placed && card_new) {
+                if (placer.placed && card_new && is_raw(card_file)) {
+                    // One overlay, its texture replaced in place: no swap, no blink, no stacked cards.
+                    if (gl_show(cards[front], card_tex, card_k, card_file) && !ov->IsOverlayVisible(cards[front]))
+                        ov->ShowOverlay(cards[front]);
+                    card_new = false;
+                } else if (placer.placed && card_new) {
                     const int back = 1 - front;
                     const bool any = ov->IsOverlayVisible(cards[front]);
                     const vr::EVROverlayError fe = ov->SetOverlayFromFile(cards[back], card_file.c_str());

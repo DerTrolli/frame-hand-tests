@@ -157,3 +157,26 @@ class Canvas:
                     chunk(b"IDAT", zlib.compress(b"".join(rows), level)) + chunk(b"IEND", b""))
         os.replace(tmp, path)
         return path
+
+    def rgba(self, path, radius=0):
+        """Raw picture for the panel's GL path: uint32 w, h (little-endian) + RGBA rows, top row first. Rounded
+        corners are transparent when radius > 0."""
+        r, row = int(radius), self.w * 3
+        corner = _corner_alpha(r) if r > 0 else []
+        out = bytearray(struct.pack("<II", self.w, self.h))
+        full = b"\xff" * self.w
+        for y in range(self.h):
+            a = bytearray(full)
+            cy = (y if y < r else (self.h - 1 - y if y >= self.h - r else None)) if r > 0 else None
+            if cy is not None:
+                a[0:r] = corner[cy]
+                a[self.w - r:] = corner[cy][::-1]
+            rgb = self.px[y * row:(y + 1) * row]
+            px = bytearray(self.w * 4)
+            px[0::4], px[1::4], px[2::4], px[3::4] = rgb[0::3], rgb[1::3], rgb[2::3], a
+            out += px
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(out)
+        os.replace(tmp, path)
+        return path
