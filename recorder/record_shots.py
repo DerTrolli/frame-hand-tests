@@ -159,7 +159,7 @@ SHAPE_MOVES = (("Make a fist. Backs facing you.",
                 "Thumbs up.",
                 "Open your hands. Palms facing you."))
 BRIEF = ("Start with your hands behind your back. Keep each hand shape until I name a new one. "
-         "The edge means the edge of your view. A high beep means next, two low beeps mean done.")
+         "A high beep means next, two low beeps mean done. Say pause to rest, or stop to end, at any time.")
 # User (Dec 15 20:39-20:41): "relaxed" and "to the sides" were unclear (read as beside the head), and the loose-hand
 # takes were too long. Short, simple moves; "outside your view" only where the hands really leave it.
 BEYOND_MOVES = (("Reach forward. Arms almost straight. Palms down.",
@@ -188,6 +188,7 @@ def cross_one_moves(hand):
 def crossed_moves(first):
     """Crossing at chest height only: crossed arms raised to the top edge were hard (Trolli, B3)."""
     # Trolli (B7): crossed arms can't swap which hand is on top in place. Uncross first, then cross the other way.
+    # Arms further out + crossing is tiring (Trolli, Dec 16): one crossing per part out there, a rest between parts.
     a, b = first.capitalize(), ("left" if first == "right" else "right").capitalize()
     return ((f"Cross your hands. {a} hand higher. Don't touch.",
              "Uncross. Each hand to its own side.",
@@ -195,8 +196,9 @@ def crossed_moves(first):
              "Uncross. Each hand to its own side."),
             ("Stretch your arms a bit further out.",
              f"Cross your hands. {a} hand higher.",
-             "Uncross. Each hand to its own side.",
-             f"Cross again. {b} hand higher.",
+             "Uncross. Each hand to its own side."),
+            ("Stretch your arms a bit further out.",
+             f"Cross your hands. {b} hand higher.",
              "Uncross. Each hand to its own side."))
 
 
@@ -242,19 +244,44 @@ PIECE_MAX_S = 60.0   # no piece is longer than this (tests): Dec 15 the 2-minute
 PARTS = {}   # take id -> ids of its parts (filled by take())
 
 
+TIRING = ("stretch", "reach forward", "further out", "arms almost straight", "cross your", "cross again", "cross them")
+
+
+def tiring(moves):
+    """Arms out or crossing (Trolli, Dec 16: exhausting for shoulders): a rest with "yes" follows the part."""
+    return any(w in m.lower() for m in moves for w in TIRING)
+
+
+SHAPE_WORDS = re.compile(r"palm|backs? facing|back of|fist|pinch|point|thumb", re.I)
+
+
+def shape_now(moves, shape):
+    """The hand shape named last (its sentences only), said again when a part starts after a rest."""
+    for m in moves:
+        hit = [x.strip() for x in re.split(r"(?<=\.)\s+", m) if SHAPE_WORDS.search(x)]
+        if hit:
+            shape = " ".join(hit)
+    return shape
+
+
 def take(tid, title, hands, first, intro, pose, moves, extra, one_hand=False, where=None):
     """SWEEPS rows for one staged take, one row per part (ids tid_1, tid_2, ... when cut, else tid)."""
     pieces = [[m] if isinstance(m, str) else list(m) for m in moves]
-    n, rows = len(pieces), []
+    n, rows, rest_before, shape = len(pieces), [], False, shape_now([intro], intro)
     for k, ms in enumerate(pieces, 1):
         pid = tid if n == 1 else f"{tid}_{k}"
-        sc = staged(first, pose, ms, one_hand, where, header=k == 1)
-        say = f"{intro} {staged_setup(first, pose, one_hand, where)}" if k == 1 else ""
+        fresh = k == 1 or rest_before     # after a tiring part the hands go down: start again, first hand alone
+        sc = staged(first, pose, ms, one_hand, where, header=fresh)
+        setup = staged_setup(first, pose, one_hand, where)
+        say = f"{intro} {setup}" if k == 1 else f"Next part. {shape} {setup}" if fresh else ""
         ex = dict(extra, **({"part": k, "parts": n, "take": tid} if n > 1 else {}))
-        if k > 1:       # hands already up: training carries each hand's side over from the piece before
+        if not fresh:   # hands already up: training carries each hand's side over from the piece before
             ex["continues"] = rows[-1][0]
+            rows[-1][7]["then_continues"] = True
+        ex["rest"] = rest_before = tiring(ms)
+        shape = shape_now(ms, shape)
         rows.append((pid, title + (f" ({k}/{n})" if n > 1 else ""), 0, hands,
-                     None if one_hand or k > 1 else first, say, sc, ex))
+                     None if one_hand or not fresh else first, say, sc, ex))
     PARTS[tid] = [r[0] for r in rows]
     return rows
 
@@ -396,8 +423,12 @@ def continues(shot):
 
 
 def more_follow(shot):
-    ex = shot.get("extra", {})
-    return ex.get("part", 1) < ex.get("parts", 1)
+    """Another part follows at once, hands still up (not after a rest)."""
+    return bool(shot.get("extra", {}).get("then_continues"))
+
+
+def needs_rest(shot):
+    return bool(shot.get("extra", {}).get("rest"))
 
 
 REF = dict(id="ref", text="Hands down, out of view. Keep still.",
@@ -441,7 +472,8 @@ BUSY_PHRASE = ("Another app is using a lot of the headset's power. Please close 
                "steady picture.")
 CAMERA_LOST = "The cameras paused. Look around a little. I'll wait."     # no "standby": read as a false alarm (B3)
 CAMERA_BACK = "The cameras are back. We'll do that take again."
-PHRASES = (BRIEF, "Ready? Say yes.", "Say yes when you're ready. Or say next to skip.", "Stopped. What was recorded is kept.", BUSY_PHRASE, "3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
+PHRASES = (BRIEF, "Ready? Say yes.", "Paused. Hands down and rest. We do this part again.",
+           "Hands down. Rest your arms for a moment.", "Take your time. Say yes when you're ready.", "Say yes when you're ready. Or say next to skip.", "Stopped. What was recorded is kept.", BUSY_PHRASE, "3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
            "That was the last shot. Thank you.", "Once more, please.", "Look straight ahead. Both hands down, out of view.",
            "Group done.", "Hold still.", CAMERA_LOST, CAMERA_BACK,
            "The cameras did not come back. The recording stops here. What was recorded is kept.",
@@ -745,6 +777,8 @@ class Session:
         self.sdir, self.light, self.shots, self.recv, self.comp, self.roles = sdir, light, shots, recv, comp, roles
         self.i, self.phase, self.done, self.quiet = 0, "ready", 0, quiet
         self.abort = False      # "stop" said at any time (voice commands)
+        self.pause_req = False  # "pause" said: cut the take, rest, then redo it after "yes" (Trolli, Dec 16)
+        self.resting = False    # the card shows "rest your arms" while asking
         self.ref, self.templates, self.last = None, {}, None
         self.kept, self.retakes = [], 0
         self.expect_cameras, self.group, self.attempt, self.no_hand_streak = expect_cameras, group, 0, 0
@@ -813,13 +847,14 @@ class Session:
     def speak(self, text):
         """Our own voice; a voice-command listener ignores words meanwhile (its "Say yes" must not count)."""
         lis = getattr(self, "listener", None)
+        guard = any(w in (text or "").lower() for w in ("stop", "pause"))   # "Say stop or pause any time."
         if lis:
-            lis.speaking(True)
+            lis.speaking(True, guard=guard)
         try:
             return rp.speak(text)
         finally:
             if lis:
-                lis.speaking(False)
+                lis.speaking(False, guard=guard)
 
     def read_wait(self, text):
         """Without voice but with someone reading the card (--read-pace): as long as saying it would take. Dec 15 B2
@@ -847,7 +882,7 @@ class Session:
                   text=text, step=getattr(self, "step", None),
                   part=s and s.get("extra", {}).get("part"), parts=s and s.get("extra", {}).get("parts"),
                   piece=bool(s and continues(s)), says=len(script_texts(s.get("script") or [])) if s else 0,
-                  more=bool(s and more_follow(s)), targets=self.targets_now(s))
+                  more=bool(s and more_follow(s)), targets=self.targets_now(s), rest=getattr(self, "resting", False))
         tmp = os.path.join(self.sdir, "status.json.tmp")
         with open(tmp, "w") as f:
             json.dump(st, f, indent=1)
@@ -883,6 +918,31 @@ class Session:
     ASK = "Ready? Say yes."
     ASK_AGAIN = "Say yes when you're ready. Or say next to skip."
     ASK_TRIES, ASK_WAIT_S = 6, 20.0
+    ASK_REST = "Take your time. Say yes when you're ready."
+
+    def cutting(self):
+        return self.abort or getattr(self, "pause_req", False)
+
+    PAUSED = "Paused. Hands down and rest. We do this part again."
+    REST = "Hands down. Rest your arms for a moment."
+
+    def first_piece(self, i):
+        while i > 0 and continues(self.shots[i]):
+            i -= 1
+        return i
+
+    def paused(self):
+        """After "pause": the cut clip is set aside, and the take starts again from its first part after "yes"."""
+        self.pause_req = False
+        rp.unmute()
+        self.i = self.first_piece(self.i)
+        self.manifest.setdefault("voice_commands", []).append(
+            dict(shot=self.shots[self.i]["id"], word="pause", time=round(time.time(), 1)))
+        rp.write_manifest(self.sdir, self.manifest)
+        self.phase = "paused"
+        self.status(self.PAUSED, final=False)
+        self.speak(self.PAUSED)
+        self.resting = True
 
     def ask_ready(self):
         """Voice start (Trolli, B3): after the instructions, ask and wait for "yes" (or "next", "again", "stop").
@@ -896,10 +956,17 @@ class Session:
             for k in range(self.ASK_TRIES):
                 end = time.time() + self.ASK_WAIT_S
                 w = lis.wait(0.25)
-                while w is None and not self.abort and time.time() < end:
+                while w is None and not self.abort and not getattr(self, "pause_req", False) and time.time() < end:
                     w = lis.wait(0.25)
                 if self.abort:
                     return "stop"
+                if getattr(self, "pause_req", False):          # nothing records now: just more time
+                    self.pause_req = False
+                    rp.unmute()
+                    self.resting = True
+                    self.status(self.ASK_REST, final=False)
+                    self.speak(self.ASK_REST)
+                    continue
                 if w:
                     print(f"heard: {w}", file=sys.stderr, flush=True)    # into recorder.log
                     self.manifest.setdefault("voice_commands", []).append(
@@ -933,7 +1000,7 @@ class Session:
         t0 = time.time()
         cues, k = s.get("cues") or [], 0
         try:
-            while time.time() - t0 < s["seconds"] and not self.cams_problem() and not self.abort:
+            while time.time() - t0 < s["seconds"] and not self.cams_problem() and not self.cutting():
                 while k < len(cues) and time.time() - t0 >= cues[k]["t"]:
                     self.cue = k
                     self.status(f"{s['id']}: cue {k}", final=False)
@@ -967,7 +1034,7 @@ class Session:
         t0, done, k = time.time(), [], 0
         try:
             for step in s["script"]:
-                if self.cams_problem() or self.abort:
+                if self.cams_problem() or self.cutting():
                     break
                 if step[0] == "say":
                     self.cue = k
@@ -979,7 +1046,7 @@ class Session:
                         self.speak(step[1])
                 elif step[0] == "wait":
                     end = time.time() + step[1] * scale
-                    while time.time() < end and not self.abort:     # "stop" cuts the clip at once
+                    while time.time() < end and not self.cutting():     # "stop"/"pause" cut the clip at once
                         time.sleep(0.05)
                 elif step[0] == "count":
                     self.step = "count"
@@ -1005,7 +1072,7 @@ class Session:
         if self.phase != "saving":
             self.phase = "saving"
             self.status(f"{s['id']}: saving", final=False)
-        if self.abort:          # "stop": keep the clip as it is, no checks or previews (B5: stop took 25 s)
+        if self.cutting():      # "stop"/"pause": the clip as it is, no checks or previews (B5: stop took 25 s)
             self.last = dict(res=res, grids={}, checks=[], ok=None)
             return f"Shot {s['id']}: stopped"
         frames = clip_frames(pdir, pairs=12 if is_sweep(s) else 4) if sum(res["counts"].values()) else {}
@@ -1129,9 +1196,16 @@ class Session:
             self.status(self.announce())
             return "finished"
         piece = continues(self.shots[self.i])
+        tired = (not piece and self.i > 0 and needs_rest(self.shots[self.i - 1])
+                 and self.shots[self.i - 1]["id"] in self.kept)
+        if tired:                       # Trolli (Dec 16): arms out and crossing are tiring: a break, then "yes"
+            self.resting = True
         self.status(self.announce())
+        if tired and self.start_mode == "voice" and getattr(self, "listener", None):
+            self.speak(self.REST)
         if not piece and self.start_mode == "voice" and getattr(self, "listener", None):
             w = self.ask_ready()
+            self.resting = False
             if w == "stop":
                 return "stopped"
             if w == "again":            # say the instructions once more
@@ -1153,10 +1227,17 @@ class Session:
                 self.last_ready = self.wait_ready(self.shots[self.i], sleep=sleep)
         if self.abort:
             return "stopped"
+        if getattr(self, "pause_req", False):   # "pause" during the instructions: nothing recorded yet
+            self.paused()
+            return "next"
         self.status(self.record(auto=True))
         if self.abort:                  # the cut take is kept as it is (keep it: it is real data up to the stop)
             self.keep()
             return "stopped"
+        if getattr(self, "pause_req", False):   # the cut clip is set aside (still data); the take starts again after "yes"
+            self.set_aside("voice: pause")
+            self.paused()
+            return "next"
         s, L = self.shots[self.i], self.last
         why = self.cams_problem()
         if why:                         # standby or lost cameras: the take is set aside and done again

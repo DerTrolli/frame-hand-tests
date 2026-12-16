@@ -48,6 +48,22 @@ class Image:
         if len(self.data) != w * h * 3:
             raise ValueError(f"{path}: size does not match")
 
+    def scaled(self, size):
+        """A size x size copy (nearest pixel): pose thumbnails on the card."""
+        out = Image.__new__(Image)
+        out.w = out.h = size
+        rows = []
+        xs = [min(self.w - 1, x * self.w // size) for x in range(size)]
+        for y in range(size):
+            sy = min(self.h - 1, y * self.h // size) * self.w
+            row = bytearray(size * 3)
+            for k, sx in enumerate(xs):
+                o = (sy + sx) * 3
+                row[k * 3:k * 3 + 3] = self.data[o:o + 3]
+            rows.append(bytes(row))
+        out.data = b"".join(rows)
+        return out
+
 
 def _corner_alpha(r):
     """Alpha rows for a rounded corner of radius r (top-left), anti-aliased: row y -> bytes of r values."""

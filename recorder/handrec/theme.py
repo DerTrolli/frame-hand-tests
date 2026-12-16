@@ -38,6 +38,7 @@ STYLES = {
     "btn_red_sub": (FONT_REGULAR, 22, TEXT, RED),
     "card_meta": (FONT_REGULAR, 28, DIM, BG),
     "card_head": (FONT_BOLD, 44, TEXT, BG),
+    "card_head_s": (FONT_BOLD, 36, TEXT, BG),        # a long title next to a wide badge: smaller, never cut
     "card_text": (FONT_REGULAR, 38, TEXT, BG),       # the instruction outranks the meta line
     "card_small": (FONT_REGULAR, 28, TEXT, BG),      # long texts (brief): never under 28 px in VR
     "bar_wait": (FONT_BOLD, 40, TEXT, CARD),
@@ -48,6 +49,8 @@ STYLES = {
     "pic": (FONT_REGULAR, 24, DIM, PANEL),
     "dot_l": (FONT_BOLD, 30, TEXT, BLUE),
     "dot_r": (FONT_BOLD, 30, INK, ACCENT),
+    "dot_l_s": (FONT_BOLD, 18, TEXT, BLUE),     # small dots (arms out): the letter's box must fit in the circle
+    "dot_r_s": (FONT_BOLD, 18, INK, ACCENT),
     "clock_rec": (FONT_REGULAR, 28, TEXT, RED),
     "clock_wait": (FONT_REGULAR, 28, DIM, CARD),
     "clock_count": (FONT_REGULAR, 28, INK, ACCENT),

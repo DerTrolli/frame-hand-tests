@@ -264,7 +264,7 @@ int main(int argc, char** argv) {
         ov->SetOverlaySortOrder(cover, 20);
     }
     int cover_said = 0;
-    std::string dash_pending, kb_person;
+    std::string dash_pending, kb_person, kb_cur;
     int dash_load_in = -1, cover_hide_in = -1;
     // Keys carry our process id: a card left by another copy of the helper can never block ours, and we can tell.
     {
@@ -394,6 +394,7 @@ int main(int argc, char** argv) {
                 const size_t sp = c.arg.find(' ');
                 kb_person = c.arg.substr(0, sp);
                 const std::string cur = sp == std::string::npos ? "" : c.arg.substr(sp + 1);
+                kb_cur = cur;
                 const vr::EVROverlayError ke = ov->ShowKeyboardForOverlay(
                     dash, vr::k_EGamepadTextInputModeNormal, vr::k_EGamepadTextInputLineModeSingleLine,
                     vr::KeyboardFlag_Modal, "Name for this person", 20, cur.c_str(), 0);
@@ -498,15 +499,26 @@ int main(int argc, char** argv) {
         }
         vr::VREvent_t ev{};
         while (ov->PollNextOverlayEvent(dash, &ev, sizeof ev)) {
-            if (ev.eventType == vr::VREvent_KeyboardDone && !kb_person.empty()) {
+            // Done, Enter, or the "Search" key the keyboard showed the first time (Trolli, Dec 16: the name was
+            // lost) all save the name. Closing it keeps what was typed too, unless nothing changed.
+            const bool enter = ev.eventType == vr::VREvent_KeyboardCharInput &&
+                               (ev.data.keyboard.cNewInput[0] == '\n' || ev.data.keyboard.cNewInput[0] == '\r');
+            if ((ev.eventType == vr::VREvent_KeyboardDone || enter ||
+                 ev.eventType == vr::VREvent_KeyboardClosed) && !kb_person.empty()) {
                 char text[64] = {0};
                 ov->GetKeyboardText(text, sizeof text);
-                for (char* q = text; *q; ++q)
-                    if (*q == '\n' || *q == '\r') *q = ' ';
-                say("name %s %s", kb_person.c_str(), text);
-                kb_person.clear();
-            } else if (ev.eventType == vr::VREvent_KeyboardClosed && !kb_person.empty()) {
-                say("keyboard closed %s", kb_person.c_str());    // closed without Done: nothing saved
+                std::string t(text);
+                for (char& q : t)
+                    if (q == '\n' || q == '\r') q = ' ';
+                while (!t.empty() && t.back() == ' ') t.pop_back();
+                const char* how = ev.eventType == vr::VREvent_KeyboardDone ? "done" : enter ? "enter" : "closed";
+                if (ev.eventType == vr::VREvent_KeyboardClosed && t == kb_cur) {
+                    say("keyboard closed %s", kb_person.c_str());    // nothing typed: nothing to save
+                } else {
+                    say("name %s %s", kb_person.c_str(), t.c_str());
+                    say("keyboard %s %s", how, kb_person.c_str());
+                }
+                if (enter) ov->HideKeyboard();
                 kb_person.clear();
             }
             if (ev.eventType == vr::VREvent_MouseButtonDown && ev.data.mouse.button == vr::VRMouseButton_Left)

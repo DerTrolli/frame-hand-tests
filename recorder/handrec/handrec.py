@@ -66,7 +66,7 @@ PROMPT_S = 6.0                                               # per shot on top o
 
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
-    DEFAULTS = dict(start="hand", pause=2.0, voice=True, room=0, keepawake=True, card="near", names={},
+    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, keepawake=True, card="near", names={},
                     compress=True, delete_raw=False)   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
@@ -74,7 +74,10 @@ class Settings:
         self.v = dict(self.DEFAULTS)
         self.over = {}        # this run only (command line): read first, never written to the file
         try:
-            self.v.update({k: v for k, v in json.load(open(self.path)).items() if k in self.DEFAULTS})
+            saved = json.load(open(self.path))
+            if saved.get("version", 1) < 2:     # v1 files froze start="hand" (the old default): voice now
+                saved.pop("start", None)
+            self.v.update({k: v for k, v in saved.items() if k in self.DEFAULTS})
         except (OSError, ValueError):
             pass
 
@@ -293,6 +296,24 @@ class Assets:
         if style not in self.fonts:
             self.fonts[style] = Font(self.folder, style)
         return self.fonts[style]
+
+    def real_pose(self, shot_id):
+        """A picture from a recording (not the kit's drawn stand-in, whose text is unreadable when small), or None."""
+        real = self.__dict__.setdefault("real", {})
+        if shot_id not in real:
+            real[shot_id] = False
+            for root in (self.private, self.folder):
+                if root and os.path.isfile(os.path.join(root, "poses", shot_id + ".rgb")):
+                    if root == self.private:            # Trolli's own hand-picked pictures
+                        real[shot_id] = True
+                    else:                               # the kit: index.json names the recording, None = stand-in
+                        try:
+                            with open(os.path.join(root, "poses", "index.json")) as f:
+                                real[shot_id] = bool(json.load(f).get(shot_id))
+                        except (OSError, ValueError):
+                            pass
+                    break
+        return self.pose(shot_id) if real[shot_id] else None
 
     def pose(self, shot_id):
         if shot_id not in self.pics:
@@ -602,8 +623,8 @@ class App:
         cv.text(f, 60, y, "Each shot starts")
         for (bid, x, yy, w, h), (k, t, sub) in zip(row(["set:start:voice", "set:start:hand", "set:start:timer"], 60,
                                                        y + 34, 1160, 110),
-                                                   [("voice", "When you say yes", "also: next, again, stop"),
-                                                    ("hand", "When the pose is held still", "like the eye calibration"),
+                                                   [("voice", "When you say yes", "also: next, pause, stop"),
+                                                    ("hand", "When you hold still", "like the eye calibration"),
                                                     ("timer", "After a short pause", "no waiting")]):
             out.append((bid, x, yy, w, h, t, sub, "on" if self.settings["start"] == k else "normal"))
         y += 170
@@ -626,10 +647,17 @@ class App:
     def screen_person(self, cv):
         # Trolli (Dec 16): "P" was unclear; names help to tell people apart. Names stay in this headset's settings;
         # recordings only ever get the number (p1, p2, ...).
-        sub = ("Now pick the person to name. The keyboard opens." if getattr(self, "naming", False) else
-               "Pick a person. Keep the same one in every room. Names stay on this headset, recordings only get "
-               "the number.")
-        y = self.header(cv, "Who is recording?", sub)
+        naming = getattr(self, "naming", False)
+        # Trolli (Dec 16): "Give a name" looked like it did nothing, and the pre-marked first person read as "this one
+        # gets the name". So: nothing is marked, and naming says plainly what to do next.
+        kb = getattr(self, "kb_for", None)
+        saved = getattr(self, "name_saved", None)
+        sub = (f"Type the name for Person {kb[1:]}, then press Done or Enter." if kb and not naming else
+               "Tap the person who gets the name. A keyboard opens." if naming else
+               f"Saved: {saved}. Tap your person to go on." if saved else
+               "Tap your person to go on. Keep the same one in every room. To add a name, tap Give a name first.")
+        y = self.header(cv, "Tap a person to name" if naming else f"Name Person {kb[1:]}" if kb else
+                        "Who is recording?", sub)
         names = self.settings["names"] or {}
         counts = {}
         for _, _, man in sessions(self.root):
@@ -642,8 +670,8 @@ class App:
             label = f"Person {i + 1}"
             name = names.get(p)
             out.append((f"person:{p}", x, yy, 216, 150, name[:12] if name else label,
-                        (label + " · " if name else "") + (f"{n} groups" if n else "new"),
-                        "on" if p == self.person else "normal"))
+                        "tap to name" if naming else (label + " · " if name else "") + (f"{n} groups" if n else "new"),
+                        "on" if kb == p else "normal"))       # only the person being named is marked
         out.append(("name_person", 820, 660, 400, 90, "Cancel naming" if getattr(self, "naming", False)
                     else "Give a name", "", "on" if getattr(self, "naming", False) else "normal"))
         return out
@@ -673,7 +701,6 @@ class App:
         cv.text(self.a.font("dim"), 640, y - 260, "Position")
         for bid, x, yy, w, h in row([f"pos:{p}" for p in POSITIONS], 640, y - 226, 580, 80):
             out.append((bid, x, yy, w, h, bid[4:].capitalize(), "", "on" if bid[4:] == self.position else "normal"))
-        out.append(("person", 60, 680, 300, 90, "Back"))
         out.append(("consent", 920, 680, 300, 90, "Next", "", "on" if self.place_ready() else "normal"))
         return out
 
@@ -684,8 +711,7 @@ class App:
         y = self.header(cv, "Before we start")
         y = cv.paragraph(self.a.font("body"), 60, y, texts.CONSENT, theme.MENU_W - 120, gap=1.45)
         cv.text(self.a.font("dim"), 60, y + 10, self.who())
-        return [("place", 60, 660, 300, 100, "Back"),
-                ("agree", 800, 640, 420, 120, "I agree", "and want to record", "on")]
+        return [("agree", 800, 640, 420, 120, "I agree", "and want to record", "on")]
 
     def screen_groups(self, cv):
         sel = [g for g, _, _ in rs.GROUPS if g in self.selected]
@@ -701,26 +727,27 @@ class App:
             res = self.results.get(g)
             sub = f"{len(ids)} shots · {fmt_min(group_minutes(g))}"
             if g in self.focus:
-                sub = "Focus · " + sub
+                sub = "Needed · " + sub
             if res:
                 sub = f"done · {res[0]} of {res[1]} kept"
             kind = "on" if g in self.selected else "done" if res else "normal"
             out.append((f"group:{g}", x, yy, 275, th, f"{g}. {title}", sub, kind))
         if self.focus:
-            out.append(("sel:focus", 60, 580, 270, 80, "Focus groups"))
+            out.append(("sel:focus", 60, 580, 270, 80, "Most needed"))
         else:
             out.append(("sel:short", 60, 580, 270, 80, "Groups 1-5"))
         out.append(("sel:all", 350, 580, 200, 80, "All"))
         out.append(("sel:none", 570, 580, 200, 80, "None"))
-        out.append(("done" if self.results else "consent", 60, 690, 300, 80, "Finish" if self.results else "Back"))
+        if self.results:            # Back is in the top right; Finish only once something was recorded
+            out.append(("done", 60, 690, 300, 80, "Finish"))
         if sel:
             out.append(("go", 800, 580, 420, 190, "Start", f"{len(sel)} group{'' if len(sel) == 1 else 's'} · about {fmt_min(mins)}", "on"))
         return out
 
     def screen_running(self, cv):
-        self.header(cv, "Recording", "Follow the voice and the card in front of you. The hand tracking is off "
-                                     "until the groups are done.")
-        cv.text(self.a.font("dim"), 60, 640, "Stop from a PC or phone over SSH: handrec.py stop")
+        self.header(cv, "Recording", "Follow the voice and the card in front of you. Hand tracking is paused "
+                                     "while we record, and comes back by itself.")
+        cv.text(self.a.font("body"), 60, 600, 'Say "pause" to rest, or "stop" to end, at any time.')
         return []
 
     def screen_done(self, cv):
@@ -816,7 +843,13 @@ class App:
             cv.rect(rx, ry, rw, rh, theme.FRAME)
         cv.rect(fx + fs // 2 - 1, fy + fs // 2 - 14, 2, 28, theme.LINE)
         cv.rect(fx + fs // 2 - 14, fy + fs // 2 - 1, 28, 2, theme.LINE)
-        targets = self.anim_targets(st.get("targets") or {}, now)
+        # Gliding dots only with GL pictures: with files every in-between position reloads the whole card (Trolli,
+        # Dec 16: "every position the circles take is one flicker").
+        raw = st.get("targets") or {}
+        route = st.get("route")
+        if route:       # the preview: the whole take's path as small dots, so the moves are seen before they start
+            self.draw_route(cv, route, fx, fy, fs)
+        targets = self.anim_targets(raw, now) if getattr(self, "gl", False) else raw
         hidden = [h for h in ("left", "right") if h not in targets and h in (st.get("hands") or {})]
         pts, dd = {}, {}
         for hand, t in targets.items():
@@ -842,13 +875,50 @@ class App:
             col, style = (theme.BLUE, "dot_l") if hand == "left" else (theme.ACCENT, "dot_r")
             cv.rect(px - d // 2 - 3, py - d // 2 - 3, d + 6, d + 6, theme.PANEL, radius=d // 2 + 3)   # ring
             cv.rect(px - d // 2, py - d // 2, d, d, col, radius=d // 2)
-            f = self.a.font(style)
+            f = self.a.font(style if d >= 46 else style + "_s")    # the letter's box always fits inside the dot
             cv.text(f, px, py - f.h // 2, "L" if hand == "left" else "R", anchor="c")
         if hidden:
             cv.text(self.a.font("pic"), x + size // 2, y + size - 26, "Both hands behind your back" if len(hidden) == 2
                     else f"{hidden[0].capitalize()} hand behind your back", anchor="c")
         elif st.get("shot") == "ref" or not st.get("hands"):
             cv.text(self.a.font("pic"), x + size // 2, y + size - 26, "No hands in view", anchor="c")
+
+    PREVIEW_STEP_S = 1.6
+    THUMB = 170
+
+    def draw_route(self, cv, route, fx, fy, fs):
+        """Each hand's path through the take as a dotted line in its colour, dimmed (a preview, not a target)."""
+        for hand, col in (("left", theme.BLUE), ("right", theme.ACCENT)):
+            dim = tuple((c + p) // 2 for c, p in zip(col, theme.PANEL))
+            pts = [(fx + min(max(t[hand][0], -0.02), 1.02) * fs, fy + min(max(t[hand][1], -0.02), 1.02) * fs)
+                   for t in route if hand in t]
+            for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+                n = max(1, int(((bx - ax) ** 2 + (by - ay) ** 2) ** 0.5 // 16))
+                for k in range(n + 1):
+                    px, py = ax + (bx - ax) * k / n, ay + (by - ay) * k / n
+                    cv.rect(int(px) - 3, int(py) - 3, 6, 6, dim, radius=3)
+            for px, py in pts:
+                cv.rect(int(px) - 7, int(py) - 7, 14, 14, dim, radius=7)
+
+    def previewing(self, st):
+        """Before a take starts (its instructions and the "yes" question): show what is coming."""
+        st = st or {}
+        return (st.get("phase") in ("ready", "asking") and bool(st.get("staged")) and not st.get("piece")
+                and (st.get("shot") or "ref") != "ref" and not st.get("alert"))
+
+    SHAPE_POSES = {"PALMS": "both_palms", "BACKS": "both_backs", "FISTS": "both_fists", "PALMS DOWN": "both_sweep_beyond",
+                   "PALM": "{s}_palm", "BACK": "{s}_back", "FIST": "{s}_fist_back", "PINCH": "{s}_pinch",
+                   "POINT": "{s}_point", "THUMB UP": "{s}_thumb_up"}
+
+    def shape_picture(self, st, badge):
+        """The hand shape for the preview: the take's own picture, else one for its badge (stand-ins are fine)."""
+        shot = st.get("shot") or ""
+        take = re.sub(r"_\d+$", "", shot)
+        img = self.a.real_pose(take) if take != shot else None
+        if img is None and badge in self.SHAPE_POSES:
+            side = "l" if set((st.get("hands") or {})) == {"left"} else "r"
+            img = self.a.real_pose(self.SHAPE_POSES[badge].format(s=side))
+        return img or self.a.real_pose(shot)
 
     @staticmethod
     def progress(st):
@@ -875,13 +945,23 @@ class App:
         shot = st.get("shot") or "ref"
         phase = st.get("phase")
         alert = st.get("alert")
-        if phase in self.ENDINGS or phase == "camera_lost" or alert:    # no hand guide on a stop or problem
+        if phase in self.ENDINGS + ("paused",) or phase == "camera_lost" or alert:   # no hand guide: stop, rest
             st = dict(st, targets=None, start_targets=None, hands={}, cues=None, cue=None)
         if phase == "camera_lost" and not alert:
             alert = ("Cameras stopped", rs.CAMERA_LOST, "Waiting for the cameras")
         piece = st.get("piece") and phase in ("ready", "recording", "saving")
         more = st.get("more") and phase in ("saving", "recorded", "kept")      # another piece follows at once
+        preview = self.previewing(st)
+        if preview:     # before the take: its route, and with GL the dots walk it (Trolli, Dec 16: show it first)
+            sh = next((x for x in rs.SHOTS if x["id"] == shot), {})
+            route = sh.get("targets") or []
+            if route:
+                st = dict(st, route=route)
+                if getattr(self, "gl", False):
+                    st["targets"] = route[int((now or 0) / self.PREVIEW_STEP_S) % len(route)]
         frames = [] if (st.get("targets") or st.get("staged") or shot == "ref") else self.a.pose_frames(shot)
+        if frames and not getattr(self, "gl", False):
+            frames = frames[:1]         # files: one still picture (each change reloads the card: flicker)
         img = frames[int((now or 0) / self.FRAME_S) % len(frames)] if frames else None
         if img:
             cv.image(img, 40, 46)
@@ -911,14 +991,15 @@ class App:
             head = st.get("head") or "Please wait"
         elif phase == "stopped":
             head = "Stopped"
+        elif phase == "paused":
+            head = "Paused"
         elif phase in ("finished", "ended"):
             head = "Group done"
-        elif phase == "asking":
-            head = 'Ready? Say "yes"'         # straight quotes: the font has no curly ones (B4 showed "?")
         if alert:
             head = alert[0]
         hy = 34 + (mf.h + 4) + 20
-        badge = (self.badge(hands, self.said(st)) if phase not in ("intro", "brief", "note", "starting") + self.ENDINGS
+        badge = (self.badge(hands, self.said(st)) if phase not in ("intro", "brief", "note", "starting", "paused")
+                 + self.ENDINGS
                  and shot != "ref" else None)
         if badge and not alert:    # PALM / BACK at a glance (Trolli, B6)
             bf = self.a.font("dot_r" if badge.startswith("PALM") else "dot_l")   # text drawn on the pill's colour
@@ -926,7 +1007,10 @@ class App:
             cv.rect(x + mw - bw_, hy - 4, bw_, bf.h + 16, theme.ACCENT if badge.startswith("PALM") else theme.BLUE,
                     radius=(bf.h + 16) // 2)
             cv.text(bf, x + mw - bw_ // 2, hy + 4, badge, anchor="c")
-            cv.text(self.a.font("card_head"), x, hy, head, max_w=mw - bw_ - 16)
+            hf = self.a.font("card_head")
+            if hf.width(head) > mw - bw_ - 16:
+                hf = self.a.font("card_head_s")
+            cv.text(hf, x, hy + (self.a.font("card_head").h - hf.h) // 2, head, max_w=mw - bw_ - 16)
         else:
             cv.text(self.a.font("card_head"), x, hy, head, max_w=mw)
         text = alert[1] if alert else st.get("instruction") or ""
@@ -940,6 +1024,8 @@ class App:
             text = "Saved. Hands down."
         elif phase == "stopped" and not alert:
             text = "What was recorded is kept."
+        elif phase == "paused" and not alert:
+            text = "Hands down and rest. We do this part again."
         elif phase in ("finished", "ended") and not alert:
             text = "Hands down. Well done."
         elif phase == "starting" and not alert:
@@ -951,45 +1037,66 @@ class App:
                 text = text[len(p)].upper() + text[len(p) + 1:]
         ty = hy + self.a.font("card_head").h + 20
         bx, by, bw, bh = 40, H - 120, W - 80, 80
+        thumb = None
+        if preview and not alert:       # the hand shape next to the words (stand-in until a picture exists)
+            thumb = (self.shape_picture(st, badge), ty + 4)     # right of the words, under the badge
         room = by - 16 - ty
+        tw = mw - (self.THUMB + 24 if thumb else 0)          # the words' width
         bullets = self.bullets(text, most=6 if phase == "brief" else 4) if phase != "note" else None
         name = re.sub(r" \(\d+/\d+\)$", "", st.get("title") or "").split(",")[0].lower()
         if bullets and len(bullets) > 1 and bullets[0].lower() in (head.lower(), name):
             bullets = bullets[1:]               # the title already says it (design review, full takes)
+        if bullets and len(bullets) > 1 and bullets[0].lower() == "next part":
+            bullets = bullets[1:]               # said, but the card has no room for it next to "Rest your arms first"
+        if st.get("rest") and phase == "asking" and not alert:      # after arms out / crossing (Trolli, Dec 16)
+            bullets = ["Rest your arms first"] + (bullets or self.bullets(text) or [])[:2]
         for style in ("card_text", "body", "card_small"):                   # long texts (setup, brief): smaller
             font = self.a.font(style)
             if bullets:
-                n = sum(len(font.wrap(b, mw - 40)) for b in bullets)
+                n = sum(len(font.wrap(b, tw - 40)) for b in bullets)
             else:
-                n = len(font.wrap(text, mw))
+                n = len(font.wrap(text, tw))
             if n * font.h * 1.25 <= room:
                 break
         if bullets:     # short points instead of a wall of text (Trolli, B6): one dot per sentence
             yy = ty
             for b in bullets:
-                wl = font.wrap(b, mw - 40)
+                wl = font.wrap(b, tw - 40)
                 if yy + font.h > by - 16:       # no room left: the rest is spoken anyway
                     break
                 cv.rect(x + 6, yy + font.h // 2 - 6, 12, 12, theme.DIM, radius=6)    # not orange: not a hand dot
                 for ln in wl:
                     if yy + font.h > by - 16:
                         break
-                    cv.text(font, x + 40, yy, ln, max_w=mw - 40)
+                    cv.text(font, x + 40, yy, ln, max_w=tw - 40)
                     yy += int(font.h * 1.25)
             lines = []
         else:
-            lines = font.wrap(text, mw)
+            lines = font.wrap(text, tw)
         fit = max(1, int(room // (font.h * 1.25)))
         if len(lines) > fit:                    # never into the bar: the rest is spoken anyway
             lines = lines[:fit - 1] + [lines[fit - 1].rstrip(" .,") + " …"]
         for k, ln in enumerate(lines):
             cv.text(font, x, ty + int(k * font.h * 1.25), ln, max_w=mw)
+        if thumb:
+            tx_, ty_ = x + mw - self.THUMB, thumb[1]
+            if thumb[0] is not None:
+                cv.image(thumb[0].scaled(self.THUMB), tx_, ty_)
+            else:
+                cv.rect(tx_, ty_, self.THUMB, self.THUMB, theme.PANEL, radius=12)     # no picture yet: the shape
+                pf = self.a.font("pic")      # drawn on the panel colour
+                words = (pf.wrap(badge, self.THUMB - 16) if badge else []) + ["picture soon"]
+                y0 = ty_ + (self.THUMB - len(words) * (pf.h + 4)) // 2
+                for k, wd in enumerate(words):
+                    cv.text(pf, tx_ + self.THUMB // 2, y0 + k * (pf.h + 4), wd, anchor="c", max_w=self.THUMB - 16)
+            cv.text(self.a.font("card_meta"), tx_ + self.THUMB // 2, ty_ + self.THUMB + 8, "Hand shape", anchor="c")
         step = st.get("step")
         bar = {"ready": ("bar_wait", theme.CARD, "Hold still · next part" if piece else
                          "Hands down, look ahead" if shot == "ref" else "Listen, then get ready"),
                "starting": ("bar_wait", theme.CARD, "Please wait"),
                "stopped": ("bar_wait", theme.CARD, "Stopped · saving"),
-               "asking": ("bar_count", theme.ACCENT, "Say: yes · next · again · stop"),
+               "asking": ("bar_count", theme.ACCENT, "Say \"yes\" · next · pause · stop"),
+               "paused": ("bar_wait", theme.CARD, "Paused · rest your arms"),
                "intro": ("bar_wait", theme.CARD, "Listen"),
                "brief": ("bar_wait", theme.CARD, "Listen, then we record"),
                "note": ("bar_wait", theme.CARD, st.get("bar") or "Working…"),
@@ -1104,6 +1211,7 @@ class App:
 
     # ---- input
     def click(self, x, y):
+        self.name_saved = None          # "Saved: <name>" shows until the next click
         for b in self.buttons:
             if b.hit(x, y):
                 log(f"click {x} {y} on {self.screen}: {b.id}")
@@ -1165,6 +1273,7 @@ class App:
             self.show()
         elif kind == "person" and arg and getattr(self, "naming", False):
             self.naming = False
+            self.kb_for = arg                   # the keyboard is open for this person (hint until it closes)
             self.panel.send(f"keyboard {arg} " + (self.settings["names"] or {}).get(arg, ""))
             self.show()
         elif bid == "person" or kind == "person":
@@ -1414,8 +1523,10 @@ class App:
                 shown = time.time()
             elif (self.presence_check() or time.time() - shown >= self.clock_s() or   # the clock ticks: never frozen
                   (getattr(self, "animating", False) and time.time() - shown >= 0.12) or  # dots glide
-                  (len(self.a.pose_frames(self.card_state.get("shot") or "ref")) > 1 and
-                   time.time() - shown >= self.FRAME_S)):                          # a moving pose plays
+                  (getattr(self, "gl", False) and self.previewing(self.card_state) and
+                   time.time() - shown >= 0.3) or                                  # the preview walks the route
+                  (getattr(self, "gl", False) and len(self.a.pose_frames(self.card_state.get("shot") or "ref")) > 1
+                   and time.time() - shown >= self.FRAME_S)):          # a moving pose plays (GL only: no flicker)
                 self.show_card(self.card_state, pos)
                 shown = time.time()
             time.sleep(0.1)
@@ -1441,7 +1552,13 @@ class App:
             return True
         if ev[0] == "click" and len(ev) == 3:
             self.click(int(ev[1]), int(ev[2]))
+        elif ev[0] == "keyboard" and len(ev) >= 3 and ev[1] in ("done", "enter", "closed", "shown"):
+            log("panel: " + " ".join(ev))
+            if ev[1] != "shown":
+                self.kb_for = None
+                self.show()
         elif ev[0] == "name" and len(ev) >= 2 and ev[1] in PERSONS:
+            self.kb_for = None
             names = dict(self.settings["names"] or {})
             text = " ".join(ev[2:]).strip()[:20]
             if text:
@@ -1449,6 +1566,7 @@ class App:
             else:
                 names.pop(ev[1], None)
             self.settings.set("names", names)
+            self.name_saved = text or None
             log(f"name for {ev[1]} set")          # the name itself stays out of the journal
             self.show()
         elif ev[0] == "gl":

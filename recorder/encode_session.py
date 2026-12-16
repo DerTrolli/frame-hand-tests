@@ -17,7 +17,7 @@ Codecs (measured Dec 15-16, frame-hand-tests PR 8):
   av1_crf35   software AV1 (SVT, preset 10): about 170-250x smaller; hand finder trained on it scores like raw.
               Default. On the Frame (1056-wide slam camera): --threads 1 = 46 fps at ~115% CPU, --threads 2 = 119 fps
               at ~280% CPU, 4 threads 142 fps at ~420% (SVT uses some helper threads beyond lp).
-  av1_crf30   the same, a bit larger and closer to raw.
+  av1_crf30, av1_crf25, av1_crf20   the same, larger and closer to raw.
   ffv1        lossless, about 2.8x smaller; for keeping exact copies.
   hevc_hw_qp22  the Frame's hardware HEVC encoder (bare .hevc stream). DO NOT USE: on the Frame (Dec 16) it ignored the
               QP and its pictures decoded wrong (PSNR 12 dB), probably a stride/alignment problem; the spot check refuses it.
@@ -41,6 +41,8 @@ VERSION = "1"
 CODECS = {
     "av1_crf35": ("mkv", ["-pix_fmt", "yuv420p", "-c:v", "libsvtav1", "-preset", "10", "-crf", "35"], "svt", False),
     "av1_crf30": ("mkv", ["-pix_fmt", "yuv420p", "-c:v", "libsvtav1", "-preset", "10", "-crf", "30"], "svt", False),
+    "av1_crf25": ("mkv", ["-pix_fmt", "yuv420p", "-c:v", "libsvtav1", "-preset", "10", "-crf", "25"], "svt", False),
+    "av1_crf20": ("mkv", ["-pix_fmt", "yuv420p", "-c:v", "libsvtav1", "-preset", "10", "-crf", "20"], "svt", False),
     "ffv1": ("mkv", ["-pix_fmt", "gray", "-c:v", "ffv1", "-level", "3", "-g", "1", "-slices", "4", "-slicecrc", "1"], "ff", True),
     # v4l2m2m gives no codec header, so the output must be a bare stream (Matroska fails and ffmpeg then hangs)
     "hevc_hw_qp22": ("hevc", ["-vf", "format=nv12", "-c:v", "hevc_v4l2m2m", "-qmin", "22", "-qmax", "22", "-b:v", "50M",

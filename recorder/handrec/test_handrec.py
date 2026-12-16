@@ -432,7 +432,7 @@ class Focus(unittest.TestCase):
             app.screen = "groups"
             app.draw_screen()
             b = {x.id: x for x in app.buttons}
-            self.assertTrue(b["group:4"].sub.startswith("Focus"))
+            self.assertTrue(b["group:4"].sub.startswith("Needed"))
             self.assertIn("sel:focus", b)
             app.act("sel:all")
             app.act("sel:focus")
@@ -676,8 +676,12 @@ class MovingPose(unittest.TestCase):
                               settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
                               tracker=lambda *_: None, tracker_on=True, is_installed=lambda t: False)
             st = dict(group="6", phase="ready", shot="both_clap", total=3, index=2, hands=BOTH_HANDS)
+            app.gl = True           # GL pictures change in place: the frames play
             pics = {bytes(app.draw_card(st, None, now=t * handrec.App.FRAME_S).px) for t in range(3)}
             self.assertEqual(len(pics), 3)
+            app.gl = False          # file pictures: one still picture (each change reloads the card: flicker)
+            pics = {bytes(app.draw_card(st, None, now=t * handrec.App.FRAME_S).px) for t in range(3)}
+            self.assertEqual(len(pics), 1)
 
 if __name__ == "__main__":
     unittest.main()

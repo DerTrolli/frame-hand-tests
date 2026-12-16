@@ -14,6 +14,7 @@ os.makedirs(os.path.join(OUT, ".rt"), exist_ok=True)
 app = H.App(H.Assets(H.assets_dir()), H.FakePanel(), os.path.join(OUT, ".root"), voice=False,
             settings=H.Settings(os.path.join(OUT, ".rt", "s.json")), mode=H.FakeMode(), tracker_on=True, is_installed=lambda t: False)
 app.person, app.place, app.light = "p1", "room1", "C"
+app.gl = os.environ.get("RENDER_GL", "1") == "1"     # GL pictures: gliding dots and the preview walk
 shots = {s["id"]: s for s in rs.SHOTS}
 index = []
 
@@ -61,7 +62,12 @@ for g in ("1", "2", "3", "4", "5", "6"):
                        piece=rs.continues(sh))
             more = rs.more_follow(sh)
             if not rs.continues(sh):
-                add("asking (voice start)", dict(st0, phase="asking", targets=sh.get("start_targets")))
+                prev = shots.get(ids[i - 1]) if i > 0 else None
+                tired = bool(prev and rs.needs_rest(prev))
+                add("asking" + (" after a tiring part (rest)" if tired else ""),
+                    dict(st0, phase="asking", targets=sh.get("start_targets"), rest=tired))
+                add("asking, preview +1.6 s", dict(st0, phase="asking", targets=sh.get("start_targets"),
+                                                    rest=tired), 1.6)
             add("ready / setup said", dict(st0, phase="ready", targets=sh.get("start_targets")))
             since = t
             for c in range(len(cues)):
@@ -98,6 +104,7 @@ st0 = dict(group="1", shot="quick_backs_1", total=7, index=4, kept=3, staged=Tru
            cues=[c["text"] for c in sh["cues"]], says=7, part=1, parts=2, targets=sh["targets"][2])
 fr.append(frame(td, 0, "camera lost", dict(st0, phase="camera_lost"), (1, 6), 1000.0))
 fr.append(frame(td, 1, "stopped", dict(st0, phase="stopped"), (1, 6), 1000.0))
+fr.append(frame(td, 3, "paused", dict(st0, phase="paused"), (1, 6), 1000.0))
 fr.append(frame(td, 2, "group finished", dict(st0, phase="finished", index=7), (1, 6), 1000.0))
 sheet(fr, os.path.join(OUT, "z_alerts.sheet.png"), "Alerts and endings")
 json.dump(index, open(os.path.join(OUT, "index.json"), "w"), indent=1)

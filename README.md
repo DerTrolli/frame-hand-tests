@@ -68,8 +68,9 @@ tools/setup_bench.sh                    # once: UmeFrame (pinned), ONNX Runtime,
 python3 bench/score.py --session ~/hand-poses/<session> --conf default.conf --conf tuned.conf
 ```
 
-The bench uses the model files the recorder copied from the headset (`<session>/device/models`), so it runs exactly
-what the headset runs. UmeTrack's models are CC BY-NC 4.0 and are never part of this repository.
+The bench uses the model files the headset ran. Older sessions hold a copy (`<session>/device/models`); newer ones
+list them by name and sha256 (`device/models.json`, ~115 MB less per session) and the bench finds the matching folder
+in `$FHT_MODELS`, `~/.local/share/frame-hand-tracking/models` or `~/hand-models/*`. UmeTrack's models are CC BY-NC 4.0 and are never part of this repository.
 
 ## Privacy
 

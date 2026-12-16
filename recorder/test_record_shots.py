@@ -363,13 +363,19 @@ class Pieces(unittest.TestCase):
             self.assertIn("hand in", rs.script_texts(ss[0]["script"])[0], tid)
             self.assertTrue(ss[0]["text"], tid)                      # the setup is said before piece 1
             for a, b in zip(ss, ss[1:]):
+                if rs.needs_rest(a):        # after a tiring part: hands down, rest, start again first hand alone
+                    self.assertFalse(rs.continues(b), b["id"])
+                    self.assertFalse(rs.more_follow(a), a["id"])
+                    self.assertTrue(b["text"].startswith("Next part."), b["id"])
+                    self.assertIn("hand in", rs.script_texts(b["script"])[0], b["id"])
+                    self.assertIn("count", [x[0] for x in b["script"]])
+                    continue
                 self.assertEqual(b["extra"]["continues"], a["id"])
+                self.assertTrue(rs.more_follow(a), a["id"])
                 self.assertEqual(b["text"], "")                       # later pieces start at once
                 self.assertNotIn("count", [x[0] for x in b["script"]])
                 self.assertEqual(b["start_targets"], a["targets"][-1])  # the dots start where the hands are
             self.assertFalse(rs.more_follow(ss[-1]))
-            if len(ss) > 1:
-                self.assertTrue(rs.more_follow(ss[0]))
 
     def test_group_ids_expand_pieces(self):
         ids = rs.group_ids("1", "p1")
@@ -387,11 +393,13 @@ class Pieces(unittest.TestCase):
 
 class B7Feedback(unittest.TestCase):
     def test_crossing_uncrosses_before_the_other_hand_goes_on_top(self):
-        for sid in ("both_cross_right_first_1", "both_cross_right_first_2", "both_cross_left_first_1"):
+        for tid in ("both_cross_right_first", "both_cross_left_first"):
+          tops = []
+          for sid in rs.PARTS[tid]:
             sh = next(s for s in rs.SHOTS if s["id"] == sid)
             texts = [c["text"] for c in sh["cues"]]
             self.assertFalse(any("switch" in t.lower() or "lower" in t.lower() for t in texts), sid)
-            tops = []
+            self.assertTrue(rs.needs_rest(sh), sid)                  # crossing is tiring: a rest follows
             for t, tg in zip(texts, sh["targets"]):
                 if "higher" in t:
                     top = min(tg, key=lambda h: tg[h][1])
@@ -399,7 +407,7 @@ class B7Feedback(unittest.TestCase):
                     self.assertTrue(tg[top][0] > 0.5 if top == "left" else tg[top][0] < 0.5)   # on the other side
                     tops.append(top)
                     self.assertIn("Uncross", texts[texts.index(t) + 1])
-            self.assertEqual(len(set(tops)), 2, sid)        # each hand on top once
+          self.assertEqual(len(set(tops)), 2, tid)        # each hand on top
 
     def test_dot_size_follows_distance(self):
         sh = {s["id"]: s for s in rs.SHOTS}

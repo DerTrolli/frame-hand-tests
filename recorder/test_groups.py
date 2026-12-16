@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+"""The group checklist (docs/GROUP-CHECKLIST.md), as tests. Every group the app offers goes through all of them, so a
+new or changed group can't forget a "yes", a rest after tiring parts, a preview, or a voice line (Trolli, Dec 16).
+Needs Pillow (fonts are drawn once, as on the PC that builds the kit)."""
+import os, re, shutil, subprocess, sys, tempfile, time, unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, "handrec")]
+import record_shots as rs  # noqa: E402
+import voicecmd  # noqa: E402
+import make_voice  # noqa: E402
+import texts  # noqa: E402
+import handrec  # noqa: E402
+import theme  # noqa: E402
+import canvas  # noqa: E402
+
+ASSETS = None
+SHOTS = {s["id"]: s for s in rs.SHOTS}
+FORBIDDEN = ("standby", "relax", "clip", "sweep", "piece", "ssh")
+
+
+def group_takes():
+    """(group, shot) for every shot of every group the app offers, both crossing orders."""
+    out = []
+    for g, _, _ in rs.GROUPS:
+        for person in ("p1", "p2"):
+            for sid in rs.group_ids(g, person):
+                if sid != "ref" and (g, SHOTS[sid]) not in out:
+                    out.append((g, SHOTS[sid]))
+    return out
+
+
+def staged_takes():
+    return [(g, s) for g, s in group_takes() if s.get("script")]
+
+
+def sentences(text):
+    return [x.strip() for x in re.split(r"(?<=[.!?])\s+", text or "") if x.strip()]
+
+
+ENV = None
+
+
+def setUpModule():
+    global ASSETS, ENV
+    ENV = dict(os.environ)
+    ASSETS = tempfile.mkdtemp()
+    for what in ("fonts", "poses"):
+        subprocess.run([sys.executable, os.path.join(HERE, "handrec", "make_assets.py"), what, ASSETS], check=True,
+                       capture_output=True)
+
+
+def tearDownModule():
+    shutil.rmtree(ASSETS, ignore_errors=True)
+    os.environ.clear()
+    os.environ.update(ENV)          # HANDREC_RUNTIME pointed into removed folders
+
+
+class StartStopPause(unittest.TestCase):
+    """1. Start, stop, pause."""
+
+    def test_default_start_is_voice_also_for_old_settings(self):
+        self.assertEqual(handrec.Settings.DEFAULTS["start"], "voice")
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "s.json")
+            with open(p, "w") as f:
+                f.write('{"start": "hand"}')          # a v1 file froze the old default
+            self.assertEqual(handrec.Settings(p)["start"], "voice")
+
+    def test_brief_and_start_say_pause_and_stop(self):
+        for t in (rs.BRIEF, texts.START):
+            self.assertIn("pause", t.lower())
+            self.assertIn("stop", t.lower())
+        src = open(os.path.join(HERE, "handrec", "handrec.py")).read()
+        self.assertIn('Say "pause" to rest, or "stop" to end, at any time.', src)
+        for t in make_voice.all_texts():
+            self.assertNotIn("ssh", t.lower(), t)
+
+    def test_command_words(self):
+        for w in ("yes", "next", "stop", "pause"):
+            self.assertIn(w, voicecmd.WORDS)
+        self.assertEqual(set(voicecmd.ANYTIME), {"stop", "pause"})
+
+    def test_own_stop_and_pause_sentences_do_not_count(self):
+        hits = []
+
+        class Audio:
+            n = 0
+            def read(self, k):
+                Audio.n += 1
+                return b"x" if Audio.n <= 2 else b""
+        lis = voicecmd.Listener(recognizer=lambda d: (None, "say pause to rest or stop to end"), audio=Audio())
+        lis.on_stop, lis.on_pause = (lambda: hits.append("stop")), (lambda: hits.append("pause"))
+        lis.speaking(True, guard=True)                 # the brief plays and names both words
+        lis._run()
+        self.assertEqual(hits, [])
+
+    def test_pause_is_heard_any_time(self):
+        hits = []
+
+        class Audio:
+            n = 0
+            def read(self, k):
+                Audio.n += 1
+                return b"x" if Audio.n <= 1 else b""
+        lis = voicecmd.Listener(recognizer=lambda d: (None, "pause"), audio=Audio())
+        lis.on_pause = lambda: hits.append("pause")
+        lis.speaking(True)                             # our voice plays (no guard): pause still counts
+        lis._run()
+        self.assertEqual(hits, ["pause"])
+
+    def test_pause_goes_back_to_the_first_part(self):
+        tid = next(t for t, ids in rs.PARTS.items() if len(ids) >= 3)
+        ids = rs.PARTS[tid]
+        s = object.__new__(rs.Session)
+        s.shots = [rs.REF] + [SHOTS[i] for i in ids]
+        s.i = next(k for k in range(1, len(s.shots)) if rs.continues(s.shots[k])) if any(
+            rs.continues(SHOTS[i]) for i in ids) else 1
+        s.pause_req, s.manifest, s.sdir = True, {}, None
+        said = []
+        s.status = lambda *a, **k: None
+        s.speak = lambda t, **k: said.append(t) or True
+        orig = rs.rp.write_manifest
+        rs.rp.write_manifest = lambda *a: None
+        try:
+            s.paused()
+        finally:
+            rs.rp.write_manifest = orig
+        self.assertFalse(rs.continues(s.shots[s.i]))
+        self.assertEqual(said, [rs.Session.PAUSED])
+        self.assertEqual(s.phase, "paused")
+        self.assertFalse(s.pause_req)
+
+    def test_session_sentences_are_phrases(self):
+        for t in (rs.Session.ASK, rs.Session.ASK_AGAIN, rs.Session.ASK_REST, rs.Session.PAUSED, rs.Session.REST):
+            self.assertIn(t, rs.PHRASES)
+
+
+class Breaks(unittest.TestCase):
+    """2. Breaks for arms and shoulders."""
+
+    def test_tiring_parts_are_followed_by_a_rest_and_a_fresh_start(self):
+        seen = 0
+        for tid, ids in rs.PARTS.items():
+            for a, b in zip(ids, ids[1:]):
+                pa, pb = SHOTS[a], SHOTS[b]
+                tired = rs.tiring(rs.script_texts(pa["script"]))
+                self.assertEqual(rs.needs_rest(pa), tired, a)
+                if tired:
+                    seen += 1
+                    self.assertFalse(rs.continues(pb), b)
+                    self.assertFalse(rs.more_follow(pa), a)
+                    self.assertTrue(pb["text"].startswith("Next part."), b)
+                    says = rs.script_texts(pb["script"])
+                    self.assertTrue(says[0].endswith("hand in. Hold still."), b)    # first hand alone, then 3-2-1
+                    self.assertIn(("count",), pb["script"])
+        self.assertGreater(seen, 0)
+
+    def test_one_crossing_per_part_with_arms_further_out(self):
+        for g, s in staged_takes():
+            says = [t.lower() for t in rs.script_texts(s["script"])]
+            out = any(w in t for t in says for w in ("further out", "stretch", "arms almost straight", "reach forward"))
+            crossings = sum(1 for t in says if re.search(r"\bcross (your|again|them)", t))
+            if out:
+                self.assertLessEqual(crossings, 1, s["id"])
+
+    def test_no_part_is_longer_than_60_s(self):
+        for g, s in staged_takes():
+            self.assertLessEqual(rs.real_seconds(s["script"]), rs.PIECE_MAX_S, s["id"])
+
+
+class ShowWhatComes(unittest.TestCase):
+    """3. Text, voice and a picture before each take."""
+
+    def test_every_take_has_a_setup_with_shape_and_first_hand(self):
+        for g, s in staged_takes():
+            if rs.continues(s):
+                continue
+            t = s["text"]
+            self.assertTrue(t, s["id"])
+            badge = handrec.App.badge(s["hands"], [t] + rs.script_texts(s["script"])[:3])
+            self.assertTrue(badge, f"{s['id']}: no hand shape named in {t!r}")
+            first = s["extra"].get("first") or next(iter(s["hands"]))
+            self.assertIn(first, t.lower(), s["id"])
+
+    def test_every_spoken_step_has_targets_in_the_view(self):
+        for g, s in staged_takes():
+            says = rs.script_texts(s["script"])
+            self.assertEqual(len(s["targets"]), len(says), s["id"])
+            for tg in s["targets"]:
+                self.assertTrue(tg, s["id"])
+                for hand, v in tg.items():
+                    self.assertIn(hand, ("left", "right"))
+                    self.assertTrue(-0.1 <= v[0] <= 1.1 and -0.1 <= v[1] <= 1.1, (s["id"], v))
+                    if len(v) > 2:
+                        self.assertIn(v[2], (rs.NEAR, rs.FURTHER, rs.FAR), s["id"])
+
+    def test_depth_words_set_the_dot_size(self):
+        for g, s in staged_takes():
+            for t, tg in zip(rs.script_texts(s["script"]), s["targets"]):
+                lo = t.lower()
+                z = {v[2] if len(v) > 2 else 1.0 for v in tg.values()}
+                if "close to your face" in lo:
+                    self.assertEqual(z, {rs.NEAR}, (s["id"], t))
+                elif "stretch your arms out" in lo:
+                    self.assertEqual(z, {rs.FAR}, (s["id"], t))
+                elif "further out" in lo:
+                    self.assertEqual(z, {rs.FURTHER}, (s["id"], t))
+
+
+class TextAndVoice(unittest.TestCase):
+    """4. Every sentence is pre-rendered, short, and in plain words."""
+
+    def said(self):
+        out = set(rs.PHRASES)
+        for g, s in group_takes():
+            out |= {s["text"]} | set(rs.script_texts(s.get("script") or [])) | {c["text"] for c in s.get("cues", [])}
+        return {t for t in out if t}
+
+    def test_every_sentence_is_in_the_voice_list(self):
+        voice = set(make_voice.all_texts())
+        for t in self.said():
+            self.assertIn(t, voice)
+
+    def test_sentences_are_short_full_and_plain(self):
+        for t in self.said():
+            for sn in sentences(t):
+                self.assertLessEqual(len(sn), 70, sn)
+                self.assertRegex(sn, r"[.!?]$", sn)
+            for w in FORBIDDEN:
+                self.assertNotRegex(t.lower(), rf"\b{w}", t)
+
+
+class Drawing(unittest.TestCase):
+    """3 and 5: what the card draws, in every phase of every take."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.td = tempfile.mkdtemp()
+        os.environ["HANDREC_RUNTIME"] = cls.td
+        cls.app = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), os.path.join(cls.td, "root"), voice=False,
+                              settings=handrec.Settings(os.path.join(cls.td, "s.json")), mode=handrec.FakeMode(),
+                              tracker_on=True, is_installed=lambda t: False)
+        cls.app.person, cls.app.place, cls.app.light = "p1", "room1", "C"
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.td, ignore_errors=True)
+
+    def states(self, g, s):
+        """Every phase the card shows for one take, as (label, state, now)."""
+        cues = [c["text"] for c in s["cues"]]
+        base = dict(group=g, shot=s["id"], total=6, index=2, kept=1, staged=True, title=s["title"], hands=s["hands"],
+                    instruction=s["text"], cues=cues, says=len(cues), part=s["extra"].get("part"),
+                    parts=s["extra"].get("parts"), piece=rs.continues(s))
+        out = []
+        if not rs.continues(s):
+            for rest in (False, True):
+                out.append((f"asking rest={rest}", dict(base, phase="asking", rest=rest,
+                                                        targets=s.get("start_targets")), 1000.0))
+        out.append(("ready", dict(base, phase="ready", targets=s.get("start_targets")), 1000.0))
+        for c in range(len(cues)):
+            out.append((f"cue {c + 1}", dict(base, phase="recording", cue=c, since=990.0, targets=s["targets"][c]),
+                        1000.0))
+        out.append(("saving", dict(base, phase="saving", more=rs.more_follow(s)), 1000.0))
+        out.append(("paused", dict(base, phase="paused"), 1000.0))
+        return out
+
+    def test_no_text_is_cut_or_runs_into_the_bar(self):
+        app, calls = self.app, []
+        orig = canvas.Canvas.text
+        bar_top = theme.CARD_H - 120 - 16
+
+        def text(cv, font, x, y, s, anchor="l", max_w=None):
+            calls.append((font.name if hasattr(font, "name") else "", y, font.h, s,
+                          max_w is not None and font.width(s) > max_w))
+            return orig(cv, font, x, y, s, anchor, max_w)
+        canvas.Canvas.text = text
+        bad = []
+        try:
+            for g, s in staged_takes():
+                for label, st, now in self.states(g, s):
+                    calls.clear()
+                    app._dots = {}
+                    app.draw_card(st, (int(g), 6), now=now)
+                    for name, y, h, line, cut in calls:
+                        if cut or line.endswith(" …"):        # a cut line ("Saving…" is a word)
+                            bad.append(f"{s['id']} {label}: cut {line!r}")
+                        if y < bar_top and y + h > bar_top:
+                            bad.append(f"{s['id']} {label}: into the bar {line!r}")
+        finally:
+            canvas.Canvas.text = orig
+        self.assertEqual(bad, [])
+
+    def test_preview_shows_route_and_hand_shape(self):
+        app = self.app
+        app.gl = True
+        try:
+            for g, s in staged_takes():
+                if rs.continues(s):
+                    continue
+                st = dict(self.states(g, s)[0][1])
+                self.assertTrue(app.previewing(st), s["id"])
+                seen = []
+                orig = app.draw_route
+                app.draw_route = lambda cv, route, *a: seen.append(len(route)) or orig(cv, route, *a)
+                words = []
+                otext = canvas.Canvas.text
+                canvas.Canvas.text = lambda cv, f, x, y, t, *a, **k: words.append(t) or otext(cv, f, x, y, t, *a, **k)
+                try:
+                    pics = {hash(bytes(app.draw_card(st, (int(g), 6), now=k * app.PREVIEW_STEP_S).px))
+                            for k in range(len(s["targets"]))}
+                finally:
+                    canvas.Canvas.text = otext
+                    del app.draw_route
+                self.assertTrue(seen and seen[0] == len(s["targets"]), s["id"])
+                self.assertIn("Hand shape", words, s["id"])
+                if len({str(t) for t in s["targets"]}) > 1:
+                    self.assertGreater(len(pics), 1, f"{s['id']}: the preview dots don't walk with GL")
+        finally:
+            app.gl = False
+
+    def test_dot_letters_fit(self):
+        app = self.app
+        for style in ("dot_l", "dot_r"):
+            for d in range(30, int(2.2 * app.DOT) + 2, 2):
+                f = app.a.font(style if d >= 46 else style + "_s")
+                self.assertLessEqual(f.width("L" if style == "dot_l" else "R"), d - 8, (style, d))
+                self.assertLessEqual(f.h, d, (style, d))
+
+    def test_nothing_moves_without_gl(self):
+        app = self.app
+        app.gl = False
+        g, s = next((g, s) for g, s in staged_takes() if len(s["targets"]) > 2)
+        prev = s["targets"][0]
+        st = dict(self.states(g, s)[-3][1])                 # a recording cue: dots would glide with GL
+        app._dots = {}
+        app.anim_targets(prev, 999.0)
+        a = app.draw_card(st, (int(g), 6), now=1000.0).px
+        b = app.draw_card(st, (int(g), 6), now=1000.4).px
+        self.assertTrue(a == b, "dots glide on file pictures")
+        pre = dict(self.states(g, s)[0][1])                 # the preview: no walking dots on files
+        self.assertTrue(app.draw_card(pre, (int(g), 6), now=1000.0).px ==
+                        app.draw_card(pre, (int(g), 6), now=1000.0 + app.PREVIEW_STEP_S).px, "preview walks on files")
+
+
+
+class Menu(unittest.TestCase):
+    """The tab: every screen and the naming walk, clicked through App.click like the headset (Trolli, Dec 16)."""
+
+    def test_walk_and_every_screen(self):
+        import render_menu as rm
+        with tempfile.TemporaryDirectory() as td:
+            app = rm.make_app(td)
+            app.a = handrec.Assets(ASSETS)
+            frames, problems = rm.walk(app, td, save=False)
+            self.assertEqual(problems, [])
+            self.assertIn("keyboard p2 ", app.panel.sent)
+            self.assertEqual(app.settings["names"].get("p2"), "Philip")
+            self.assertIsNone(getattr(app, "kb_for", None))
+            app = rm.make_app(td)
+            app.a = handrec.Assets(ASSETS)
+            frames, problems = rm.every_screen(app, td, save=False)
+            self.assertEqual(problems, [])
+
+    def test_nothing_is_marked_before_a_person_is_picked(self):
+        import render_menu as rm
+        with tempfile.TemporaryDirectory() as td:
+            app = rm.make_app(td)
+            app.a = handrec.Assets(ASSETS)
+            app.person = "p1"
+            app.screen = "person"
+            app.draw_screen()
+            self.assertEqual([b.id for b in app.buttons if b.kind == "on" and b.id.startswith("person:")], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

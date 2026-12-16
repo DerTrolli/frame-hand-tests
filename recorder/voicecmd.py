@@ -1,4 +1,4 @@
-"""Spoken commands between takes: "yes", "next", "again", "stop" (Trolli, Dec 16 after run B3).
+"""Spoken commands between takes: "yes", "next", "again"; "stop" and "pause" at any time (Trolli, Dec 16).
 
 Offline: Vosk (Kaldi) with a small English model, limited to these few words, fed 16 kHz mono from PipeWire
 (`pw-record`) or PulseAudio (`parec`). Nothing leaves the headset and no audio is stored.
@@ -16,7 +16,8 @@ import sys
 import threading
 import time
 
-WORDS = ("yes", "next", "again", "stop")
+WORDS = ("yes", "next", "again", "stop", "pause")
+ANYTIME = ("stop", "pause")     # heard at any moment, also during a take and while our voice plays
 RATE = 16000
 ECHO_S = 0.3        # after our own speech ends, ignore this long (B6: "yes" 1 s after the prompt was missed)
 
@@ -61,7 +62,10 @@ class Listener:
         self.stop_ev = threading.Event()
         self.reset = None           # drops a half-heard phrase (our own prompt) from the recognizer
         self.on_stop = None         # "stop" works at any time, also during a take (B4: it did nothing)
+        self.on_pause = None        # "pause": cut the take, rest, redo it after "yes" (Trolli, Dec 16)
+        self.guard_until = 0.0      # our own sentence says "stop"/"pause" (the brief): those don't count meanwhile
         self.was_deaf = True
+        self.was_guarded = False
 
     def start(self):
         """None when listening, else the reason it can't."""
@@ -105,22 +109,32 @@ class Listener:
             if not deaf and self.was_deaf and self.reset:   # "Ready? Say yes" was heard as "yes" (PC test)
                 self.reset()
             self.was_deaf = deaf
+            guarded = time.monotonic() < self.guard_until
+            if not guarded and self.was_guarded and self.reset:  # our "say stop or pause" must not linger
+                self.reset()
+            self.was_guarded = guarded
             out = self.rec(data)
             final, partial = out if isinstance(out, tuple) else (out, "")
-            # "stop" counts at any time, even while our voice plays (B5: ignored for 10 s); none of our own
-            # sentences says "stop". Other words only from a finished phrase, while asking and not speaking.
-            if self.on_stop and "stop" in ((final or "") + " " + (partial or "")).lower().split():
-                self.on_stop()
+            # "stop" and "pause" count at any time, even while our voice plays (B5: ignored for 10 s), except
+            # while our own sentence names them (guard). Other words only from a finished phrase, while asking.
+            said = ((final or "") + " " + (partial or "")).lower().split()
+            hit = next((w for w in ANYTIME if w in said), None) if not guarded else None
+            cb = {"stop": self.on_stop, "pause": self.on_pause}.get(hit)
+            if cb:
+                cb()
                 if self.reset:
                     self.reset()
                 continue
             w = pick(final, self.words) if final else None
-            if w and w != "stop" and self.open and not deaf:
+            if w and w not in ANYTIME and self.open and not deaf:
                 self.heard.put(w)
 
-    def speaking(self, on):
-        """Our own voice plays (on) or just ended (off): no words count meanwhile."""
+    def speaking(self, on, guard=False):
+        """Our own voice plays (on) or just ended (off): no words count meanwhile. guard: the sentence itself says
+        "stop" or "pause", so those don't count either until it has ended."""
         self.quiet_until = float("inf") if on else time.monotonic() + ECHO_S
+        if guard or self.guard_until == float("inf"):
+            self.guard_until = float("inf") if on else time.monotonic() + ECHO_S
 
     def ask(self):
         """Start listening for an answer; earlier words are dropped."""

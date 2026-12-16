@@ -513,8 +513,8 @@ def camera_roles():
 
 
 def copy_device_files(sdir):
-    """The user's tracker settings and the model files the tracker runs, so the bench replays with the same ones.
-    They stay in the session folder (private; UmeTrack-derived models are CC BY-NC and never go in a repo)."""
+    """The user's tracker settings, and a list (name, size, sha256) of the model files the tracker runs, so the bench
+    replays with the same ones. Private: UmeTrack-derived models are CC BY-NC and never go in a repo."""
     home = os.path.expanduser("~")
     dev = os.path.join(sdir, "device")
     os.makedirs(dev, exist_ok=True)
@@ -524,7 +524,24 @@ def copy_device_files(sdir):
             shutil.copy(src, dev)
     msrc = os.path.join(home, ".local/share/frame-hand-tracking/models")
     if os.path.isdir(msrc) and not os.environ.get("FHT_NO_SYSTEMCTL"):
-        shutil.copytree(msrc, os.path.join(dev, "models"), dirs_exist_ok=True)
+        write_model_list(msrc, os.path.join(dev, "models.json"))
+
+
+def write_model_list(msrc, path):
+    """Which tracker models ran, by name, size and sha256, instead of a copy of them: the copy was ~115 MB in every
+    session next to 9-15 MB of compressed video (PC check, Dec 16). The same hashes find the files again later."""
+    import hashlib
+    out = {}
+    for root, _, files in os.walk(msrc):
+        for f in sorted(files):
+            fp = os.path.join(root, f)
+            h = hashlib.sha256()
+            with open(fp, "rb") as fh:
+                for b in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(b)
+            out[os.path.relpath(fp, msrc)] = dict(bytes=os.path.getsize(fp), sha256=h.hexdigest())
+    with open(path, "w") as f:
+        json.dump(dict(folder=msrc, files=out), f, indent=1, sort_keys=True)
 
 
 def save_tracker_log(sdir, since):

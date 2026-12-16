@@ -64,7 +64,7 @@ def write_json(path, data):
 
 
 class Compressor(threading.Thread):
-    def __init__(self, mode=lambda: "full", codec="av1_crf35", delete_raw=False, encoder=None, outbox=None,
+    def __init__(self, mode=lambda: "full", codec="av1_crf30", delete_raw=False, encoder=None, outbox=None,
                  popen=subprocess.Popen, poll_s=1.0):
         super().__init__(daemon=True)
         self.mode, self.codec, self.delete_raw = mode, codec, delete_raw

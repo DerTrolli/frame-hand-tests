@@ -115,6 +115,36 @@ def markdown(names, scored, manifest):
     return "\n".join(L) + "\n"
 
 
+def find_models(listing, folders=None):
+    """The model folder whose files match a session's device/models.json (name + sha256). Looked for in
+    $FHT_MODELS, then ~/.local/share/frame-hand-tracking/models, then ~/hand-models/*."""
+    import glob, hashlib
+    with open(listing) as f:
+        want = json.load(f)["files"]
+    home = os.path.expanduser("~")
+    folders = folders if folders is not None else [p for p in [os.environ.get("FHT_MODELS"),
+                                                              os.path.join(home, ".local/share/frame-hand-tracking/models")]
+                                                   if p] + sorted(glob.glob(os.path.join(home, "hand-models", "*")))
+    for d in folders:
+        ok = True
+        for name, v in want.items():
+            fp = os.path.join(d, name)
+            if not os.path.isfile(fp) or os.path.getsize(fp) != v["bytes"]:
+                ok = False
+                break
+            h = hashlib.sha256()
+            with open(fp, "rb") as fh:
+                for b in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(b)
+            if h.hexdigest() != v["sha256"]:
+                ok = False
+                break
+        if ok:
+            return d
+    raise SystemExit(f"no model folder matches {listing}: copy the headset's models to ~/hand-models/<name>/ "
+                     "or pass --models")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--session", required=True)
@@ -132,7 +162,9 @@ def main(argv=None):
         manifest = json.load(f)
     dev_models = os.path.join(a.session, "device", "models")
     if not a.models and os.path.isdir(dev_models):
-        a.models = dev_models  # the headset's own model files, copied by the recorder
+        a.models = dev_models  # older sessions: the headset's own model files, copied by the recorder
+    elif not a.models and os.path.isfile(dev_models + ".json"):
+        a.models = find_models(dev_models + ".json")   # newer sessions list them by sha256 (no copy per session)
     out_dir = a.out_dir or os.path.join(a.session, "scores")
     os.makedirs(out_dir, exist_ok=True)
     runs = []  # (name, csv path)

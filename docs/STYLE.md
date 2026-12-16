@@ -138,3 +138,16 @@ Bullets are 12 px DIM dots, never orange, because orange could be mistaken for t
 - [ ] `handrec.py render OUT` was checked: no "…" in titles, nothing overlaps the bars.
 - [ ] Whole takes were rendered frame by frame (every cue, +0.5 s mid-move, saving, kept) and looked at as a
       sequence: dots never overlap, the badge matches the bullets, the title never changes mid-take.
+
+## Dec 16 additions (group checklist work)
+- Before a staged take, while asking for "yes": the take's route as dimmed dotted paths in the hand colours (GL: the
+  dots walk it, one step every 1.6 s) and a 170 px hand-shape picture right of the words, captioned "Hand shape".
+  No real picture yet: the badge word and "picture soon" on the panel colour (never the kit's tiny stand-in text).
+- Asking bar: `Say "yes" · next · pause · stop`. Paused: head "Paused", text "Hands down and rest. We do this part
+  again.", bar "Paused · rest your arms", no dots, no badge. After a tiring part the first bullet is "Rest your arms first".
+- Dots under 46 px use the small letter styles dot_l_s / dot_r_s (18 px). A long title next to a wide badge uses
+  card_head_s (36 px) instead of being cut.
+- File pictures (no GL): nothing animates (dots jump, moving poses show one still, no preview walk), because every
+  change reloads the whole card and blinks.
+- Tab: Back and Close top right on every screen, no second Back anywhere. Nothing pre-marked on the person screen;
+  only the person being named is marked.
