@@ -427,7 +427,7 @@ class B7Feedback(unittest.TestCase):
                 if "close to your face" in c["text"].lower()][0]
         self.assertGreaterEqual(near["right"][2], 2.0)
         back = [tg for c, tg in zip(sh["both_sweep_beyond_1"]["cues"], sh["both_sweep_beyond_1"]["targets"])
-                if "half arm" in c["text"].lower()][0]
+                if "half an arm" in c["text"].lower() and "back" in c["text"].lower()][0]
         self.assertTrue(all(len(v) == 2 for v in back.values()))     # normal distance = plain (x, y)
 
 

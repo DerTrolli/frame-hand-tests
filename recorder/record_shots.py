@@ -153,7 +153,7 @@ TRIANGLE_AGAIN = TRIANGLE
 LAP_STOP = ("Down into your lap.", "Back to the center.")   # Trolli, Dec 16: hands are in the lap most of the time
 
 
-def edge_moves(stretch="Stretch your arms out. Same hand shape.", square=SQUARE):
+def edge_moves(stretch="Stretch your arms out, almost straight. Same hand shape.", square=SQUARE):
     """Near (with a stop in the lap), then stretched arms (user, Dec 15 20:41 and 21:45; lap Dec 16)."""
     return (square, (stretch,) + square)       # the second part: the same square with the arms out
 
@@ -181,7 +181,8 @@ SHAPE_MOVES = (("Make a fist. Backs facing you.",
                ("Show both middle fingers.",
                 "Thumbs up.",
                 "Open your hands. Palms facing you."))
-BRIEF_MAIN = ("Start with your hands behind your back. Keep each hand shape until I name a new one. "
+BRIEF_MAIN = ("Start with your hands behind your back. Keep your hands half an arm's length away until I say "
+              "stretch. Keep each hand shape until I name a new one. "
               "A high beep means next, two low beeps mean done.")
 ANYTIME_HINT = "Say pause to rest, or stop to end, at any time."
 BRIEF = BRIEF_MAIN + " " + ANYTIME_HINT     # the card; said as two lines, so "stop" counts during the first one
@@ -189,7 +190,7 @@ STOPPED_EARLY = "Okay, stopped. Nothing was recorded."
 # User (Dec 15 20:39-20:41): "relaxed" and "to the sides" were unclear (read as beside the head), and the loose-hand
 # takes were too long. Short, simple moves; "outside your view" only where the hands really leave it.
 BEYOND_MOVES = (("Reach forward. Arms almost straight. Palms down.",
-                 "Bring them back. Half arm's length."),
+                 "Bring them back. Half an arm's length."),
                 ("Move both hands out to the sides. Just outside your view.",
                  "Back in. To the center."))
 USE_MOVES = (("Point forward with both index fingers.",
@@ -294,7 +295,8 @@ def staged(first, pose, moves, one_hand=False, where=None, header=True):
         for m in flat(moves):
             st += [("say", m), ("wait", MOVE_S), ("beep",)]
         return st + [("say", "Hold still."), ("wait", 1.0)]
-    a_in, b_in = LOW_STARTS[low] if low else ("{A} hand in. Hold still.", "{B} hand in. Same height.")
+    a_in, b_in = LOW_STARTS[low] if low else ("{A} hand in. Half an arm's length away. Hold still.",
+                                                         "{B} hand in. Same height, same distance.")
     fill = dict(A=first.capitalize(), B=other.capitalize(), a=first, b=other)
     st = [("wait", 1.0), ("beep",), ("say", a_in.format(**fill)),
           ("wait", HOLD_S), ("count",), ("beep",)]
@@ -444,7 +446,7 @@ def step_targets(script, first, one_hand=False, start=None):
             pos = {k: ((0.5, 0.5) if one_hand else CENTER[k]) for k in pos}
         z = NEAR if "close to your face" in t else FAR if ("stretch your arms out" in t or "reach forward" in t or
                                                            "arms almost straight" in t) else \
-            FURTHER if "further out" in t else 1.0 if ("half arm's length" in t or "lap" in t) else None
+            FURTHER if "further out" in t else 1.0 if ("half arm's length" in t or "half an arm's length" in t or "lap" in t) else None
         if z is not None:
             depth = {k: z for k in pos}
         out.append({k: [round(x, 2), round(y, 2)] + ([depth[k]] if depth.get(k, 1.0) != 1.0 else [])

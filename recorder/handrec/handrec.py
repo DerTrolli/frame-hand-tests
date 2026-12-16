@@ -752,7 +752,8 @@ class App:
         for x, yy, (g, title, ids) in tiles:
             res = self.results.get(g)
             n = len(rs.group_takes(g, self.position))
-            sub = f"{n} shot{'' if n == 1 else 's'} · {fmt_min(group_minutes(g, self.position))}"
+            unit = texts.unit(g, self.position, n)
+            sub = f"{n} {unit} · {fmt_min(group_minutes(g, self.position))}"
             if g in self.focus:
                 sub = f"Needed · {fmt_min(group_minutes(g, self.position))}"
             if res:
@@ -974,6 +975,16 @@ class App:
         if cap:         # in the top margin: the bottom edge is where the lap dots sit (review: caption hid a dot)
             cv.text(pf, x + size // 2, y + (m - pf.h) // 2 - 2 if not above else y + size - 26, cap, anchor="c")
 
+    def take_pos(self, g, shot):
+        """(k, n): the shot's take is the k-th of the group's n takes for this person and posture; (0, n) if none."""
+        try:
+            takes = rs.group_takes(g, getattr(self, "position", None), getattr(self, "person", None))
+        except KeyError:
+            return 0, 0
+        sh = next((x for x in rs.SHOTS if x["id"] == shot), {})
+        tid = sh.get("extra", {}).get("take") or shot
+        return (takes.index(tid) + 1 if tid in takes else 0), len(takes)
+
     PREVIEW_STEP_S = 1.6
     THUMB = 170
 
@@ -1054,16 +1065,23 @@ class App:
         if frames and not getattr(self, "gl", False):
             frames = frames[:1]         # files: one still picture (each change reloads the card: flicker)
         img = frames[int((now or 0) / self.FRAME_S) % len(frames)] if frames else None
+        wide = phase == "brief" and not alert      # the rules: no hands to show, the words get the whole card
         if img:
             cv.image(img, 40, 46)
-        else:
+        elif not wide:
             self.draw_view(cv, st, 40, 60, pic - 30, now=now)
         g = st.get("group") or ""
         meta = f"Group {g} · {GROUP_TITLE.get(g, '')}" if g in GROUP_TITLE else (st.get("title_meta") or "Recording")
         x, mw = 40 + pic + 40, W - (40 + pic + 40) - 40
+        if wide and not img:
+            x, mw = 40, W - 80
         mf = self.a.font("card_meta")
         if phase not in ("intro", "brief", "note", "starting") and not alert:
-            meta += f" · Step {min(st.get('index') or 1, total)} of {total}"     # one counter (design review)
+            # one unit everywhere (Trolli, Dec 16: "it says 4 shots, but it's 10 steps"): takes, as in the menu and
+            # the group's intro; the bar below counts the parts of the take
+            k, n = self.take_pos(g, shot)
+            word = texts.unit(g, getattr(self, "position", None), 1).capitalize() if k else ""
+            meta += f" · {word} {k} of {n}" if k else " · Getting ready" if shot == "ref" else ""
         cv.text(mf, x, 34, meta, max_w=mw)
         hands = st.get("hands") or {}
         head = st.get("title") or next((s["title"] for s in rs.SHOTS if s["id"] == shot and s.get("title")), None) or (
@@ -1149,15 +1167,18 @@ class App:
                 n = len(font.wrap(text, tw))
             if n * font.h * 1.25 <= room:
                 break
+        self.card_cut = False
         if bullets:     # short points instead of a wall of text (Trolli, B6): one dot per sentence
             yy = ty
             for b in bullets:
                 wl = font.wrap(b, tw - 40)
-                if yy + font.h > by - 16:       # no room left: the rest is spoken anyway
+                if yy + font.h > by - 16:       # no room left: the rest is spoken anyway (render checks flag it)
+                    self.card_cut = True
                     break
                 cv.rect(x + 6, yy + font.h // 2 - 6, 12, 12, theme.DIM, radius=6)    # not orange: not a hand dot
                 for ln in wl:
                     if yy + font.h > by - 16:
+                        self.card_cut = True
                         break
                     cv.text(font, x + 40, yy, ln, max_w=tw - 40)
                     yy += int(font.h * 1.25)
@@ -1166,6 +1187,7 @@ class App:
             lines = font.wrap(text, tw)
         fit = max(1, int(room // (font.h * 1.25)))
         if len(lines) > fit:                    # never into the bar: the rest is spoken anyway
+            self.card_cut = True
             lines = lines[:fit - 1] + [lines[fit - 1].rstrip(" .,") + " …"]
         for k, ln in enumerate(lines):
             cv.text(font, x, ty + int(k * font.h * 1.25), ln, max_w=mw)

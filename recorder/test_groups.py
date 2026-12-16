@@ -20,11 +20,13 @@ FORBIDDEN = ("standby", "relax", "clip", "sweep", "piece", "ssh")
 
 
 def group_takes():
-    """(group, shot) for every shot of every group the app offers, both crossing orders."""
+    """(group, shot) for every shot of every group the app offers, both crossing orders, sitting and standing."""
     out = []
     for g, _, _ in rs.GROUPS:
-        for person in ("p1", "p2"):
-            for sid in rs.group_ids(g, person):
+        for person, pos in (("p1", "sitting"), ("p2", "sitting"), ("p1", "standing"), ("p2", "standing")):
+            if not rs.group_available(g, pos):
+                continue
+            for sid in rs.group_ids(g, person, pos):
                 if sid != "ref" and (g, SHOTS[sid]) not in out:
                     out.append((g, SHOTS[sid]))
     return out
@@ -466,6 +468,8 @@ class Drawing(unittest.TestCase):
                     calls.clear()
                     app._dots = {}
                     app.draw_card(st, (int(g), 6), now=now)
+                    if app.card_cut:        # a bullet or line left out for lack of room (brief, Dec 16)
+                        bad.append(f"{s['id']} {label}: words left out")
                     for name, y, h, line, cut in calls:
                         if cut or line.endswith(" …"):        # a cut line ("Saving…" is a word)
                             bad.append(f"{s['id']} {label}: cut {line!r}")
@@ -474,6 +478,13 @@ class Drawing(unittest.TestCase):
         finally:
             canvas.Canvas.text = orig
         self.assertEqual(bad, [])
+
+    def test_brief_and_other_text_cards_show_every_sentence(self):
+        app = self.app
+        for phase, text in (("brief", rs.BRIEF), ("note", texts.TURN)):
+            app.draw_card(dict(group="1", shot="ref", total=6, index=1, phase=phase, text=text, since=990.0),
+                          (1, 6), now=1000.0)
+            self.assertFalse(app.card_cut, phase)
 
     def test_preview_shows_route_and_hand_shape(self):
         app = self.app
@@ -752,3 +763,48 @@ class Posture(unittest.TestCase):
         import handrec
         self.assertEqual(handrec.light_key(True, False), "A")
         self.assertIn("no room lights", rs.LIGHTS["A"][0])
+
+
+class DistanceAndCounts(unittest.TestCase):
+    """Trolli, Dec 16 15:26: say the normal distance (half an arm's length) before "stretch"; one unit for counts."""
+
+    def test_brief_names_the_normal_distance(self):
+        self.assertIn("half an arm's length", rs.BRIEF_MAIN)
+
+    def test_every_fresh_two_hand_start_names_the_distance(self):
+        for x in rs.SHOTS:
+            sc = rs.script_texts(x.get("script") or [])
+            ex = x.get("extra", {})
+            if not ex.get("motion", "").startswith("sweep") or ex.get("low") or ex.get("continues") and not ex.get("rest"):
+                continue
+            if any(t.endswith(" hand in. Hold still.") for t in sc):
+                self.fail(f"{x['id']}: first hand comes in without the distance")
+
+    def test_stretch_comes_after_the_normal_distance_was_said(self):
+        for x in rs.SHOTS:
+            sc = rs.script_texts(x.get("script") or [])
+            for i, t in enumerate(sc):
+                if t.lower().startswith("stretch your arms out") and "fists" not in t.lower():
+                    self.assertIn("almost straight", t, x["id"])
+
+    def test_one_unit_on_tile_intro_and_card(self):
+        for g, title, _ in rs.GROUPS:
+            for pos in ("sitting", "standing"):
+                if not rs.group_available(g, pos):
+                    continue
+                n = len(rs.group_takes(g, pos))
+                word = texts.unit(g, pos, n)
+                intro = texts.group_intro(g, title, n, texts.group_is_sweep(rs.group_ids(g, posture=pos)))
+                self.assertIn(f"{n} {word}.", intro, (g, pos))
+
+    def test_card_counts_takes_not_parts(self):
+        import render_menu as rm
+        with tempfile.TemporaryDirectory() as td:
+            app = rm.make_app(td)
+            app.position, app.person = "sitting", "p1"
+            takes = rs.group_takes("1", "sitting", "p1")
+            ids = rs.group_ids("1", "p1", "sitting")
+            last = ids[-1]
+            self.assertEqual(app.take_pos("1", last), (len(takes), len(takes)))
+            self.assertEqual(app.take_pos("1", ids[1]), (1, len(takes)))
+            self.assertEqual(app.take_pos("1", "ref")[0], 0)

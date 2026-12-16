@@ -30,7 +30,16 @@ def group_intro(key, title, shots, sweep=False):
     how = ("Each take starts with your hands behind your back. Follow the voice; the card in front of you shows "
            "where your hands go." if sweep
            else "For each one, copy the picture and hold still.")
-    return f"Group {n}: {title.lower()}. {shots} {'takes' if sweep else 'shots'}. {how}"
+    word = ("take" if sweep else "shot") + ("" if shots == 1 else "s")
+    return f"Group {n}: {title.lower()}. {shots} {word}. {how}"
+
+
+def unit(key, posture, n):
+    """"take(s)" for groups the voice walks through, "shot(s)" for hold-still groups: the same word on the menu tile,
+    in the group's intro and on the card."""
+    import record_shots as rs
+    word = "take" if group_is_sweep(rs.group_ids(key, posture=posture)) else "shot"
+    return word if n == 1 else word + "s"
 
 
 def group_is_sweep(ids):
