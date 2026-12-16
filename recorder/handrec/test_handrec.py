@@ -1095,3 +1095,16 @@ class Kit(unittest.TestCase):
                     self.assertIn(f'"$here"/{m}.py', pkg, f"{name} imports {m}")
                 elif os.path.exists(os.path.join(os.path.dirname(HERE), m + ".py")):
                     self.assertIn(f'"$rec"/{m}.py', pkg, f"{name} imports {m}")
+
+
+class EmptySession(unittest.TestCase):
+    def test_has_frames(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            for f in ("manifest.json", "status.json"):
+                open(os.path.join(d, f), "w").write("{}")
+            os.makedirs(os.path.join(d, "device"))
+            self.assertFalse(handrec.has_frames(d))
+            os.makedirs(os.path.join(d, "ref"))
+            open(os.path.join(d, "ref", "frames.csv"), "w").write("x")
+            self.assertTrue(handrec.has_frames(d))

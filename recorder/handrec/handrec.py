@@ -156,6 +156,11 @@ def group_gb(g):
     return group_seconds(g) * BYTES_PER_S / 1e9
 
 
+def has_frames(d):
+    """True when any take in a session folder recorded frames (a frames.csv somewhere below it)."""
+    return any("frames.csv" in files for _, _, files in os.walk(d))
+
+
 def fmt_min(m):
     return f"{m:.0f} min" if m >= 1.5 else "1 min"
 
@@ -1570,6 +1575,9 @@ class App:
                 out = os.path.join(self.root, name)
                 outcome = self.run_one(g, out, consent_file, (k + 1, len(groups)))
                 self.pre_listen()
+                if os.path.isdir(out) and outcome == "stopped" and not has_frames(out):
+                    shutil.rmtree(out, ignore_errors=True)  # stopped before any recording: no empty folder (C8)
+                    log(f"stopped before recording: removed empty session {os.path.basename(out)}")
                 if os.path.isdir(out):
                     self.visit_sessions.append(out)
                     if self.compressor:
