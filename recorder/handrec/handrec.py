@@ -38,6 +38,7 @@ REC = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, REC)
 import compress  # noqa: E402
+import review  # noqa: E402
 import texts  # noqa: E402
 import theme  # noqa: E402
 import trollimode  # noqa: E402
@@ -66,7 +67,7 @@ PROMPT_S = 6.0                                               # per shot on top o
 
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
-    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, keepawake=True, card="near", names={}, consented={},
+    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, keepawake=True, card="near", names={}, consented={}, upper=True,
                     compress=True, delete_raw=False)   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
@@ -563,7 +564,7 @@ class App:
 
     # Trolli (Dec 16): with clicks broken there was no way back or out. Every screen has Back (one step up) and
     # Close (closes the tab's app) in the top right; a running recording has Stop there instead.
-    BACK = {"tracker_off": "home", "settings": "home", "person": "home", "place": "person", "consent": "place",
+    BACK = {"review": "done", "tracker_off": "home", "settings": "home", "person": "home", "place": "person", "consent": "place",
             "groups": "place", "done": "home", "confirm_delete": "done", "storage": "home"}
 
     def nav(self):
@@ -643,6 +644,12 @@ class App:
             k = bid.rsplit(":", 1)[1]
             out.append((bid, x, yy, w, h, "Near" if k == "near" else "Far", "1.3 m" if k == "near" else "1.8 m",
                         "on" if self.settings["card"] == k else "normal"))
+        y += 150
+        cv.text(f, 60, y, "Cameras recorded")     # Trolli (Dec 16): all four by default, for everyone
+        for bid, x, yy, w, h in row(["set:upper:on", "set:upper:off"], 60, y + 34, 760, 90):
+            on = bid.endswith("on")
+            out.append((bid, x, yy, w, h, "All four" if on else "Lower two", "" if on else "no hands above the head",
+                        "on" if bool(self.settings["upper"]) == on else "normal"))
         return out
 
     def screen_person(self, cv):
@@ -771,8 +778,51 @@ class App:
             line += f". {ct}. You can take the headset off."
         cv.paragraph(self.a.font("dim"), 60, y, line, theme.MENU_W - 120)
         return [("groups", 60, 420, 560, 130, "Record more groups", "same person and room"),
-                ("finish", 660, 420, 560, 130, "Save and finish", "next person or room", "on"),
+                ("finish", 660, 420, 560, 130, "Save and finish", "sent once the headset is set down", "on"),
+                ("review", 660, 640, 560, 110, "Check the takes", "look through them, delete any"),
                 ("delete", 60, 640, 560, 110, "Delete my recording", "everything recorded in this visit", "red")]
+
+    REVIEW_TILE_H = 250
+
+    def screen_review(self, cv):
+        """One take at a time: each camera's picture with its own Delete, and Delete whole take (two taps each)."""
+        lst = getattr(self, "review_list", None) or []
+        if not lst:
+            self.header(cv, "Nothing to check", "No takes are left from this visit.")
+            return [("rv:done", 60, 640, 560, 110, "Done", "", "on")]
+        i = min(self.review_i, len(lst) - 1)
+        t = lst[i]
+        self.header(cv, f"Check take {i + 1} of {len(lst)}",
+                    f"{t['title']}{' (set aside, still sent)' if t['kind'] != 'kept' else ''}. "
+                    "Delete anything you don't want to send, for example someone walking in.")
+        pics = self.review_pics.get(t["dir"])
+        if pics is None:
+            pics = self.review_pics[t["dir"]] = review.pictures(t["dir"])
+        cams = t["cameras"]
+        gap, top = 20, 200
+        tw = (theme.MENU_W - 120 - gap * 3) // 4
+        out = []
+        armed = getattr(self, "review_armed", None)
+        for k, node in enumerate(cams[:4]):
+            x = 60 + k * (tw + gap)
+            p = pics.get(node)
+            if p:
+                w, h, g = p
+                th = min(self.REVIEW_TILE_H, tw * h // w)
+                cv.image(Image.from_gray(w, h, g, tw, th, flip=True), x, top)
+            else:
+                cv.rect(x, top, tw, self.REVIEW_TILE_H, theme.PANEL, radius=12)
+                cv.text(self.a.font("pic"), x + tw // 2, top + self.REVIEW_TILE_H // 2 - 12, "no picture", anchor="c")
+            bid = f"rv:cam:{node}"
+            out.append((bid, x, top + self.REVIEW_TILE_H + 16, tw, 90, "Tap again" if armed == bid else "Delete",
+                        f"camera {k + 1}", "red" if armed == bid else "normal"))
+        bid = "rv:take"
+        out.append((bid, 60, 640, 420, 110, "Tap again to delete" if armed == bid else "Delete whole take", "",
+                    "red"))
+        out.append(("rv:prev", 520, 640, 220, 110, "Previous", "", "normal"))
+        out.append(("rv:next", 760, 640, 220, 110, "Next", "", "normal"))
+        out.append(("rv:done", 1000, 640, 220, 110, "Done", "", "on"))
+        return out
 
     def screen_confirm_delete(self, cv):
         self.header(cv, "Delete this recording?", f"All {len(self.visit_sessions)} sessions of {self.who()} recorded "
@@ -1024,7 +1074,7 @@ class App:
         elif phase in ("saving", "kept") and st.get("staged") and not alert:
             text = "Saved. Hands down."
         elif phase == "stopped" and not alert:
-            text = "What was recorded is kept."
+            text = "That take was not saved. Earlier takes are kept."
         elif phase == "paused" and not alert:
             text = "Hands down and rest. We do this part again."
         elif phase in ("finished", "ended") and not alert:
@@ -1249,6 +1299,9 @@ class App:
             return
         if self.screen == "running":
             return
+        if bid == "back" and self.screen == "review":
+            self.review_act("done")
+            return
         if bid == "back":
             target = self.BACK.get(self.screen, "home")
             if self.screen == "person":
@@ -1276,7 +1329,7 @@ class App:
         elif kind == "set":
             key, _, val = arg.partition(":")
             self.settings.set(key, {"start": val, "pause": float(val) if key == "pause" else val,
-                                    "voice": val == "on", "card": val}[key])
+                                    "voice": val == "on", "card": val, "upper": val == "on"}[key])
             self.show()
         elif bid == "start":
             self.new_visit()
@@ -1352,6 +1405,13 @@ class App:
                 self.compressor.release(list(self.visit_sessions))
             self.new_visit()
             self.go("home", texts.ALL_DONE)
+        elif bid == "review":
+            self.review_list, self.review_i, self.review_pics, self.review_armed = (
+                review.takes(self.visit_sessions), 0, {}, None)
+            log(f"review: {len(self.review_list)} takes")
+            self.go("review")
+        elif kind == "rv":
+            self.review_act(arg)
         elif bid == "delete":
             self.go("confirm_delete")
         elif bid == "delete_yes":
@@ -1377,6 +1437,36 @@ class App:
         elif bid == "quit_app":
             self.quit = True
 
+    def review_act(self, arg):
+        lst, armed = self.review_list or [], self.review_armed
+        self.review_armed = None
+        bid = "rv:" + arg
+        if arg in ("prev", "next") and lst:
+            self.review_i = (self.review_i + (1 if arg == "next" else -1)) % len(lst)
+        elif arg == "done":
+            for sdir in sorted({t["session"] for t in lst}):
+                if self.compressor:             # a take the encoder had open may need doing again
+                    self.compressor.add(sdir)
+            self.go("done")
+            return
+        elif lst and (arg == "take" or arg.startswith("cam:")):
+            t = lst[min(self.review_i, len(lst) - 1)]
+            if armed != bid:                    # first tap arms, the second deletes
+                self.review_armed = bid
+            elif arg == "take":
+                review.delete_take(t)
+                log(f"review: deleted take {t['rel']} of {os.path.basename(t['session'])}")
+                lst.remove(t)
+                self.review_i = min(self.review_i, max(len(lst) - 1, 0))
+            else:
+                review.delete_camera(t, arg[4:])
+                self.review_pics.pop(t["dir"], None)
+                log(f"review: deleted camera {arg[4:]} of {t['rel']} in {os.path.basename(t['session'])}")
+                if not os.path.isdir(t["dir"]):
+                    lst.remove(t)
+                    self.review_i = min(self.review_i, max(len(lst) - 1, 0))
+        self.show()
+
     # ---- recording
     def start_run(self):
         groups = [g for g, _, _ in rs.GROUPS if g in self.selected]
@@ -1392,6 +1482,7 @@ class App:
                 "--consent", consent_file, "--out", out, "--no-stdin", "--no-compress",
                 "--connect-timeout", "30", "--start", self.settings["start"],
                 "--pause", str(self.settings["pause"]), "--frames", APP_FRAMES] \
+            + ([] if self.settings["upper"] else ["--lower-only"]) \
             + (["--quiet"] + ([] if "--keep-all" in self.recorder_args else ["--read-pace"])
                  if not self.settings["voice"] else []) + (["--brief"] if not self.briefed else []) \
             + self.recorder_args
@@ -1403,6 +1494,8 @@ class App:
         json.dump(self.consent, open(consent_file, "w"), indent=1)
         if self.place and self.place.startswith("room") and self.place[4:].isdigit():
             self.settings.set("room", int(self.place[4:]))
+        self.panel.send("hide-dashboard")      # the card floats free (Trolli: the Steam menu stayed open on top)
+        self.pre_listen()                       # "stop" counts from now on, also before the recorder runs
         self.say(texts.START)
         self.voice_wait()
         # The recorder stops the tracker itself, right before it opens the camera socket, and starts it again when
@@ -1433,11 +1526,16 @@ class App:
                                     hands={}, staged=True, instruction=intro), (k + 1, len(groups)))
                 self.say(intro)
                 self.voice_wait()
+                if self.stop_requested:         # "stop" during the start or the group's intro: nothing is recorded
+                    self.last_outcome = "stopped"
+                    break
+                self.pre_unlisten()             # the recorder listens itself
                 sweep = any(rs.is_sweep(sh) for sh in rs.SHOTS if sh["id"] in ids)
                 name = "_".join((datetime.now().strftime("%Y%m%d_%H%M%S"), self.light, self.person, self.place,
                                  f"g{g}") + (("sweep",) if sweep else ()) + (("turned",) if self.turned else ()))
                 out = os.path.join(self.root, name)
                 outcome = self.run_one(g, out, consent_file, (k + 1, len(groups)))
+                self.pre_listen()
                 if os.path.isdir(out):
                     self.visit_sessions.append(out)
                     if self.compressor:
@@ -1447,6 +1545,7 @@ class App:
                     break
                 self.selected.discard(g)
         finally:
+            self.pre_unlisten()
             if self.awake:
                 self.panel.send("keepawake off")
             self.awake, self.presence_alert = False, None
@@ -1458,8 +1557,38 @@ class App:
             self.show()
             self.panel.send("open")
             nothing = not sum(r[0] for r in self.results.values())
-            self.say(texts.NOTHING if nothing and self.last_outcome != "finished" else
+            self.say(texts.STOPPED_EARLY if nothing and self.last_outcome == "stopped" else
+                     texts.NOTHING if nothing and self.last_outcome != "finished" else
                      {"finished": texts.ALL_DONE, "no hands": texts.PAUSED}.get(self.last_outcome, texts.BREAK))
+
+    def pre_listen(self):
+        """Before and between the recorder's runs the app listens for "stop" itself (Trolli, Dec 16: "stop" did
+        nothing during the start and the brief). Only with voice start; quietly nothing without Vosk."""
+        if self.settings["start"] != "voice" or getattr(self, "pre_lis", None) or self.stop_requested:
+            return
+        try:
+            import voicecmd
+        except ImportError:
+            return
+        lis = voicecmd.Listener(words=("stop",))
+
+        def on_stop():
+            if self.stop_requested:
+                return
+            log("heard: stop (before recording)")
+            self.stop_requested = True
+            self.hush()
+        lis.on_stop = on_stop
+        why = lis.start()
+        if why:
+            log(f"voice: no stop before recording ({why})")
+            return
+        self.pre_lis = lis
+
+    def pre_unlisten(self):
+        lis, self.pre_lis = getattr(self, "pre_lis", None), None
+        if lis:
+            lis.stop()
 
     STOP_AFTER_S, MOVING_S = 300.0, 10.0
     CARD_RADIUS = 36  # rounded card corners (Trolli, B4)
@@ -1637,6 +1766,8 @@ class App:
         is on, light otherwise (it may be worn: one encoder thread)."""
         now = now or time.time()
         running = self.screen == "running"
+        if self.screen == "review":     # files may be deleted right now: the encoder waits
+            return "hold"
         if running and (self.card_state or {}).get("phase") in ("recording", "countdown", "waiting"):
             return "hold"
         if not running and self.worn is False and now - getattr(self, "moved_t", -1e9) > self.SET_DOWN_S:

@@ -64,7 +64,7 @@ def write_json(path, data):
 
 
 class Compressor(threading.Thread):
-    def __init__(self, mode=lambda: "full", codec="av1_crf30", delete_raw=False, encoder=None, outbox=None,
+    def __init__(self, mode=lambda: "full", codec="av1_crf25", delete_raw=False, encoder=None, outbox=None,
                  popen=subprocess.Popen, poll_s=1.0):
         super().__init__(daemon=True)
         self.mode, self.codec, self.delete_raw = mode, codec, delete_raw
@@ -80,6 +80,8 @@ class Compressor(threading.Thread):
 
     # ---- queue
     def add(self, session, released=False):
+        if os.path.isdir(session) and not any("frames.csv" in fs for _, _, fs in os.walk(session)):
+            return          # nothing was recorded (stopped before the first take): nothing to compress (C7)
         with self.lock:
             if released:
                 self.released.add(session)

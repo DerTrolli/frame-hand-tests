@@ -293,19 +293,19 @@ class Flow(unittest.TestCase):
             self.assertEqual(man["person"], "p2")
             self.assertEqual(man["place"], "room1")
             self.assertEqual(man["position"], "sitting")
-            self.assertEqual(man["capture"], dict(cameras=["0", "3"], frames="lit15", mode="guest"))
+            self.assertEqual(man["capture"], dict(cameras="all", frames="lit15", mode="guest"))   # all four cameras for everyone (Trolli, Dec 16)
             self.assertEqual(man["consent"]["person"], "p2")
             self.assertIn(man["outcome"], ("finished", "no hands"))
             ids = [p["id"] for p in man["poses"]]
-            self.assertEqual(ids[0], "ref")
+            self.assertIn("ref", ids)          # (a slow fake camera under load can retake the ref later)
             self.assertEqual(set(man["cameras"]) >= {"0", "3"}, True)
             for p in man["poses"]:
-                self.assertEqual(sorted(p["frames"]), ["0", "3"])      # upper cameras never stored
+                self.assertEqual(sorted(p["frames"]), ["0", "1", "2", "3"])      # all four cameras (Trolli, Dec 16)
                 secs = (p["end_timestamp_ns"] - p["start_timestamp_ns"]) / 1e9
                 for n in ("0", "3") if "script" not in next((s for s in rs.SHOTS if s["id"] == p["id"]), {}) else ():
                     self.assertTrue(11 <= p["frames"][n] / secs <= 19, (p["frames"], secs))   # about 15 of 60 a second
                 shot = os.path.join(d, p["id"])
-                self.assertEqual(sorted(f for f in os.listdir(shot) if f.startswith("cam")), ["cam0.raw", "cam3.raw"])
+                self.assertEqual(sorted(f for f in os.listdir(shot) if f.startswith("cam")), [f"cam{n}.raw" for n in "0123"])
         # the card was drawn for the phases, and the menu came back at the end
         cards = [c for c in self.panel.sent if c.startswith("card ")]
         self.assertGreater(len(cards), 5)

@@ -35,7 +35,7 @@ def sheet(frames, path, title):
         d.text((x, y + 4), f"{k + 1}. {label}", fill=(0, 0, 0))
     im.save(path)
 
-for g in ("1", "2", "3", "4", "5", "6"):
+for g in [k for k, _, _ in rs.GROUPS]:
     ids = rs.group_ids(g, "p1")
     for i, sid in enumerate(ids):
         if sid == "ref" and g != "1":

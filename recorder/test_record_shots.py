@@ -360,7 +360,8 @@ class Pieces(unittest.TestCase):
         for tid, ids in rs.PARTS.items():
             ss = [shot(i) for i in ids]
             self.assertFalse(rs.continues(ss[0]), tid)
-            self.assertIn("hand in", rs.script_texts(ss[0]["script"])[0], tid)
+            first = rs.script_texts(ss[0]["script"])[0]
+            self.assertTrue("hand in" in first or first.endswith("Hold still."), tid)   # lap/belly/hang starts too
             self.assertTrue(ss[0]["text"], tid)                      # the setup is said before piece 1
             for a, b in zip(ss, ss[1:]):
                 if rs.needs_rest(a):        # after a tiring part: hands down, rest, start again first hand alone

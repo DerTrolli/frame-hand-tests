@@ -68,7 +68,15 @@ class Listener:
         self.was_guarded = False
 
     def start(self):
-        """None when listening, else the reason it can't."""
+        """None when listening, else the reason it can't. HANDREC_HEAR_FIFO=<path>: words written there count as
+        heard, one per line (desk checks: the Frame's own speaker can't be heard by its microphone)."""
+        fifo = os.environ.get("HANDREC_HEAR_FIFO")
+        if fifo:
+            if not os.path.exists(fifo):
+                os.mkfifo(fifo)
+            threading.Thread(target=self._fifo, args=(fifo,), daemon=True).start()
+            if self.rec is None and self.audio is None:
+                return None                 # words only from the FIFO
         if self.rec is None:
             _use_pylib()
             try:
@@ -97,8 +105,35 @@ class Listener:
             except OSError as e:
                 return f"microphone: {e}"
             self.audio = self.proc.stdout
-        threading.Thread(target=self._run, daemon=True).start()
+        if self.audio is not None or self.rec is not None:
+            threading.Thread(target=self._run, daemon=True).start()
         return None
+
+    def inject(self, w, how="injected"):
+        """A word as if heard: "stop"/"pause" call back at once, the others count while asking."""
+        w = (w or "").strip().lower()
+        if w not in self.words:
+            return
+        print(f"heard: {w} ({how})", file=sys.stderr, flush=True)
+        cb = {"stop": self.on_stop, "pause": self.on_pause}.get(w)
+        if cb:
+            cb()
+        elif self.open:
+            self.heard.put(w)
+
+    def _fifo(self, path):
+        while not self.stop_ev.is_set():
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+            except OSError:
+                return
+            with os.fdopen(fd) as f:
+                while not self.stop_ev.is_set():
+                    line = f.readline()
+                    if line:
+                        self.inject(line)
+                    else:
+                        time.sleep(0.1)
 
     def _run(self):
         while not self.stop_ev.is_set():

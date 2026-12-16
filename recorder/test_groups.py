@@ -2,7 +2,7 @@
 """The group checklist (docs/GROUP-CHECKLIST.md), as tests. Every group the app offers goes through all of them, so a
 new or changed group can't forget a "yes", a rest after tiring parts, a preview, or a voice line (Trolli, Dec 16).
 Needs Pillow (fonts are drawn once, as on the PC that builds the kit)."""
-import os, re, shutil, subprocess, sys, tempfile, time, unittest
+import json, os, re, shutil, subprocess, sys, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, "handrec")]
@@ -68,9 +68,12 @@ class StartStopPause(unittest.TestCase):
             self.assertEqual(handrec.Settings(p)["start"], "voice")
 
     def test_brief_and_start_say_pause_and_stop(self):
-        for t in (rs.BRIEF, texts.START):
+        for t in (rs.BRIEF, rs.ANYTIME_HINT):
             self.assertIn("pause", t.lower())
             self.assertIn("stop", t.lower())
+        for t in (rs.BRIEF_MAIN, texts.START):      # said unguarded, so "stop" counts while they play
+            self.assertNotIn("stop", t.lower())
+            self.assertNotIn("pause", t.lower())
         src = open(os.path.join(HERE, "handrec", "handrec.py")).read()
         self.assertIn('Say "pause" to rest, or "stop" to end, at any time.', src)
         for t in make_voice.all_texts():
@@ -158,6 +161,34 @@ class StartStopPause(unittest.TestCase):
         self.assertIn("heard: pause", err.getvalue())
         rs.rp.unmute()
 
+    def test_injected_words_count_like_heard_ones(self):
+        """Desk checks: HANDREC_HEAR_FIFO lets a check say "yes", "pause" or "stop" without a microphone."""
+        lis = voicecmd.Listener(recognizer=lambda d: None, audio=None)
+        got = []
+        lis.on_stop, lis.on_pause = (lambda: got.append("stop")), (lambda: got.append("pause"))
+        lis.ask()
+        for w in ("yes", "pause", "stop", "banana"):
+            lis.inject(w)
+        self.assertEqual(got, ["pause", "stop"])
+        self.assertEqual(lis.wait(0.01), "yes")
+
+    def test_stop_before_the_first_take_ends_the_run(self):
+        """Trolli (Dec 16): "stop" during the start and the brief did nothing until the recording began."""
+        import render_menu as rm
+        with tempfile.TemporaryDirectory() as td:
+            app = rm.make_app(td)
+            app.person, app.place, app.light, app.position = "p2", "room1", "C", "sitting"
+            app.consent = dict(person="p2")
+            app.say = lambda t: (said.append(t), app.stop_requested or t != texts.START or setattr(
+                app, "stop_requested", True))
+            said, runs = [], []
+            app.run_one = lambda *a: runs.append(a) or "finished"
+            app.run_groups(["1"])
+            self.assertEqual(runs, [])                      # the recorder never started
+            self.assertEqual(app.last_outcome, "stopped")
+            self.assertEqual(said[-1], texts.STOPPED_EARLY)
+            self.assertIn("hide-dashboard", app.panel.sent)
+
     def test_session_sentences_are_phrases(self):
         for t in (rs.Session.ASK, rs.Session.ASK_AGAIN, rs.Session.ASK_REST, rs.Session.PAUSED, rs.Session.REST):
             self.assertIn(t, rs.PHRASES)
@@ -188,7 +219,7 @@ class Breaks(unittest.TestCase):
                     self.assertFalse(rs.more_follow(pa), a)
                     self.assertTrue(pb["text"].startswith("Next part."), b)
                     says = rs.script_texts(pb["script"])
-                    self.assertTrue(says[0].endswith("hand in. Hold still."), b)    # first hand alone, then 3-2-1
+                    self.assertTrue(says[0].endswith("Hold still."), b)    # first hand alone, then 3-2-1
                     self.assertIn(("count",), pb["script"])
         self.assertGreater(seen, 0)
 
@@ -207,6 +238,21 @@ class Breaks(unittest.TestCase):
 
 class ShowWhatComes(unittest.TestCase):
     """3. Text, voice and a picture before each take."""
+
+    def test_default_path_is_a_square_with_the_lap(self):
+        """Trolli (Dec 16): every moving take draws a square over the whole view, into the lap, and straight up."""
+        for sid in ("quick_palms_1", "both_sweep_backs_1"):
+            says = rs.script_texts(SHOTS[sid]["script"])
+            self.assertIn("Together, into your lap. Keep looking ahead.", says)
+            tg = SHOTS[sid]["targets"][says.index("Together, into your lap. Keep looking ahead.")]
+            self.assertTrue(all(v[1] > 1.0 for v in tg.values()))     # below the view
+
+    def test_lap_and_standing_groups(self):
+        names = {g: ids for g, _, ids in rs.GROUPS}
+        self.assertIn("both_lap_pinch", names["1"])
+        self.assertTrue({"both_lap_rest", "both_low_use"} <= set(names["7"]))
+        self.assertTrue({"both_hang", "both_hands_up"} <= set(names["8"]))
+        self.assertTrue(rs.needs_rest(SHOTS["both_hands_up_1"]))          # arms up: rest between the parts
 
     def test_every_take_has_a_setup_with_shape_and_first_hand(self):
         for g, s in staged_takes():
@@ -459,6 +505,90 @@ class Menu(unittest.TestCase):
             app.screen = "person"
             app.draw_screen()
             self.assertEqual([b.id for b in app.buttons if b.kind == "on" and b.id.startswith("person:")], [])
+
+
+
+class Review(unittest.TestCase):
+    """Before anything is sent: every take can be checked, and a take or one camera's track deleted (Trolli, Dec 16)."""
+
+    def session(self, td):
+        sdir = os.path.join(td, "root", "20261216_130000_C_p1_room1_g1_sweep")
+        for rel in ("quick_palms_1", "rejected/quick_backs_1_take1"):
+            t = os.path.join(sdir, rel)
+            os.makedirs(t)
+            with open(os.path.join(t, "frames.csv"), "w") as f:
+                f.write("node,width,height,file_offset\n")
+                for n in ("0", "1", "2", "3"):
+                    for k in range(4):
+                        f.write(f"{n},8,6,{k * 48}\n")
+            for n in ("0", "1", "2", "3"):
+                with open(os.path.join(t, f"cam{n}.raw"), "wb") as f:
+                    f.write(bytes([40 * int(n) + 20]) * 48 * 4)
+                open(os.path.join(t, f"cam{n}.av1_crf30.mkv"), "wb").close()
+            json.dump({"cameras": {n: {} for n in "0123"}}, open(os.path.join(t, "compressed.json"), "w"))
+        rs.rp.write_manifest(sdir, dict(finished=True, poses=[dict(id="quick_palms_1")],
+                                        rejected=[dict(id="quick_backs_1", dir="rejected/quick_backs_1_take1")]))
+        return sdir
+
+    def test_review_lists_and_deletes(self):
+        import render_menu as rm
+        import review
+        with tempfile.TemporaryDirectory() as td:
+            sdir = self.session(td)
+            app = rm.make_app(td)
+            app.a = handrec.Assets(ASSETS)
+            app.visit_sessions, app.results = [sdir], {"1": (2, 2, "finished")}
+            app.screen = "done"
+            app.act("review")
+            self.assertEqual(app.screen, "review")
+            self.assertEqual([t["kind"] for t in app.review_list], ["kept", "set aside"])
+            self.assertEqual(app.compress_mode(), "hold")         # nothing encodes while files may go
+            app.draw_screen()
+            self.assertEqual(rm.specs_problems(app, "review"), [])
+            self.assertEqual(len(app.review_pics[app.review_list[0]["dir"]]), 4)     # a picture per camera
+            app.act("rv:cam:1")                                   # first tap arms only
+            self.assertTrue(os.path.exists(os.path.join(sdir, "quick_palms_1", "cam1.raw")))
+            app.act("rv:cam:1")
+            t = os.path.join(sdir, "quick_palms_1")
+            self.assertEqual(review.cameras(t), ["0", "2", "3"])
+            self.assertFalse(any(r.startswith("1,") for r in open(os.path.join(t, "frames.csv"))))
+            self.assertNotIn("1", json.load(open(os.path.join(t, "compressed.json")))["cameras"])
+            man = json.load(open(os.path.join(sdir, "manifest.json")))
+            self.assertEqual(man["poses"][0]["deleted_cameras"], ["1"])
+            app.act("rv:next")
+            app.act("rv:take")
+            app.act("rv:take")
+            self.assertFalse(os.path.exists(os.path.join(sdir, "rejected", "quick_backs_1_take1")))
+            man = json.load(open(os.path.join(sdir, "manifest.json")))
+            self.assertEqual(man["rejected"], [])
+            self.assertEqual([d["what"] for d in man["deleted_in_review"]], ["camera", "take"])
+            app.act("back")
+            self.assertEqual(app.screen, "done")
+
+
+class Cameras(unittest.TestCase):
+    def test_all_four_cameras_by_default(self):
+        import render_menu as rm
+        with tempfile.TemporaryDirectory() as td:
+            app = rm.make_app(td)
+            app.person, app.place, app.light, app.position = "p2", "room1", "C", "sitting"
+            app.briefed = True
+            self.assertNotIn("--lower-only", app.recorder_cmd("1", td, "c.json"))
+            app.settings.set("upper", False)
+            self.assertIn("--lower-only", app.recorder_cmd("1", td, "c.json"))
+
+    def test_empty_session_is_not_compressed(self):
+        import compress
+        with tempfile.TemporaryDirectory() as td:
+            c = compress.Compressor(encoder="/bin/true", outbox=td)
+            os.makedirs(os.path.join(td, "s1"))
+            c.add(os.path.join(td, "s1"))
+            self.assertEqual(list(c.queue), [])
+
+    def test_consent_names_four_cameras_and_review(self):
+        self.assertIn("four cameras", texts.CONSENT)
+        self.assertIn("delete", texts.CONSENT)
+        self.assertNotIn("not recorded. The", texts.CONSENT)
 
 
 if __name__ == "__main__":

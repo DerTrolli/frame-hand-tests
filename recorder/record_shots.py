@@ -136,15 +136,24 @@ TRIANGLE = ("Both hands up. Top edge.",
             "Apart. Left and right edges.",
             "Down. Bottom edge.",
             "Back to the center.")
+# The default path (Trolli, Dec 16): a square over the whole view, then the lap (bottom centre) and straight up.
+SQUARE = ("Both hands up. Top edge.",
+          "Apart. Side edges.",
+          "Down the sides. Bottom edge.",
+          "Together, into your lap. Keep looking ahead.",
+          "Straight up. Back to the center.")
 TRIANGLE_AGAIN = TRIANGLE
 
 
 # A take's moves come in PIECES (user, Dec 15 21:45 CET): each piece is its own file. Between pieces the recording
 # stops for a moment while the hands stay where they are ("Hold still"), then the next piece starts, e.g. palms near,
 # then palms far. Smaller files, a pause in the writing, and training data split by distance.
+LAP_STOP = ("Down into your lap.", "Back to the center.")   # Trolli, Dec 16: hands are in the lap most of the time
+
+
 def edge_moves(stretch="Stretch your arms out. Same hand shape."):
-    """Near, then stretched arms (user, Dec 15 20:41 and 21:45)."""
-    return (TRIANGLE, (stretch,) + TRIANGLE_AGAIN)
+    """Near (with a stop in the lap), then stretched arms (user, Dec 15 20:41 and 21:45; lap Dec 16)."""
+    return (SQUARE, (stretch,) + SQUARE)       # the second part: the same square with the arms out
 
 
 EDGE_MOVES = edge_moves()
@@ -158,8 +167,11 @@ SHAPE_MOVES = (("Make a fist. Backs facing you.",
                ("Show both middle fingers.",
                 "Thumbs up.",
                 "Open your hands. Palms facing you."))
-BRIEF = ("Start with your hands behind your back. Keep each hand shape until I name a new one. "
-         "A high beep means next, two low beeps mean done. Say pause to rest, or stop to end, at any time.")
+BRIEF_MAIN = ("Start with your hands behind your back. Keep each hand shape until I name a new one. "
+              "A high beep means next, two low beeps mean done.")
+ANYTIME_HINT = "Say pause to rest, or stop to end, at any time."
+BRIEF = BRIEF_MAIN + " " + ANYTIME_HINT     # the card; said as two lines, so "stop" counts during the first one
+STOPPED_EARLY = "Okay, stopped. Nothing was recorded."
 # User (Dec 15 20:39-20:41): "relaxed" and "to the sides" were unclear (read as beside the head), and the loose-hand
 # takes were too long. Short, simple moves; "outside your view" only where the hands really leave it.
 BEYOND_MOVES = (("Reach forward. Arms almost straight. Palms down.",
@@ -173,16 +185,15 @@ USE_MOVES = (("Point forward with both index fingers.",
 
 
 def cross_one_moves(hand):
+    """The square on the other side (Trolli, Dec 16): across, up, down that side, into the lap, up to the center."""
     other = "left" if hand == "right" else "right"
     across = f"Move your {hand} hand across. To the {other} edge of your view."
-    return ((across,
-             "Stay on that side. Up to the top edge.",
-             "Down to the bottom edge.",
-             "Back to the center."),
-            (across,
-             "A little further. Just outside your view.",
-             "Back in. Close to your face.",
-             "Back to the center."))
+    square = (across,
+              "Up to the top edge there.",
+              "Down that side. Bottom edge.",
+              "In to the middle of your lap. Keep looking ahead.",
+              "Straight up. Back to the center.")
+    return (square, ("Hand close to your face. Same hand shape.",) + square[:4])
 
 
 def crossed_moves(first):
@@ -202,6 +213,57 @@ def crossed_moves(first):
              "Uncross. Each hand to its own side."))
 
 
+# Lap and low (Trolli, Dec 16: "that is where the hands are 90% of the time"; protocol in sweeps/PROTOCOL.md).
+# Sitting, eyes straight ahead: the hands are below the view. First hand alone for a moment, as everywhere.
+LOW_STARTS = {     # where: (first hand's line, other hand's line)
+    "lap": ("{A} hand on your {a} thigh. Hold still.", "{B} hand onto your {b} thigh."),
+    "belly": ("{A} hand in front of your belly. Hold still.", "{B} hand in beside it."),
+    "hang": ("Let your {a} arm hang at your side. Hold still.", "Now your {b} arm too."),
+}
+LAP_REST_MOVES = (("Slide both hands to your knees.",
+                   "Back towards your hips.",
+                   "Turn both palms up."),
+                  ("Palms down again.",
+                   "Both hands to the middle of your lap. Don't touch.",
+                   "Back onto your thighs."),)
+LAP_PINCH_MOVES = (("Right hand. Tap thumb and index finger.",
+                    "Left hand. Tap thumb and index finger.",
+                    "Both hands. Tap twice."),
+                   ("Palms up. Tap both again.",
+                    "Hands on your knees. Tap both.",
+                    "Make loose fists."),)
+LOW_USE_MOVES = (("Type on the keyboard.",
+                  "Point forward from the hip. Both hands.",
+                  "Tap thumb and index finger. Both hands."),
+                 ("Raise both slowly into your view.",
+                  "Lower both slowly again.",
+                  "Rest them on your thighs."),)
+HANG_MOVES = (("Swing both arms a little forward and back.",
+               "Tap thumb and index finger. Both hands.",
+               "Lift both hands to belly height.",
+               "Point forward with both index fingers.",
+               "Let them hang again."),)
+
+
+# "Hands up", as when the police say so (Trolli, Dec 16): above the head and out to the sides, where only the upper
+# cameras see the hands. Arms up is tiring: a rest between the parts.
+HANDS_UP_MOVES = (("Both hands up. Above your head.",
+                   "Wider. Out to the sides.",
+                   "Back above your head."),
+                  ("Both hands up. Above your head.",
+                   "Slowly down to shoulder height.",
+                   "Hands down into your lap."))
+
+
+def lap_lift_moves(hand):
+    return (("Lift your hand slowly to chest height.",
+             "Up into the middle of your view.",
+             "Slowly back down to your lap."),
+            ("Across to your other thigh.",
+             "Tap thumb and index finger there.",
+             f"Back to your {hand} thigh."),)
+
+
 MOVE_S = 4.0         # time to do a move after its sentence
 HOLD_S = 1.5
 
@@ -211,16 +273,19 @@ def staged(first, pose, moves, one_hand=False, where=None, header=True):
     second | ("beep",). The long explanation (staged_setup) is said BEFORE the recording starts, so the clip holds
     only short cues and the moves: Dec 15 the full sentences inside the clip made takes 2 minutes long."""
     other = "left" if first == "right" else "right"
+    low = where if where in LOW_STARTS else None
     where = "center" if one_hand else f"center {first}"
     if not header:          # a later piece: the hands are already up
         st = [("wait", 0.3)]
         for m in flat(moves):
             st += [("say", m), ("wait", MOVE_S), ("beep",)]
         return st + [("say", "Hold still."), ("wait", 1.0)]
-    st = [("wait", 1.0), ("beep",), ("say", f"{first.capitalize()} hand in. Hold still."),
+    a_in, b_in = LOW_STARTS[low] if low else ("{A} hand in. Hold still.", "{B} hand in. Same height.")
+    fill = dict(A=first.capitalize(), B=other.capitalize(), a=first, b=other)
+    st = [("wait", 1.0), ("beep",), ("say", a_in.format(**fill)),
           ("wait", HOLD_S), ("count",), ("beep",)]
     if not one_hand:
-        st += [("say", f"{other.capitalize()} hand in. Same height."), ("wait", 2.0), ("beep",)]
+        st += [("say", b_in.format(**fill)), ("wait", 2.0), ("beep",)]
     for m in flat(moves):
         st += [("say", m), ("wait", MOVE_S), ("beep",)]
     return st + [("say", "Hold still."), ("wait", 1.0)]   # then the two low beeps: take done
@@ -229,9 +294,10 @@ def staged(first, pose, moves, one_hand=False, where=None, header=True):
 def staged_setup(first, pose, one_hand=False, where=None):
     """Said before the clip: two short sentences at most (Trolli, B3). The hand shape is in the take's title line."""
     other = "left" if first == "right" else "right"
+    look = "Look straight ahead. " if where in LOW_STARTS else ""    # the hands are below the view: don't look down
     if one_hand:
-        return f"Only your {first} hand. Your {other} hand stays behind your back."
-    return f"{first.capitalize()} hand first, then {other}."
+        return f"{look}Only your {first} hand. Your {other} hand stays behind your back."
+    return f"{look}{first.capitalize()} hand first, then {other}."
 
 
 def flat(moves):
@@ -244,7 +310,8 @@ PIECE_MAX_S = 60.0   # no piece is longer than this (tests): Dec 15 the 2-minute
 PARTS = {}   # take id -> ids of its parts (filled by take())
 
 
-TIRING = ("stretch", "reach forward", "further out", "arms almost straight", "cross your", "cross again", "cross them")
+TIRING = ("stretch", "reach forward", "further out", "arms almost straight", "cross your", "cross again", "cross them",
+          "above your head")
 
 
 def tiring(moves):
@@ -301,10 +368,40 @@ def step_targets(script, first, one_hand=False, start=None):
         if st[0] != "say":
             continue
         t = st[1].lower()
+        low = next((LOW_Y[k] for k in LOW_Y if k in t), None) if not pos else None
+        fy = pos.get(first, (0, 0.5))[1] if pos else 0.5
         if not pos:
-            pos = {first: (0.5, 0.5) if one_hand else CENTER[first]}
+            pos = {first: (CENTER[first][0], low) if low else (0.5, 0.5) if one_hand else CENTER[first]}
+        elif (t.startswith(other) or t.startswith("now your")) and fy > 0.9 and other not in pos and not one_hand:
+            pos = dict(pos, **{other: (CENTER[other][0], fy)})     # the second hand joins low, like the first
         elif t.startswith(other) and " hand in" in t and not one_hand:
             pos = dict(pos, **{other: CENTER[other]})
+        elif "top corners" in t:
+            pos = {k: (0.06 if k == "left" else 0.94, 0.08) for k in pos}
+        elif "bottom corners" in t:
+            pos = {k: (0.06 if k == "left" else 0.94, 0.92) for k in pos}
+        elif "into your lap" in t and len(pos) == 2:
+            pos = {k: (0.42 if k == "left" else 0.58, LOW_Y["lap"]) for k in pos}     # bottom centre
+        elif "above your head" in t:
+            pos = {k: (CENTER[k][0], -0.08) for k in pos}
+        elif t.startswith("wider"):
+            pos = {k: (0.0 if k == "left" else 1.0, y) for k, (_, y) in pos.items()}
+        elif "shoulder height" in t:
+            pos = {k: (CENTER[k][0], 0.3) for k in pos}
+        elif "middle of your lap" in t:
+            pos = {k: (0.5 if one_hand else 0.44 if k == "left" else 0.56, LOW_Y["thigh"]) for k in pos}
+        elif "other thigh" in t:
+            pos = {k: (1 - x, LOW_Y["thigh"]) for k, (x, _) in pos.items()}
+        elif "chest height" in t:
+            pos = {k: (x, 0.85) for k, (x, _) in pos.items()}
+        elif "belly height" in t or "lower both" in t:
+            pos = {k: (x, LOW_Y["belly"]) for k, (x, _) in pos.items()}
+        elif "into your view" in t:
+            pos = {k: (x, 0.6) for k, (x, _) in pos.items()}
+        elif "hang again" in t:
+            pos = {k: (x, LOW_Y["hang"]) for k, (x, _) in pos.items()}
+        elif "thigh" in t or "hips" in t or "down to your lap" in t or "into your lap" in t:
+            pos = {k: (CENTER[k][0], LOW_Y["thigh"]) for k in pos}      # each hand on its own thigh
         elif "cross your hands" in t or "over to the" in t or "cross again" in t or "cross them again" in t:
             top = other if f"{other} hand higher" in t else first
             low = "left" if top == "right" else "right"
@@ -331,7 +428,7 @@ def step_targets(script, first, one_hand=False, start=None):
             pos = {k: ((0.5, 0.5) if one_hand else CENTER[k]) for k in pos}
         z = NEAR if "close to your face" in t else FAR if ("stretch your arms out" in t or "reach forward" in t or
                                                            "arms almost straight" in t) else \
-            FURTHER if "further out" in t else 1.0 if "half arm's length" in t else None
+            FURTHER if "further out" in t else 1.0 if ("half arm's length" in t or "lap" in t) else None
         if z is not None:
             depth = {k: z for k in pos}
         out.append({k: [round(x, 2), round(y, 2)] + ([depth[k]] if depth.get(k, 1.0) != 1.0 else [])
@@ -341,6 +438,7 @@ def step_targets(script, first, one_hand=False, start=None):
 
 
 NEAR, FURTHER, FAR = 2.0, 0.75, 0.6     # dot size for close to the face / a bit further out / arms stretched
+LOW_Y = {"thigh": 1.06, "lap": 1.06, "belly": 0.98, "hang": 1.08, "arm hang": 1.08}   # below the view (dots on the edge)
 
 
 def staged_intro(n, what, kind="Sweep"):
@@ -403,6 +501,27 @@ SWEEPS = [  # (id, title, seconds, hands, first, intro (spoken before the clip),
     *take("l_cross_back_sweep", "Left back, other side", {"left": "away"}, "left",
           staged_intro(4, "left hand, other side. Back facing you, fingers up"), BACK + UP, cross_one_moves("left"),
           {"motion": "sweep_cross_one", "where": "other_half"}, True, "the center of your view"),
+    *take("both_lap_rest", "Hands in your lap", {"left": "down", "right": "down"}, "right",
+          staged_intro(1, "hands in your lap. Palms down"), "resting on the thigh, palm down", LAP_REST_MOVES,
+          {"motion": "sweep_lap", "low": True}, False, "lap"),
+    *take("both_lap_pinch", "Taps in your lap", {"left": "down", "right": "down"}, "left",
+          staged_intro(2, "finger taps in your lap. Palms down"), "resting on the thigh, palm down", LAP_PINCH_MOVES,
+          {"motion": "sweep_lap", "low": True}, False, "lap"),
+    *take("r_lap_lift", "Right hand up", {"right": "down"}, "right",
+          staged_intro(3, "right hand from your lap. Palm down"), "resting on the thigh, palm down",
+          lap_lift_moves("right"), {"motion": "sweep_lap", "low": True}, True, "lap"),
+    *take("l_lap_lift", "Left hand up", {"left": "down"}, "left",
+          staged_intro(4, "left hand from your lap. Palm down"), "resting on the thigh, palm down",
+          lap_lift_moves("left"), {"motion": "sweep_lap", "low": True}, True, "lap"),
+    *take("both_low_use", "Hands low", {"left": "down", "right": "down"}, "right",
+          staged_intro(5, "hands low, like on a keyboard. Palms down"), "in front of the belly, palm down",
+          LOW_USE_MOVES, {"motion": "sweep_low", "low": True}, False, "belly"),
+    *take("both_hang", "Arms hanging", {"left": "in", "right": "in"}, "right",
+          staged_intro(6, "standing, arms hanging. Palms facing your legs"), "arm hanging, palm towards the leg",
+          HANG_MOVES, {"motion": "sweep_hang", "low": True, "standing": True}, False, "hang"),
+    *take("both_hands_up", "Hands up", BACKS, "right",
+          staged_intro(7, "hands up. Backs of your hands facing you"), BACK, HANDS_UP_MOVES,
+          {"motion": "sweep_hands_up"}),
     *take("both_cross_right_first", "Crossing, right first", BOTH, "right",
           staged_intro(1, "crossing. Palms facing you, fingers up"), PALM + UP, crossed_moves("right"),
           {"motion": "sweep_crossed", "crossed": True}),
@@ -457,12 +576,14 @@ LEGACY_GROUPS = [
 # the rest are optional add-ons, best value first. Moving takes beat holds; a new person or room doing only the quick
 # session beats one person doing everything.
 GROUPS = [
-    ("1", "Quick session", ("quick_palms", "quick_backs", "both_cross_right_first")),
+    ("1", "Quick session", ("quick_palms", "quick_backs", "both_lap_pinch", "both_cross_right_first")),
     ("2", "Other side", ("r_cross_palm", "l_cross_palm", "both_cross_left_first")),
     ("3", "Near and far", ("both_sweep_use", "both_sweep_beyond")),
     ("4", "Shapes", ("both_sweep_fists", "both_shapes")),
     ("5", "Long sweeps", ("both_sweep_palms", "both_sweep_backs", "r_cross_back_sweep", "l_cross_back_sweep")),
     ("6", "Hands touch", ("both_pray", "both_folded", "both_clap", "both_cover_left", "both_cover_right")),
+    ("7", "Lap and low", ("both_lap_rest", "both_lap_pinch", "r_lap_lift", "l_lap_lift", "both_low_use")),
+    ("8", "Standing", ("both_hang", "both_hands_up")),
 ]
 SHORT_SET = ("1",)
 GUEST_ROLES = ("slam_left", "slam_right")   # the two lower cameras; the upper ones see the room and people
@@ -472,8 +593,8 @@ BUSY_PHRASE = ("Another app is using a lot of the headset's power. Please close 
                "steady picture.")
 CAMERA_LOST = "The cameras paused. Look around a little. I'll wait."     # no "standby": read as a false alarm (B3)
 CAMERA_BACK = "The cameras are back. We'll do that take again."
-PHRASES = (BRIEF, "Ready? Say yes.", "Paused. Hands down and rest. We do this part again.",
-           "Hands down. Rest your arms for a moment.", "Take your time. Say yes when you're ready.", "Say yes when you're ready. Or say next to skip.", "Stopped. What was recorded is kept.", BUSY_PHRASE, "3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
+PHRASES = (BRIEF_MAIN, ANYTIME_HINT, STOPPED_EARLY, "Ready? Say yes.", "Paused. Hands down and rest. We do this part again.",
+           "Hands down. Rest your arms for a moment.", "Take your time. Say yes when you're ready.", "Say yes when you're ready. Or say next to skip.", "Stopped. That take was not saved.", BUSY_PHRASE, "3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
            "That was the last shot. Thank you.", "Once more, please.", "Look straight ahead. Both hands down, out of view.",
            "Group done.", "Hold still.", CAMERA_LOST, CAMERA_BACK,
            "The cameras did not come back. The recording stops here. What was recorded is kept.",
@@ -1002,6 +1123,7 @@ class Session:
             rp.tone(990, 300)
         if s.get("script"):
             return self.record_staged(s, pdir, auto)
+        self.recorded_any = True
         self.recv.start_recording(pdir)
         self.phase = "recording"
         self.status(f"{s['id']}: recording {s['seconds']} s", final=False)
@@ -1038,6 +1160,7 @@ class Session:
         scale = 1.0
         if os.environ.get("FHT_TEST_SECONDS"):
             scale = 0.02
+        self.recorded_any = True
         self.recv.start_recording(pdir)
         self.phase = "recording"
         self.status(f"{s['id']}: recording, staged", final=False)
@@ -1126,6 +1249,15 @@ class Session:
             measured=dict(brightness={str(n): round(mean(g), 1) for n, g in L["grids"].items()}, ir=read_ir())))
         rp.write_manifest(self.sdir, self.manifest)
         self.comp.q.put(os.path.join(self.sdir, "rejected", name))
+
+    def discard(self, why):
+        """The take that was running is deleted, files and all: only a note without pictures stays in the manifest."""
+        s = self.shots[self.i]
+        src = os.path.join(self.sdir, s["id"])
+        shutil.rmtree(src, ignore_errors=True)
+        self.manifest.setdefault("discarded", []).append(dict(id=s["id"], why=why, time=round(time.time(), 1)))
+        rp.write_manifest(self.sdir, self.manifest)
+        print(f"discarded {s['id']}: {why}", file=sys.stderr, flush=True)
 
     def keep(self):
         s, L = self.shots[self.i], self.last
@@ -1243,8 +1375,8 @@ class Session:
             self.paused()
             return "next"
         self.status(self.record(auto=True))
-        if self.abort:                  # the cut take is kept as it is (keep it: it is real data up to the stop)
-            self.keep()
+        if self.abort:                  # "stop": nothing of the cut take is kept (Trolli, Dec 16: someone walked in)
+            self.discard("voice: stop")
             return "stopped"
         if getattr(self, "pause_req", False):   # the cut clip is set aside (still data); the take starts again after "yes"
             self.set_aside("voice: pause")
@@ -1481,7 +1613,7 @@ def run(args):
     free = shutil.disk_usage(sdir).free
     est = secs * rp.EST_FPS_PER_NODE * rp.EST_NODES * rp.EST_BYTES_PER_FRAME
     if args.guest:
-        est = secs * (15 if args.frames == "lit15" else GUEST_FPS) * 2 * rp.EST_BYTES_PER_FRAME
+        est = secs * (15 if args.frames == "lit15" else GUEST_FPS) * (2 if args.lower_only else 4) * rp.EST_BYTES_PER_FRAME
     if not os.environ.get("FHT_TEST_SECONDS"):
         busy = busy_apps()
         if busy:
@@ -1508,7 +1640,10 @@ def run(args):
         except OSError as e:
             print(f"warning: could not copy {rp.CALIB}: {e}", file=sys.stderr)
     roles = rp.camera_roles()
-    nodes = [x.strip() for x in args.cameras.split(",")] if args.cameras else (guest_nodes(roles) if args.guest else None)
+    # Trolli (Dec 16): all four cameras for everyone. The upper ones see the hands above the head and at the sides;
+    # --lower-only keeps only the two lower ones (the old guest default).
+    nodes = [x.strip() for x in args.cameras.split(",")] if args.cameras else (
+        guest_nodes(roles) if args.guest and args.lower_only else None)
     frames = args.frames or ("lit30" if args.guest else "all")
     tags = dict(person=args.person or "", place=args.place or "", position=args.position or "", tag=args.tag or "",
                 group=args.group or "", start=args.start if args.auto else "", capture=dict(cameras=nodes or "all", frames=frames,
@@ -1569,7 +1704,9 @@ def run(args):
             sess.phase = "brief"
             sess.status(BRIEF, final=False)
             if not args.quiet:
-                sess.speak(BRIEF)
+                sess.speak(BRIEF_MAIN)          # "stop" counts here (Trolli, Dec 16: nothing worked in the brief)
+                if not sess.abort:
+                    sess.speak(ANYTIME_HINT)    # names the words itself: guarded
         while args.auto:
             try:
                 cmd = q.get_nowait().strip().lower()
@@ -1579,7 +1716,8 @@ def run(args):
                 outcome = "stopped"
                 if sess.abort:
                     rp.unmute()
-                    sess.say("Stopped. What was recorded is kept.")
+                    sess.say("Stopped. That take was not saved." if getattr(sess, "recorded_any", False)
+                             else STOPPED_EARLY)
                 break
             if recv.closed.is_set():
                 print("Camera connection lost.", file=sys.stderr)
@@ -1606,7 +1744,7 @@ def run(args):
             if r == "stopped":
                 outcome = "stopped"
                 rp.unmute()
-                sess.say("Stopped. What was recorded is kept.")
+                sess.say("Stopped. That take was not saved.")
                 break
         if not args.auto:
             sess.status(sess.announce())
@@ -1712,7 +1850,8 @@ def main(argv=None):
                    help="--auto: start each clip after the pause (timer) or once the pose is held still (hand)")
     r.add_argument("--ready-timeout", type=float, default=READY_TIMEOUT_S, help="--start hand: wait at most this long")
     r.add_argument("--guest", action="store_true",
-                   help="lower cameras only, one lit frame per group of three (about 65 MB/s instead of 200)")
+                   help="one lit frame per group of three; all four cameras unless --lower-only")
+    r.add_argument("--lower-only", action="store_true", help="--guest: only the two lower cameras (default: all four)")
     r.add_argument("--cameras", help="comma separated camera nodes to keep (default: all, --guest: the lower two)")
     r.add_argument("--frames", choices=("all", "lit", "lit30", "lit15"),
                    help="all, only lit frames, or 30 or 15 lit frames/s (lit15: half the data, for long sweeps)")

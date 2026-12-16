@@ -48,6 +48,22 @@ class Image:
         if len(self.data) != w * h * 3:
             raise ValueError(f"{path}: size does not match")
 
+    @staticmethod
+    def from_gray(w, h, gray, tw, th, flip=False):
+        """A tw x th RGB picture from a camera's gray frame (nearest pixel); flip = turned 180 degrees."""
+        out = Image.__new__(Image)
+        out.w, out.h = tw, th
+        xs = [min(w - 1, x * w // tw) for x in range(tw)]
+        rows = []
+        for y in range(th):
+            sy = min(h - 1, y * h // th) * w
+            row = bytes(gray[sy + sx] for sx in xs)
+            if flip:
+                row = row[::-1]
+            rows.append(bytes(b for v in row for b in (v, v, v)))
+        out.data = b"".join(rows[::-1] if flip else rows)
+        return out
+
     def scaled(self, size):
         """A size x size copy (nearest pixel): pose thumbnails on the card."""
         out = Image.__new__(Image)

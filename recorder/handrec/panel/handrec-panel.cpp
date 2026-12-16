@@ -408,6 +408,10 @@ int main(int argc, char** argv) {
                 }
             } else if (c.verb == "place") {
                 recenter = true;                             // a new take: glide back in front if looked away
+            } else if (c.verb == "hide-dashboard") {
+                // OpenVR 2.x has no public call that closes the dashboard (only ShowDashboard). Logged, so the run
+                // shows whether the menu was still open; closing it needs the hand driver's system button.
+                say("dashboard %s", ov->IsDashboardVisible() ? "visible" : "hidden");
             } else if (c.verb == "open") {
                 ov->ShowDashboard(kKey);
             } else if (c.verb == "keepawake" && c.arg == "on") {
