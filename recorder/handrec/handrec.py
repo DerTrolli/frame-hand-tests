@@ -66,7 +66,7 @@ PROMPT_S = 6.0                                               # per shot on top o
 
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
-    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, keepawake=True, card="near", names={},
+    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, keepawake=True, card="near", names={}, consented={},
                     compress=True, delete_raw=False)   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
@@ -1211,10 +1211,24 @@ class App:
             return True
 
     # ---- input
+    def hush(self):
+        """Any press cuts what the voice is saying (Trolli, Dec 16: after "I agree" the consent text went on talking
+        on the next page). Queued lines are dropped too; the new page says its own line."""
+        while True:
+            try:
+                self.voice_q.get_nowait()
+            except queue.Empty:
+                break
+        if getattr(self, "speaking", False):
+            log("say: (cut)")
+            rp.stop_audio()
+            rp.unmute()
+
     def click(self, x, y):
         self.name_saved = None          # "Saved: <name>" shows until the next click
         for b in self.buttons:
             if b.hit(x, y):
+                self.hush()
                 log(f"click {x} {y} on {self.screen}: {b.id}")
                 self.act(b.id)
                 log(f"  -> screen {self.screen}, mode {self.mode()}, tracker {'on' if self.tracker_on else 'off'}")
@@ -1302,11 +1316,22 @@ class App:
             self.show()
         elif bid == "consent":
             if self.place_ready():
-                self.go("consent", texts.CONSENT_ASK + " " + texts.CONSENT)
+                had = (self.settings["consented"] or {}).get(self.person) or {}
+                if had.get("version") == texts.CONSENT_VERSION:     # once per person (Trolli, Dec 16)
+                    self.consent = dict(version=texts.CONSENT_VERSION, text=texts.CONSENT, person=self.person,
+                                        agreed_at=had.get("agreed_at"),
+                                        how="agreed earlier in the headset; not asked again")
+                    log(f"consent: {self.person} agreed on {had.get('agreed_at')}, not asked again")
+                    self.go("groups", texts.GROUPS_ASK)
+                else:
+                    self.go("consent", texts.CONSENT_ASK + " " + texts.CONSENT)
         elif bid == "agree":
             self.consent = dict(version=texts.CONSENT_VERSION, text=texts.CONSENT, person=self.person,
                                 agreed_at=datetime.now().isoformat(timespec="seconds"),
                                 how="heard the text and pressed I agree in the headset")
+            had = dict(self.settings["consented"] or {})
+            had[self.person] = dict(version=texts.CONSENT_VERSION, agreed_at=self.consent["agreed_at"])
+            self.settings.set("consented", had)
             self.go("groups", texts.GROUPS_ASK)
         elif kind == "group":
             self.selected ^= {arg}

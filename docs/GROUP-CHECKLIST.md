@@ -13,6 +13,10 @@ Style and wording rules live in [STYLE.md](STYLE.md). This list is about whether
 - [ ] **[test]** "stop" and "pause" are command words. "pause" cuts the take, sets the clip aside (kept as data), says
       "Paused. Hands down and rest. We do this part again.", and the take starts again from its first part after "yes".
 - [ ] **[test]** Our own sentences that say "stop" or "pause" never trigger them (listener guard).
+- [ ] **[test]** Both words are wired from the listener to the session (`wire_voice`): "heard: pause" / "heard: stop"
+      in the log, the voice cut at once. (3480958 heard "pause" and threw it away: no test covered the wiring.)
+- [ ] **[test]** Every spoken line is in the log as `say: ...`, so a desk run can check the brief, "Ready? Say yes."
+      and the rest lines.
 
 ## 2. Breaks for arms and shoulders
 - [ ] **[test]** A part with arms out ("stretch", "reach forward", "further out", "arms almost straight") or with
@@ -55,6 +59,9 @@ Style and wording rules live in [STYLE.md](STYLE.md). This list is about whether
 - [ ] **[test]** Nothing on the person screen is marked before a person is picked. "Give a name" changes the title to
       "Tap a person to name"; while the keyboard is open the title says "Name Person N" and only that person is
       marked; afterwards "Saved: <name>" shows. Done, Enter, Search and closing the keyboard all keep the typed name.
+- [ ] **[test]** Consent is asked once per person: after "I agree" the same person skips it on later visits
+      (stored per person number with the consent text version; a new version asks again).
+- [ ] **[test]** Any press in the tab cuts what the voice is saying; nothing keeps talking on a new page.
 - [ ] The walk sheet was looked at by eye, and by one reviewer who has never seen the app.
 
 ## 7. Before it goes to a person

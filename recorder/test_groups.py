@@ -131,6 +131,33 @@ class StartStopPause(unittest.TestCase):
         self.assertEqual(s.phase, "paused")
         self.assertFalse(s.pause_req)
 
+    def test_pause_and_stop_are_wired_to_the_session(self):
+        """3480958: the listener heard "pause" but nothing was connected to it (Trolli: pause never worked)."""
+        import io, contextlib, queue as Q
+
+        class Lis:
+            on_stop = on_pause = None
+        s = object.__new__(rs.Session)
+        s.abort, s.pause_req, s.cue_q, s.phase = False, False, Q.Queue(), "recording"
+        s.status = lambda *a, **k: None
+        s.cue_q.put("Hold still.")
+        lis, q = Lis(), Q.Queue()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rs.wire_voice(s, lis, q)
+            self.assertIs(s.listener, lis)
+            self.assertTrue(callable(lis.on_pause) and callable(lis.on_stop))
+            lis.on_pause()
+            self.assertTrue(s.pause_req)
+            self.assertTrue(s.cue_q.empty())
+            self.assertTrue(rs.rp._PLAYING["muted"])     # cut at once; paused() unmutes
+            rs.rp.unmute()
+            lis.on_stop()
+        self.assertTrue(s.abort)
+        self.assertEqual(q.get_nowait(), "stop")
+        self.assertIn("heard: pause", err.getvalue())
+        rs.rp.unmute()
+
     def test_session_sentences_are_phrases(self):
         for t in (rs.Session.ASK, rs.Session.ASK_AGAIN, rs.Session.ASK_REST, rs.Session.PAUSED, rs.Session.REST):
             self.assertIn(t, rs.PHRASES)
@@ -371,6 +398,44 @@ class Menu(unittest.TestCase):
             app.a = handrec.Assets(ASSETS)
             frames, problems = rm.every_screen(app, td, save=False)
             self.assertEqual(problems, [])
+
+    def test_consent_is_asked_once_per_person(self):
+        import render_menu as rm
+        with tempfile.TemporaryDirectory() as td:
+            app = rm.make_app(td)
+            app.a = handrec.Assets(ASSETS)
+            app.person, app.place, app.sun, app.lamps, app.light = "p1", "room1", False, True, "C"
+            app.screen = "place"
+            app.act("consent")
+            self.assertEqual(app.screen, "consent")
+            app.act("agree")
+            self.assertEqual(app.screen, "groups")
+            app.new_visit()
+            app.person, app.place, app.sun, app.lamps, app.light = "p1", "room2", False, True, "C"
+            app.act("consent")
+            self.assertEqual(app.screen, "groups")              # p1 agreed already
+            self.assertEqual(app.consent["person"], "p1")
+            self.assertTrue(app.consent["agreed_at"])
+            app.new_visit()
+            app.person, app.place, app.sun, app.lamps, app.light = "p2", "room2", False, True, "C"
+            app.act("consent")
+            self.assertEqual(app.screen, "consent")             # a new person hears it
+
+    def test_any_press_cuts_the_voice(self):
+        import render_menu as rm
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            app = rm.make_app(td)
+            app.a = handrec.Assets(ASSETS)
+            app.screen = "home"
+            app.draw_screen()
+            app.speaking = True
+            app.voice_q.put("a queued line")
+            b = next(x for x in app.buttons if x.id == "settings")
+            with mock.patch.object(handrec.rp, "stop_audio") as stop:
+                app.click(b.x + 5, b.y + 5)
+            stop.assert_called_once()
+            self.assertTrue(app.voice_q.empty())
 
     def test_desk_check_never_stops_for_presence(self):
         import render_menu as rm

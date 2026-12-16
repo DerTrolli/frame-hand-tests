@@ -1328,6 +1328,35 @@ class Session:
         return f"'{cmd}' does not fit here (phase {self.phase}). Commands: go, keep, retake, skip, say, ref, status, quit"
 
 
+def wire_voice(sess, lis, q):
+    """The listener's any-time words: "stop" ends the run, "pause" cuts the take for a rest (Trolli, Dec 16: pause
+    was heard but never wired up in 3480958, so it did nothing)."""
+    sess.listener = lis
+
+    def hush():
+        rp.stop_audio()                    # silence now: cut the sentence, drop queued cues
+        while not sess.cue_q.empty():
+            sess.cue_q.get_nowait()
+
+    def on_stop():
+        if sess.abort:
+            return
+        print("heard: stop", file=sys.stderr, flush=True)
+        sess.abort = True
+        hush()
+        sess.phase = "stopped"
+        sess.status("Stopped", final=False)
+        q.put("stop")
+
+    def on_pause():
+        if sess.abort or getattr(sess, "pause_req", False):
+            return
+        print("heard: pause", file=sys.stderr, flush=True)
+        sess.pause_req = True              # the take loop cuts the clip; paused() unmutes and says PAUSED
+        hush()
+    lis.on_stop, lis.on_pause = on_stop, on_pause
+
+
 def reader(q, f):
     for line in f:
         q.put(line)
@@ -1531,20 +1560,7 @@ def run(args):
                 print(f"voice commands off: {why or 'quiet run'}; starting by hand instead", file=sys.stderr, flush=True)
                 sess.start_mode = "hand"
             else:
-                sess.listener = lis
-
-                def on_stop():
-                    if sess.abort:
-                        return
-                    print("heard: stop", file=sys.stderr, flush=True)
-                    sess.abort = True
-                    rp.stop_audio()                    # silence now: cut the sentence, drop queued cues
-                    while not sess.cue_q.empty():
-                        sess.cue_q.get_nowait()
-                    sess.phase = "stopped"
-                    sess.status("Stopped", final=False)
-                    q.put("stop")
-                lis.on_stop = on_stop
+                wire_voice(sess, lis, q)
         sess.keep_all = args.keep_all
         threading.Thread(target=fifo_reader, args=(q, ctl, stop), daemon=True).start()
         if not args.no_stdin:
