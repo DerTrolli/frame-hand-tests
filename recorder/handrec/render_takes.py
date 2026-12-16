@@ -1,5 +1,5 @@
 """Render whole takes frame by frame (every cue, +0.5 s mid-move, +3 s, saving, kept) and one contact sheet per take,
-for a design review of the card as a sequence (style sheet checklist). Needs Pillow. Usage: render_takes.py OUT
+for a design review of the card as a sequence (style sheet checklist). Needs Pillow. Usage: render_takes.py OUT"""
 import os, sys, time, json
 HR = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HR, os.path.dirname(HR)]
