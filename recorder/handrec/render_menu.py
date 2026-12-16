@@ -155,6 +155,31 @@ if __name__ == "__main__":
     app.results, app.visit_sessions = {"1": (4, 4, "finished")}, []
     fr2, pr2 = every_screen(app, out)
     sheet(fr2, os.path.join(out, "screens.sheet.png"))
+    # the review screen with a made-up take: four cameras of gray gradients
+    import json, review, record_poses as rp
+    sdir = os.path.join(out, ".root", "20261216_130000_C_p2_room1_g1_sweep")
+    t = os.path.join(sdir, "quick_palms_1")
+    os.makedirs(t, exist_ok=True)
+    with open(os.path.join(t, "frames.csv"), "w") as f:
+        f.write("node,width,height,file_offset\n")
+        for n in "0123":
+            for k in range(2):
+                f.write(f"{n},64,48,{k * 3072}\n")
+    for n in "0123":
+        with open(os.path.join(t, f"cam{n}.raw"), "wb") as f:
+            f.write(bytes((x * 4 + int(n) * 40) % 256 for _ in range(48) for x in range(64)) * 2)
+    rp.write_manifest(sdir, dict(finished=True, poses=[dict(id="quick_palms_1")]))
+    app.visit_sessions = [sdir]
+    app.act("review")
+    fr3 = []
+    for k, (label, bid) in enumerate([("review", None), ("first tap on camera 2", "rv:cam:1")]):
+        if bid:
+            app.act(bid)
+        p = os.path.join(out, f"review_{k}.png")
+        app.draw_screen().png(p, level=6)
+        fr3.append((label, p))
+        pr2 += specs_problems(app, "review")
+    sheet(fr3, os.path.join(out, "review.sheet.png"))
     for p in pr + pr2:
         print("PROBLEM", p)
     print(f"{len(fr)} walk pictures, {len(fr2)} screens, {len(pr) + len(pr2)} problems")

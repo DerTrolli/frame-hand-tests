@@ -794,12 +794,13 @@ class App:
         t = lst[i]
         self.header(cv, f"Check take {i + 1} of {len(lst)}",
                     f"{t['title']}{' (set aside, still sent)' if t['kind'] != 'kept' else ''}. "
-                    "Delete anything you don't want to send, for example someone walking in.")
+                    "Delete anything you don't want to send, for example someone walking in. "
+                    "Each Delete asks for a second tap.")
         pics = self.review_pics.get(t["dir"])
         if pics is None:
             pics = self.review_pics[t["dir"]] = review.pictures(t["dir"])
         cams = t["cameras"]
-        gap, top = 20, 200
+        gap, top = 20, 225
         tw = (theme.MENU_W - 120 - gap * 3) // 4
         out = []
         armed = getattr(self, "review_armed", None)
@@ -900,6 +901,10 @@ class App:
         route = st.get("route")
         if route:       # the preview: the whole take's path as small dots, so the moves are seen before they start
             self.draw_route(cv, route, fx, fy, fs)
+        down = (st.get("phase") in ("saving", "recorded", "kept", "stopped", "paused", "finished", "ended")
+                and not st.get("more"))
+        if down:        # "Saved. Hands down." must not show dots still up at the top edge (review, Dec 16)
+            raw = {}
         targets = self.anim_targets(raw, now) if getattr(self, "gl", False) else raw
         hidden = [h for h in ("left", "right") if h not in targets and h in (st.get("hands") or {})]
         pts, dd = {}, {}
@@ -921,18 +926,29 @@ class App:
                 push = (gap - dist) / 2
                 pts["left"] = [ax - ux * push, ay - uy * push]
                 pts["right"] = [bx + ux * push, by + uy * push]
+        below = [h for h, t in targets.items() if t[1] > 1.0]       # lap, thighs, arms hanging: under the view
+        above = [h for h, t in targets.items() if t[1] < 0.0]       # above the head: over the view
         for hand in sorted(pts):
             px, py, d = int(pts[hand][0]), int(pts[hand][1]), dd[hand]
             col, style = (theme.BLUE, "dot_l") if hand == "left" else (theme.ACCENT, "dot_r")
+            if hand in below or hand in above:      # outside the view: the dot is dimmed (review: lap looked like edge)
+                col = tuple((c * 2 + p) // 3 for c, p in zip(col, theme.PANEL))
             cv.rect(px - d // 2 - 3, py - d // 2 - 3, d + 6, d + 6, theme.PANEL, radius=d // 2 + 3)   # ring
             cv.rect(px - d // 2, py - d // 2, d, d, col, radius=d // 2)
             f = self.a.font(style if d >= 46 else style + "_s")    # the letter's box always fits inside the dot
             cv.text(f, px, py - f.h // 2, "L" if hand == "left" else "R", anchor="c")
-        if hidden:
-            cv.text(self.a.font("pic"), x + size // 2, y + size - 26, "Both hands behind your back" if len(hidden) == 2
-                    else f"{hidden[0].capitalize()} hand behind your back", anchor="c")
-        elif st.get("shot") == "ref" or not st.get("hands"):
-            cv.text(self.a.font("pic"), x + size // 2, y + size - 26, "No hands in view", anchor="c")
+        pf = self.a.font("pic")
+        if below:       # the words go inside the box, above the dots on the bottom edge (never under a dot)
+            cv.text(pf, x + size // 2, fy + fs - pf.h - max(dd[h] for h in below) // 2 - 14,
+                    "Below your view", anchor="c")
+        if above:
+            cv.text(pf, x + size // 2, fy + max(dd[h] for h in above) // 2 + 14, "Above your view", anchor="c")
+        cap = ("Hands down and rest" if down and st.get("hands") else
+               "Both hands behind your back" if len(hidden) == 2 else
+               f"{hidden[0].capitalize()} hand behind your back" if hidden else
+               "No hands in view" if st.get("shot") == "ref" or not st.get("hands") else None)
+        if cap:         # in the top margin: the bottom edge is where the lap dots sit (review: caption hid a dot)
+            cv.text(pf, x + size // 2, y + (m - pf.h) // 2 - 2 if not above else y + size - 26, cap, anchor="c")
 
     PREVIEW_STEP_S = 1.6
     THUMB = 170
@@ -1188,8 +1204,8 @@ class App:
 
     ENDINGS = ("stopped", "finished", "ended")
     # the shape a text names last wins; "" = a shape with no badge (middle fingers, open hands with no side named)
-    SHAPES = ((r"palms? (?:facing|towards?) you", "PALM"), (r"backs?(?: of your hands?)? (?:facing|towards?) you", "BACK"),
-              (r"palms? down", "PALM DOWN"), (r"palms? up", "PALM UP"), (r"\bfists?\b", "FIST"),
+    SHAPES = ((r"palms? (?:facing|towards?) you\b", "PALM"), (r"backs?(?: of your hands?)? (?:facing|towards?) you\b", "BACK"),
+              (r"palms? down", "PALM DOWN"), (r"palms? facing your legs", "PALM IN"), (r"palms? up", "PALM UP"), (r"\bfists?\b", "FIST"),
               (r"pinch|tap thumb|thumb and index", "PINCH"), (r"\bpoint", "POINT"), (r"thumbs? up", "THUMB UP"),
               (r"middle fingers?|open your hands|palms? together|interlock|clap", ""))
 
@@ -1212,7 +1228,7 @@ class App:
         best = None
         for t in said:
             # one text: a hand shape (fist, pinch...) beats where the palm faces ("Make a fist. Backs facing you.")
-            hits = [(w not in ("PALM", "BACK"), m.start(), w) for rx, w in cls.SHAPES
+            hits = [(w not in ("PALM", "BACK", "PALM IN"), m.start(), w) for rx, w in cls.SHAPES
                     for m in re.finditer(rx, (t or "").lower())]
             if hits:
                 best = max(hits)[2]
@@ -1226,7 +1242,7 @@ class App:
             return None
         two = len(hands or {}) == 2
         return {"PALM": "PALMS", "BACK": "BACKS", "FIST": "FISTS", "PALM DOWN": "PALMS DOWN",
-                "PALM UP": "PALMS UP"}.get(best, best) if two else best
+                "PALM UP": "PALMS UP", "PALM IN": "PALMS IN"}.get(best, best) if two else best
 
     @staticmethod
     def bullets(text, most=4):

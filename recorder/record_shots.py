@@ -221,7 +221,7 @@ LOW_STARTS = {     # where: (first hand's line, other hand's line)
     "hang": ("Let your {a} arm hang at your side. Hold still.", "Now your {b} arm too."),
 }
 LAP_REST_MOVES = (("Slide both hands to your knees.",
-                   "Back towards your hips.",
+                   "Slide back towards your hips.",
                    "Turn both palms up."),
                   ("Palms down again.",
                    "Both hands to the middle of your lap. Don't touch.",
@@ -252,7 +252,7 @@ HANDS_UP_MOVES = (("Both hands up. Above your head.",
                    "Back above your head."),
                   ("Both hands up. Above your head.",
                    "Slowly down to shoulder height.",
-                   "Hands down into your lap."))
+                   "Hands down to your hips."))
 
 
 def lap_lift_moves(hand):
@@ -393,7 +393,7 @@ def step_targets(script, first, one_hand=False, start=None):
         elif "other thigh" in t:
             pos = {k: (1 - x, LOW_Y["thigh"]) for k, (x, _) in pos.items()}
         elif "chest height" in t:
-            pos = {k: (x, 0.85) for k, (x, _) in pos.items()}
+            pos = {k: (x, 0.72) for k, (x, _) in pos.items()}
         elif "belly height" in t or "lower both" in t:
             pos = {k: (x, LOW_Y["belly"]) for k, (x, _) in pos.items()}
         elif "into your view" in t:
