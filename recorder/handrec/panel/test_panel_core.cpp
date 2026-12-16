@@ -23,6 +23,10 @@ int main() {
     place_card(down, 1.0f, 0.f, m);
     assert(near(m[1][0], 0) && near(m[1][1], 1) && near(m[1][2], 0));
     assert(top_y(790.f, 800) == 10 && top_y(0.f, 800) == 800);
+    // a click on the bottom-left button (picture row 700) must stay row 700 under both pictures paths
+    assert(click_y(100.f, 800, false) == 700);      // files: SteamVR y from the bottom
+    assert(click_y(700.f, 800, true) == 700);       // GL, flipped bounds: SteamVR y from the top
+    assert(click_y(200.f, 800, true) == 200 && click_y(600.f, 800, false) == 200);
     Command c = parse("  card /dev/shm/a b.png \n");
     assert(c.verb == "card" && c.arg == "/dev/shm/a b.png");
     assert(parse("quit").verb == "quit" && parse("quit").arg.empty());

@@ -106,6 +106,13 @@ struct CardPlacer {
 // OpenVR counts mouse y from the bottom of the overlay; the app's layouts count from the top.
 inline int top_y(float mouse_y, int height) { return int(std::lround(float(height) - mouse_y)); }
 
+// A click's row from the top of the app's picture. SteamVR reports mouse y through the overlay's texture bounds:
+// with files (bounds 0..1) y counts from the bottom; with GL textures shown through flipped bounds (v 1..0, so the
+// picture is the right way up) y already counts from the top (Dec 16: clicks landed mirrored, bottom <-> top).
+inline int click_y(float mouse_y, int height, bool bounds_flipped) {
+    return bounds_flipped ? int(std::lround(mouse_y)) : top_y(mouse_y, height);
+}
+
 // One command line from the app: "<verb> [argument]".
 struct Command {
     std::string verb, arg;

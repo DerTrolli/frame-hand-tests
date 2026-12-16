@@ -296,6 +296,9 @@ int main(int argc, char** argv) {
     // GL textures start at the bottom row; the app's pictures start at the top: flip with the texture bounds
     // (HANDREC_GL_FLIP=0 turns that off if a picture shows upside down).
     const bool flip = !(std::getenv("HANDREC_GL_FLIP") && std::string(std::getenv("HANDREC_GL_FLIP")) == "0");
+    // Click override for the headset if SteamVR maps mouse y differently: HANDREC_CLICK_FROM_TOP=1/0
+    const char* cft = std::getenv("HANDREC_CLICK_FROM_TOP");
+    bool dash_flipped = false;                       // the tab's texture bounds are flipped right now
     std::vector<unsigned char> px;
     auto gl_show = [&](vr::VROverlayHandle_t h, glt::GLuint* tex, int& k, const std::string& path) -> bool {
         int w = 0, hh = 0;
@@ -310,9 +313,18 @@ int main(int argc, char** argv) {
             vr::VRTextureBounds_t b{0.f, 1.f, 1.f, 0.f};
             ov->SetOverlayTextureBounds(h, &b);
         }
+        if (h == dash) dash_flipped = flip;
         const vr::EVROverlayError e = ov->SetOverlayTexture(h, &t);
         if (e != vr::VROverlayError_None) say("error overlay texture: %s", ov->GetOverlayErrorNameFromEnum(e));
         return e == vr::VROverlayError_None;
+    };
+    auto dash_file = [&](const char* path) {          // the file path: normal bounds, clicks count from the bottom
+        if (dash_flipped) {
+            vr::VRTextureBounds_t b{0.f, 0.f, 1.f, 1.f};
+            ov->SetOverlayTextureBounds(dash, &b);
+            dash_flipped = false;
+        }
+        ov->SetOverlayFromFile(dash, path);
     };
     auto is_raw = [&](const std::string& p) { return use_gl && p.size() > 5 && p.compare(p.size() - 5, 5, ".rgba") == 0; };
     say("ready");
@@ -366,7 +378,7 @@ int main(int argc, char** argv) {
                     dash_load_in = 3;                           // ~90 ms: the cover is up before the tab reloads
                     cover_hide_in = -1;
                 } else {
-                    ov->SetOverlayFromFile(dash, c.arg.c_str());
+                    dash_file(c.arg.c_str());
                 }
             } else if (c.verb == "card" && !c.arg.empty() && have_card) {
                 if (c.arg != card_file) card_new = true;     // the same picture again: nothing to do
@@ -386,6 +398,7 @@ int main(int argc, char** argv) {
                     dash, vr::k_EGamepadTextInputModeNormal, vr::k_EGamepadTextInputLineModeSingleLine,
                     vr::KeyboardFlag_Modal, "Name for this person", 20, cur.c_str(), 0);
                 if (ke != vr::VROverlayError_None) say("error keyboard: %s", ov->GetOverlayErrorNameFromEnum(ke));
+                else say("keyboard shown %s", kb_person.c_str());
             } else if (c.verb == "distance" && !c.arg.empty()) {
                 const float d = std::strtof(c.arg.c_str(), nullptr);
                 if (d >= 0.8f && d <= 2.5f) {
@@ -413,12 +426,12 @@ int main(int argc, char** argv) {
 
         const bool dash_now = ov->IsDashboardVisible();
         if (dash_load_in >= 0 && dash_load_in-- == 0) {
-            ov->SetOverlayFromFile(dash, dash_pending.c_str());
+            dash_file(dash_pending.c_str());
             cover_hide_in = 12;                                 // ~360 ms for the tab's own reload
         }
         if (cover_hide_in >= 0 && cover_hide_in-- == 0) ov->HideOverlay(cover);
         if (!dash_now && cover != vr::k_ulOverlayHandleInvalid && ov->IsOverlayVisible(cover)) {
-            if (dash_load_in >= 0) ov->SetOverlayFromFile(dash, dash_pending.c_str());
+            if (dash_load_in >= 0) dash_file(dash_pending.c_str());
             dash_load_in = cover_hide_in = -1;
             ov->HideOverlay(cover);                             // never float without the dashboard
         }
@@ -492,9 +505,13 @@ int main(int argc, char** argv) {
                     if (*q == '\n' || *q == '\r') *q = ' ';
                 say("name %s %s", kb_person.c_str(), text);
                 kb_person.clear();
+            } else if (ev.eventType == vr::VREvent_KeyboardClosed && !kb_person.empty()) {
+                say("keyboard closed %s", kb_person.c_str());    // closed without Done: nothing saved
+                kb_person.clear();
             }
             if (ev.eventType == vr::VREvent_MouseButtonDown && ev.data.mouse.button == vr::VRMouseButton_Left)
-                say("click %d %d", int(ev.data.mouse.x + 0.5f), handrec::top_y(ev.data.mouse.y, H));
+                say("click %d %d", int(ev.data.mouse.x + 0.5f),
+                    handrec::click_y(ev.data.mouse.y, H, cft ? std::string(cft) == "1" : dash_flipped));
         }
         vr::VREvent_t sys{};
         while (vr::VRSystem() && vr::VRSystem()->PollNextEvent(&sys, sizeof sys)) {

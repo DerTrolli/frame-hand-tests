@@ -843,7 +843,69 @@ class DoneScreen(unittest.TestCase):
             a.person, a.results, a.last_outcome = "p0", {"6": (0, 6, "standby")}, "standby"
             a.screen = "done"
             a.show()
-            self.assertEqual({b.id for b in a.buttons}, {"groups", "finish"})     # no "Saved", nothing to delete
+            self.assertEqual({b.id for b in a.buttons}, {"groups", "finish", "back", "quit_app"})   # nothing to delete
+
+
+class TabClicks(unittest.TestCase):
+    """Dec 16: under GL the tab's clicks landed mirrored and there was no way back or out."""
+
+    def app(self, td):
+        os.environ["HANDREC_RUNTIME"] = td
+        return handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False,
+                           settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
+                           tracker=lambda *_: None, tracker_on=True, is_installed=lambda t: False)
+
+    def test_every_screen_has_back_and_close_or_stop(self):
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            for s in ("home", "tracker_off", "settings", "person", "place", "consent", "groups", "done",
+                      "confirm_delete", "storage", "running"):
+                a.screen = s
+                a.draw_screen()
+                ids = {b.id for b in a.buttons}
+                if s == "running":
+                    self.assertIn("stop_run", ids)
+                else:
+                    self.assertIn("quit_app", ids, s)
+                    self.assertEqual("back" in ids, s != "home", s)
+                nav = [b for b in a.buttons if b.id in ("back", "quit_app", "stop_run")]
+                for b in nav:                    # nothing else sits under the top-right controls
+                    others = [o.id for o in a.buttons if o is not b and o.id not in ("back", "quit_app", "stop_run")
+                              and o.x < b.x + b.w and b.x < o.x + o.w and o.y < b.y + b.h and b.y < o.y + o.h]
+                    self.assertEqual(others, [], (s, b.id))
+
+    def test_back_walks_up_and_close_quits(self):
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            a.screen = "place"
+            a.act("back")
+            self.assertEqual(a.screen, "person")
+            a.act("back")
+            self.assertEqual(a.screen, "home")
+            a.quit = False
+            a.act("quit_app")
+            self.assertTrue(a.quit)
+            a.screen, a.stop_requested = "running", False
+            a.act("stop_run")
+            self.assertTrue(a.stop_requested)
+
+    def test_click_lands_on_the_button_under_both_picture_paths(self):
+        """The panel turns SteamVR's mouse y into a row from the top (panel_core click_y, also tested in C++);
+        here the same rule, then the app's hit test: every button's centre lands on that button."""
+        def click_y(mouse_y, h, flipped):          # mirror of panel_core.h
+            return round(mouse_y) if flipped else round(h - mouse_y)
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            for s in ("home", "person", "settings", "groups"):
+                a.screen = s
+                a.draw_screen()
+                for b in a.buttons:
+                    cx, cy = b.x + b.w // 2, b.y + b.h // 2
+                    for flipped in (False, True):
+                        mouse_y = cy if flipped else theme.MENU_H - cy      # what SteamVR reports in each case
+                        y = click_y(mouse_y, theme.MENU_H, flipped)
+                        hits = [o.id for o in a.buttons if o.hit(cx, y)]
+                        self.assertEqual(hits, [b.id], (s, b.id, flipped))
 
 
 class Tilt(unittest.TestCase):

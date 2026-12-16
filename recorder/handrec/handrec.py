@@ -518,15 +518,16 @@ class App:
 
     def draw_screen(self):
         cv = Canvas(theme.MENU_W, theme.MENU_H, theme.BG)
-        specs = getattr(self, "screen_" + self.screen)(cv)
+        specs = list(getattr(self, "screen_" + self.screen)(cv))
+        specs += self.nav()
+        cv.text(self.a.font("dim"), theme.MENU_W - 60, theme.MENU_H - 30, "Trolli Tools " + VERSION, anchor="r")
         self.buttons = [Button(*s) for s in specs]
         for b in self.buttons:
             b.draw(cv, self.a)
         return cv
 
     def header(self, cv, title, sub=None):
-        cv.text(self.a.font("title"), 60, 44, title)
-        cv.text(self.a.font("dim"), theme.MENU_W - 60, 62, "Trolli Tools " + VERSION, anchor="r")
+        cv.text(self.a.font("title"), 60, 44, title, max_w=760)
         y = 44 + self.a.font("title").h + 14
         if sub:
             y = cv.paragraph(self.a.font("body"), 60, y, sub, theme.MENU_W - 120)
@@ -537,6 +538,19 @@ class App:
                                  f"Person {self.person[1:]}"), self.place and self.place.replace("room", "Room "),
                 dict(LIGHTS).get(self.light), self.position]
         return " · ".join(b for b in bits if b)
+
+    # Trolli (Dec 16): with clicks broken there was no way back or out. Every screen has Back (one step up) and
+    # Close (closes the tab's app) in the top right; a running recording has Stop there instead.
+    BACK = {"tracker_off": "home", "settings": "home", "person": "home", "place": "person", "consent": "place",
+            "groups": "place", "done": "home", "confirm_delete": "done", "storage": "home"}
+
+    def nav(self):
+        if self.screen == "running":
+            return [("stop_run", 940, 28, 280, 76, "Stop recording", "", "red")]
+        out = [("quit_app", 1050, 28, 170, 76, "Close")]
+        if self.screen != "home":
+            out.insert(0, ("back", 860, 28, 170, 76, "Back"))
+        return out
 
     # ---- screens: each draws its text and returns its buttons
     def mode(self):
@@ -607,8 +621,6 @@ class App:
             k = bid.rsplit(":", 1)[1]
             out.append((bid, x, yy, w, h, "Near" if k == "near" else "Far", "1.3 m" if k == "near" else "1.8 m",
                         "on" if self.settings["card"] == k else "normal"))
-        out.append(("home", 60, 680, 300, 90, "Back"))
-        out.append(("quit_app", 920, 680, 300, 90, "Close the tab"))
         return out
 
     def screen_person(self, cv):
@@ -632,7 +644,6 @@ class App:
             out.append((f"person:{p}", x, yy, 216, 150, name[:12] if name else label,
                         (label + " · " if name else "") + (f"{n} groups" if n else "new"),
                         "on" if p == self.person else "normal"))
-        out.append(("home", 60, 660, 300, 90, "Back"))
         out.append(("name_person", 820, 660, 400, 90, "Cancel naming" if getattr(self, "naming", False)
                     else "Give a name", "", "on" if getattr(self, "naming", False) else "normal"))
         return out
@@ -755,7 +766,7 @@ class App:
             lines.append(self.mover.text)
         for t in lines:
             y = cv.paragraph(self.a.font("body"), 60, y, t, theme.MENU_W - 120) + 12
-        out = [("home", 60, 660, 300, 100, "Back")]
+        out = []
         if sd and ss and not (self.mover and not self.mover.finished):
             out.append(("move", 800, 640, 420, 120, "Move to SD card", f"{len(ss)} sessions", "on"))
         elif self.mover and not self.mover.finished:
@@ -1110,7 +1121,16 @@ class App:
 
     def act(self, bid):
         kind, _, arg = bid.partition(":")
+        if bid == "stop_run":
+            self.stop_requested = True      # the recorder ends after its current step; the run saves what it has
+            return
         if self.screen == "running":
+            return
+        if bid == "back":
+            target = self.BACK.get(self.screen, "home")
+            if self.screen == "person":
+                self.naming = False
+            self.go(target)
             return
         if kind == "mode":
             mf = self.mode() is not None and self.mode_file
@@ -1454,7 +1474,7 @@ class App:
                 self.show_card(self.card_state, self.card_pos)
         elif ev[0] == "activity" and len(ev) == 2:
             self.activity = ev[1]
-        elif ev[0] in ("keepawake", "card"):
+        elif ev[0] in ("keepawake", "card", "keyboard"):
             log(" ".join(ev))
         elif ev[0] in ("bye", "error"):
             return False
@@ -1554,7 +1574,7 @@ def log(text):
     print(time.strftime("%H:%M:%S ") + text, file=sys.stderr, flush=True)
 
 
-UNSAFE = {"tracker_off", "go", "delete_yes", "move", "move_stop", "quit_app"}   # self-test: hit only, never pressed
+UNSAFE = {"tracker_off", "go", "delete_yes", "move", "move_stop", "quit_app", "stop_run"}   # self-test: hit only, never pressed
 
 
 def self_test(app, dwell=0.0, say=print):
