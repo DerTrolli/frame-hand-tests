@@ -56,6 +56,73 @@ def tearDownModule():
     os.environ.update(ENV)          # HANDREC_RUNTIME pointed into removed folders
 
 
+class Families(unittest.TestCase):
+    """0. Groups in three families, kept small (Trolli, Dec 16), and the default path in every general take."""
+
+    def test_every_group_has_a_family_and_the_list_stays_small(self):
+        keys = [g for g, _, _ in rs.GROUPS]
+        self.assertEqual(sorted(rs.GROUP_FAMILY), sorted(keys))
+        fams = [f for f, _ in rs.FAMILIES]
+        self.assertEqual(fams, ["general", "focus", "shapes"])
+        for f in fams:
+            self.assertIn(f, rs.GROUP_FAMILY.values())
+        self.assertLessEqual(len(keys), 8)
+        self.assertEqual(keys, sorted(keys, key=lambda g: fams.index(rs.GROUP_FAMILY[g])))   # menu order = families
+        self.assertEqual([rs.GROUP_FAMILY[g] for g in ("1", "2")], ["general", "general"])
+        self.assertEqual(rs.SHORT_SET, ("1",))
+
+    def test_focus_file_names_only_focus_groups(self):
+        focus = handrec.load_focus()
+        self.assertTrue(focus)
+        for g in focus:
+            self.assertEqual(rs.GROUP_FAMILY[g], "focus", g)
+
+    def test_no_take_is_offered_twice(self):
+        seen = {}
+        for g, _, ids in rs.GROUPS:
+            for i in ids:
+                self.assertNotIn(i, seen, f"{i} in groups {seen.get(i)} and {g}")
+                seen[i] = g
+
+    def test_general_takes_run_the_square_into_the_lap(self):
+        """Every part of a palms/backs/fists/pinch take: top, side edges, down the sides, lap (standing: hips), up."""
+        n = 0
+        for g, s in staged_takes():
+            if s["extra"].get("motion") not in ("sweep_quick", "sweep_edges", "sweep_square"):
+                continue
+            n += 1
+            says = rs.script_texts(s["script"])
+            square = rs.SQUARE_STANDING if s["extra"].get("standing") else rs.SQUARE
+            k = says.index(square[0])
+            self.assertEqual(says[k:k + len(square)], list(square), s["id"])
+            tg = s["targets"]
+            low, up = tg[k + 3], tg[k + 4]
+            self.assertTrue(all(v[1] > 1.0 for v in low.values()), (s["id"], low))       # below the view
+            self.assertTrue(all(0.3 < v[0] < 0.7 for v in low.values()), (s["id"], low))  # bottom centre
+            self.assertEqual({h: v[:2] for h, v in up.items()}, {h: list(rs.CENTER[h]) for h in up}, s["id"])
+        self.assertGreaterEqual(n, 6)
+
+    def test_standing_takes_never_say_lap(self):
+        n = 0
+        for g, s in staged_takes():
+            if rs.GROUP_FAMILY[g] == "general" and g == "2":
+                n += 1
+                text = " ".join([s["text"]] + rs.script_texts(s["script"])).lower()
+                self.assertNotIn("lap", text, s["id"])
+                self.assertNotIn("thigh", text, s["id"])
+        self.assertGreater(n, 0)
+
+    def test_two_hand_takes_start_with_one_hand_alone(self):
+        """Training needs extra.first and the first hand alone at the start, or the take gets no left/right."""
+        for g, s in staged_takes():
+            if len(s["hands"]) != 2 or rs.continues(s):
+                continue
+            self.assertIn(s["extra"].get("first"), ("left", "right"), s["id"])
+            first = rs.script_texts(s["script"])[0].lower()
+            self.assertIn(s["extra"]["first"], first, s["id"])
+            self.assertEqual(list(s["targets"][0]), [s["extra"]["first"]], s["id"])
+
+
 class StartStopPause(unittest.TestCase):
     """1. Start, stop, pause."""
 
@@ -284,8 +351,8 @@ class ShowWhatComes(unittest.TestCase):
     def test_lap_and_standing_groups(self):
         names = {g: ids for g, _, ids in rs.GROUPS}
         self.assertIn("both_lap_pinch", names["1"])
-        self.assertTrue({"both_lap_rest", "both_low_use"} <= set(names["7"]))
-        self.assertTrue({"both_hang", "both_hands_up"} <= set(names["8"]))
+        self.assertTrue({"both_lap_rest", "both_low_use"} <= set(names["3"]))
+        self.assertTrue({"stand_palms", "both_hang", "both_hands_up"} <= set(names["2"]))
         self.assertTrue(rs.needs_rest(SHOTS["both_hands_up_1"]))          # arms up: rest between the parts
 
     def test_every_take_has_a_setup_with_shape_and_first_hand(self):
