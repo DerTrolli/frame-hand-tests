@@ -592,14 +592,16 @@ class Phase0(unittest.TestCase):
             try:
                 open(record_poses.voice_file("hello"), "wb").close()
                 with mock.patch.object(record_poses.shutil, "which", side_effect=lambda c: c in ("pw-play", "spd-say")), \
-                        mock.patch.object(record_poses.subprocess, "run") as run:
+                        mock.patch.object(record_poses.subprocess, "run") as run, \
+                        mock.patch.object(record_poses.subprocess, "Popen") as popen:     # WAVs play via Popen (stop can kill them)
                     saved = os.environ.pop("FHT_NO_SYSTEMCTL", None)
                     try:
                         self.assertTrue(record_poses.speak("hello"))
                     finally:
                         if saved is not None:
                             os.environ["FHT_NO_SYSTEMCTL"] = saved
-                self.assertEqual(run.call_args.args[0][0], "pw-play")
+                self.assertEqual(popen.call_args.args[0][0], "pw-play")
+                run.assert_not_called()
             finally:
                 os.environ.pop("FHT_VOICE_DIR")
 

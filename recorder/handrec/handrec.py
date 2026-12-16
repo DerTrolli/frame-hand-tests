@@ -496,6 +496,7 @@ class App:
 
     # ---- voice: one sentence at a time; a new screen drops what has not been said yet
     def say(self, text):
+        log("say: " + (text or "") + ("" if self.voice_on and self.settings["voice"] else " (voice off)"))
         if not self.voice_on or not self.settings["voice"]:
             return
         while True:
@@ -1443,12 +1444,18 @@ class App:
     def clock_s(self):
         return 1.0 if getattr(self, "gl", False) else self.CLOCK_S      # GL: updated in place, every second     # clock redraw between status changes (B3: one new picture a second was wasteful)
 
+    def desk(self):
+        """`record --desk` or HANDREC_DESK=1: no presence stop (unworn checks longer than 5 minutes, C6)."""
+        return bool(getattr(self, "desk_check", False) or os.environ.get("HANDREC_DESK") == "1")
+
     def presence_check(self, now=None):
         """Keep-awake keeps the screens on even when nobody wears the headset. SteamVR's "worn" is unreliable (it
         dropped while Trolli wore the headset, Dec 15) and any card about it was read as a false alarm (B3, B4): so
         nothing is shown. Only after 5 minutes with neither "worn" nor any head movement does the run stop and let
         the headset sleep. Returns True when the card needs redrawing."""
         if not getattr(self, "awake", False):
+            return False
+        if self.desk():         # a check with the headset on the desk (charger): nobody wears it, by design
             return False
         now = time.time() if now is None else now
         moving = now - getattr(self, "moved_t", -1e9) < self.MOVING_S
@@ -1811,6 +1818,9 @@ def cmd_record(args):
         app.settings.override("voice", False)          # the recorder too (--quiet), this run only, not saved
     if args.no_compress:
         app.settings.override("compress", False)
+    if args.desk:
+        app.desk_check = True
+        log("desk check: no presence stop")
     app.person, app.place, app.light, app.position = args.person, args.place, args.light, "sitting"
     app.consent = dict(spoken=False, how="command line run", time=datetime.now().isoformat(timespec="seconds"))
     app.screen = "running"
@@ -2039,6 +2049,7 @@ def main(argv=None):
     rc.add_argument("--person", default="p0")
     rc.add_argument("--place", default="room1")
     rc.add_argument("--light", default="C", choices=sorted(rs.LIGHTS))
+    rc.add_argument("--desk", action="store_true", help="unworn check on the desk: never stop for no presence")
     rc.add_argument("--keep-all", action="store_true", help="dry run: keep every take, never stop for missing hands")
     rc.add_argument("--keepawake", action="store_true", help="raise SteamVR's standby timeout for this run")
     rc.add_argument("--no-voice", action="store_true")

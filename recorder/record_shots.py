@@ -842,6 +842,7 @@ class Session:
         if not self.quiet:
             self.speak(text)
         else:
+            self.silent(text)
             self.read_wait(text)
 
     def speak(self, text):
@@ -855,6 +856,12 @@ class Session:
         finally:
             if lis:
                 lis.speaking(False, guard=guard)
+
+    @staticmethod
+    def silent(text):
+        """A line a quiet run doesn't speak, logged like a spoken one (desk checks read the log, C6)."""
+        if (text or "").strip():
+            print("say: " + text.strip() + " (quiet)", file=sys.stderr, flush=True)
 
     def read_wait(self, text):
         """Without voice but with someone reading the card (--read-pace): as long as saying it would take. Dec 15 B2
@@ -912,6 +919,7 @@ class Session:
         if not self.quiet and s["text"]:
             self.speak(s["text"])
         elif s["text"]:
+            self.silent(s["text"])
             self.read_wait(s["text"])
         return f"Shot {self.i + 1}/{len(self.shots)} {s['id']} ({s['seconds']} s): {s['text']}  -> go when in position"
 
@@ -1006,6 +1014,8 @@ class Session:
                     self.status(f"{s['id']}: cue {k}", final=False)
                     if cues[k]["text"] and not self.quiet:   # a beep, then the short cue, while the clip runs
                         self.cue_q.put(cues[k]["text"])
+                    elif cues[k]["text"]:
+                        self.silent(cues[k]["text"])
                     k += 1
                 time.sleep(0.02)
         finally:
@@ -1044,6 +1054,8 @@ class Session:
                     k += 1
                     if not self.quiet:
                         self.speak(step[1])
+                    else:
+                        self.silent(step[1])
                 elif step[0] == "wait":
                     end = time.time() + step[1] * scale
                     while time.time() < end and not self.cutting():     # "stop"/"pause" cut the clip at once

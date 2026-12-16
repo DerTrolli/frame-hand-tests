@@ -135,6 +135,15 @@ class StartStopPause(unittest.TestCase):
         for t in (rs.Session.ASK, rs.Session.ASK_AGAIN, rs.Session.ASK_REST, rs.Session.PAUSED, rs.Session.REST):
             self.assertIn(t, rs.PHRASES)
 
+    def test_every_spoken_line_is_logged(self):
+        import io, contextlib
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rs.rp.speak("Ready? Say yes.")
+            rs.Session.silent("Hands down. Rest your arms for a moment.")
+        self.assertIn("say: Ready? Say yes.", err.getvalue())
+        self.assertIn("say: Hands down. Rest your arms for a moment. (quiet)", err.getvalue())
+
 
 class Breaks(unittest.TestCase):
     """2. Breaks for arms and shoulders."""
@@ -362,6 +371,19 @@ class Menu(unittest.TestCase):
             app.a = handrec.Assets(ASSETS)
             frames, problems = rm.every_screen(app, td, save=False)
             self.assertEqual(problems, [])
+
+    def test_desk_check_never_stops_for_presence(self):
+        import render_menu as rm
+        with tempfile.TemporaryDirectory() as td:
+            app = rm.make_app(td)
+            app.awake, app.worn, app.off_since, app.stop_requested, app.moved_t = True, False, 0.0, False, -1e9
+            app.desk_check = True
+            self.assertFalse(app.presence_check(now=1e6))
+            self.assertFalse(app.stop_requested)
+            app.desk_check = False
+            app.panel.send = lambda line: None
+            app.presence_check(now=1e6)
+            self.assertTrue(app.stop_requested)
 
     def test_nothing_is_marked_before_a_person_is_picked(self):
         import render_menu as rm
