@@ -602,7 +602,7 @@ GROUPS = [
     ("2", "Standing", ("stand_palms", "both_hang", "both_hands_up")),
     ("3", "Lap and low", ("both_lap_rest", "r_lap_lift", "l_lap_lift", "both_low_use")),
     ("4", "Crossing", ("r_cross_palm", "l_cross_palm", "both_cross_left_first")),
-    ("5", "Top and edges", ("both_top_near", "both_sweep_beyond")),
+    ("5", "Top, edges", ("both_top_near", "both_sweep_beyond")),
     ("6", "Hands touch", ("both_pray", "both_folded", "both_clap", "both_cover_left", "both_cover_right")),
     ("7", "Fist, pinch", ("both_sweep_fists", "both_sweep_pinch")),
     ("8", "Fingers, use", ("both_shapes", "both_sweep_use")),
@@ -815,8 +815,12 @@ def check_shot(shot, counts, grids, ref, templates, ir, light, expect_cameras=2,
     need = max(0.01, 0.3 * min(tfrac)) if tfrac else 0.01
     if shot["hands"] and seen is not None:
         best = max(seen.values()) if seen else 0.0
-        res.append(("hand seen", best >= SWEEP_MIN_SEEN, f"a hand in {best * 100:.0f}% of one camera's sampled frames "
-                    f"(needs {SWEEP_MIN_SEEN * 100:.0f}%)"))
+        if shot.get("extra", {}).get("low"):    # lap, thighs, arms hanging: small hands at the picture's edge
+            res.append(("hand seen", None, f"a hand in {best * 100:.0f}% of one camera's sampled frames "
+                        "(low take: information only)"))
+        else:
+            res.append(("hand seen", best >= SWEEP_MIN_SEEN, f"a hand in {best * 100:.0f}% of one camera's sampled "
+                        f"frames (needs {SWEEP_MIN_SEEN * 100:.0f}%)"))
     elif shot["hands"]:
         # A hand held up in view changes at least 4% of the cameras' pictures (first Frame sessions: 6-35%; 2.6% was a
         # hand still on its way up, and as the side template it then failed every right-hand shot after it).

@@ -236,7 +236,8 @@ class Flow(unittest.TestCase):
         click_id(a, "consent")
         self.assertEqual(a.screen, "groups")
         self.assertIn("not asked again", a.consent["how"])
-        self.assertEqual(a.selected, set(rs.SHORT_SET))   # the quick session
+        self.assertEqual(a.selected, {"2"})               # standing: the standing group (not the lap takes)
+        self.assertEqual(rs.GROUPS[1][1], "Standing")
         first = sorted(a.selected)[0]
         click_id(a, "group:" + first)
         self.assertNotIn(first, a.selected)

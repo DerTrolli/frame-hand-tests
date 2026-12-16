@@ -63,6 +63,15 @@ class Checks(unittest.TestCase):
         r = result(rs.check_shot(shot("r_palm"), COUNTS, grids({"0": tiny, "1": tiny}), REF, {}, 0, "C"))
         self.assertIs(r["hand seen"], False)
 
+    def test_low_takes_never_fail_on_hand_size(self):
+        """Lap and hanging hands are small and at the edge (research thread, Dec 16): information only."""
+        for i in ("both_lap_rest_1", "both_hang"):
+            r = result(rs.check_shot(shot(i), COUNTS, grids({"0": [], "1": []}), REF, TPL, 0, "C", seen={"0": 0.0}))
+            self.assertIsNone(r["hand seen"], i)
+        r = result(rs.check_shot(shot("stand_palms_1"), COUNTS, grids({"0": [], "1": []}), REF, TPL, 0, "C",
+                                 seen={"0": 0.0}))
+        self.assertIs(r["hand seen"], False)
+
     def test_hand_in_no_hands_shot(self):
         r = result(rs.check_shot(dict(rs.REF, id="none2"), COUNTS, grids({"0": RIGHT, "1": RIGHT}), REF, TPL, 0, "C"))
         self.assertIs(r["no hands"], False)

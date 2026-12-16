@@ -724,32 +724,47 @@ class App:
     def screen_groups(self, cv):
         sel = [g for g, _, _ in rs.GROUPS if g in self.selected]
         mins = sum(group_minutes(g) for g in sel)
-        y = self.header(cv, "Pick the groups", f"{self.who()}. Group 1 is the quick session. The others are optional extras. Any number is fine, "
-                                               "every finished group is kept.")
+        stand = next((g for g, title, _ in rs.GROUPS if title.lower() == "standing"), None)
+        first = f"Standing: group {stand} is picked for you." if self.position == "standing" and stand else \
+            "Group 1 is the quick session."
+        y = self.header(cv, "Pick the groups", f"{first} Any number is fine, every finished group is kept.")
         out = []
-        rows_n = (len(rs.GROUPS) + 3) // 4
-        th = min(145, (570 - y - 10) // rows_n - 12)
-        for i, (g, title, ids) in enumerate(rs.GROUPS):
-            x = 60 + (i % 4) * 295
-            yy = y + 10 + (i // 4) * (th + 12)
+        fams = getattr(rs, "FAMILIES", (("all", ""),))
+        fam_of = getattr(rs, "GROUP_FAMILY", {})
+        rows = [(head, [x for x in rs.GROUPS if fam_of.get(x[0], "all") == key]) for key, head in fams]
+        rows = [(head, gs[i:i + 4]) for head, gs in rows for i in range(0, len(gs), 4) if gs]
+        hf = self.a.font("card_meta")
+        hh = hf.h + 6 if len(rows) > 1 else 0
+        th = min(145, (588 - y - 10) // len(rows) - 12 - hh)
+        tiles, yy = [], y + 10
+        for r, (head, gs) in enumerate(rows):       # one row per family (regroup thread, Dec 16), heading above it
+            if hh and (r == 0 or rows[r - 1][0] != head):
+                cv.text(hf, 60, yy, head)
+            yy += hh
+            tiles += [(60 + i * 295, yy, g) for i, g in enumerate(gs)]
+            yy += th + 12
+        for x, yy, (g, title, ids) in tiles:
             res = self.results.get(g)
             sub = f"{len(ids)} shots · {fmt_min(group_minutes(g))}"
             if g in self.focus:
-                sub = "Needed · " + sub
+                sub = f"Needed · {fmt_min(group_minutes(g))}"
             if res:
                 sub = f"done · {res[0]} of {res[1]} kept"
             kind = "on" if g in self.selected else "done" if res else "normal"
-            out.append((f"group:{g}", x, yy, 275, th, f"{g}. {title}", sub, kind))
+            label = f"{g}. {title}"
+            if self.a.font("btn").width(label) > 275 - 24:
+                label = title           # "Top and edges" fits, "5. Top and edges" did not
+            out.append((f"group:{g}", x, yy, 275, th, label, sub, kind))
         if self.focus:
-            out.append(("sel:focus", 60, 580, 270, 80, "Most needed"))
+            out.append(("sel:focus", 60, 600, 270, 70, "Most needed"))
         else:
-            out.append(("sel:short", 60, 580, 270, 80, "Groups 1-5"))
-        out.append(("sel:all", 350, 580, 200, 80, "All"))
-        out.append(("sel:none", 570, 580, 200, 80, "None"))
+            out.append(("sel:short", 60, 600, 270, 70, "Groups 1-5"))
+        out.append(("sel:all", 350, 600, 200, 70, "All"))
+        out.append(("sel:none", 570, 600, 200, 70, "None"))
         if self.results:            # Back is in the top right; Finish only once something was recorded
             out.append(("done", 60, 690, 300, 80, "Finish"))
         if sel:
-            out.append(("go", 800, 580, 420, 190, "Start", f"{len(sel)} group{'' if len(sel) == 1 else 's'} · about {fmt_min(mins)}", "on"))
+            out.append(("go", 800, 600, 420, 170, "Start", f"{len(sel)} group{'' if len(sel) == 1 else 's'} · about {fmt_min(mins)}", "on"))
         return out
 
     def screen_running(self, cv):
@@ -1382,6 +1397,9 @@ class App:
             self.show()
         elif kind == "pos":
             self.position = arg
+            if not self.results:        # standing: the standing group, not the lap takes of the quick session
+                stand = [g for g, title, _ in rs.GROUPS if title.lower() == "standing"]
+                self.selected = set(stand) if arg == "standing" and stand else set(rs.SHORT_SET)
             self.show()
         elif bid == "consent":
             if self.place_ready():
