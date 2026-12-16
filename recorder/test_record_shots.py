@@ -323,12 +323,12 @@ class VoiceCommands(unittest.TestCase):
             n = 0
             def read(self, k):
                 Audio.n += 1
-                return b"x" if Audio.n <= 2 else b""
+                return b"x" if Audio.n <= 2 * voicecmd.Listener.PARTIAL_RUN else b""
         lis = voicecmd.Listener(recognizer=lambda d: (None, "stop"), audio=Audio())
         lis.on_stop = lambda: stops.append(1)
         lis.speaking(True)                 # our voice plays, nobody asked: "stop" still counts
         lis._run()
-        self.assertEqual(len(stops), 2)
+        self.assertEqual(len(stops), 1)    # a clear "stop" (half a second of partials) counts once per word
         self.assertTrue(lis.heard.empty())
 
     def test_session_asks_and_acts(self):
@@ -427,7 +427,7 @@ class B7Feedback(unittest.TestCase):
                 if "close to your face" in c["text"].lower()][0]
         self.assertGreaterEqual(near["right"][2], 2.0)
         back = [tg for c, tg in zip(sh["both_sweep_beyond_1"]["cues"], sh["both_sweep_beyond_1"]["targets"])
-                if "half an arm" in c["text"].lower() and "back" in c["text"].lower()][0]
+                if "forearm away" in c["text"].lower() and "back" in c["text"].lower()][0]
         self.assertTrue(all(len(v) == 2 for v in back.values()))     # normal distance = plain (x, y)
 
 

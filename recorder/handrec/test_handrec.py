@@ -412,6 +412,7 @@ class Flow(unittest.TestCase):
 
     def test_stop_keeps_what_was_recorded(self):
         a = self.app
+        a.briefed = True        # no brief or practice: the stop lands after the first takes
         threading.Timer(4.0, lambda: setattr(a, "stop_requested", True)).start()
         dirs = self.record(["6"], seconds="1")
         self.assertEqual(len(dirs), 1)

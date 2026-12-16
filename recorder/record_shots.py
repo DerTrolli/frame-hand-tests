@@ -140,10 +140,10 @@ TRIANGLE = ("Both hands up. Top edge.",
 SQUARE = ("Both hands up. Top edge.",
           "Apart. Side edges.",
           "Down the sides. Bottom edge.",
-          "Together, into your lap. Keep looking ahead.",
+          "Down onto your thighs. Keep looking ahead.",        # Philip: "lap" read as between the legs
           "Straight up. Back to the center.")
 # Standing (Trolli, Dec 16): no lap, so the bottom centre is in front of the hips.
-SQUARE_STANDING = SQUARE[:3] + ("Together, in front of your hips. Keep looking ahead.",) + SQUARE[4:]
+SQUARE_STANDING = SQUARE[:3] + ("Down in front of your hips.",) + SQUARE[4:]   # short: parts stay under 60 s
 TRIANGLE_AGAIN = TRIANGLE
 
 
@@ -181,16 +181,29 @@ SHAPE_MOVES = (("Make a fist. Backs facing you.",
                ("Show both middle fingers.",
                 "Thumbs up.",
                 "Open your hands. Palms facing you."))
-BRIEF_MAIN = ("Start with your hands behind your back. Keep your hands half an arm's length away until I say "
-              "stretch. Keep each hand shape until I name a new one. "
+BRIEF_MAIN = ("Just listen for now, with your hands down. Every take starts with your hands behind your back. "
+              "Keep elbows bent, hands about a forearm away, until I say stretch. "
+              "The cameras see more than you do, also your lap. Keep each hand shape until I name a new one. "
               "A high beep means next, two low beeps mean done.")
 ANYTIME_HINT = "Say pause to rest, or stop to end, at any time."
 BRIEF = BRIEF_MAIN + " " + ANYTIME_HINT     # the card; said as two lines, so "stop" counts during the first one
 STOPPED_EARLY = "Okay, stopped. Nothing was recorded."
+STOPPED_KEPT = "Okay, stopped. Your finished takes are kept."
+# The first "stop" after the start asks first (Philip, Dec 16: panicked in the lap take, said stop, and thought the
+# whole run was gone). The take that was running is dropped either way; finished takes are always kept.
+STOP_ASK = "I stopped this take. Your finished takes are kept. Say stop again to end, or yes to go on."
+# A short practice after the brief, nothing recorded (Philip's first run, Dec 16: unsure when to lift the hands, and
+# started with the arms stretched). (line, dots) with the dots as in step_targets.
+PRACTICE = (("Let's practise once. Nothing is recorded.", {}),
+            ("Right hand in. Elbow bent, about a forearm away.", {"right": [0.67, 0.5]}),
+            ("Left hand in. Same height, same distance.", {"left": [0.33, 0.5], "right": [0.67, 0.5]}),
+            ("Now stretch your arms out, almost straight.", {"left": [0.33, 0.5, 0.6], "right": [0.67, 0.5, 0.6]}),
+            ("Elbows bent again. That is the normal distance.", {"left": [0.33, 0.5], "right": [0.67, 0.5]}),
+            ("Good. Hands behind your back. Now we record.", {}))
 # User (Dec 15 20:39-20:41): "relaxed" and "to the sides" were unclear (read as beside the head), and the loose-hand
 # takes were too long. Short, simple moves; "outside your view" only where the hands really leave it.
 BEYOND_MOVES = (("Reach forward. Arms almost straight. Palms down.",
-                 "Bring them back. Half an arm's length."),
+                 "Bring them back. Elbows bent, about a forearm away."),
                 ("Move both hands out to the sides. Just outside your view.",
                  "Back in. To the center."))
 USE_MOVES = (("Point forward with both index fingers.",
@@ -206,7 +219,7 @@ def cross_one_moves(hand):
     square = (across,
               "Up to the top edge there.",
               "Down that side. Bottom edge.",
-              "In to the middle of your lap. Keep looking ahead.",
+              f"Down onto your {other} thigh. Keep looking ahead.",
               "Straight up. Back to the center.")
     return (square, ("Hand close to your face. Same hand shape.",) + square[:4])
 
@@ -295,7 +308,7 @@ def staged(first, pose, moves, one_hand=False, where=None, header=True):
         for m in flat(moves):
             st += [("say", m), ("wait", MOVE_S), ("beep",)]
         return st + [("say", "Hold still."), ("wait", 1.0)]
-    a_in, b_in = LOW_STARTS[low] if low else ("{A} hand in. Half an arm's length away. Hold still.",
+    a_in, b_in = LOW_STARTS[low] if low else ("{A} hand in. Elbow bent, about a forearm away. Hold still.",
                                                          "{B} hand in. Same height, same distance.")
     fill = dict(A=first.capitalize(), B=other.capitalize(), a=first, b=other)
     st = [("wait", 1.0), ("beep",), ("say", a_in.format(**fill)),
@@ -348,6 +361,45 @@ def shape_now(moves, shape):
     return shape
 
 
+LAP_STOPS = ("into your lap", "in front of your hips", "middle of your lap", "down onto your")
+
+
+def facing(shape):
+    """"Palms facing you." from a shape text, or None (fists, pinch... have no plain facing line)."""
+    hit = [x.strip() for x in re.split(r"(?<=\.)\s+", shape or "")
+           if re.search(r"\b(palms?|backs?)\b.*\bfacing (you|up)\b", x, re.I)]
+    return re.sub(r"^Backs of your hands", "Backs", hit[-1]) if hit else None     # short: parts stay under 60 s
+
+
+def with_lap_shape(ms, shape):
+    """Every stop in the lap or at the hips says which way the palms face (Philip, Dec 16: "into your lap" got palms
+    down, the natural rest, while the take wanted palms facing him)."""
+    out, far, lapped = [], False, False
+    for m in ms:
+        new = shape_now([m], shape)
+        if "same hand shape" not in new.lower():    # "Stretch ... Same hand shape." keeps the shape named before
+            shape = new
+        low = m.lower()
+        if any(k in low for k in ("stretch", "reach forward", "further out", "almost straight")):
+            far = True
+        if any(k in low for k in LAP_STOPS) and "facing" not in low:
+            f = facing(shape)
+            if f:   # on the thighs the palms face up; in front of the hips they still face the person
+                f = re.sub(r"(still )?facing (you|up).*$", "still facing you." if "hips" in low else "up.", f)
+            first, _, rest = m.partition(". ")
+            m = f"{first.rstrip('.')}. {f if f else 'Same hand shape.'}" + (f" {rest}" if rest else "")
+            # Philip, Dec 16: kept his hands just inside his view, not knowing the cameras see the lap too
+            m = m.replace("Keep looking ahead.", "Out of view is fine.")
+        elif far and lapped and low.startswith("straight up."):
+            # Philip, Dec 16: after the stretched square, "back to the center" with growing dots did not tell him
+            # to bend his arms again; say it
+            m = "Straight up. Elbows bent again." + m[len("Straight up."):]
+            far = False
+        lapped = any(k in m.lower() for k in LAP_STOPS)
+        out.append(m)
+    return out
+
+
 def take(tid, title, hands, first, intro, pose, moves, extra, one_hand=False, where=None):
     """SWEEPS rows for one staged take, one row per part (ids tid_1, tid_2, ... when cut, else tid)."""
     TAKE_ARGS[tid] = (title, hands, first, intro, pose, moves, extra, one_hand, where)
@@ -356,6 +408,7 @@ def take(tid, title, hands, first, intro, pose, moves, extra, one_hand=False, wh
     for k, ms in enumerate(pieces, 1):
         pid = tid if n == 1 else f"{tid}_{k}"
         fresh = k == 1 or rest_before     # after a tiring part the hands go down: start again, first hand alone
+        ms = with_lap_shape(ms, shape)
         sc = staged(first, pose, ms, one_hand, where, header=fresh)
         setup = staged_setup(first, pose, one_hand, where)
         say = f"{intro} {setup}" if k == 1 else f"Next part. {shape} {setup}" if fresh else ""
@@ -408,6 +461,9 @@ def step_targets(script, first, one_hand=False, start=None):
             pos = {k: (CENTER[k][0], 0.3) for k in pos}
         elif "middle of your lap" in t:
             pos = {k: (0.5 if one_hand else 0.44 if k == "left" else 0.56, LOW_Y["thigh"]) for k in pos}
+        elif re.search(r"onto your (left|right) thigh", t) and pos and not t.startswith(("left", "right")):
+            side = re.search(r"onto your (left|right) thigh", t).group(1)
+            pos = {k: (CENTER[side][0] if one_hand else CENTER[k][0], LOW_Y["thigh"]) for k in pos}
         elif "other thigh" in t:
             pos = {k: (1 - x, LOW_Y["thigh"]) for k, (x, _) in pos.items()}
         elif "chest height" in t:
@@ -446,7 +502,8 @@ def step_targets(script, first, one_hand=False, start=None):
             pos = {k: ((0.5, 0.5) if one_hand else CENTER[k]) for k in pos}
         z = NEAR if "close to your face" in t else FAR if ("stretch your arms out" in t or "reach forward" in t or
                                                            "arms almost straight" in t) else \
-            FURTHER if "further out" in t else 1.0 if ("half arm's length" in t or "half an arm's length" in t or "lap" in t) else None
+            FURTHER if "further out" in t else 1.0 if ("half arm's length" in t or "forearm away" in t or "lap" in t or "thigh" in t or "hips" in t
+                                     or "elbows bent" in t or "elbow bent" in t) else None
         if z is not None:
             depth = {k: z for k in pos}
         out.append({k: [round(x, 2), round(y, 2)] + ([depth[k]] if depth.get(k, 1.0) != 1.0 else [])
@@ -557,8 +614,9 @@ SWEEPS = [  # (id, title, seconds, hands, first, intro (spoken before the clip),
 # I cannot put my hands onto my knees while standing"). Every take that only stops in the lap gets a standing twin
 # "<take>_st" with the same path, the lap stop in front of the hips. Takes that live in the lap have no twin: their
 # groups are sitting only.
-STANDING_LINES = {"Together, into your lap. Keep looking ahead.": SQUARE_STANDING[3],
-                  "In to the middle of your lap. Keep looking ahead.": "Down in front of your hips. Keep looking ahead."}
+STANDING_LINES = {SQUARE[3]: SQUARE_STANDING[3],
+                  "Down onto your left thigh. Keep looking ahead.": "Down in front of your hips.",
+                  "Down onto your right thigh. Keep looking ahead.": "Down in front of your hips."}
 SITTING_WORDS = re.compile(r"\b(lap|thighs?|knees?|sit|sitting|chair)\b", re.I)
 
 
@@ -654,7 +712,7 @@ BUSY_PHRASE = ("Another app is using a lot of the headset's power. Please close 
                "steady picture.")
 CAMERA_LOST = "The cameras paused. Look around a little. I'll wait."     # no "standby": read as a false alarm (B3)
 CAMERA_BACK = "The cameras are back. We'll do that take again."
-PHRASES = (BRIEF_MAIN, ANYTIME_HINT, STOPPED_EARLY, "Ready? Say yes.", "Paused. Hands down and rest. We do this part again.",
+PHRASES = (BRIEF_MAIN, ANYTIME_HINT, STOPPED_EARLY, STOPPED_KEPT, STOP_ASK, "Hands behind your back. Say yes when you're ready.", *(p[0] for p in PRACTICE), "Ready? Say yes.", "Paused. Hands down and rest. We do this part again.",
            "Hands down. Rest your arms for a moment.", "Take your time. Say yes when you're ready.", "Say yes when you're ready. Or say next to skip.", "Stopped. That take was not saved.", BUSY_PHRASE, "3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
            "That was the last shot. Thank you.", "Once more, please.", "Look straight ahead. Both hands down, out of view.",
            "Group done.", "Hold still.", CAMERA_LOST, CAMERA_BACK,
@@ -964,6 +1022,8 @@ class Session:
         self.i, self.phase, self.done, self.quiet = 0, "ready", 0, quiet
         self.abort = False      # "stop" said at any time (voice commands)
         self.pause_req = False  # "pause" said: cut the take, rest, then redo it after "yes" (Trolli, Dec 16)
+        self.stop_req = self.stop_armed = False     # first "stop" asks; a second one ends (Philip, Dec 16)
+        self.phase_before_stop = None
         self.resting = False    # the card shows "rest your arms" while asking
         self.ref, self.templates, self.last = None, {}, None
         self.kept, self.retakes = [], 0
@@ -1076,11 +1136,35 @@ class Session:
                   part=s and s.get("extra", {}).get("part"), parts=s and s.get("extra", {}).get("parts"),
                   piece=bool(s and continues(s)), says=len(script_texts(s.get("script") or [])) if s else 0,
                   more=bool(s and more_follow(s)), targets=self.targets_now(s), rest=getattr(self, "resting", False))
+        if self.phase == "practice":    # the card draws the practice's dots; both hands named, so a missing one is
+            st.update(shot="practice", title="Practice", instruction=text,      # "behind your back"
+                      hands={"left": "practice", "right": "practice"}, targets=getattr(self, "practice_targets", None),
+                      staged=False, cues=[])
         tmp = os.path.join(self.sdir, "status.json.tmp")
         with open(tmp, "w") as f:
             json.dump(st, f, indent=1)
         os.replace(tmp, os.path.join(self.sdir, "status.json"))
         print(text, flush=True)
+
+    def practice(self, pause_s=2.5):
+        """The practice after the brief: voice + card dots, nothing recorded; "stop" ends it at once."""
+        self.phase = "practice"
+        try:
+            for line, dots in PRACTICE:
+                if self.abort:
+                    return False
+                self.practice_targets = dots
+                self.status(line, final=False)
+                if not self.quiet:
+                    self.speak(line)
+                else:
+                    self.silent(line)
+                end = time.time() + (pause_s if dots else 0.5)
+                while time.time() < end and not self.abort:
+                    time.sleep(0.1)
+            return not self.abort
+        finally:
+            self.practice_targets = None
 
     def targets_now(self, s):
         """Where the card's dots are: the current cue's, the last one while saving, the hands' place before a later
@@ -1109,7 +1193,7 @@ class Session:
             self.read_wait(s["text"])
         return f"Shot {self.i + 1}/{len(self.shots)} {s['id']} ({s['seconds']} s): {s['text']}  -> go when in position"
 
-    ASK = "Ready? Say yes."
+    ASK = "Hands behind your back. Say yes when you're ready."      # Philip: start from behind the back
     ASK_AGAIN = "Say yes when you're ready. Or say next to skip."
     ASK_TRIES, ASK_WAIT_S = 6, 20.0
     ASK_REST = "Take your time. Say yes when you're ready."
@@ -1124,6 +1208,19 @@ class Session:
         while i > 0 and continues(self.shots[i]):
             i -= 1
         return i
+
+    def stop_ask(self):
+        """The first "stop": the running take is dropped, then ask: stop again ends, yes goes on."""
+        self.pause_req = self.stop_req = False
+        self.stop_armed = True
+        rp.unmute()
+        self.i = self.first_piece(self.i)
+        self.manifest.setdefault("voice_commands", []).append(
+            dict(shot=self.shots[self.i]["id"], word="stop (asked)", time=round(time.time(), 1)))
+        rp.write_manifest(self.sdir, self.manifest)
+        self.phase = "stopask"
+        self.status(STOP_ASK, final=False)
+        self.speak(STOP_ASK)
 
     def paused(self):
         """After "pause": the cut clip is set aside, and the take starts again from its first part after "yes"."""
@@ -1156,6 +1253,10 @@ class Session:
                     w = lis.wait(0.25)
                 if self.abort:
                     return "stop"
+                if getattr(self, "stop_req", False):           # first "stop" while asking: ask before ending
+                    self.stop_ask()
+                    self.phase = "asking"
+                    continue
                 if getattr(self, "pause_req", False):          # nothing records now: just more time
                     self.pause_req = False
                     rp.unmute()
@@ -1169,6 +1270,8 @@ class Session:
                     print(f"heard: {w}", file=sys.stderr, flush=True)    # into recorder.log
                     self.manifest.setdefault("voice_commands", []).append(
                         dict(shot=self.shots[self.i]["id"], word=w, time=round(time.time(), 1)))
+                    if w == "yes":
+                        self.stop_armed = False
                     return "go" if w == "yes" else w
                 if k + 1 < self.ASK_TRIES:
                     self.status(self.ASK_AGAIN, final=False)
@@ -1441,6 +1544,9 @@ class Session:
                 self.last_ready = self.wait_ready(self.shots[self.i], sleep=sleep)
         if self.abort:
             return "stopped"
+        if getattr(self, "stop_req", False):    # first "stop" during the instructions: ask
+            self.stop_ask()
+            return "next"
         if getattr(self, "pause_req", False):   # "pause" during the instructions: nothing recorded yet
             self.paused()
             return "next"
@@ -1448,6 +1554,10 @@ class Session:
         if self.abort:                  # "stop": nothing of the cut take is kept (Trolli, Dec 16: someone walked in)
             self.discard("voice: stop")
             return "stopped"
+        if getattr(self, "stop_req", False):    # first "stop": nothing of the cut take is kept, then ask
+            self.discard("voice: stop")
+            self.stop_ask()
+            return "next"
         if getattr(self, "pause_req", False):   # the cut clip is set aside (still data); the take starts again after "yes"
             self.set_aside("voice: pause")
             self.paused()
@@ -1541,9 +1651,15 @@ def wire_voice(sess, lis, q):
             sess.cue_q.get_nowait()
 
     def on_stop():
-        if sess.abort:
+        if sess.abort or getattr(sess, "stop_req", False):
+            return
+        if not getattr(sess, "stop_armed", False) and sess.phase not in ("brief", "practice"):
+            print("heard: stop (asking first)", file=sys.stderr, flush=True)
+            sess.stop_req = sess.pause_req = True      # the take loop cuts the clip, drops it and asks
+            hush()
             return
         print("heard: stop", file=sys.stderr, flush=True)
+        sess.phase_before_stop = sess.phase
         sess.abort = True
         hush()
         sess.phase = "stopped"
@@ -1799,6 +1915,8 @@ def run(args):
                 sess.speak(BRIEF_MAIN)          # "stop" counts here (Trolli, Dec 16: nothing worked in the brief)
                 if not sess.abort:
                     sess.speak(ANYTIME_HINT)    # names the words itself: guarded
+            if not sess.abort:
+                sess.practice()
         while args.auto:
             try:
                 cmd = q.get_nowait().strip().lower()
@@ -1808,8 +1926,7 @@ def run(args):
                 outcome = "stopped"
                 if sess.abort:
                     rp.unmute()
-                    sess.say("Stopped. That take was not saved." if getattr(sess, "recorded_any", False)
-                             else STOPPED_EARLY)
+                    sess.say(STOPPED_EARLY if getattr(sess, "phase_before_stop", None) in ("brief", "practice") else STOPPED_KEPT)
                 break
             if recv.closed.is_set():
                 print("Camera connection lost.", file=sys.stderr)
@@ -1836,7 +1953,7 @@ def run(args):
             if r == "stopped":
                 outcome = "stopped"
                 rp.unmute()
-                sess.say("Stopped. That take was not saved.")
+                sess.say(STOPPED_KEPT)
                 break
         if not args.auto:
             sess.status(sess.announce())

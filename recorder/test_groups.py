@@ -96,7 +96,8 @@ class Families(unittest.TestCase):
             says = rs.script_texts(s["script"])
             square = rs.SQUARE_STANDING if s["extra"].get("standing") else rs.SQUARE
             k = says.index(square[0])
-            self.assertEqual(says[k:k + len(square)], list(square), s["id"])
+            head = [x.split(". ")[0].rstrip(".") for x in says[k:k + len(square)]]   # shape / "elbows bent" follow
+            self.assertEqual(head, [x.split(". ")[0].rstrip(".") for x in square], s["id"])
             tg = s["targets"]
             low, up = tg[k + 3], tg[k + 4]
             self.assertTrue(all(v[1] > 1.0 for v in low.values()), (s["id"], low))       # below the view
@@ -174,7 +175,7 @@ class StartStopPause(unittest.TestCase):
             n = 0
             def read(self, k):
                 Audio.n += 1
-                return b"x" if Audio.n <= 1 else b""
+                return b"x" if Audio.n <= voicecmd.Listener.PARTIAL_RUN else b""
         lis = voicecmd.Listener(recognizer=lambda d: (None, "pause"), audio=Audio())
         lis.on_pause = lambda: hits.append("pause")
         lis.speaking(True)                             # our voice plays (no guard): pause still counts
@@ -258,6 +259,7 @@ class StartStopPause(unittest.TestCase):
             self.assertTrue(s.cue_q.empty())
             self.assertTrue(rs.rp._PLAYING["muted"])     # cut at once; paused() unmutes
             rs.rp.unmute()
+            s.stop_armed = True             # the first "stop" asks (StopIsSafe); this is the second one
             lis.on_stop()
         self.assertTrue(s.abort)
         self.assertEqual(q.get_nowait(), "stop")
@@ -346,8 +348,8 @@ class ShowWhatComes(unittest.TestCase):
         """Trolli (Dec 16): every moving take draws a square over the whole view, into the lap, and straight up."""
         for sid in ("quick_palms_1", "both_sweep_backs_1"):
             says = rs.script_texts(SHOTS[sid]["script"])
-            self.assertIn("Together, into your lap. Keep looking ahead.", says)
-            tg = SHOTS[sid]["targets"][says.index("Together, into your lap. Keep looking ahead.")]
+            lap = next(x for x in says if x.startswith("Down onto your thighs."))
+            tg = SHOTS[sid]["targets"][says.index(lap)]
             self.assertTrue(all(v[1] > 1.0 for v in tg.values()))     # below the view
 
     def test_lap_and_standing_groups(self):
@@ -769,7 +771,55 @@ class DistanceAndCounts(unittest.TestCase):
     """Trolli, Dec 16 15:26: say the normal distance (half an arm's length) before "stretch"; one unit for counts."""
 
     def test_brief_names_the_normal_distance(self):
-        self.assertIn("half an arm's length", rs.BRIEF_MAIN)
+        self.assertIn("about a forearm away", rs.BRIEF_MAIN)
+
+    def test_brief_says_hands_stay_down_while_listening(self):
+        """Philip, Dec 16: unsure during the brief whether to put his hands out already."""
+        self.assertTrue(rs.BRIEF_MAIN.startswith("Just listen for now, with your hands down."))
+
+    def test_every_lap_or_hip_stop_says_the_palm_direction(self):
+        """Philip, Dec 16: "into your lap" got palms down while the take wanted palms facing him."""
+        for x in rs.SHOTS:
+            for t in rs.script_texts(x.get("script") or []):
+                self.assertNotIn("..", t, x["id"])
+                if any(k in t.lower() for k in rs.LAP_STOPS):
+                    self.assertRegex(t.lower(), r"facing|same hand shape|(palms?|backs?) up", f"{x['id']}: {t}")
+                    if re.search(r"palms|backs", x["text"] or "", re.I) and "fist" not in (x["text"] or "").lower():
+                        self.assertRegex(t.lower(), r"facing|(palms?|backs?) up", f"{x['id']}: name palms/backs: {t}")
+
+    def test_after_stretched_arms_the_words_say_bend_them_again(self):
+        """Philip, Dec 16: kept his arms stretched after "back to the center"."""
+        self.assertIn("Straight up. Elbows bent again. Back to the center.",
+                      rs.script_texts(SHOTS["quick_palms_2"]["script"]))
+        for x in rs.SHOTS:
+            says = rs.script_texts(x.get("script") or [])
+            tg = x.get("targets") or []
+            for i in range(1, min(len(says), len(tg))):
+                was = [v[2] for v in tg[i - 1].values() if len(v) > 2 and v[2] < 1]
+                now = [v for v in tg[i].values() if len(v) == 2 and 0 <= v[1] <= 1]     # back in view, normal
+                if was and now and len(now) == len(tg[i]):
+                    self.assertRegex(says[i].lower(), r"elbows? bent|forearm away|close to your face|lap|hips",
+                                     f"{x['id']}: {says[i]!r}")
+
+    def test_practice_runs_after_the_brief_and_records_nothing(self):
+        lines = [p[0] for p in rs.PRACTICE]
+        self.assertIn("Nothing is recorded", lines[0])
+        self.assertTrue(any("forearm away" in t for t in lines))
+        self.assertTrue(any("stretch" in t.lower() for t in lines))
+        self.assertIn("behind your back", lines[-1])
+        s = object.__new__(rs.Session)
+        s.abort, s.quiet = False, False
+        seen, said = [], []
+        s.status = lambda text, final=True: seen.append((s.phase, text))
+        s.speak = lambda t, **k: said.append(t) or True
+        self.assertTrue(s.practice(pause_s=0.0))
+        self.assertEqual(said, lines)
+        self.assertTrue(all(ph == "practice" for ph, _ in seen))
+        self.assertIsNone(s.practice_targets)
+        src = open(os.path.join(HERE, "record_shots.py")).read()
+        self.assertIn("sess.practice()", src)      # wired after the brief
+        for t in lines:
+            self.assertIn(t, make_voice.all_texts())
 
     def test_every_fresh_two_hand_start_names_the_distance(self):
         for x in rs.SHOTS:
@@ -808,3 +858,125 @@ class DistanceAndCounts(unittest.TestCase):
             self.assertEqual(app.take_pos("1", last), (len(takes), len(takes)))
             self.assertEqual(app.take_pos("1", ids[1]), (1, len(takes)))
             self.assertEqual(app.take_pos("1", "ref")[0], 0)
+
+
+class StopIsSafe(unittest.TestCase):
+    """Philip, Dec 16: one panicked "stop" in a later take; it sounded like everything was gone."""
+
+    def session(self, phase="recording", armed=False):
+        import queue as Q
+        s = object.__new__(rs.Session)
+        s.abort, s.pause_req, s.stop_req, s.stop_armed = False, False, False, armed
+        s.cue_q, s.phase = Q.Queue(), phase
+        s.status = lambda *a, **k: None
+        return s
+
+    def test_first_stop_asks_second_ends(self):
+        import io, contextlib, queue as Q
+
+        class Lis:
+            on_stop = on_pause = None
+        s, lis, q = self.session(), Lis(), Q.Queue()
+        with contextlib.redirect_stderr(io.StringIO()):
+            rs.wire_voice(s, lis, q)
+            lis.on_stop()
+            self.assertFalse(s.abort)
+            self.assertTrue(s.stop_req and s.pause_req)
+            rs.rp.unmute()
+            s.stop_req = s.pause_req = False
+            s.stop_armed = True
+            lis.on_stop()
+        self.assertTrue(s.abort)
+        self.assertEqual(q.get_nowait(), "stop")
+        rs.rp.unmute()
+
+    def test_stop_in_the_brief_ends_at_once(self):
+        import io, contextlib, queue as Q
+
+        class Lis:
+            on_stop = on_pause = None
+        for phase in ("brief", "practice"):
+            s, lis, q = self.session(phase), Lis(), Q.Queue()
+            with contextlib.redirect_stderr(io.StringIO()):
+                rs.wire_voice(s, lis, q)
+                lis.on_stop()
+            self.assertTrue(s.abort, phase)
+            rs.rp.unmute()
+
+    def test_stop_in_take_n_keeps_takes_1_to_n_minus_1(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = self.session()
+            s.sdir, s.manifest = d, {}
+            s.shots = [rs.REF, SHOTS["quick_palms_1"], SHOTS["quick_palms_2"], SHOTS["quick_backs_1"]]
+            for x in s.shots:
+                os.makedirs(os.path.join(d, x["id"]))
+                open(os.path.join(d, x["id"], "frames.csv"), "w").write("x")
+            s.i = 3
+            orig = rs.rp.write_manifest
+            rs.rp.write_manifest = lambda *a: None
+            said = []
+            s.speak = lambda t, **k: said.append(t) or True
+            try:
+                import io, contextlib
+                with contextlib.redirect_stderr(io.StringIO()):
+                    s.discard("voice: stop")
+                    s.stop_ask()
+            finally:
+                rs.rp.write_manifest = orig
+            left = sorted(os.listdir(d))
+            self.assertEqual(left, sorted(x["id"] for x in s.shots[:3]))
+            self.assertEqual(said, [rs.STOP_ASK])
+            self.assertTrue(s.stop_armed)
+            self.assertTrue(handrec.has_frames(d))       # the app keeps a session that has finished takes
+
+    def test_later_groups_never_say_nothing_was_recorded(self):
+        src = open(os.path.join(HERE, "record_shots.py")).read()
+        self.assertIn('STOPPED_EARLY if getattr(sess, "phase_before_stop", None) in ("brief", "practice")', src)
+
+    def test_ask_starts_behind_the_back(self):
+        self.assertTrue(rs.Session.ASK.startswith("Hands behind your back."))
+
+
+class FalseStops(unittest.TestCase):
+    """Philip's run, Dec 16: "Okay, stopped" with nobody speaking. Vosk partials flash "stop" (PC repro)."""
+
+    def run_listener(self, outputs, speaking=False):
+        hits, it = [], iter(outputs)
+
+        class Audio:
+            def read(self, k):
+                return b"x" if Audio.left.__next__() else b""
+        Audio.left = iter([True] * len(outputs) + [False])
+        lis = voicecmd.Listener(recognizer=lambda d: next(it), audio=Audio())
+        lis.on_stop, lis.on_pause = (lambda: hits.append("stop")), (lambda: hits.append("pause"))
+        if speaking:
+            lis.speaking(True)
+        lis._run()
+        return hits
+
+    def test_flashing_partials_do_not_stop(self):
+        # "Hello there." -> partial "stop", final "[unk]"; "Ready? Say yes." -> partial "[unk] stop"
+        self.assertEqual(self.run_listener([(None, "stop"), (None, "stop"), ("[unk]", "")]), [])
+        self.assertEqual(self.run_listener([(None, "[unk] stop"), (None, "[unk] stop"), (None, "[unk] stop"),
+                                            (None, "[unk] stop"), (None, "[unk] stop"), ("[unk] yes", "")]), [])
+
+    def test_a_final_with_other_sounds_does_not_stop(self):
+        self.assertEqual(self.run_listener([("[unk] stop", "")]), [])
+        self.assertEqual(self.run_listener([("yes stop", "")]), [])
+
+    def test_a_clear_stop_still_works_also_while_our_voice_plays(self):
+        self.assertEqual(self.run_listener([("stop", "")]), ["stop"])
+        n = voicecmd.Listener.PARTIAL_RUN
+        self.assertEqual(self.run_listener([(None, "stop")] * n, speaking=True), ["stop"])
+        self.assertEqual(self.run_listener([(None, "stop")] * (n - 1) + [("[unk]", "")]), [])
+
+
+class FalseStopsGerman(unittest.TestCase):
+    """Philip, Dec 16: "Index ist der Zeigefinger?" stopped the run. Like Vosk's partials for it: "stop" flashes
+    inside other sounds, and the final is not "stop" alone. Never a stop; a confirmed stop still works."""
+
+    def test_question_in_german_does_not_stop(self):
+        f = FalseStops()
+        outs = [(None, "[unk]"), (None, "[unk] stop"), (None, "stop"), (None, "stop [unk]"), (None, "[unk] stop"),
+                ("[unk] stop [unk]", "")]
+        self.assertEqual(f.run_listener(outs), [])

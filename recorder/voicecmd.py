@@ -152,10 +152,13 @@ class Listener:
             final, partial = out if isinstance(out, tuple) else (out, "")
             # "stop" and "pause" count at any time, even while our voice plays (B5: ignored for 10 s), except
             # while our own sentence names them (guard). Other words only from a finished phrase, while asking.
-            said = ((final or "") + " " + (partial or "")).lower().split()
-            hit = next((w for w in ANYTIME if w in said), None) if not guarded else None
+            # Only a CLEAR word counts (Philip's run, Dec 16: false stops; the PC repro showed Vosk partials flash
+            # "stop" for "Hello there." and "[unk] stop" for "Ready? Say yes."): a finished phrase that is just the
+            # word, or a partial that has been just the word for PARTIAL_RUN chunks in a row.
+            hit = None if guarded else self.clear_word(final, partial)
             cb = {"stop": self.on_stop, "pause": self.on_pause}.get(hit)
             if cb:
+                self.run_n = -10 ** 6   # the same word still in the partials is the same "stop": once
                 cb()
                 if self.reset:
                     self.reset()
@@ -163,6 +166,26 @@ class Listener:
             w = pick(final, self.words) if final else None
             if w and w not in ANYTIME and self.open and not deaf:
                 self.heard.put(w)
+
+    PARTIAL_RUN = 4     # chunks of 0.125 s: a partial that says only "stop" for half a second
+
+    def clear_word(self, final, partial):
+        """"stop"/"pause" when it was said on its own, else None (see _run)."""
+        def alone(text):
+            toks = (text or "").lower().split()
+            real = [t for t in toks if t != "[unk]"]
+            if real and all(t == real[0] for t in real) and real[0] in ANYTIME and len(toks) - len(real) == 0:
+                return real[0]
+            return None
+        if final is not None:
+            self.run_word, self.run_n = None, 0
+            return alone(final)
+        w = alone(partial)
+        if w and w == getattr(self, "run_word", None):
+            self.run_n += 1
+        else:
+            self.run_word, self.run_n = w, 1 if w else 0
+        return w if w and self.run_n >= self.PARTIAL_RUN else None
 
     def speaking(self, on, guard=False):
         """Our own voice plays (on) or just ended (off): no words count meanwhile. guard: the sentence itself says

@@ -15,6 +15,7 @@ os.makedirs(os.path.join(OUT, ".rt"), exist_ok=True)
 app = H.App(H.Assets(H.assets_dir()), H.FakePanel(), os.path.join(OUT, ".root"), voice=False,
             settings=H.Settings(os.path.join(OUT, ".rt", "s.json")), mode=H.FakeMode(), tracker_on=True, is_installed=lambda t: False)
 app.person, app.place, app.light = "p1", "room1", "C"
+app.position = POSTURE or "sitting"
 app.gl = os.environ.get("RENDER_GL", "1") == "1"     # GL pictures: gliding dots and the preview walk
 shots = {s["id"]: s for s in rs.SHOTS}
 index = []
@@ -54,6 +55,9 @@ for g in [k for k, _, _ in rs.GROUPS if rs.group_available(k, POSTURE)]:
         if sid == "ref":
             add("starting", dict(base, phase="starting", since=t - 3))
             add("brief", dict(base, phase="brief", text=rs.BRIEF, since=t - 20))
+            for line, dots in rs.PRACTICE:
+                add("practice", dict(base, phase="practice", shot="practice", title="Practice", text=line,
+                                     hands={"left": "practice", "right": "practice"}, targets=dots, since=t - 2))
             add("ref ready", dict(base, phase="ready", hands={}, instruction=rs.REF["text"]))
             add("ref recording", dict(base, phase="recording", hands={}, instruction=rs.REF["text"], seconds=5, since=t - 2))
         elif sh.get("targets"):

@@ -516,12 +516,18 @@ class App:
         while True:
             t = self.voice_q.get()
             self.speaking = True
+            lis = getattr(self, "pre_lis", None)
+            guard = any(w in (t or "").lower() for w in ("stop", "pause"))
+            if lis:             # our own voice is not the person: only a clear "stop" counts meanwhile
+                lis.speaking(True, guard=guard)
             try:
                 self.speak_fn(t)
             except Exception:
                 pass
             finally:
                 self.speaking = self.voice_q.qsize() > 0
+                if lis:
+                    lis.speaking(False)
 
     # ---- drawing
     def _png(self, cv, kind):
@@ -926,7 +932,7 @@ class App:
         route = st.get("route")
         if route:       # the preview: the whole take's path as small dots, so the moves are seen before they start
             self.draw_route(cv, route, fx, fy, fs)
-        down = (st.get("phase") in ("saving", "recorded", "kept", "stopped", "paused", "finished", "ended")
+        down = (st.get("phase") in ("saving", "recorded", "kept", "stopped", "paused", "stopask", "finished", "ended")
                 and not st.get("more"))
         if down:        # "Saved. Hands down." must not show dots still up at the top edge (review, Dec 16)
             raw = {}
@@ -968,6 +974,10 @@ class App:
                     "Below your view", anchor="c")
         if above:
             cv.text(pf, x + size // 2, fy + max(dd[h] for h in above) // 2 + 14, "Above your view", anchor="c")
+        zs = [t[2] for t in targets.values() if len(t) > 2]
+        dist = ("Arms stretched out" if zs and max(zs) < 0.9 else "Close to your face" if zs and min(zs) > 1.5 else None)
+        if dist and not above:  # the dot size in words too (Philip, Dec 16: big dots alone did not say "bend")
+            cv.text(pf, x + size // 2, fy + 12, dist, anchor="c")
         cap = ("Hands down and rest" if down and st.get("hands") else
                "Both hands behind your back" if len(hidden) == 2 else
                f"{hidden[0].capitalize()} hand behind your back" if hidden else
@@ -1076,7 +1086,7 @@ class App:
         if wide and not img:
             x, mw = 40, W - 80
         mf = self.a.font("card_meta")
-        if phase not in ("intro", "brief", "note", "starting") and not alert:
+        if phase not in ("intro", "brief", "note", "starting", "practice", "stopask") and not alert:
             # one unit everywhere (Trolli, Dec 16: "it says 4 shots, but it's 10 steps"): takes, as in the menu and
             # the group's intro; the bar below counts the parts of the take
             k, n = self.take_pos(g, shot)
@@ -1096,6 +1106,10 @@ class App:
             head = "Starting the cameras"
         elif phase == "brief":
             head = "Before we start"
+        elif phase == "practice":
+            head = "Practice"
+        elif phase == "stopask":
+            head = "Stop the recording?"
         elif phase == "note":
             head = st.get("head") or "Please wait"
         elif phase == "stopped":
@@ -1139,7 +1153,7 @@ class App:
             text = "Hands down. Well done."
         elif phase == "starting" and not alert:
             text = "The hand tracking is off while we record. This takes a few seconds."
-        if phase in ("brief", "note") and not alert:
+        if phase in ("brief", "note", "practice", "stopask") and not alert:
             text = st.get("text") or text
         for p in ("Right hand, ", "Left hand, ", "Both hands, "):
             if text.startswith(p):
@@ -1151,7 +1165,7 @@ class App:
             thumb = (self.shape_picture(st, badge), ty + 4)     # right of the words, under the badge
         room = by - 16 - ty
         tw = mw - (self.THUMB + 24 if thumb else 0)          # the words' width
-        bullets = self.bullets(text, most=6 if phase == "brief" else 4) if phase != "note" else None
+        bullets = self.bullets(text, most=7 if phase == "brief" else 4) if phase != "note" else None
         name = re.sub(r" \(\d+/\d+\)$", "", st.get("title") or "").split(",")[0].lower()
         if bullets and len(bullets) > 1 and bullets[0].lower() in (head.lower(), name):
             bullets = bullets[1:]               # the title already says it (design review, full takes)
@@ -1212,6 +1226,8 @@ class App:
                "paused": ("bar_wait", theme.CARD, "Paused · rest your arms"),
                "intro": ("bar_wait", theme.CARD, "Listen"),
                "brief": ("bar_wait", theme.CARD, "Listen, then we record"),
+               "practice": ("bar_wait", theme.CARD, "Practice · nothing is recorded"),
+               "stopask": ("bar_count", theme.ACCENT, "Say \"stop\" to end · \"yes\" to go on"),
                "note": ("bar_wait", theme.CARD, st.get("bar") or "Working…"),
                "waiting": {"show": ("bar_wait", theme.CARD, "Hands down, out of view" if shot == "ref"
                                     else "Copy the picture"),
@@ -1647,7 +1663,7 @@ class App:
             import voicecmd
         except ImportError:
             return
-        lis = voicecmd.Listener(words=("stop",))
+        lis = voicecmd.Listener()       # the full word list: with "stop" alone, every sound decodes as stop
 
         def on_stop():
             if self.stop_requested:
