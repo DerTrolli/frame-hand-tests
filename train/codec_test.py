@@ -695,6 +695,110 @@ def _score(a, info, size, bdir, codecs, finder, torch):
     return 0
 
 
+def cmd_agree(a):
+    """Without teacher boxes: does the finder see the same hands on the compressed takes as on the raw ones?
+    Raw takes in RAW_ROOT/<session>/<take>, compressed ones (encode_session.py) in COMP_ROOT/<session>/<take>."""
+    import cv2
+    import torch
+    import finder
+    torch.set_num_threads(a.threads)
+    ck = torch.load(a.model, map_location="cpu")
+    model = finder.build_model(ck.get("width", 1.0))
+    model.load_state_dict(ck["model"])
+    model.eval()
+    thr, size = float(ck["thr"]), int(ck.get("size", 384))
+    results = {}
+
+    def run(batch):
+        x = torch.from_numpy(np.stack(batch)).float().div(255)[:, None]
+        with torch.no_grad():
+            return finder.decode(model(x), thr)
+
+    for session in a.sessions:
+        tot = dict(frames=0, same=0, raw_hands=0, comp_hands=0, lost=0, extra=0, side_flip=0, iou=[], sq=0.0, px=0, maxerr=0,
+                   raw_bytes=0, comp_bytes=0)
+        sdir = os.path.join(a.comp_root, session)
+        takes = sorted(os.path.relpath(r, sdir) for r, _, fs in os.walk(sdir) if "compressed.json" in fs)
+        for take in takes:
+            cdir, rdir = os.path.join(sdir, take), os.path.join(a.raw_root, session, take)
+            info = json.load(open(os.path.join(cdir, "compressed.json")))
+            idx = read_index(rdir)
+            for node, cam in sorted(info["cameras"].items()):
+                w, h, n = cam["width"], cam["height"], cam["frames"]
+                tot["raw_bytes"] += cam["raw_bytes"]
+                tot["comp_bytes"] += cam["bytes"]
+                src = Source(rdir, node)
+                dec = decode_ffmpeg(os.path.join(cdir, cam["file"]), w, h)
+                rb, cb = [], []
+
+                def flush():
+                    if not rb:
+                        return
+                    for d0, d1 in zip(run(rb), run(cb)):
+                        tot["frames"] += 1
+                        tot["same"] += int(same_dets(d0, d1))
+                        tot["raw_hands"] += len(d0)
+                        tot["comp_hands"] += len(d1)
+                        tot["lost"] += max(0, len(d0) - len(d1))
+                        tot["extra"] += max(0, len(d1) - len(d0))
+                        for x in d0:
+                            m = max(d1, key=lambda y: iou(x, y), default=None)
+                            tot["iou"].append(iou(x, m) if m else 0.0)
+                            if m and iou(x, m) >= 0.5 and (x[5] >= 0.5) != (m[5] >= 0.5):
+                                tot["side_flip"] += 1
+                    rb.clear()
+                    cb.clear()
+
+                for k, (_, _, off) in enumerate(idx[node][:n]):
+                    d = next(dec, None)
+                    if d is None:
+                        break
+                    if k % a.every:
+                        continue
+                    r = src.frame(w, h, off)
+                    if r is None:
+                        continue
+                    ra, da = np.frombuffer(r, np.uint8).reshape(h, w), np.frombuffer(d, np.uint8).reshape(h, w)
+                    if k % (a.every * 10) == 0:
+                        diff = ra.astype(np.int16) - da.astype(np.int16)
+                        tot["sq"] += float(np.square(diff, dtype=np.int32).sum())
+                        tot["px"] += diff.size
+                        tot["maxerr"] = max(tot["maxerr"], int(np.abs(diff).max()))
+                    rb.append(cv2.resize(ra, (size, size), interpolation=cv2.INTER_AREA))
+                    cb.append(cv2.resize(da, (size, size), interpolation=cv2.INTER_AREA))
+                    if len(rb) == 64:
+                        flush()
+                flush()
+                for _ in dec:
+                    pass
+                src.close()
+            print(f"  {session} {take}: {tot['frames']} pictures so far", flush=True)
+        n = max(1, tot["frames"])
+        results[session] = dict(
+            frames=tot["frames"], ratio=round(tot["raw_bytes"] / max(1, tot["comp_bytes"]), 1),
+            same_as_raw=round(tot["same"] / n, 4), hands_per_picture_raw=round(tot["raw_hands"] / n, 3),
+            hands_per_picture_compressed=round(tot["comp_hands"] / n, 3),
+            lost_hands=round(tot["lost"] / max(1, tot["raw_hands"]), 4), extra_hands=round(tot["extra"] / max(1, tot["raw_hands"]), 4),
+            side_flips=round(tot["side_flip"] / max(1, tot["raw_hands"]), 4),
+            box_iou=round(float(np.mean(tot["iou"])) if tot["iou"] else 1.0, 4),
+            psnr=None if not tot["px"] else (99.0 if tot["sq"] == 0 else round(10 * math.log10(255 ** 2 * tot["px"] / tot["sq"]), 2)),
+            max_err=tot["maxerr"])
+        print(json.dumps({session: results[session]}), flush=True)
+    with open(a.out_json, "w") as f:
+        json.dump(dict(model=a.model, threshold=thr, every=a.every, results=results), f, indent=1)
+    lines = [f"Finder {a.model} on raw vs compressed (every {a.every}. frame). No teacher boxes: this compares the finder "
+             "with itself. 'Lost' and 'extra' are hands found on raw but not on compressed, and the other way round.", "",
+             "| session | size vs raw | pictures | same as raw | lost hands | extra hands | side flips | box overlap | PSNR dB | largest error |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
+    for s_, r in results.items():
+        lines.append(f"| {s_} | {r['ratio']}x | {r['frames']} | {r['same_as_raw'] * 100:.1f}% | {r['lost_hands'] * 100:.1f}% | "
+                     f"{r['extra_hands'] * 100:.1f}% | {r['side_flips'] * 100:.1f}% | {r['box_iou']:.3f} | {r['psnr']} | {r['max_err']} |")
+    with open(os.path.splitext(a.out_json)[0] + ".md", "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines))
+    return 0
+
+
 def iou(a, b):
     ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
     iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
@@ -765,8 +869,16 @@ def main(argv=None):
     p.add_argument("--out-json", required=True)
     p.add_argument("--device")
     p.add_argument("--threads", type=int, default=4)
+    p = sp.add_parser("agree", help="finder on raw vs encode_session.py output, no teacher boxes needed")
+    p.add_argument("raw_root")
+    p.add_argument("comp_root")
+    p.add_argument("--sessions", nargs="+", required=True)
+    p.add_argument("--model", required=True)
+    p.add_argument("--every", type=int, default=1, help="every Nth frame")
+    p.add_argument("--out-json", required=True)
+    p.add_argument("--threads", type=int, default=4)
     a = ap.parse_args(argv)
-    return dict(encode=cmd_encode, dump=cmd_dump, score=cmd_score, cache=cmd_cache, eval=cmd_eval,
+    return dict(encode=cmd_encode, agree=cmd_agree, dump=cmd_dump, score=cmd_score, cache=cmd_cache, eval=cmd_eval,
                 **{"import": cmd_import})[a.cmd](a)
 
 

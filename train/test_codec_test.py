@@ -231,6 +231,32 @@ class Score(unittest.TestCase):
             self.assertEqual([t for _, t, _ in ct.select_takes(a)], ["ref", "t00", "t04", "t09"])
 
 
+@unittest.skipUnless(HAVE_FFMPEG and have_torch(), "needs ffmpeg, torch and opencv")
+class Agree(unittest.TestCase):
+    def test_lossless_compressed_session_agrees_fully(self):
+        import torch
+        import finder as fd
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "recorder"))
+        import encode_session as es
+        with tempfile.TemporaryDirectory() as td:
+            raw, comp = os.path.join(td, "raw"), os.path.join(td, "comp")
+            make_take(os.path.join(raw, "S1", "t1"), n=20, packed=())
+            make_take(os.path.join(raw, "S1", "rejected", "t1_take1"), n=20, packed=())
+            shutil.copytree(raw, comp)
+            for codec in ("ffv1",):
+                self.assertEqual(es.main([os.path.join(comp, "S1"), "--codec", codec]), 0)
+            model = os.path.join(td, "best.pt")
+            torch.manual_seed(0)
+            torch.save(dict(model=fd.build_model(0.5).state_dict(), width=0.5, size=64, thr=0.05), model)
+            oj = os.path.join(td, "agree.json")
+            self.assertEqual(ct.main(["agree", raw, comp, "--sessions", "S1", "--model", model, "--out-json", oj,
+                                      "--every", "2", "--threads", "1"]), 0)
+            r = json.load(open(oj))["results"]["S1"]
+            self.assertEqual(r["frames"], 2 * 2 * 10)
+            self.assertEqual((r["same_as_raw"], r["lost_hands"], r["psnr"], r["max_err"]), (1.0, 0.0, 99.0, 0))
+            self.assertTrue(os.path.isfile(os.path.join(td, "agree.md")))
+
+
 class Matching(unittest.TestCase):
     def test_same_dets(self):
         a = [[0.1, 0.1, 0.3, 0.3, 0.9, 0.8]]
