@@ -20,12 +20,14 @@ args() {   # setting -> ffmpeg output options
 
 for s in $SETTINGS; do
   o=$(args "$s") || continue
+  # hardware encoders give no codec header up front (no extradata), which Matroska needs: write the bare bitstream
+  case $s in hw_hevc*) ext=hevc ;; hw_h264*) ext=h264 ;; *) ext=mkv ;; esac
   mkdir -p "$OUT/$s"
   : > "$OUT/$s/times.tsv"
   while IFS=$'\t' read -r name w h n; do
     [ -n "$name" ] || continue
-    log=$(nice -n 19 ffmpeg -hide_banner -nostdin -benchmark -y -f rawvideo -pix_fmt gray -s "${w}x${h}" -r 30 \
-          -i "$DUMP/$name.gray" $o "$OUT/$s/$name.mkv" 2>&1)
+    log=$(timeout -s KILL "${TMO:-300}" nice -n 19 ffmpeg -hide_banner -nostdin -benchmark -y -f rawvideo -pix_fmt gray -s "${w}x${h}" -r 30 \
+          -i "$DUMP/$name.gray" $o "$OUT/$s/$name.$ext" 2>&1)
     rc=$?
     b=$(printf '%s\n' "$log" | grep -o 'utime=[0-9.]*s stime=[0-9.]*s rtime=[0-9.]*s' | tail -1)
     ut=$(echo "$b" | sed -E 's/utime=([0-9.]*)s.*/\1/'); st=$(echo "$b" | sed -E 's/.*stime=([0-9.]*)s.*/\1/')
@@ -36,7 +38,7 @@ for s in $SETTINGS; do
     fi
     cpu=$(awk -v u="$ut" -v s="$st" 'BEGIN{print u+s}')
     printf '%s\t%s\t%s\n' "$name" "$rt" "$cpu" >> "$OUT/$s/times.tsv"
-    sz=$(stat -c %s "$OUT/$s/$name.mkv")
+    sz=$(stat -c %s "$OUT/$s/$name.$ext")
     awk -v s="$s" -v nm="$name" -v n="$n" -v rt="$rt" -v cpu="$cpu" -v sz="$sz" -v raw="$((w * h * n))" \
       'BEGIN{printf "%s %s: %.1fx smaller, %.1f fps, %.0f%% of one core\n", s, nm, raw/sz, n/rt, 100*cpu/rt}'
   done < "$DUMP/list.tsv"
