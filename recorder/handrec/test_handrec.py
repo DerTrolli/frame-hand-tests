@@ -231,6 +231,11 @@ class Flow(unittest.TestCase):
         click_id(a, "agree")
         self.assertEqual(a.screen, "groups")
         self.assertEqual(a.consent["person"], "p3")
+        a.consent = None                                  # the same person again: consent is not asked twice
+        a.go("place")
+        click_id(a, "consent")
+        self.assertEqual(a.screen, "groups")
+        self.assertIn("not asked again", a.consent["how"])
         self.assertEqual(a.selected, set(rs.SHORT_SET))   # the quick session
         first = sorted(a.selected)[0]
         click_id(a, "group:" + first)
@@ -1073,3 +1078,19 @@ class SettingsOverride(unittest.TestCase):
             self.assertTrue(handrec.Settings(p)["voice"])
             s.set("voice", False)                       # a real choice in the menu is saved
             self.assertFalse(handrec.Settings(p)["voice"])
+
+
+class Kit(unittest.TestCase):
+    def test_every_local_module_is_packed(self):
+        """A module the app imports but package.sh leaves out crashes the tab on a clean kit (review.py, Dec 16)."""
+        import ast
+        pkg = open(os.path.join(HERE, "package.sh")).read()
+        for name in ("handrec.py", "review.py", "compress.py", "canvas.py", "texts.py", "theme.py", "trollimode.py"):
+            tree = ast.parse(open(os.path.join(HERE, name)).read())
+            mods = {n.name.split(".")[0] for x in ast.walk(tree) if isinstance(x, ast.Import) for n in x.names}
+            mods |= {x.module.split(".")[0] for x in ast.walk(tree) if isinstance(x, ast.ImportFrom) and x.module}
+            for m in sorted(mods):
+                if os.path.exists(os.path.join(HERE, m + ".py")):
+                    self.assertIn(f'"$here"/{m}.py', pkg, f"{name} imports {m}")
+                elif os.path.exists(os.path.join(os.path.dirname(HERE), m + ".py")):
+                    self.assertIn(f'"$rec"/{m}.py', pkg, f"{name} imports {m}")

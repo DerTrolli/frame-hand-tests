@@ -134,6 +134,40 @@ class StartStopPause(unittest.TestCase):
         self.assertEqual(s.phase, "paused")
         self.assertFalse(s.pause_req)
 
+    def test_pause_while_asking_is_said_once_and_costs_no_try(self):
+        """Trolli, Dec 16: "pause" before "yes" repeated "Take your time..." five times in a row."""
+        s = object.__new__(rs.Session)
+        s.shots, s.i, s.abort, s.pause_req, s.manifest = [rs.REF], 0, False, False, {}
+        said = []
+        s.status = lambda *a, **k: None
+        s.speak = lambda t, **k: said.append(t) or True
+        calls = []
+
+        class Lis:
+            def ask(self):
+                pass
+
+            def close_ask(self):
+                pass
+
+            def wait(self, t):
+                calls.append(1)
+                if len(calls) <= 2 * (rs.Session.ASK_TRIES + 2):
+                    if len(calls) % 2:
+                        s.pause_req = True      # "pause" heard (its callback sets the flag)
+                    return None
+                return "yes"
+        s.listener = Lis()
+        orig = rs.rp.unmute
+        rs.rp.unmute = lambda: None
+        try:
+            got = s.ask_ready()
+        finally:
+            rs.rp.unmute = orig
+        self.assertEqual(got, "go")
+        self.assertEqual(said.count(rs.Session.ASK_REST), 1)
+        self.assertNotIn(rs.Session.ASK_AGAIN, said)
+
     def test_pause_and_stop_are_wired_to_the_session(self):
         """3480958: the listener heard "pause" but nothing was connected to it (Trolli: pause never worked)."""
         import io, contextlib, queue as Q

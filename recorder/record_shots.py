@@ -1082,7 +1082,9 @@ class Session:
         lis.ask()
         try:
             self.speak(self.ASK)
-            for k in range(self.ASK_TRIES):
+            rest_said = False
+            k = 0
+            while k < self.ASK_TRIES:       # a "pause" is not a try: only silence counts towards giving up
                 end = time.time() + self.ASK_WAIT_S
                 w = lis.wait(0.25)
                 while w is None and not self.abort and not getattr(self, "pause_req", False) and time.time() < end:
@@ -1093,8 +1095,10 @@ class Session:
                     self.pause_req = False
                     rp.unmute()
                     self.resting = True
-                    self.status(self.ASK_REST, final=False)
-                    self.speak(self.ASK_REST)
+                    if not rest_said:       # said once, then quiet (Trolli, Dec 16: it repeated five times)
+                        rest_said = True
+                        self.status(self.ASK_REST, final=False)
+                        self.speak(self.ASK_REST)
                     continue
                 if w:
                     print(f"heard: {w}", file=sys.stderr, flush=True)    # into recorder.log
@@ -1104,6 +1108,7 @@ class Session:
                 if k + 1 < self.ASK_TRIES:
                     self.status(self.ASK_AGAIN, final=False)
                     self.speak(self.ASK_AGAIN)
+                k += 1
             return "stop"
         finally:
             lis.close_ask()
