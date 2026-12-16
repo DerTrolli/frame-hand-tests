@@ -729,6 +729,7 @@ class Session:
     def __init__(self, sdir, light, shots, recv, comp, roles, quiet=False, tags=None, expect_cameras=None, group=None):
         self.sdir, self.light, self.shots, self.recv, self.comp, self.roles = sdir, light, shots, recv, comp, roles
         self.i, self.phase, self.done, self.quiet = 0, "ready", 0, quiet
+        self.abort = False      # "stop" said at any time (voice commands)
         self.ref, self.templates, self.last = None, {}, None
         self.kept, self.retakes = [], 0
         self.expect_cameras, self.group, self.attempt, self.no_hand_streak = expect_cameras, group, 0, 0
@@ -761,20 +762,9 @@ class Session:
         t = getattr(self.recv, "last_frame_t", None)
         if t is not None and time.monotonic() - t > self.STALL_S:
             return "no frames"
-        now = time.monotonic()
-        if now - getattr(self, "_dark_t", 0) >= 1.0 and hasattr(self.recv, "snapshot"):
-            self._dark_t = now
-            dark = True
-            for n in (self.watch or list(getattr(self.recv, "recent", {}))[:2]):
-                try:
-                    snap = self.recv.snapshot(int(n))
-                except Exception:
-                    snap = None
-                if snap is None or any(snap[2][::4099]):
-                    dark = False
-                    break
-            self._dark_n = getattr(self, "_dark_n", 0) + 1 if dark else 0
-        return "dark" if getattr(self, "_dark_n", 0) >= self.DARK_CHECKS else None
+        # No "dark" check any more: it looked at single frames and raised false camera alarms while the cameras
+        # streamed (B4, Dec 16). Lost cameras show as "no frames" within 3 s.
+        return None
 
 
     def wait_cameras(self, limit=60.0, sleep=time.sleep):
@@ -890,6 +880,8 @@ class Session:
             self.speak(self.ASK)
             for k in range(self.ASK_TRIES):
                 w = lis.wait(self.ASK_WAIT_S)
+                if self.abort:
+                    return "stop"
                 if w:
                     print(f"heard: {w}", file=sys.stderr, flush=True)    # into recorder.log
                     self.manifest.setdefault("voice_commands", []).append(
@@ -923,7 +915,7 @@ class Session:
         t0 = time.time()
         cues, k = s.get("cues") or [], 0
         try:
-            while time.time() - t0 < s["seconds"] and not self.cams_problem():
+            while time.time() - t0 < s["seconds"] and not self.cams_problem() and not self.abort:
                 while k < len(cues) and time.time() - t0 >= cues[k]["t"]:
                     self.cue = k
                     self.status(f"{s['id']}: cue {k}", final=False)
@@ -942,7 +934,7 @@ class Session:
         """Three, two, one: three recordings, one a second (user: "3, 2, 1" in one breath was far too quick)."""
         for w in ("Three.", "Two.", "One."):
             t = time.time()
-            if not rp.speak(w):
+            if not self.speak(w):
                 print("   " + w, flush=True)
             time.sleep(max(0.0, 1.0 - (time.time() - t)))
 
@@ -957,7 +949,7 @@ class Session:
         t0, done, k = time.time(), [], 0
         try:
             for step in s["script"]:
-                if self.cams_problem():
+                if self.cams_problem() or self.abort:
                     break
                 if step[0] == "say":
                     self.cue = k
@@ -966,9 +958,11 @@ class Session:
                     self.status(f"{s['id']}: cue {k}", final=False)
                     k += 1
                     if not self.quiet:
-                        rp.speak(step[1])
+                        self.speak(step[1])
                 elif step[0] == "wait":
-                    time.sleep(step[1] * scale)
+                    end = time.time() + step[1] * scale
+                    while time.time() < end and not self.abort:     # "stop" cuts the clip at once
+                        time.sleep(0.05)
                 elif step[0] == "count":
                     self.step = "count"
                     self.status(f"{s['id']}: hold, 3 2 1", final=False)
@@ -1136,7 +1130,12 @@ class Session:
             if self.start_mode == "hand" and not self.shots[self.i].get("script"):
                 self.hint = None
                 self.last_ready = self.wait_ready(self.shots[self.i], sleep=sleep)
+        if self.abort:
+            return "stopped"
         self.status(self.record(auto=True))
+        if self.abort:                  # the cut take is kept as it is (keep it: it is real data up to the stop)
+            self.keep()
+            return "stopped"
         s, L = self.shots[self.i], self.last
         why = self.cams_problem()
         if why:                         # standby or lost cameras: the take is set aside and done again
@@ -1419,6 +1418,12 @@ def run(args):
                 sess.start_mode = "hand"
             else:
                 sess.listener = lis
+
+                def on_stop():
+                    print("heard: stop", file=sys.stderr, flush=True)
+                    sess.abort = True
+                    q.put("stop")
+                lis.on_stop = on_stop
         sess.keep_all = args.keep_all
         threading.Thread(target=fifo_reader, args=(q, ctl, stop), daemon=True).start()
         if not args.no_stdin:
@@ -1427,7 +1432,7 @@ def run(args):
             sess.phase = "brief"
             sess.status(BRIEF, final=False)
             if not args.quiet:
-                rp.speak(BRIEF)
+                sess.speak(BRIEF)
         while args.auto:
             try:
                 cmd = q.get_nowait().strip().lower()
@@ -1435,6 +1440,8 @@ def run(args):
                 cmd = ""
             if cmd in ("quit", "q", "pause", "stop"):
                 outcome = "stopped"
+                if sess.abort:
+                    sess.say("Stopped. What was recorded is kept.")
                 break
             if recv.closed.is_set():
                 print("Camera connection lost.", file=sys.stderr)
@@ -1483,6 +1490,8 @@ def run(args):
         rc = e.code if isinstance(e.code, int) else 1
     finally:
         signal.signal(signal.SIGINT, signal.SIG_IGN)
+        if sess is not None and getattr(sess, "listener", None):
+            sess.listener.stop()                 # the microphone program ends with the run
         stop.set()
         if recv is not None:
             try:

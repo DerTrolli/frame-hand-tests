@@ -308,6 +308,22 @@ class VoiceCommands(unittest.TestCase):
         self.assertEqual((len(fed), len(resets)), (3, 1))    # chunks 1-2 dropped while speaking, reset once
         self.assertEqual(lis.wait(0.01), "yes")
 
+    def test_stop_works_any_time(self):
+        import voicecmd
+        stops = []
+
+        class Audio:
+            n = 0
+            def read(self, k):
+                Audio.n += 1
+                return b"x" if Audio.n <= 2 else b""
+        lis = voicecmd.Listener(recognizer=lambda d: "stop", audio=Audio())
+        lis.on_stop = lambda: stops.append(1)
+        lis.quiet_until = 0.0              # not asking (open False), not speaking: "stop" still counts
+        lis._run()
+        self.assertEqual(len(stops), 2)
+        self.assertTrue(lis.heard.empty())
+
     def test_session_asks_and_acts(self):
         class Lis:
             def __init__(self, words):
@@ -321,7 +337,7 @@ class VoiceCommands(unittest.TestCase):
             def wait(self, timeout):
                 return self.words.pop(0) if self.words else None
         s = object.__new__(rs.Session)
-        s.shots, s.i, s.manifest, s.quiet = [dict(id="a", text="x")], 0, {}, True
+        s.shots, s.i, s.manifest, s.quiet, s.abort = [dict(id="a", text="x")], 0, {}, True, False
         s.status = lambda *a, **k: None
         s.speak = lambda t: True
         s.ASK_WAIT_S = 0.0
@@ -399,14 +415,13 @@ class CameraLoss(unittest.TestCase):
         recv.last_frame_t = time.monotonic() - 5
         self.assertEqual(sess.cams_problem(), "no frames")
 
-    def test_black_frames(self):
+    def test_black_frames_are_no_alarm(self):
+        """B4 (Dec 16): the "dark" check raised camera alarms while the cameras streamed; only missing frames count."""
         recv = self.Recv()
         recv.img = bytes(W * H)
         sess = self.session(recv)
-        for _ in range(rs.Session.DARK_CHECKS):
-            sess._dark_t = 0
-            r = sess.cams_problem()
-        self.assertEqual(r, "dark")
+        for _ in range(5):
+            self.assertIsNone(sess.cams_problem())
 
     def test_wait_says_it_and_skips_the_rest_of_a_cut_take(self):
         recv = self.Recv()

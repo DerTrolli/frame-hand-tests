@@ -49,6 +49,18 @@ class Image:
             raise ValueError(f"{path}: size does not match")
 
 
+def _corner_alpha(r):
+    """Alpha rows for a rounded corner of radius r (top-left), anti-aliased: row y -> bytes of r values."""
+    out = []
+    for y in range(r):
+        line = bytearray()
+        for x in range(r):
+            d = ((r - x - 0.5) ** 2 + (r - y - 0.5) ** 2) ** 0.5
+            line.append(max(0, min(255, int(round((r - d + 0.5) * 255)))))
+        out.append(bytes(line))
+    return out
+
+
 class Canvas:
     def __init__(self, w, h, bg):
         self.w, self.h = w, h
@@ -110,14 +122,38 @@ class Canvas:
             y += int(font.h * gap)
         return y
 
-    def png(self, path, level=1):
+    def png(self, path, level=1, radius=0):
+        """radius > 0: rounded corners, transparent outside (RGBA PNG; Trolli asked for rounded card edges)."""
         def chunk(t, d):
             return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
         row = self.w * 3
+        if radius > 0:
+            return self._png_rgba(path, level, int(radius), chunk)
         raw = b"".join(b"\x00" + bytes(self.px[y * row:(y + 1) * row]) for y in range(self.h))
         tmp = path + ".tmp"
         with open(tmp, "wb") as f:
             f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", self.w, self.h, 8, 2, 0, 0, 0)) +
                     chunk(b"IDAT", zlib.compress(raw, level)) + chunk(b"IEND", b""))
+        os.replace(tmp, path)
+        return path
+
+    def _png_rgba(self, path, level, r, chunk):
+        rows, row = [], self.w * 3
+        corner = _corner_alpha(r)
+        for y in range(self.h):
+            a = bytearray(b"\xff" * self.w)
+            cy = y if y < r else (self.h - 1 - y if y >= self.h - r else None)
+            if cy is not None:
+                c = corner[cy]
+                a[0:r] = c
+                a[self.w - r:] = c[::-1]
+            rgb = self.px[y * row:(y + 1) * row]
+            px = bytearray(self.w * 4)
+            px[0::4], px[1::4], px[2::4], px[3::4] = rgb[0::3], rgb[1::3], rgb[2::3], a
+            rows.append(b"\x00" + bytes(px))
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", self.w, self.h, 8, 6, 0, 0, 0)) +
+                    chunk(b"IDAT", zlib.compress(b"".join(rows), level)) + chunk(b"IEND", b""))
         os.replace(tmp, path)
         return path

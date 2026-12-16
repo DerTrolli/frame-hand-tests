@@ -60,6 +60,7 @@ class Listener:
         self.quiet_until = 0.0
         self.stop_ev = threading.Event()
         self.reset = None           # drops a half-heard phrase (our own prompt) from the recognizer
+        self.on_stop = None         # "stop" works at any time, also during a take (B4: it did nothing)
         self.was_deaf = True
 
     def start(self):
@@ -98,8 +99,8 @@ class Listener:
             data = self.audio.read(4000)
             if not data:
                 break
-            deaf = not self.open or time.monotonic() < self.quiet_until
-            if deaf:                    # our own voice or not asking: keep reading the mic, recognise nothing
+            deaf = time.monotonic() < self.quiet_until
+            if deaf:                    # our own voice: keep reading the mic, recognise nothing
                 self.was_deaf = True
                 continue
             if self.was_deaf and self.reset:    # "Ready? Say yes" was heard as "yes" (PC test): start clean
@@ -107,7 +108,9 @@ class Listener:
             self.was_deaf = False
             text = self.rec(data)
             w = pick(text, self.words) if text else None
-            if w:
+            if w == "stop" and self.on_stop:
+                self.on_stop()
+            elif w and self.open:
                 self.heard.put(w)
 
     def speaking(self, on):

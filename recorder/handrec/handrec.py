@@ -502,7 +502,7 @@ class App:
                 os.remove(old)
             except OSError:
                 pass
-        return cv.png(os.path.join(self.rt, f"{kind}-{self.seq}.png"))
+        return cv.png(os.path.join(self.rt, f"{kind}-{self.seq}.png"), radius=self.CARD_RADIUS if kind == "card" else 0)
 
     def show(self):
         with self.lock:
@@ -841,7 +841,7 @@ class App:
         elif piece and phase == "ready" or more:
             head = "Keep your hands up"
         elif phase == "asking":
-            head = "Ready? Say \u201cyes\u201d"         # voice start: the words you can say are on the status bar
+            head = 'Ready? Say "yes"'         # straight quotes: the font has no curly ones (B4 showed "?")
         if alert:
             head = alert[0]
         hy = 34 + 2 * (mf.h + 4) + 16
@@ -926,8 +926,6 @@ class App:
 
     def show_card(self, st, group_pos=None):
         with self.lock:
-            if getattr(self, "presence_alert", None) and not st.get("alert"):
-                st = dict(st, alert=self.presence_alert)
             cv = self.draw_card(st, group_pos, now=time.time())
             digest = hashlib.sha1(cv.px).digest()
             if digest == getattr(self, "_card_digest", None):
@@ -1118,7 +1116,7 @@ class App:
                 ids = rs.group_ids(g, self.person)
                 intro = texts.group_intro(g, GROUP_TITLE[g], len(GROUP_IDS[g]), texts.group_is_sweep(ids))
                 self.show_card(dict(group=g, phase="intro", shot=ids[1], total=len(ids), index=0, kept=0,
-                                    hands={}, instruction=intro), (k + 1, len(groups)))
+                                    hands={}, staged=True, instruction=intro), (k + 1, len(groups)))
                 self.say(intro)
                 self.voice_wait()
                 sweep = any(rs.is_sweep(sh) for sh in rs.SHOTS if sh["id"] in ids)
@@ -1147,41 +1145,32 @@ class App:
             self.say(texts.NOTHING if nothing and self.last_outcome != "finished" else
                      {"finished": texts.ALL_DONE, "no hands": texts.PAUSED}.get(self.last_outcome, texts.BREAK))
 
-    ASK_AFTER_S, STOP_AFTER_S, MOVING_S = 60.0, 120.0, 10.0
+    STOP_AFTER_S, MOVING_S = 300.0, 10.0
+    CARD_RADIUS = 36  # rounded card corners (Trolli, B4)
     FRAME_S = 0.8     # a moving pose's pictures change this often on the card
     CLOCK_S = 5.0     # clock redraw between status changes (B3: one new picture a second was wasteful)
 
     def presence_check(self, now=None):
-        """Keep-awake keeps the screens on even without anyone wearing the headset (burn-in, user's worry). SteamVR's
-        presence ("worn", from the headset's presence sensor) can also drop for a moment while worn (Dec 15 run B).
-        So: after a minute without presence ask aloud; after two minutes stop the run and let the headset sleep.
-        Returns True when the card needs redrawing."""
+        """Keep-awake keeps the screens on even when nobody wears the headset. SteamVR's "worn" is unreliable (it
+        dropped while Trolli wore the headset, Dec 15) and any card about it was read as a false alarm (B3, B4): so
+        nothing is shown. Only after 5 minutes with neither "worn" nor any head movement does the run stop and let
+        the headset sleep. Returns True when the card needs redrawing."""
         if not getattr(self, "awake", False):
             return False
         now = time.time() if now is None else now
         moving = now - getattr(self, "moved_t", -1e9) < self.MOVING_S
-        if self.worn is not False or moving:      # a moving head is worn, whatever the presence sensor says
+        if self.worn is not False or moving:
             self.off_since = None
-            if self.presence_alert:
-                self.presence_alert = None
-                log("presence back")
-                return True
             return False
         if self.off_since is None:
             self.off_since = now
         gone = now - self.off_since
         if gone >= self.STOP_AFTER_S and not self.stop_requested:
-            log(f"nobody wearing the headset for {int(gone)} s: keep-awake off, stopping after this take")
+            log(f"no presence and no head movement for {int(gone)} s: keep-awake off, stopping after this take")
             self.panel.send("keepawake off")
             self.awake = False
             self.stop_requested = True
-            self.presence_alert = ("Headset taken off?", texts.TAKEN_OFF, "Stopping")
             self.say(texts.TAKEN_OFF)
-            return True
-        if gone >= self.ASK_AFTER_S and not self.presence_alert:
-            log(f"no presence for {int(gone)} s: asking")
-            self.presence_alert = ("Still there?", texts.STILL_THERE, "Move your head to go on")
-            self.say(texts.STILL_THERE)
             return True
         return False
 

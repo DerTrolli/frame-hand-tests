@@ -885,32 +885,33 @@ class Presence(unittest.TestCase):
         a.awake, a.off_since, a.presence_alert, a.worn = True, None, None, True
         return a
 
-    def test_ask_then_stop(self):
+    def test_nothing_shown_then_quiet_stop_after_5_min(self):
+        """B3/B4: every presence card was read as a false standby alarm. Nothing is shown; 5 min without "worn" and
+        without head movement stops the run."""
         with tempfile.TemporaryDirectory() as td:
             a = self.app(td)
-            self.assertFalse(a.presence_check(100.0))
             a.handle(["worn", "0"])
-            a.presence_check(100.0)
-            self.assertFalse(a.presence_check(130.0))
-            self.assertTrue(a.presence_check(161.0))
-            self.assertEqual(a.presence_alert[0], "Still there?")
+            self.assertFalse(a.presence_check(100.0))
+            self.assertFalse(a.presence_check(200.0))
+            self.assertFalse(a.presence_check(399.0))
             self.assertFalse(a.stop_requested)
-            self.assertTrue(a.presence_check(221.0))
+            st = dict(group=1, phase="recording", shot="quick_palms_1", total=5, index=2)
+            a.show_card(st)
+            self.assertTrue(a.presence_check(401.0))
             self.assertTrue(a.stop_requested)
             self.assertIn("keepawake off", a.panel.sent)
-            self.assertFalse(a.awake)
 
-    def test_presence_back_clears_the_question(self):
+    def test_worn_again_resets(self):
         with tempfile.TemporaryDirectory() as td:
             a = self.app(td)
             a.handle(["worn", "0"])
             a.presence_check(0.0)
-            a.presence_check(70.0)
             a.handle(["worn", "1"])
-            self.assertTrue(a.presence_check(75.0))
-            self.assertIsNone(a.presence_alert)
+            self.assertFalse(a.presence_check(290.0))
+            a.handle(["worn", "0"])
+            a.presence_check(300.0)
+            self.assertFalse(a.presence_check(590.0))
             self.assertFalse(a.stop_requested)
-            self.assertNotIn("keepawake off", a.panel.sent)
 
     def test_no_keepawake_no_watch(self):
         with tempfile.TemporaryDirectory() as td:
@@ -926,14 +927,12 @@ class Presence(unittest.TestCase):
             a = self.app(td)
             a.handle(["worn", "0"])
             a.presence_check(0.0)
-            for t in range(5, 300, 5):
+            for t in range(5, 700, 5):
                 a.moved_t = float(t)
                 a.presence_check(float(t))
-            self.assertIsNone(a.presence_alert)
             self.assertFalse(a.stop_requested)
-            a.presence_check(400.0)                     # head still on a desk for 3 min: asked, then stopped
-            self.assertFalse(a.stop_requested)
-            a.presence_check(530.0)
+            a.presence_check(710.0)
+            a.presence_check(1011.0)                    # head still on a desk for 5 min: stopped
             self.assertTrue(a.stop_requested)
 
 

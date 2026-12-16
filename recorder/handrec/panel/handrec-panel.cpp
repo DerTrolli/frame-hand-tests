@@ -115,8 +115,8 @@ int restore_only() {
 }
 
 constexpr const char* kKey = "trolli.tools";
-constexpr float kDashWidthM = 2.0f, kCardWidthM = 1.0f, kCardDistM = 1.3f, kCardUpM = 0.22f, kCardAlpha = 0.82f;
-// Up 0.22 m (was 0.08) and a little see-through: at the old height it covered half the hands (Trolli, B3).
+constexpr float kDashWidthM = 2.0f, kCardWidthM = 1.0f, kCardDistM = 1.3f, kCardUpM = 0.08f, kCardAlpha = 0.85f;
+// Eye level (0.22 m up was too high, B4) and a little see-through so the hands behind it show (B3).
 
 void say(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 void say(const char* fmt, ...) {
@@ -262,8 +262,16 @@ int main(int argc, char** argv) {
     int cover_said = 0;
     std::string dash_pending, kb_person;
     int dash_load_in = -1, cover_hide_in = -1;
+    // Keys carry our process id: a card left by another copy of the helper can never block ours, and we can tell.
+    {
+        vr::VROverlayHandle_t old = vr::k_ulOverlayHandleInvalid;
+        for (const char* k : {"trolli.tools.card", "trolli.tools.card2"})
+            if (ov->FindOverlay(k, &old) == vr::VROverlayError_None) say("error old card overlay %s still shown by another program", k);
+    }
     for (int i = 0; i < 2; ++i) {
-        oe = ov->CreateOverlay(i ? "trolli.tools.card2" : "trolli.tools.card", "Trolli Tools card", &cards[i]);
+        char key[64];
+        std::snprintf(key, sizeof key, "trolli.tools.card.%d.%d", int(::getpid()), i);
+        oe = ov->CreateOverlay(key, "Trolli Tools card", &cards[i]);
         if (oe == vr::VROverlayError_None) {
             ov->SetOverlayWidthInMeters(cards[i], kCardWidthM);
             ov->SetOverlaySortOrder(cards[i], 10);
@@ -407,7 +415,7 @@ int main(int argc, char** argv) {
                         ov->SetOverlaySortOrder(cards[back], 11);   // on top of the old one until it hides
                         ov->SetOverlaySortOrder(cards[front], 10);
                         ov->ShowOverlay(cards[back]);
-                        if (any) hide_old_in = 2;                   // ~60 ms: the new texture is up first
+                        if (any) hide_old_in = 0;                   // this tick: two see-through cards never stack (B4)
                         front = back;
                     }
                     card_new = false;
