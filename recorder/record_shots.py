@@ -987,6 +987,9 @@ class Session:
         if self.phase != "saving":
             self.phase = "saving"
             self.status(f"{s['id']}: saving", final=False)
+        if self.abort:          # "stop": keep the clip as it is, no checks or previews (B5: stop took 25 s)
+            self.last = dict(res=res, grids={}, checks=[], ok=None)
+            return f"Shot {s['id']}: stopped"
         frames = clip_frames(pdir, pairs=12 if is_sweep(s) else 4) if sum(res["counts"].values()) else {}
         grids = clip_grids(frames)
         checks = check_shot(s, res["counts"], grids, self.ref, self.templates, read_ir(), self.light,

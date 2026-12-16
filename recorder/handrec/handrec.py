@@ -1242,7 +1242,7 @@ class App:
                 tail = open(os.path.join(self.rt, "recorder.log")).read()[-2000:]
             except OSError:
                 tail = ""
-            why = ("standby" if self.standby else "cameras off" if "no camera connection" in tail else "failed")
+            why = ("cameras off" if "no camera connection" in tail else "failed")   # never "standby": controllers send it too (B5)
             log(f"recorder ended without a manifest: {why}")
             self.results[g] = (0, len(rs.group_ids(g)), why)
             return why
