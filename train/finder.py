@@ -104,6 +104,138 @@ def take_plan(lines, hands, rest_spots, first=None):
     return plan, (("hand", 0) if ("hand", 0) in tr else None)
 
 
+def _inside(a, b):
+    """Share of box a's area that lies inside box b."""
+    iw = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    ih = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    return iw * ih / max(1e-6, (a[2] - a[0]) * (a[3] - a[1]))
+
+
+def sweep_labels(lines, hands, first=None, min_score=0.25, min_len=8, lead=FIRST_LEAD, margin=0.02):
+    """Labels for one camera of a SWEEP take, straight from the teacher's raw boxes. One entry per line:
+    (hand boxes [x0, y0, x1, y1, side] in 0..1, ignore boxes) or None when the frame has no sure hand.
+
+    Why not the plan used for held poses: in a sweep the hands leave the picture and come back many times over a
+    minute or two, so "the two longest-lasting boxes of the take" keeps a fraction of the frames (3 to 40% on the
+    first sweep sessions). Here every frame keeps its up to len(hands) strongest separate boxes, and the boxes are
+    followed over time only to carry the sides:
+      - one-hand take: every kept box is the shot's hand; a frame with a second separate strong box (the hidden
+        hand showed) gets no side.
+      - two-hand take with a first hand: the box that is alone in view at the start is that hand. A box that
+        appears while exactly one box of known side is in view is the other hand. Sides stop counting for two
+        boxes from the frame they touch (the following may swap them), and a box that appears while nothing of
+        known side is in view has no side.
+    Everything else the teacher saw becomes an ignore area."""
+    import autolabel as al
+    import owl_label as ol
+    want = len(hands)
+    cands, seps = [], []
+    for ln in lines:
+        strong = sorted((r for r in ln.get("raw", []) if r[4] >= min_score),
+                        key=lambda r: -(r[2] - r[0]) * (r[3] - r[1]))
+        sep = []
+        for r in strong:                                  # biggest first: a finger box inside a hand box goes
+            if all(_inside(r, k) <= 0.5 and _inside(k, r) <= 0.5 for k in sep):
+                sep.append(r)
+        seps.append(len(sep))
+        cands.append(sorted(sep, key=lambda r: -r[4])[:want])
+    tracks = [tr for tr in ol.link(cands) if len(tr) >= min_len]
+    tracks.sort(key=lambda tr: tr[0][0])
+    at = [dict(tr) for tr in tracks]
+    side = [-1] * len(tracks)
+    nosure = set()                                        # (track, frame position): no side in this frame
+    if want == 1:
+        side = [SIDES[next(iter(hands))]] * len(tracks)
+    elif want == 2 and first in SIDES and tracks:
+        def touch(p, q, ln):
+            mx, my = margin * ln["width"], margin * ln["height"]
+            return p[0] - mx < q[2] and q[0] - mx < p[2] and p[1] - my < q[3] and q[1] - my < p[3]
+        # Cut every followed box where it may have been mixed up with another one: the part after that is a new
+        # piece whose side has to be found again.
+        cuts = [set() for _ in tracks]
+        for t, ln in enumerate(lines):
+            here = [k for k in range(len(tracks)) if t in at[k]]
+            for i in range(len(here)):
+                for j in range(i + 1, len(here)):
+                    p, q = at[here[i]][t], at[here[j]][t]
+                    # Boxes that only come close cannot be mixed up by the following (it needs overlap). Real
+                    # overlap can, and so can a box that begins or ends right next to another one: that is two
+                    # hands merging into one box or coming apart again.
+                    ends = any(t in (tracks[k][0][0], tracks[k][-1][0]) for k in (here[i], here[j]))
+                    if al.iou(p, q) > 0.1 or (ends and touch(p, q, ln)):
+                        cuts[here[i]].add(t)
+                        cuts[here[j]].add(t)
+                        nosure.add((here[i], t))
+                        nosure.add((here[j], t))
+        piece_of, pieces = {}, []                         # (track, frame position) -> piece number
+        for k, tr in enumerate(tracks):
+            cur = None
+            for t, _ in tr:
+                if t in cuts[k]:
+                    cur = None
+                    continue
+                if cur is None:
+                    cur = len(pieces)
+                    pieces.append([k, t, t])
+                pieces[cur][2] = t
+                piece_of[(k, t)] = cur
+        # Two pieces in the same frame are the two hands: opposite sides. Start from the first hand's piece (alone
+        # in view at the start) and carry sides across all such pairs. Three pieces that are pairwise together
+        # cannot be two hands (a false box or another person): that group gets no sides.
+        together = {}
+        for t in range(len(lines)):
+            ps = sorted({piece_of[(k, t)] for k in range(len(tracks)) if (k, t) in piece_of})
+            for i in range(len(ps)):
+                for j in range(i + 1, len(ps)):
+                    together[(ps[i], ps[j])] = together.get((ps[i], ps[j]), 0) + 1
+        nb = {}
+        for (p, q), n in together.items():
+            if n >= 3:
+                nb.setdefault(p, set()).add(q)
+                nb.setdefault(q, set()).add(p)
+        pside = {}
+        order = sorted(range(len(pieces)), key=lambda p: pieces[p][1])
+        if order:
+            p0 = order[0]
+            alone = len(order) == 1 or pieces[order[1]][1] - pieces[p0][1] >= lead
+            if alone:
+                pside[p0] = SIDES[first]
+                todo, bad = [p0], False
+                while todo:
+                    p = todo.pop()
+                    for q in nb.get(p, ()):
+                        if q not in pside:
+                            pside[q] = 1 - pside[p]
+                            todo.append(q)
+                        elif pside[q] == pside[p]:
+                            bad = True
+                if bad:
+                    pside = {}
+        for (k, t), p in piece_of.items():
+            if p not in pside:
+                nosure.add((k, t))
+        side = [None] * len(tracks)                       # per frame below
+    def side_at(k, t):
+        if want == 2:
+            p = piece_of.get((k, t)) if (first in SIDES and tracks) else None
+            return pside.get(p, -1) if p is not None and (k, t) not in nosure else -1
+        return side[k]
+    out = []
+    for t, ln in enumerate(lines):
+        w, h = ln["width"], ln["height"]
+        norm = lambda b: [b[0] / w, b[1] / h, b[2] / w, b[3] / h]
+        kept = [(at[k][t], side_at(k, t)) for k in range(len(tracks)) if t in at[k]]
+        if not kept:
+            out.append(None)
+            continue
+        if want == 1 and seps[t] > 1:
+            kept = [(b, -1) for b, _ in kept]
+        pos = [norm(b) + [s] for b, s in kept]
+        ign = [norm(r) for r in ln.get("raw", []) if all(al.iou(r, b) < 0.3 for b, _ in kept)]
+        out.append((pos, ign))
+    return out
+
+
 def side_cutoff(lines, margin=0.02):
     """Frame number from which a two-hand take's sides are no longer trusted: the first frame in which the two hand
     boxes touch (with a small margin). From there the teacher's box-following may have swapped the hands."""
@@ -187,7 +319,7 @@ def prepare(a):
         with open(a.exclude) as f:
             exclude = json.load(f)                            # bystander.py: {session: {take: [[from_s, to_s], ...]}}
     left_out = 0
-    index, total, skipped, stats = [], 0, 0, dict(side_known=0, side_open=0, rest_hands=0, two_side_known=0, two_side_open=0)
+    index, total, skipped, stats = [], 0, 0, dict(side_known=0, side_open=0, rest_hands=0, two_side_known=0, two_side_open=0, sweep_frames=0, sweep_side_frames=0)
     for n, r in enumerate(sorted(rows, key=lambda r: (r["session"], r["take"])), 1):
         tdir = os.path.join(a.shots, r["session"], r["take"])
         if not (os.path.isfile(jp(r)) and os.path.isfile(os.path.join(tdir, "frames.csv"))):
@@ -207,26 +339,32 @@ def prepare(a):
                 if want == 0 and st.get("other_tracks", 0) == 0 and st.get("raw_any", 0) > 0.3 * max(1, st.get("frames", 0)):
                     skipped += len(lines)
                     continue
+                sweep = want >= 1 and any(x in r["session"] for x in (a.sweep or []))
+                if sweep:
+                    labs = sweep_labels(lines, r["hands"], first_hand(a.shots, r["session"], r["take"]) if want == 2 else None)
+                    known = sum(1 for lb in labs if lb and any(p[4] in (0, 1) for p in lb[0]))
+                    stats["sweep_frames"] += sum(1 for lb in labs if lb)
+                    stats["sweep_side_frames"] += known
                 plan, must = take_plan(lines, r["hands"], rest.get((r["session"], role), []),
                                        first_hand(a.shots, r["session"], r["take"]) if want == 2 else None)
                 cut = side_cutoff(lines) if want == 2 and any(s in (0, 1) for s in plan.values()) else None
-                if want == 2:
+                if want == 2 and not sweep:
                     stats["two_side_known" if any(s in (0, 1) for s in plan.values()) else "two_side_open"] += 1
                 medians = track_centres(lines)
-                if want == 1:
+                if want == 1 and not sweep:
                     first = must[0] if isinstance(must, tuple) and must and not isinstance(must[0], str) else must
                     stats["side_known" if first is not None and plan.get(first) in (0, 1) else "side_open"] += 1
                     stats["rest_hands"] += sum(1 for k, s in plan.items() if s is not None and s != plan.get(first))
-                for line in lines:
+                for li, line in enumerate(lines):
                     # somebody else was in the room (bystander.py): not training data, in neither camera
                     if spans and any(x <= (line["timestamp_ns"] - t0) / 1e9 <= y for x, y in spans):
                         left_out += 1
                         continue
-                    lab = frame_labels(line, plan, must, want, medians)
+                    lab = labs[li] if sweep else frame_labels(line, plan, must, want, medians)
                     if lab is None:
                         skipped += 1
                         continue
-                    if cut is not None and line["frame"] >= cut:
+                    if not sweep and cut is not None and line["frame"] >= cut:
                         lab = ([p[:4] + [-1] for p in lab[0]], lab[1])
                     node = line["node"]
                     if node not in clips:
@@ -254,7 +392,8 @@ def prepare(a):
     print(f"done: {total} frames from {len(index)} takes in {a.out} ({skipped} frames skipped: a hand without a box). "
           f"One-hand shots per camera: side known {stats['side_known']}, side left open {stats['side_open']}, "
           f"resting hands used {stats['rest_hands']}. Two-hand shots per camera: sides known "
-          f"{stats['two_side_known']}, open {stats['two_side_open']}. Left out for other people in the room: {left_out} frames")
+          f"{stats['two_side_known']}, open {stats['two_side_open']}. Sweep takes: {stats['sweep_frames']} labelled frames per camera, "
+          f"{stats['sweep_side_frames']} with a side. Left out for other people in the room: {left_out} frames")
     return 0 if total else 1
 
 
@@ -758,6 +897,8 @@ def main(argv=None):
     p.add_argument("boxes")
     p.add_argument("--out", required=True)
     p.add_argument("--size", type=int, default=384)
+    p.add_argument("--sweep", nargs="*", default=["sweep"],
+                   help="sessions whose name contains one of these are moving takes and use the sweep label rules")
     p.add_argument("--exclude", help="exclude.json from bystander.py: time spans with other people in the room")
     p.set_defaults(fn=prepare)
     t = sub.add_parser("train")

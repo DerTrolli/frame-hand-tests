@@ -111,5 +111,56 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(len(os.listdir(os.path.join(out2, "parts"))), 2)
 
 
+class SweepSession(unittest.TestCase):
+    def test_sweep_session_goes_through_sheets_and_prepare(self):
+        import bystander as by
+        import finder as fd
+        with tempfile.TemporaryDirectory() as td:
+            ses = "20261215_000000_C_p0_room1_g1_sweep"
+            sdir, w, h = os.path.join(td, "shots", ses), 320, 240
+            for take in ("ref", "both_sweep_palms"):
+                d = os.path.join(sdir, take)
+                os.makedirs(d)
+                rows = []
+                with open(os.path.join(d, "cam3.raw"), "wb") as f:
+                    for i in range(60):
+                        rows.append(("3", i, i * 33_000_000, w, h, f.tell()))
+                        f.write(np.full((h, w), 100 if take == "ref" else 110, np.uint8).tobytes())
+                with open(os.path.join(d, "frames.csv"), "w", newline="") as f:
+                    wr = csv.writer(f)
+                    wr.writerow(["node", "seq", "timestamp_ns", "width", "height", "file_offset"])
+                    wr.writerows(rows)
+            with open(os.path.join(sdir, "manifest.json"), "w") as f:
+                json.dump(dict(cameras={"3": {"role": "slam_left"}}, rejected=[], poses=[
+                    dict(id="ref", extra=dict(hands={})),
+                    dict(id="both_sweep_palms", extra=dict(hands={"left": "a", "right": "a"}, first="right",
+                                                           motion="sweep_palms"))]), f)
+            n = [0]
+
+            def det(img, thr):                          # right hand from the start, left hand from frame 20
+                if img.mean() < 105:
+                    return []
+                n[0] += 1
+                k = n[0]
+                return [[200.0, 80.0, 250.0, 130.0, 0.4]] + ([[40.0, 80.0, 90.0, 130.0, 0.35]] if k > 20 else [])
+
+            out = os.path.join(td, "boxes")
+            self.assertEqual(ol.main([os.path.join(td, "shots"), "--out", out, "--stride", "1", "--min-cover", "0.15"], det=det), 0)
+            bdir = os.path.join(td, "by")
+            self.assertEqual(by.main(["scan", os.path.join(td, "shots"), out, "--out", bdir]), 0)
+            self.assertTrue(os.path.isfile(os.path.join(bdir, ses + "__both_sweep_palms__slam_left.jpg")))
+            with open(os.path.join(bdir, "exclude.json")) as f:
+                self.assertEqual(json.load(f), {})
+            cache = os.path.join(td, "cache")
+            self.assertEqual(fd.main(["prepare", os.path.join(td, "shots"), out, "--out", cache, "--size", "64"]), 0)
+            with open(os.path.join(cache, "index.json")) as f:
+                st = json.load(f)["stats"]
+            self.assertEqual((st["sweep_frames"], st["sweep_side_frames"]), (60, 60))
+            z = np.load(os.path.join(cache, ses + "__both_sweep_palms.npz"))
+            labs = json.loads(str(z["labels"]))
+            self.assertEqual(sorted(p[4] for p in labs[-1]["pos"]), [0, 1])
+            self.assertLess([p for p in labs[-1]["pos"] if p[4] == 0][0][0], 0.3)      # the later, left-hand box
+
+
 if __name__ == "__main__":
     unittest.main()

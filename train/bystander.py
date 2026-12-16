@@ -57,14 +57,27 @@ def excluded(spans, second):
     return any(a <= second <= b for a, b in spans or [])
 
 
-def sheet(tdir, lines, title, tile=264, cols=8):
-    """One tile per second of one camera: (picture, set of flagged seconds)."""
+def third_boxes(line, min_score=0.25):
+    """For moving takes: the separate strong boxes of a frame beyond the two strongest (a third hand?)."""
+    import finder as fd
+    strong = sorted((r for r in line.get("raw", []) if r[4] >= min_score), key=lambda r: -(r[2] - r[0]) * (r[3] - r[1]))
+    sep = []
+    for r in strong:
+        if all(fd._inside(r, k) <= 0.5 and fd._inside(k, r) <= 0.5 for k in sep):
+            sep.append(r)
+    return sorted(sep, key=lambda r: -r[4])[2:]
+
+
+def sheet(tdir, lines, title, tile=264, cols=8, labs=None):
+    """One tile per second of one camera: (picture, set of flagged seconds). labs: finder.sweep_labels output for
+    these lines (moving takes); then the green boxes are those labels, with L, R or ? for the side."""
     import cv2
     idx = al.read_index(tdir)
     per_sec, flagged = {}, set()
+    lab_of = {id(ln): lb for (_, ln), lb in zip(lines, labs)} if labs is not None else None
     for sec, ln in lines:
         s = int(sec)
-        stray = stray_boxes(ln)
+        stray = third_boxes(ln) if labs is not None else stray_boxes(ln)
         if stray:
             flagged.add(s)
         if s not in per_sec or (stray and not per_sec[s][1]):
@@ -81,9 +94,16 @@ def sheet(tdir, lines, title, tile=264, cols=8):
             if im is None:
                 continue
             o = cv2.cvtColor(im, cv2.COLOR_GRAY2BGR)
-            for b in ln["boxes"]:
-                x0, y0, x1, y1 = [int(v) for v in b["box"]]
-                cv2.rectangle(o, (x0, y0), (x1, y1), (0, 255, 0), 4)
+            if lab_of is not None:
+                for p in (lab_of[id(ln)] or ([], []))[0]:
+                    x0, y0, x1, y1 = int(p[0] * w), int(p[1] * h), int(p[2] * w), int(p[3] * h)
+                    cv2.rectangle(o, (x0, y0), (x1, y1), (0, 255, 0), 4)
+                    cv2.putText(o, {0: "L", 1: "R"}.get(p[4], "?"), (x0 + 6, max(70, y0 + 70)), cv2.FONT_HERSHEY_SIMPLEX,
+                                3.0, (0, 255, 255), 8)
+            else:
+                for b in ln["boxes"]:
+                    x0, y0, x1, y1 = [int(v) for v in b["box"]]
+                    cv2.rectangle(o, (x0, y0), (x1, y1), (0, 255, 0), 4)
             for r in ln.get("raw", []):
                 if r in stray:
                     cv2.rectangle(o, (int(r[0]), int(r[1])), (int(r[2]), int(r[3])), (0, 0, 255), 6)
@@ -110,6 +130,7 @@ def sheet(tdir, lines, title, tile=264, cols=8):
 
 def scan(a):
     import cv2
+    import finder as fd
     with open(os.path.join(a.boxes, "summary.json")) as f:
         rows = json.load(f)
     os.makedirs(a.out, exist_ok=True)
@@ -129,8 +150,13 @@ def scan(a):
         if not by_role:
             continue
         flagged = set()
+        sweep = bool(r["hands"]) and any(x in r["session"] for x in (a.sweep or []))
+        first = fd.first_hand(a.shots, r["session"], r["take"]) if len(r["hands"]) == 2 else None
         for role, lines in sorted(take_seconds(by_role).items()):
-            img, fl = sheet(tdir, lines, f"{r['session']}  {r['take']}  {role}   green = used for training, red = other hand-like box")
+            labs = fd.sweep_labels([ln for _, ln in lines], r["hands"], first) if sweep else None
+            img, fl = sheet(tdir, lines, f"{r['session']}  {r['take']}  {role}   green = used for training (L, R, ? = side), "
+                            f"red = other hand-like box" + (f"   first hand: {first}" if sweep and len(r["hands"]) == 2 else ""),
+                            labs=labs)
             flagged |= fl
             if img is not None:
                 name = f"{r['session']}__{r['take'].replace('/', '_')}__{role}.jpg"
@@ -158,6 +184,8 @@ def main(argv=None):
     s.add_argument("boxes")
     s.add_argument("--out", required=True)
     s.add_argument("--sessions", nargs="*")
+    s.add_argument("--sweep", nargs="*", default=["sweep"],
+                   help="sessions whose name contains one of these are moving takes (labels as finder.py makes them)")
     a = ap.parse_args(argv)
     return scan(a)
 
