@@ -331,30 +331,30 @@ class Flow(unittest.TestCase):
             self.assertFalse([f for f in os.listdir(os.path.join(dirs[0], p["id"])) if f.startswith("cam")])
 
     def test_staged_sweeps_store_the_real_cue_times(self):
-        dirs = self.record(["5"], seconds="0.15")
+        dirs = self.record(["1"], seconds="0.15")
         man = json.load(open(os.path.join(dirs[0], "manifest.json")))
         poses = {p["id"]: p for p in man["poses"]}
         self.assertEqual([p["id"] for p in man["poses"]][0], "ref")
-        ex = poses["both_sweep_backs_1"]["extra"]
+        ex = poses["quick_backs_1"]["extra"]
         self.assertEqual(ex["first"], "left")
-        self.assertEqual(len(ex["cues"]), len(rs.script_texts(next(s for s in rs.SHOTS if s["id"] == "both_sweep_backs_1")["script"])))
+        self.assertEqual(len(ex["cues"]), len(rs.script_texts(next(s for s in rs.SHOTS if s["id"] == "quick_backs_1")["script"])))
         self.assertTrue(ex["cues"][0][1].startswith("Left hand in"))
-        ex2 = poses["both_sweep_backs_2"]["extra"]                     # the next piece: its own file, chained
-        self.assertEqual(ex2["continues"], "both_sweep_backs_1")
+        ex2 = poses["quick_backs_2"]["extra"]                     # the next piece: its own file, chained
+        self.assertEqual(ex2["continues"], "quick_backs_1")
         self.assertNotIn("first", ex2)
         self.assertEqual([c[1] for c in ex["cues"]], [c[1] for c in ex["planned_cues"]])
         times = [c[0] for c in ex["cues"]]
         self.assertEqual(times, sorted(times))
 
     def test_sweep_group_keeps_cues_and_first_hand(self):
-        dirs = self.record(["2"], seconds="0.15")
+        dirs = self.record(["4"], seconds="0.15")
         self.assertEqual(len(dirs), 1)
         self.assertIn("sweep", os.path.basename(dirs[0]))          # the trainer finds sweeps by session name
         man = json.load(open(os.path.join(dirs[0], "manifest.json")))
         poses = {p["id"]: p for p in man["poses"]}
         # a fake-camera "view" reset under load records the no-hands shot again, which then replaces the first one
         self.assertIn("ref", poses, (man.get("rejected"), man.get("outcome")))
-        # p2 is an even person number: group 2's crossing take comes right hand first (left first for odd numbers)
+        # p2 is an even person number: group 4's crossing take comes right hand first (left first for odd numbers)
         self.assertNotIn("both_cross_left_first_1", poses)
         self.assertIn("both_cross_right_first_2", poses)
         for sid, first in (("both_cross_right_first_1", "right"),):
@@ -363,7 +363,7 @@ class Flow(unittest.TestCase):
             self.assertEqual(extra["first"], first)
             self.assertTrue(extra["motion"].startswith("sweep"))
             self.assertTrue(extra["cues"] and all(len(c) == 2 for c in extra["cues"]))
-        self.assertIn("2", self.app.results)
+        self.assertIn("4", self.app.results)
 
     def test_record_command_dry_run(self):
         """`handrec.py record --keep-all` (the dry run with nobody in the headset): every take kept, the tracker

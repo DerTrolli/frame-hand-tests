@@ -142,6 +142,8 @@ SQUARE = ("Both hands up. Top edge.",
           "Down the sides. Bottom edge.",
           "Together, into your lap. Keep looking ahead.",
           "Straight up. Back to the center.")
+# Standing (Trolli, Dec 16): no lap, so the bottom centre is in front of the hips.
+SQUARE_STANDING = SQUARE[:3] + ("Together, in front of your hips. Keep looking ahead.",) + SQUARE[4:]
 TRIANGLE_AGAIN = TRIANGLE
 
 
@@ -151,14 +153,26 @@ TRIANGLE_AGAIN = TRIANGLE
 LAP_STOP = ("Down into your lap.", "Back to the center.")   # Trolli, Dec 16: hands are in the lap most of the time
 
 
-def edge_moves(stretch="Stretch your arms out. Same hand shape."):
+def edge_moves(stretch="Stretch your arms out. Same hand shape.", square=SQUARE):
     """Near (with a stop in the lap), then stretched arms (user, Dec 15 20:41 and 21:45; lap Dec 16)."""
-    return (SQUARE, (stretch,) + SQUARE)       # the second part: the same square with the arms out
+    return (square, (stretch,) + square)       # the second part: the same square with the arms out
 
 
 EDGE_MOVES = edge_moves()
 # Stretched fists cannot tilt up: they face forward, as in a punch (user, Dec 15 21:09).
 FIST_MOVES = edge_moves("Stretch your arms out. Fists forward, like a slow punch.")
+STAND_MOVES = edge_moves(square=SQUARE_STANDING)
+# Pinch along the square, close only: a pinch at stretched arms is too small to see.
+PINCH_MOVES = (SQUARE,)
+# Top and near (focus group, Dec 16): above the top edge and into the top corners (owner: the upper cameras see
+# them), then the square's top and bottom edges close to the face. Arms up is tiring: a rest between the parts.
+TOP_NEAR_MOVES = (("Both hands up. Above the top edge.",
+                   "Out to the top corners.",
+                   "Back to the center."),
+                  ("Both hands close to your face.",
+                   "Up to the top edge. Still close.",
+                   "Down to the bottom edge. Still close.",
+                   "Back to the center. Half arm's length."))
 # Quick session (user, Dec 15 21:17): one triangle near, then stretched out and back. About a minute a take.
 QUICK_MOVES = EDGE_MOVES
 SHAPE_MOVES = (("Make a fist. Backs facing you.",
@@ -231,7 +245,7 @@ LAP_PINCH_MOVES = (("Right hand. Tap thumb and index finger.",
                     "Both hands. Tap twice."),
                    ("Palms up. Tap both again.",
                     "Hands on your knees. Tap both.",
-                    "Make loose fists."),)
+                    "Make a fist with both hands."),)
 LOW_USE_MOVES = (("Type on the keyboard.",
                   "Point forward from the hip. Both hands.",
                   "Tap thumb and index finger. Both hands."),
@@ -311,7 +325,7 @@ PARTS = {}   # take id -> ids of its parts (filled by take())
 
 
 TIRING = ("stretch", "reach forward", "further out", "arms almost straight", "cross your", "cross again", "cross them",
-          "above your head")
+          "above your head", "above the top edge")
 
 
 def tiring(moves):
@@ -380,7 +394,7 @@ def step_targets(script, first, one_hand=False, start=None):
             pos = {k: (0.06 if k == "left" else 0.94, 0.08) for k in pos}
         elif "bottom corners" in t:
             pos = {k: (0.06 if k == "left" else 0.94, 0.92) for k in pos}
-        elif "into your lap" in t and len(pos) == 2:
+        elif ("into your lap" in t or "in front of your hips" in t) and len(pos) == 2:
             pos = {k: (0.42 if k == "left" else 0.58, LOW_Y["lap"]) for k in pos}     # bottom centre
         elif "above your head" in t:
             pos = {k: (CENTER[k][0], -0.08) for k in pos}
@@ -398,7 +412,7 @@ def step_targets(script, first, one_hand=False, start=None):
             pos = {k: (x, LOW_Y["belly"]) for k, (x, _) in pos.items()}
         elif "into your view" in t:
             pos = {k: (x, 0.6) for k, (x, _) in pos.items()}
-        elif "hang again" in t:
+        elif "hang again" in t or "let them hang" in t:
             pos = {k: (x, LOW_Y["hang"]) for k, (x, _) in pos.items()}
         elif "thigh" in t or "hips" in t or "down to your lap" in t or "into your lap" in t:
             pos = {k: (CENTER[k][0], LOW_Y["thigh"]) for k in pos}      # each hand on its own thigh
@@ -522,6 +536,12 @@ SWEEPS = [  # (id, title, seconds, hands, first, intro (spoken before the clip),
     *take("both_hands_up", "Hands up", BACKS, "right",
           staged_intro(7, "hands up. Backs of your hands facing you"), BACK, HANDS_UP_MOVES,
           {"motion": "sweep_hands_up"}),
+    *take("stand_palms", "Standing, palms", BOTH, "right", staged_intro(8, "standing. Palms facing you"), PALM,
+          STAND_MOVES, {"motion": "sweep_square", "standing": True}),
+    *take("both_sweep_pinch", "Pinch", BOTH, "left", staged_intro(9, "pinch. Thumb and index finger together. Palms facing you"),
+          "pinching thumb and index finger, palm facing you", PINCH_MOVES, {"motion": "sweep_square", "fingers_up": "middle,ring,pinky"}),
+    *take("both_top_near", "Top and close", BOTH, "right", staged_intro(10, "top and close. Palms facing you"), PALM,
+          TOP_NEAR_MOVES, {"motion": "sweep_top_near"}),
     *take("both_cross_right_first", "Crossing, right first", BOTH, "right",
           staged_intro(1, "crossing. Palms facing you, fingers up"), PALM + UP, crossed_moves("right"),
           {"motion": "sweep_crossed", "crossed": True}),
@@ -572,19 +592,24 @@ LEGACY_GROUPS = [
                            "both_cover_right", "both_away_palms_in", "both_away_backs_in", "both_fists_face",
                            "both_clap")),
 ]
-# Short sessions (user, Dec 15 21:17; ranking from the training thread): a 3-4 minute quick session is the default,
-# the rest are optional add-ons, best value first. Moving takes beat holds; a new person or room doing only the quick
-# session beats one person doing everything.
+# Groups in three families (Trolli, Dec 16): General = the default sessions (sitting or standing), Focus = where the
+# model is weakest (the app marks the current ones from focus.json), Hand shapes. Kept small on purpose: a new person
+# or room doing only group 1 beats one person doing everything. Every general take runs the default path: the square
+# over the whole view, into the lap (standing: in front of the hips) and straight up (sweeps/PROTOCOL.md, Dec 16).
+# Group numbers 2-6 meant other groups before Dec 16; training goes by take ids, not group numbers.
 GROUPS = [
     ("1", "Quick session", ("quick_palms", "quick_backs", "both_lap_pinch", "both_cross_right_first")),
-    ("2", "Other side", ("r_cross_palm", "l_cross_palm", "both_cross_left_first")),
-    ("3", "Near and far", ("both_sweep_use", "both_sweep_beyond")),
-    ("4", "Shapes", ("both_sweep_fists", "both_shapes")),
-    ("5", "Long sweeps", ("both_sweep_palms", "both_sweep_backs", "r_cross_back_sweep", "l_cross_back_sweep")),
+    ("2", "Standing", ("stand_palms", "both_hang", "both_hands_up")),
+    ("3", "Lap and low", ("both_lap_rest", "r_lap_lift", "l_lap_lift", "both_low_use")),
+    ("4", "Crossing", ("r_cross_palm", "l_cross_palm", "both_cross_left_first")),
+    ("5", "Top and edges", ("both_top_near", "both_sweep_beyond")),
     ("6", "Hands touch", ("both_pray", "both_folded", "both_clap", "both_cover_left", "both_cover_right")),
-    ("7", "Lap and low", ("both_lap_rest", "both_lap_pinch", "r_lap_lift", "l_lap_lift", "both_low_use")),
-    ("8", "Standing", ("both_hang", "both_hands_up")),
+    ("7", "Fist, pinch", ("both_sweep_fists", "both_sweep_pinch")),
+    ("8", "Fingers, use", ("both_shapes", "both_sweep_use")),
 ]
+FAMILIES = (("general", "General"), ("focus", "Focus"), ("shapes", "Hand shapes"))   # menu headings, in this order
+GROUP_FAMILY = {"1": "general", "2": "general", "3": "focus", "4": "focus", "5": "focus", "6": "focus",
+                "7": "shapes", "8": "shapes"}
 SHORT_SET = ("1",)
 GUEST_ROLES = ("slam_left", "slam_right")   # the two lower cameras; the upper ones see the room and people
 GUEST_NODES = ("0", "3")                    # their nodes on the Frame, used when the tracker log names no roles
@@ -1504,7 +1529,9 @@ def fifo_reader(q, path, stop):
             return
 
 
-SWAP_FIRST = {"both_cross_right_first": "both_cross_left_first", "both_cross_left_first": "both_cross_right_first"}
+SWAP_FIRST = {"both_cross_right_first": "both_cross_left_first", "both_cross_left_first": "both_cross_right_first",
+              # other side: palms for odd person numbers, backs for even ones (both kinds, no longer group)
+              "r_cross_palm": "r_cross_back_sweep", "l_cross_palm": "l_cross_back_sweep"}
 
 
 def group_ids(key, person=None):
