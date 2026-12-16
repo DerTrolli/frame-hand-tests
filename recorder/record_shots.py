@@ -33,7 +33,7 @@ MIN_SMALL = 0.02   # every other hand shot: a fist with the thumb up measured 2.
 # The shot sheet: edit here. Rows = lighting, columns = positions; every cell is recorded once per session.
 # --------------------------------------------------------------------------
 LIGHTS = {
-    "A": ("Daylight, facing the window", "ir_off"),
+    "A": ("Daylight, no room lights", "ir_off"),     # sunlight in, lamps off: bright enough, infrared off
     "B": ("Daylight, back to the window", "ir_off"),
     "C": ("Evening, all room lights on", "ir_off"),
     "D": ("Lights off, headset infrared on", "ir_on"),
@@ -322,6 +322,7 @@ PIECE_MAX_S = 60.0   # no piece is longer than this (tests): Dec 15 the 2-minute
 
 
 PARTS = {}   # take id -> ids of its parts (filled by take())
+TAKE_ARGS = {}   # take id -> take()'s arguments, to build the standing variants
 
 
 TIRING = ("stretch", "reach forward", "further out", "arms almost straight", "cross your", "cross again", "cross them",
@@ -347,6 +348,7 @@ def shape_now(moves, shape):
 
 def take(tid, title, hands, first, intro, pose, moves, extra, one_hand=False, where=None):
     """SWEEPS rows for one staged take, one row per part (ids tid_1, tid_2, ... when cut, else tid)."""
+    TAKE_ARGS[tid] = (title, hands, first, intro, pose, moves, extra, one_hand, where)
     pieces = [[m] if isinstance(m, str) else list(m) for m in moves]
     n, rows, rest_before, shape = len(pieces), [], False, shape_now([intro], intro)
     for k, ms in enumerate(pieces, 1):
@@ -415,7 +417,7 @@ def step_targets(script, first, one_hand=False, start=None):
         elif "hang again" in t or "let them hang" in t:
             pos = {k: (x, LOW_Y["hang"]) for k, (x, _) in pos.items()}
         elif "thigh" in t or "hips" in t or "down to your lap" in t or "into your lap" in t:
-            pos = {k: (CENTER[k][0], LOW_Y["thigh"]) for k in pos}      # each hand on its own thigh
+            pos = {k: (0.5 if one_hand else CENTER[k][0], LOW_Y["thigh"]) for k in pos}   # each on its own thigh
         elif "cross your hands" in t or "over to the" in t or "cross again" in t or "cross them again" in t:
             top = other if f"{other} hand higher" in t else first
             low = "left" if top == "right" else "right"
@@ -549,6 +551,38 @@ SWEEPS = [  # (id, title, seconds, hands, first, intro (spoken before the clip),
           staged_intro(2, "crossing. Backs facing you, fingers up"), BACK + UP, crossed_moves("left"),
           {"motion": "sweep_crossed", "crossed": True}),
 ]
+# Standing (Trolli, Dec 16 15:11 CET: "if you select standing up, you cannot just put your hands in your lap ...
+# I cannot put my hands onto my knees while standing"). Every take that only stops in the lap gets a standing twin
+# "<take>_st" with the same path, the lap stop in front of the hips. Takes that live in the lap have no twin: their
+# groups are sitting only.
+STANDING_LINES = {"Together, into your lap. Keep looking ahead.": SQUARE_STANDING[3],
+                  "In to the middle of your lap. Keep looking ahead.": "Down in front of your hips. Keep looking ahead."}
+SITTING_WORDS = re.compile(r"\b(lap|thighs?|knees?|sit|sitting|chair)\b", re.I)
+
+
+def _standing_moves(moves):
+    if isinstance(moves, str):
+        return STANDING_LINES.get(moves, moves)
+    return tuple(_standing_moves(m) for m in moves)
+
+
+def _texts_of(x):
+    return [x] if isinstance(x, str) else [t for m in x for t in _texts_of(m)]
+
+
+def standing_twins():
+    rows = []
+    for tid, (title, hands, first, intro, pose, moves, extra, one_hand, where) in list(TAKE_ARGS.items()):
+        if where in LOW_STARTS or not any(t in STANDING_LINES for t in _texts_of(moves)):
+            continue
+        new = _standing_moves(moves)
+        if any(SITTING_WORDS.search(t) for t in _texts_of(new) + [intro]):
+            continue        # still a sitting take: no twin
+        rows += take(tid + "_st", title, hands, first, intro, pose, new, dict(extra, standing=True), one_hand, where)
+    return rows
+
+
+SWEEPS += standing_twins()
 SWEEP_MIN_SEEN = 0.30   # a sweep passes "hand seen" when one slam camera sees a hand in 30% of its sampled frames
 
 
@@ -1543,17 +1577,37 @@ SWAP_FIRST = {"both_cross_right_first": "both_cross_left_first", "both_cross_lef
               "r_cross_palm": "r_cross_back_sweep", "l_cross_palm": "l_cross_back_sweep"}
 
 
-def group_ids(key, person=None):
-    """Shot ids of a group, with the no-hands shot first. Even person numbers (p2, p4, ...) get the crossing take with
-    the other hand first, so right-first and left-first come out about even (training thread)."""
+# Which posture each group is for (Trolli, Dec 16): the lap group needs a chair, arms hanging need standing.
+GROUP_POSTURE = {"2": "standing", "3": "sitting"}
+# Standing, the quick session swaps its lap take for arms hanging and does the square standing; the standing group
+# then keeps only what the quick session does not have yet.
+STANDING_TAKES = {"1": ("stand_palms", "quick_backs", "both_hang", "both_cross_right_first"),
+                  "2": ("both_hands_up",)}
+
+
+def group_available(key, posture=None):
+    need = GROUP_POSTURE.get(str(key))
+    return need is None or posture is None or need == posture
+
+
+def group_takes(key, posture=None, person=None):
+    """Take ids of a group for this posture (standing: twins with no lap) and person (crossing order)."""
     for k, _, ids in GROUPS + LEGACY_GROUPS:
         if k == str(key):
-            ids = list(ids)
+            ids = list(STANDING_TAKES.get(k, ids) if posture == "standing" else ids)
             m = re.match(r"p(\d+)$", person or "")
             if m and int(m.group(1)) % 2 == 0:
                 ids = [SWAP_FIRST.get(i, i) for i in ids]
-            return ["ref"] + [p for i in ids for p in PARTS.get(i, [i])]
+            if posture == "standing":
+                ids = [i + "_st" if i + "_st" in PARTS else i for i in ids]
+            return ids
     raise KeyError(key)
+
+
+def group_ids(key, person=None, posture=None):
+    """Shot ids of a group, with the no-hands shot first. Even person numbers (p2, p4, ...) get the crossing take with
+    the other hand first, so right-first and left-first come out about even (training thread)."""
+    return ["ref"] + [p for i in group_takes(key, posture, person) for p in PARTS.get(i, [i])]
 
 
 def guest_nodes(roles):
@@ -1625,7 +1679,7 @@ def run(args):
     ids = FIRST_SET if args.set == "first" else [s["id"] for s in SHOTS]
     if args.group:
         try:
-            ids = group_ids(args.group, args.person)
+            ids = group_ids(args.group, args.person, args.position)
         except KeyError:
             print(f"unknown group {args.group}", file=sys.stderr)
             return 2

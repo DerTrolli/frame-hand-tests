@@ -694,3 +694,61 @@ class Cameras(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Posture(unittest.TestCase):
+    """Trolli, Dec 16: standing, the takes said lap, thighs and knees. Standing hands can't reach the knees."""
+
+    def texts_of(self, g, posture, person):
+        shots = {x["id"]: x for x in rs.SHOTS}
+        out = []
+        for sid in rs.group_ids(g, person, posture):
+            x = shots[sid]
+            out += [x["text"] or ""] + rs.script_texts(x.get("script") or []) + \
+                [c[1] if isinstance(c, (list, tuple)) else c.get("text", "") for c in x.get("extra", {}).get("cues", [])]
+        return out
+
+    def test_no_standing_take_mentions_lap_thighs_or_knees(self):
+        for g, title, _ in rs.GROUPS:
+            if not rs.group_available(g, "standing"):
+                continue
+            for person in ("p1", "p2"):
+                for t in self.texts_of(g, "standing", person):
+                    self.assertIsNone(rs.SITTING_WORDS.search(t), f"group {g} standing, {person}: {t!r}")
+
+    def test_sitting_takes_never_ask_to_stand(self):
+        for g, title, _ in rs.GROUPS:
+            if rs.group_available(g, "sitting"):
+                for t in self.texts_of(g, "sitting", "p1"):
+                    self.assertNotRegex(t.lower(), r"\bstanding\b|arms? hang|let your .* arm hang", f"group {g}")
+
+    def test_lap_group_is_sitting_only_and_standing_group_standing_only(self):
+        self.assertFalse(rs.group_available("3", "standing"))
+        self.assertFalse(rs.group_available("2", "sitting"))
+        self.assertTrue(rs.group_available("1", "standing") and rs.group_available("1", "sitting"))
+
+    def test_standing_twins_keep_the_path(self):
+        a, b = rs.group_ids("7", "p1", "sitting"), rs.group_ids("7", "p1", "standing")
+        self.assertEqual(len(a), len(b))
+        self.assertTrue(all(x.replace("_st", "") == y.replace("_st", "") or x == y for x, y in zip(b, a)))
+
+    def test_menu_hides_what_the_posture_cannot_do(self):
+        import render_menu as rm
+        with tempfile.TemporaryDirectory() as td:
+            app = rm.make_app(td)
+            app.a = handrec.Assets(ASSETS)
+            app.screen = "place"
+            app.act("pos:standing")
+            self.assertEqual(app.selected, {"1"})
+            app.act("group:3")                          # lap and low: sitting only
+            self.assertNotIn("3", app.selected)
+            app.act("sel:all")
+            self.assertNotIn("3", app.selected)
+            self.assertIn("2", app.selected)
+            app.act("pos:sitting")
+            self.assertNotIn("2", app.selected)
+
+    def test_daylight_without_lamps_is_its_own_light(self):
+        import handrec
+        self.assertEqual(handrec.light_key(True, False), "A")
+        self.assertIn("no room lights", rs.LIGHTS["A"][0])

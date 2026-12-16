@@ -8,6 +8,7 @@ import record_shots as rs
 from PIL import Image, ImageDraw
 
 OUT = sys.argv[1]
+POSTURE = sys.argv[2] if len(sys.argv) > 2 else None     # "standing": the standing twins
 os.makedirs(OUT, exist_ok=True)
 os.environ["HANDREC_RUNTIME"] = os.path.join(OUT, ".rt")
 os.makedirs(os.path.join(OUT, ".rt"), exist_ok=True)
@@ -35,8 +36,8 @@ def sheet(frames, path, title):
         d.text((x, y + 4), f"{k + 1}. {label}", fill=(0, 0, 0))
     im.save(path)
 
-for g in [k for k, _, _ in rs.GROUPS]:
-    ids = rs.group_ids(g, "p1")
+for g in [k for k, _, _ in rs.GROUPS if rs.group_available(k, POSTURE)]:
+    ids = rs.group_ids(g, "p1", POSTURE)
     for i, sid in enumerate(ids):
         if sid == "ref" and g != "1":
             continue

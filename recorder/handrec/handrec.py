@@ -139,17 +139,17 @@ def load_focus(path=None):
         return {}
 
 
-def group_seconds(g):
+def group_seconds(g, posture=None):
     """Seconds recorded (what goes to disk)."""
-    ids = rs.group_ids(g)
+    ids = rs.group_ids(g, posture=posture)
     return sum(rs.real_seconds(s["script"]) if s.get("script") else s["seconds"] for s in rs.SHOTS if s["id"] in ids)
 
 
-def group_minutes(g):
+def group_minutes(g, posture=None):
     """Whole group with the spoken setup of each take and the pauses."""
-    ids = rs.group_ids(g)
+    ids = rs.group_ids(g, posture=posture)
     talk = sum(len(s["text"].split()) / rs.SPEECH_WPS for s in rs.SHOTS if s["id"] in ids)
-    return (group_seconds(g) + talk + PROMPT_S * len(ids)) / 60
+    return (group_seconds(g, posture) + talk + PROMPT_S * len(ids)) / 60
 
 
 def group_gb(g):
@@ -728,11 +728,12 @@ class App:
 
     def screen_groups(self, cv):
         sel = [g for g, _, _ in rs.GROUPS if g in self.selected]
-        mins = sum(group_minutes(g) for g in sel)
-        stand = next((g for g, title, _ in rs.GROUPS if title.lower() == "standing"), None)
-        first = f"Standing: group {stand} is picked for you." if self.position == "standing" and stand else \
-            "Group 1 is the quick session."
-        y = self.header(cv, "Pick the groups", f"{first} Any number is fine, every finished group is kept.")
+        mins = sum(group_minutes(g, self.position) for g in sel)
+        first = ("Every take is done standing. Lap and low needs a chair." if self.position == "standing"
+                 else "Group 1 is the quick session.")
+        note = getattr(self, "group_note", None)
+        tail = "" if self.position == "standing" else " Any number is fine, every finished group is kept."
+        y = self.header(cv, "Pick the groups", note or first + tail)
         out = []
         fams = getattr(rs, "FAMILIES", (("all", ""),))
         fam_of = getattr(rs, "GROUP_FAMILY", {})
@@ -750,11 +751,14 @@ class App:
             yy += th + 12
         for x, yy, (g, title, ids) in tiles:
             res = self.results.get(g)
-            sub = f"{len(ids)} shots · {fmt_min(group_minutes(g))}"
+            n = len(rs.group_takes(g, self.position))
+            sub = f"{n} shot{'' if n == 1 else 's'} · {fmt_min(group_minutes(g, self.position))}"
             if g in self.focus:
-                sub = f"Needed · {fmt_min(group_minutes(g))}"
+                sub = f"Needed · {fmt_min(group_minutes(g, self.position))}"
             if res:
                 sub = f"done · {res[0]} of {res[1]} kept"
+            elif not rs.group_available(g, self.position):     # Trolli, Dec 16: no lap takes while standing
+                sub = "Sitting only" if rs.GROUP_POSTURE.get(g) == "sitting" else "Standing only"
             kind = "on" if g in self.selected else "done" if res else "normal"
             label = f"{g}. {title}"
             if self.a.font("btn").width(label) > 275 - 24:
@@ -1401,10 +1405,10 @@ class App:
             self.light = arg
             self.show()
         elif kind == "pos":
-            self.position = arg
-            if not self.results:        # standing: the standing group, not the lap takes of the quick session
-                stand = [g for g, title, _ in rs.GROUPS if title.lower() == "standing"]
-                self.selected = set(stand) if arg == "standing" and stand else set(rs.SHORT_SET)
+            self.position, self.group_note = arg, None
+            if not self.results:        # the quick session works both ways; drop what the posture can't do
+                self.selected = {g for g in rs.SHORT_SET if rs.group_available(g, arg)}
+            self.selected = {g for g in self.selected if rs.group_available(g, arg)}
             self.show()
         elif bid == "consent":
             if self.place_ready():
@@ -1426,11 +1430,19 @@ class App:
             self.settings.set("consented", had)
             self.go("groups", texts.GROUPS_ASK)
         elif kind == "group":
-            self.selected ^= {arg}
+            self.group_note = None
+            if rs.group_available(arg, self.position):
+                self.selected ^= {arg}
+            else:       # visible too, not only said: "Group 3 needs you to sit down."
+                self.group_note = f"Group {arg} {(texts.NEEDS_SIT if rs.GROUP_POSTURE.get(arg) == 'sitting' else texts.NEEDS_STAND)[11:]}"
+                self.hush()
+                self.say(texts.NEEDS_SIT if rs.GROUP_POSTURE.get(arg) == "sitting" else texts.NEEDS_STAND)
             self.show()
         elif kind == "sel":
+            self.group_note = None
             self.selected = {"short": set(rs.SHORT_SET), "all": {g for g, _, _ in rs.GROUPS}, "none": set(),
                              "focus": set(self.focus)}[arg]
+            self.selected = {g for g in self.selected if rs.group_available(g, self.position)}
             self.show()
         elif bid == "groups":
             self.selected = set()
@@ -1559,8 +1571,9 @@ class App:
                                         instruction=texts.TURN), (k + 1, len(groups)))
                     self.say(texts.TURN)
                     self.voice_wait()
-                ids = rs.group_ids(g, self.person)
-                intro = texts.group_intro(g, GROUP_TITLE[g], len(GROUP_IDS[g]), texts.group_is_sweep(ids))
+                ids = rs.group_ids(g, self.person, self.position)
+                intro = texts.group_intro(g, GROUP_TITLE[g], len(rs.group_takes(g, self.position)),
+                                          texts.group_is_sweep(ids))
                 self.show_card(dict(group=g, phase="intro", shot=ids[1], total=len(ids), index=0, kept=0,
                                     hands={}, staged=True, instruction=intro), (k + 1, len(groups)))
                 self.say(intro)
@@ -1699,7 +1712,7 @@ class App:
         self.briefed = True
         seq, stop_sent, shown, take = None, False, 0.0, None
         self.card_pos = pos
-        self.card_state = dict(group=g, phase="starting", shot="ref", total=len(rs.group_ids(g, self.person)),
+        self.card_state = dict(group=g, phase="starting", shot="ref", total=len(rs.group_ids(g, self.person, self.position)),
                                index=1, since=time.time())
         self.show_card(self.card_state, pos)
         shown = time.time()
@@ -1743,10 +1756,10 @@ class App:
                 tail = ""
             why = ("cameras off" if "no camera connection" in tail else "failed")   # never "standby": controllers send it too (B5)
             log(f"recorder ended without a manifest: {why}")
-            self.results[g] = (0, len(rs.group_ids(g)), why)
+            self.results[g] = (0, len(rs.group_ids(g, posture=self.position)), why)
             return why
         kept = len([p for p in man.get("poses", []) if p["id"] != "ref"])
-        self.results[g] = (kept, len(rs.group_ids(g)) - 1, man.get("outcome", "quit"))
+        self.results[g] = (kept, len(rs.group_ids(g, posture=self.position)) - 1, man.get("outcome", "quit"))
         return man.get("outcome", "quit")
 
     # ---- main loop
@@ -1933,10 +1946,10 @@ def self_test(app, dwell=0.0, say=print):
             before_pic = app.panel.sent[-1] if app.panel.sent else ""
             already = next(b.kind for b in app.buttons if b.id == bid) == "on"   # pressing what is already chosen
             before = (app.screen, app.mode(), json.dumps(app.settings.v, sort_keys=True), sorted(app.selected),
-                      app.person, app.place, app.light, app.position, app.naming)
+                      app.person, app.place, app.light, app.position, app.naming, getattr(app, "group_note", None))
             app.handle(["click", str(cx), str(cy)])
             after = (app.screen, app.mode(), json.dumps(app.settings.v, sort_keys=True), sorted(app.selected),
-                     app.person, app.place, app.light, app.position, app.naming)
+                     app.person, app.place, app.light, app.position, app.naming, getattr(app, "group_note", None))
             pic = app.panel.sent[-1] if app.panel.sent else ""
             problems = []
             if not pic.startswith("menu ") or pic == before_pic:

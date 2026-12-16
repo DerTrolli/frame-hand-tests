@@ -236,8 +236,7 @@ class Flow(unittest.TestCase):
         click_id(a, "consent")
         self.assertEqual(a.screen, "groups")
         self.assertIn("not asked again", a.consent["how"])
-        self.assertEqual(a.selected, {"2"})               # standing: the standing group (not the lap takes)
-        self.assertEqual(rs.GROUPS[1][1], "Standing")
+        self.assertEqual(a.selected, {"1"})               # the quick session, done standing (no lap takes)
         first = sorted(a.selected)[0]
         click_id(a, "group:" + first)
         self.assertNotIn(first, a.selected)
@@ -828,9 +827,10 @@ class Voice(unittest.TestCase):
         self.assertFalse([t for t in have if not t.strip()])          # Kokoro answers 400 to an empty sentence
         shots = {s["id"]: s for s in rs.SHOTS}
         for g, title, ids in rs.GROUPS:
-            for person in ("p1", "p2"):
-                gids = rs.group_ids(g, person)
-                self.assertIn(texts.group_intro(g, title, len(ids), texts.group_is_sweep(gids)), have)
+            for person, pos in (("p1", "sitting"), ("p2", "sitting"), ("p1", "standing"), ("p2", "standing")):
+                gids = rs.group_ids(g, person, pos)
+                self.assertIn(texts.group_intro(g, title, len(rs.group_takes(g, pos)), texts.group_is_sweep(gids)),
+                              have)
                 for sid in gids:
                     s = shots[sid]
                     if s["text"]:

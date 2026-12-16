@@ -40,7 +40,8 @@ def group_is_sweep(ids):
 
 def group_intros():
     import record_shots as rs
-    return tuple(group_intro(k, t, len(ids), group_is_sweep(ids)) for k, t, ids in rs.GROUPS)
+    return tuple(group_intro(k, t, len(rs.group_takes(k, pos)), group_is_sweep(rs.group_ids(k, posture=pos)))
+                 for k, t, ids in rs.GROUPS for pos in ("sitting", "standing"))
 
 
 TURN = ("Halfway there. Please turn your chair around, so the window is on the other side of you. Sit the same way "
@@ -49,7 +50,9 @@ NOTHING = "Nothing was recorded this time. Hand tracking is back on."
 STILL_THERE = ("The headset thinks nobody is wearing it. If you are still here, move your head a little, or open "
                "the menu for a moment.")
 TAKEN_OFF = "The headset was taken off, so the recording stops here. What was recorded is kept."
-ALL = (STOPPED_EARLY, TURN, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, START, FIRST_REF, BREAK, PAUSED, ALL_DONE, DELETED, NOTHING,
+NEEDS_SIT = "This group needs you to sit down."
+NEEDS_STAND = "This group needs you to stand up."
+ALL = (NEEDS_SIT, NEEDS_STAND, STOPPED_EARLY, TURN, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, START, FIRST_REF, BREAK, PAUSED, ALL_DONE, DELETED, NOTHING,
        STILL_THERE, TAKEN_OFF)
 
 
