@@ -221,7 +221,7 @@ def cross_one_moves(hand):
               "Down that side. Bottom edge.",
               f"Down onto your {other} thigh. Keep looking ahead.",
               "Straight up. Back to the center.")
-    return (square, ("Hand close to your face. Same hand shape.",) + square[:4])
+    return (square,)    # one part: the close-to-the-face repeat went (shorter groups, Trolli Dec 16)
 
 
 def crossed_moves(first):
@@ -233,12 +233,9 @@ def crossed_moves(first):
              "Uncross. Each hand to its own side.",
              f"Cross again. {b} hand higher.",
              "Uncross. Each hand to its own side."),
-            ("Stretch your arms a bit further out.",
-             f"Cross your hands. {a} hand higher.",
-             "Uncross. Each hand to its own side."),
-            ("Stretch your arms a bit further out.",
-             f"Cross your hands. {b} hand higher.",
-             "Uncross. Each hand to its own side."))
+            ("Stretch your arms a bit further out.",       # two parts (shorter groups, Trolli Dec 16): near in
+             f"Cross your hands. {a} hand higher.",         # both orders, then one crossing further out (the other
+             "Uncross. Each hand to its own side."))       # order comes from the other crossing take / person)
 
 
 # Lap and low (Trolli, Dec 16: "that is where the hands are 90% of the time"; protocol in sweeps/PROTOCOL.md).
@@ -256,11 +253,11 @@ LAP_REST_MOVES = (("Slide both hands forward on your thighs.",
                   ("Palms down again.",
                    "Both hands inward on your thighs. Don't touch.",
                    "Back to the outside of your thighs."),)
+# One part (Trolli, Dec 16 18:09: shorter groups): taps, palms up, fists.
 LAP_PINCH_MOVES = (("Right hand. Tap thumb and index finger.",
                     "Left hand. Tap thumb and index finger.",
-                    "Both hands. Tap your fingers together twice."),
-                   ("Palms up. Tap your fingers together again.",
-                    "Slide forward on your thighs. Tap your fingers together.",
+                    "Both hands. Tap your fingers together twice.",
+                    "Palms up. Tap your fingers together again.",
                     "Hands stay on your thighs. Make fists."),)
 LOW_USE_MOVES = (("Type on the keyboard.",
                   "Point forward from the hip. Both hands.",
@@ -286,12 +283,9 @@ HANDS_UP_MOVES = (("Both hands up. Above your head.",
 
 
 def lap_lift_moves(hand):
-    return (("Lift your hand slowly to chest height.",
+    return (("Lift your hand slowly to chest height.",       # one part (shorter groups, Dec 16)
              "Up into the middle of your view.",
-             "Slowly back down to your lap."),
-            ("Across to your other thigh.",
-             "Tap thumb and index finger there.",
-             f"Back to your {hand} thigh."),)
+             f"Slowly back down to your {hand} thigh."),)
 
 
 MOVE_S = 4.0         # time to do a move after its sentence

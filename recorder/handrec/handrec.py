@@ -1152,7 +1152,7 @@ class App:
         elif phase in ("finished", "ended") and not alert:
             text = "Hands down. Well done."
         elif phase == "starting" and not alert:
-            text = "The hand tracking is off while we record. This takes a few seconds."
+            text = "Hand tracking switches off while we record. Tuck long hair behind your ears. It can cover the top cameras."
         if phase in ("brief", "note", "practice", "stopask") and not alert:
             text = st.get("text") or text
         for p in ("Right hand, ", "Left hand, ", "Both hands, "):

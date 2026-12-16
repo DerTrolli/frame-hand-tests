@@ -423,9 +423,9 @@ class B7Feedback(unittest.TestCase):
         sh = {s["id"]: s for s in rs.SHOTS}
         far = sh["quick_palms_2"]["targets"][0]
         self.assertTrue(all(v[2] < 1 for v in far.values()))
-        near = [tg for c, tg in zip(sh["r_cross_palm_2"]["cues"], sh["r_cross_palm_2"]["targets"])
+        near = [tg for c, tg in zip(sh["both_top_near_2"]["cues"], sh["both_top_near_2"]["targets"])
                 if "close to your face" in c["text"].lower()][0]
-        self.assertGreaterEqual(near["right"][2], 2.0)
+        self.assertGreaterEqual(max(v[2] for v in near.values()), 2.0)
         back = [tg for c, tg in zip(sh["both_sweep_beyond_1"]["cues"], sh["both_sweep_beyond_1"]["targets"])
                 if "forearm away" in c["text"].lower() and "back" in c["text"].lower()][0]
         self.assertTrue(all(len(v) == 2 for v in back.values()))     # normal distance = plain (x, y)

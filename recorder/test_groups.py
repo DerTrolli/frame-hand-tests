@@ -183,7 +183,7 @@ class StartStopPause(unittest.TestCase):
         self.assertEqual(hits, ["pause"])
 
     def test_pause_goes_back_to_the_first_part(self):
-        tid = next(t for t, ids in rs.PARTS.items() if len(ids) >= 3)
+        tid = next(t for t, ids in rs.PARTS.items() if len(ids) >= 2)
         ids = rs.PARTS[tid]
         s = object.__new__(rs.Session)
         s.shots = [rs.REF] + [SHOTS[i] for i in ids]
@@ -1012,5 +1012,5 @@ class LapWords(unittest.TestCase):
                     self.assertRegex(t.lower(), r"finger", f"{x['id']}: {t}")
 
     def test_fists_in_the_lap_say_where_the_hands_stay(self):
-        says = rs.script_texts(SHOTS["both_lap_pinch_2"]["script"])
+        says = rs.script_texts(SHOTS["both_lap_pinch"]["script"])
         self.assertIn("Hands stay on your thighs. Make fists.", says)

@@ -12,7 +12,8 @@ WELCOME = "Hand recording. Pick your number, then the room and the light."
 CONSENT_ASK = "Please listen to how your recording is used. If you agree, press I agree."
 GROUPS_ASK = ("Pick the groups you want to record, then press start. The quick session is already picked and "
               "takes about seven minutes.")
-START = "Starting. Hand tracking switches off while we record. Follow the voice and the card in front of you."
+START = ("Starting. Hand tracking switches off while we record. Tuck long hair behind your ears. "
+         "It can cover the top cameras.")     # Philip, Dec 16: hair covered both upper cameras in every take
 STOPPED_EARLY = "Okay, stopped. Nothing was recorded."      # "stop" before the first take (Trolli, Dec 16)
 FIRST_REF = "First, look straight ahead and put both hands down, out of view."
 BREAK = "Short break. Hand tracking is back on."
