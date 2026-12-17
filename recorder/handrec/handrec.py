@@ -38,6 +38,7 @@ REC = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, REC)
 import compress  # noqa: E402
+import lang  # noqa: E402
 import review  # noqa: E402
 import texts  # noqa: E402
 import timeline  # noqa: E402
@@ -70,7 +71,7 @@ BYTES_PER_S = 15 * 2 * rp.EST_BYTES_PER_FRAME               # guest capture at l
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
     DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, consented={}, upper=True, intro=True,
-                    compress=True, delete_raw=False)   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
+                    compress=True, delete_raw=False, lang="en")     # lang: lang.LANGS (Trolli, Dec 17: German guests)   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
         self.path = path or os.environ.get("HANDREC_CONFIG") or os.path.expanduser("~/.config/trolli-tools/handrec.json")
@@ -475,6 +476,8 @@ class App:
                  mode=None, is_installed=None, tracker_on=None):
         self.a, self.panel, self.root = assets, panel, root
         self.settings = settings or Settings()
+        if not os.environ.get("HANDREC_LANG"):    # set: a render or test asked for a language (it wins)
+            lang.set_current(self.settings["lang"])   # the voice, the panels and the recorder it starts (env)
         self.mode_file = mode
         self.is_installed = is_installed or installed
         self.tracker_on = tracker_on if tracker_on is not None else tracker_active()
@@ -604,7 +607,14 @@ class App:
         out = [("quit_app", 1050, 28, 170, 76, "Close")]
         if self.screen != "home":
             out.insert(0, ("back", 860, 28, 170, 76, "Back"))
+        else:       # where Back sits elsewhere: the other language, named in itself, so a guest can find it
+            out.insert(0, ("lang", 860, 28, 170, 76, self.other_lang()[1]))
         return out
+
+    def other_lang(self):
+        codes = [c for c, _ in lang.LANGS]
+        code = codes[(codes.index(lang.current()) + 1) % len(codes)]
+        return code, dict(lang.LANGS)[code]
 
     # ---- screens: each draws its text and returns its buttons
     def mode(self):
@@ -1449,6 +1459,13 @@ class App:
             self.family, self.group_note = None, None       # a family's list goes back to the families
             self.show()
             return
+        if bid == "lang":
+            code = self.other_lang()[0]
+            self.settings.set("lang", code)
+            lang.set_current(code)
+            log(f"language: {code}")
+            self.show()
+            return
         if bid == "back":
             target = self.BACK.get(self.screen, "home")
             if self.screen == "person":
@@ -2050,7 +2067,7 @@ def log(text):
     print(time.strftime("%H:%M:%S ") + text, file=sys.stderr, flush=True)
 
 
-UNSAFE = {"tracker_off", "go", "delete_yes", "move", "move_stop", "quit_app", "stop_run"}   # self-test: hit only, never pressed
+UNSAFE = {"lang", "tracker_off", "go", "delete_yes", "move", "move_stop", "quit_app", "stop_run"}   # self-test: hit only, never pressed
 
 
 def self_test(app, dwell=0.0, say=print):

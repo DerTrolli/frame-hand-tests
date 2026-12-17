@@ -56,6 +56,16 @@ worn (proximity sensor), so press *Move* and take the headset off.
   menu (checks over SSH). `--keep-all` is the dry run with nobody in the headset: every take is kept, no retakes.
   The panel helper logs `card <shown> <degrees from the gaze>` once a second into the journal.
 
+## Languages
+English and German. The home screen's top-right button switches (it names the other language: "Deutsch" /
+"English"); the choice is saved as `lang` in the settings and passed to the recorder as `HANDREC_LANG`. Cards and
+menus are translated when drawn (`recorder/lang.py`, table `recorder/lang_de.json`), the voice plays
+`voice/de/<same file name>.wav` (falls back to the English recording if a German one is missing), and voice commands
+are „ja“, „weiter“, „nochmal“, „stopp“, „Pause“ with the small German Vosk model in `vosk-model-de/`. Render the
+German voice with Piper: `PIPER_PY=<python with piper-tts> PIPER_DE=<path>/de_DE-thorsten-high.onnx ./finish-on-pc.sh ...`
+(or `make_voice.py --lang de --piper MODEL`). `test_lang.py` checks every spoken and drawn line has German, fits,
+and never says a command word the English doesn't.
+
 ## Data
 
 Every group is one session, in the layout training reads (`record_shots.py`, see

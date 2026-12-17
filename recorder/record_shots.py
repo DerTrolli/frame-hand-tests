@@ -22,6 +22,7 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import record_poses as rp  # noqa: E402
+import lang  # noqa: E402
 
 VERSION = "0.12"
 IR_LED = "/sys/class/leds/mp3317-scene-illum-ir/brightness"
@@ -1052,8 +1053,13 @@ def read_ir():
 # Session
 # --------------------------------------------------------------------------
 def spoken_commands(text):
-    """The any-time words a sentence of ours says itself (the microphone hears our speaker)."""
-    return tuple(w for w in ("stop", "pause", "next") if re.search(r"\b" + w + r"\b", (text or "").lower()))
+    """The any-time words a sentence of ours says itself (the microphone hears our speaker). In another language the
+    words of what is actually played count ("Sag „stopp“" guards "stop"), named by their English command word."""
+    if lang.current() == "en":
+        return tuple(w for w in ("stop", "pause", "next") if re.search(r"\b" + w + r"\b", (text or "").lower()))
+    said = lang.tr(text or "").lower()
+    return tuple(w for w in ("stop", "pause", "next")
+                 if any(c == w and re.search(r"\b" + re.escape(k) + r"\b", said) for k, c in lang.command_words().items()))
 
 
 class Session:

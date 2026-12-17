@@ -8,6 +8,16 @@ import struct
 import zlib
 
 
+try:
+    from lang import tr, mark as _mark     # recorder/lang.py (on sys.path in the app, the kit and the tests)
+except ImportError:                         # pragma: no cover - canvas on its own
+    def tr(s):
+        return s
+
+    def _mark(lines):
+        pass
+
+
 class Font:
     """One text style: a strip of opaque glyph cells (raw RGB) and their widths."""
 
@@ -21,14 +31,25 @@ class Font:
             raise ValueError(f"{name}: strip size does not match")
 
     def width(self, text):
+        """Width of English text as the person sees it (translated, like Canvas.text draws it)."""
+        return self._width(tr(text))
+
+    def _width(self, text):
         return sum(self.glyphs.get(c, self.glyphs["?"])[1] for c in text)
 
     def wrap(self, text, max_w):
+        """English text, translated, then broken into lines of at most max_w pixels (the lines are drawn as they are:
+        drawing a translated line again leaves it unchanged)."""
+        lines = self._wrap(tr(text), max_w)
+        _mark(lines)
+        return lines
+
+    def _wrap(self, text, max_w):
         """Lines of at most max_w pixels, broken at spaces (a word longer than a line gets its own line)."""
         lines, cur = [], ""
         for word in text.split():
             t = word if not cur else cur + " " + word
-            if self.width(t) <= max_w or not cur:
+            if self._width(t) <= max_w or not cur:
                 cur = t
             else:
                 lines.append(cur)
@@ -127,12 +148,15 @@ class Canvas:
 
     def text(self, font, x, y, s, anchor="l", max_w=None):
         """Draws s with its top at y. anchor l/c/r = x is the left edge, the centre or the right edge. Text wider
-        than max_w is cut with an ellipsis."""
-        if max_w is not None and font.width(s) > max_w:
-            while s and font.width(s + "…") > max_w:
+        than max_w is cut with an ellipsis. s is English; the person sees it in the app's language (lang.tr)."""
+        return self._text(font, x, y, tr(s), anchor, max_w)
+
+    def _text(self, font, x, y, s, anchor="l", max_w=None):
+        if max_w is not None and font._width(s) > max_w:
+            while s and font._width(s + "…") > max_w:
                 s = s[:-1]
             s = s.rstrip() + "…"
-        tw = font.width(s)
+        tw = font._width(s)
         x = int(x - tw // 2 if anchor == "c" else x - tw if anchor == "r" else x)
         for ch in s:
             gx, gw = font.glyphs.get(ch, font.glyphs["?"])
@@ -149,8 +173,8 @@ class Canvas:
 
     def paragraph(self, font, x, y, s, max_w, gap=1.3, anchor="l"):
         """Wrapped text; returns the y below the last line."""
-        for line in font.wrap(s, max_w):
-            self.text(font, x, y, line, anchor=anchor)
+        for line in font._wrap(tr(s), max_w):     # translated whole, then wrapped
+            self._text(font, x, y, line, anchor=anchor)
             y += int(font.h * gap)
         return y
 

@@ -527,7 +527,7 @@ class Mode(unittest.TestCase):
             os.makedirs(kit)
             shutil.copy(os.path.join(HERE, "trolli-tab"), kit)
             os.symlink(HERE, os.path.join(kit, "handrec"))
-            for f in ("record_poses.py", "record_shots.py"):
+            for f in ("record_poses.py", "record_shots.py", "lang.py", "lang_de.json"):    # as package.sh packs them
                 os.symlink(os.path.join(REC, f), os.path.join(kit, f))
             env = dict(os.environ, TROLLI_MODE_FILE=os.path.join(td, "mode"), TROLLI_CONFIG=os.path.join(td, "cfg"))
             for name, want in (("gaze+touch", 3), ("hand", 0), ("touch", 2)):

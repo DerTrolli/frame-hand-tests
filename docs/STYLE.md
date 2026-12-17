@@ -139,6 +139,22 @@ Bullets are 12 px DIM dots, never orange, because orange could be mistaken for t
 - [ ] Whole takes were rendered frame by frame (every cue, +0.5 s mid-move, saving, kept) and looked at as a
       sequence: dots never overlap, the badge matches the bullets, the title never changes mid-take.
 
+## 12. Languages (Dec 17: German for guests who speak no English)
+- English stays the key everywhere (code, logs, card state, voice file names). What a person sees or hears is
+  translated at the last moment: recorder/lang.py, tables recorder/lang_<code>.json. Never translate a string before
+  it reaches App.said or the card state: ghost.py and the badge read the English words.
+- The language button sits on the home screen where Back is elsewhere, and names the OTHER language in itself
+  ("Deutsch" / "English"), so a guest who reads no English finds it.
+- German: informal "du"; take = Durchgang, shot = Pose, part = Teil, group = Gruppe, palm = Handfläche, back =
+  Handrücken (never "Rücken" or "Fläche" alone), pinch = "Daumen und Zeigefinger zusammen" (title and badge: Zwicken),
+  edge = Blickfeldrand, "in" = "ins Bild". Decimal comma (1,3 m). A count of 1 has its own "<key>|1" entry.
+- A German line never contains ja, weiter, nochmal, stopp or Pause unless its English line says yes, next, again,
+  stop or pause: the microphone hears our own speaker (test_lang checks every spoken line).
+- Menu tile titles at most 13 characters in every language; brief bullets fit one line each (7 bullets).
+- German voice: Piper de_DE-thorsten-high (Trolli's pick), pre-rendered to voice/de/ with the same file names.
+  Leave Piper's phonemes alone (joining "c" + cedilla into "ç" silenced the ich-sound).
+- A changed English sentence fails test_lang until its German line is added to lang_de.json.
+
 ## Dec 16 additions (group checklist work)
 - Before a staged take, while asking for "yes": the take's route as dimmed dotted paths in the hand colours (GL: the
   dots walk it, one step every 1.6 s) and a 170 px hand-shape picture right of the words, captioned "Hand shape".

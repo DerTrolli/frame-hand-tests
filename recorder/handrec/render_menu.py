@@ -122,7 +122,8 @@ def every_screen(app, out, save=True):
             cv.png(p, level=6)
             frames.append((f"screen {s}", p))
         for b in list(app.buttons):
-            if b.id in ("quit_app", "delete_yes", "move"):
+            if b.id in ("quit_app", "delete_yes", "move", "lang"):     # lang: would switch the rest of the walk
+                                                                        # (test_lang.py clicks it)
                 continue
             open_screen(s)
             app.draw_screen()

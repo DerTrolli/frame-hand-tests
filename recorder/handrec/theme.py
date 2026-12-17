@@ -57,4 +57,4 @@ STYLES = {
     "clock_ok": (FONT_REGULAR, 28, INK, GREEN),
     "clock_warn": (FONT_REGULAR, 28, DIM, CARD),
 }
-CHARS = "".join(chr(c) for c in range(32, 127)) + "·–—…°✓×"
+CHARS = "".join(chr(c) for c in range(32, 127)) + "·–—…°✓×" + "ÄÖÜäöüß„“"     # German (lang_de.json)
