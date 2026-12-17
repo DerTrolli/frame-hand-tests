@@ -1,0 +1,683 @@
+# XRService journal lines (-o short-unix), Steam Frame: every classified line Dec 14-17 (no KF lines: counted only).
+1797283430.000000 frame XRService[1987]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797283430.000000 frame XRService[1987]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797283556.000000 frame XRService[1987]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797283557.000000 frame XRService[1987]: SLAMConsole: [IMUFallback] Disabled
+1797285008.000000 frame XRService[1987]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797285008.000000 frame XRService[1987]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797286507.000000 frame XRService[1987]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797286507.000000 frame XRService[1987]: SLAMConsole: [IMUFallback] Disabled
+1797286604.000000 frame XRService[1987]: SLAMConsole: [IMUFallback] Enabled, type: DIPr
+1797286607.000000 frame XRService[1987]: SLAMConsole: [IMUFallback] Disabled
+1797286609.000000 frame XRService[1987]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797286609.000000 frame XRService[1987]: SLAMConsole: [IMUFallback] Disabled
+1797286609.000000 frame XRService[1987]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797286610.000000 frame XRService[1987]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797286744.000000 frame XRService[1987]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797286744.000000 frame XRService[1987]: SLAMConsole: [IMUFallback] Disabled
+1797287032.000000 frame XRService[1987]: SLAMConsole: [IMUFallback] Enabled, type: DIPr
+1797287036.000000 frame XRService[1987]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797287036.000000 frame XRService[1987]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797287038.000000 frame XRService[1987]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797287043.000000 frame XRService[1987]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797289285.000000 frame XRService[1987]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797289288.000000 frame XRService[1987]: SLAMConsole: [IMUFallback] Disabled
+1797289377.000000 frame XRService[1987]: SLAMConsole: [IMUFallback] Enabled, type: DIPr
+1797289382.000000 frame XRService[1987]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797289382.000000 frame XRService[1987]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797289666.000000 frame XRService[1987]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797289669.000000 frame XRService[1987]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797289705.000000 frame XRService[2053]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797289706.000000 frame XRService[2053]: [CVP] System initialization done!
+1797289712.000000 frame XRService[2053]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797291326.000000 frame XRService[2053]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797291327.000000 frame XRService[2053]: SLAMConsole: [IMUFallback] Disabled
+1797291340.000000 frame XRService[2053]: SLAMConsole: [IMUFallback] Enabled, type: DIPr
+1797291341.000000 frame XRService[2053]: SLAMConsole: [IMUFallback] Disabled
+1797291348.000000 frame XRService[2053]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797291348.000000 frame XRService[2053]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797291384.000000 frame XRService[1998]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797291385.000000 frame XRService[1998]: [CVP] System initialization done!
+1797291398.000000 frame XRService[1998]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797291399.000000 frame XRService[1998]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797291399.000000 frame XRService[1998]: SLAMConsole: [IMUFallback] Disabled
+1797291423.000000 frame XRService[1998]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797291423.000000 frame XRService[1998]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797291424.000000 frame XRService[1998]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797291424.000000 frame XRService[1998]: SLAMConsole: [IMUFallback] Disabled
+1797291460.000000 frame XRService[1998]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797291460.000000 frame XRService[1998]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797291464.000000 frame XRService[1998]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797291465.000000 frame XRService[1998]: SLAMConsole: [IMUFallback] Disabled
+1797291478.000000 frame XRService[1998]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797357635.000000 frame XRService[2057]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797357636.000000 frame XRService[2057]: [CVP] System initialization done!
+1797357636.000000 frame XRService[2057]: SLAMConsole: [IMUFallback] Disabled
+1797357642.000000 frame XRService[2057]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797357642.000000 frame XRService[2057]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797357722.000000 frame XRService[2057]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797357722.000000 frame XRService[2057]: SLAMConsole: [IMUFallback] Disabled
+1797357727.000000 frame XRService[2057]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797357727.000000 frame XRService[2057]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797360962.000000 frame XRService[2057]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797360962.000000 frame XRService[2057]: SLAMConsole: [IMUFallback] Disabled
+1797361276.000000 frame XRService[2057]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797361276.000000 frame XRService[2057]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797361281.000000 frame XRService[2057]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797361281.000000 frame XRService[2057]: [CVP] System initialization done!
+1797361282.000000 frame XRService[2057]: SLAMConsole: [IMUFallback] Disabled
+1797361878.000000 frame XRService[2057]: [CVP] Timed out after waiting for a response to a packet for more than 500 ms (unit: 0, expectedResponsePacketType: 67244035, expectedConfigOperationId: 0, size: 392)
+1797361911.000000 frame XRService[2057]: SLAMConsole: [IMUFallback] Enabled, type: DIPr
+1797361934.000000 frame XRService[2057]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797361934.000000 frame XRService[2057]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797362257.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797362257.000000 frame XRService[2017]: [CVP] System initialization done!
+1797362258.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797362439.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797362439.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797362719.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797362719.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797363707.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797363707.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797364677.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797364677.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797365190.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797365191.000000 frame XRService[2017]: [CVP] System initialization done!
+1797365191.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797365392.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797365392.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797366464.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797366464.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797366554.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797366554.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797366554.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797366554.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797366681.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: DIPr
+1797366682.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797366682.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797366735.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797366735.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797366778.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797366778.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797366781.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797366782.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797366789.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797366789.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797366917.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797366918.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797366988.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797366988.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797370056.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797370057.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797370061.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797370061.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797370081.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797370082.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797370087.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797370087.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797370383.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797370383.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797370449.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797370449.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797370516.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797370516.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797370522.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797370522.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797370752.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797370752.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797370759.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797370759.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797371728.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797371729.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797371733.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797371733.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797371798.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797371799.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797371805.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797371805.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797371998.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797371999.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797372036.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: DIPr
+1797372054.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797372061.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797372061.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797372515.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797372520.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797373061.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797373123.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797373193.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797373194.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797373269.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797373269.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797374673.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797374673.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797374678.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797374678.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797374682.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797374682.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797374740.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797374740.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797375120.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797375120.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797375564.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797375564.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797375759.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797375759.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797375775.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797375775.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797375798.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797375798.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797375902.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797375902.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797376123.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797376123.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797376127.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: DIPr
+1797376128.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797376128.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797376128.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797378608.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797378608.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797378613.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797378613.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797378641.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797378642.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797378647.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797378647.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797378650.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797378651.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797378785.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797378785.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797378793.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797378793.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797378799.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797378799.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797378904.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797378905.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797379062.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797379062.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797379829.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797379830.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797379834.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797379834.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797379838.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797379847.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797379854.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797379854.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797379854.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797379856.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797379859.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797379859.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797379903.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797379905.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797379909.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797379909.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797379912.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797379918.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797380119.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797380119.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797380175.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797380175.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797380292.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797380293.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797380341.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797380341.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797380350.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797380351.000000 frame XRService[2017]: [CVP] System initialization done!
+1797380351.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797380357.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797380357.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797380455.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797380456.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797380833.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797380834.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797381638.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797381638.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797381727.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797381727.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797381767.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797381768.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797381782.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797381782.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797381838.000000 frame XRService[2017]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797381838.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
+1797381840.000000 frame XRService[2017]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797381880.000000 frame XRService[1977]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797381880.000000 frame XRService[1977]: [CVP] System initialization done!
+1797381881.000000 frame XRService[1977]: SLAMConsole: [IMUFallback] Disabled
+1797381888.000000 frame XRService[1977]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797381888.000000 frame XRService[1977]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797381897.000000 frame XRService[1977]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797381897.000000 frame XRService[1977]: SLAMConsole: [IMUFallback] Disabled
+1797381902.000000 frame XRService[1977]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797381902.000000 frame XRService[1977]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797382169.000000 frame XRService[1977]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797382169.000000 frame XRService[1977]: SLAMConsole: [IMUFallback] Disabled
+1797382181.000000 frame XRService[1977]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797382181.000000 frame XRService[1977]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797416867.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797416868.000000 frame XRService[2018]: [CVP] System initialization done!
+1797416868.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797416874.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797416874.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797417683.000000 frame XRService[2018]: [CVP] System initialization done!
+1797417683.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797417684.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797417685.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797417691.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797417692.000000 frame XRService[2018]: [CVP] System initialization done!
+1797417698.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797417699.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797417699.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797417769.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797417769.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797417853.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797417853.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797417859.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797417859.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797417862.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797417863.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797418062.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797418062.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797418123.000000 frame XRService[2018]: [CVP] System initialization done!
+1797418123.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797418124.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797418261.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797418261.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797418311.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797418311.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797418676.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797418676.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797419787.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797419793.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797419796.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797419797.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797419993.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797419993.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797420024.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797420030.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797421512.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797421513.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797421661.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797421661.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797421679.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797421679.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797421689.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797421689.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797421788.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797421789.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797421845.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797421845.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797421915.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797421915.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797422367.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797422367.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797422738.000000 frame XRService[2018]: [CVP] System initialization done!
+1797422738.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797422739.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797422754.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797422754.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797422756.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797422758.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797422767.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797422767.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797423403.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797423408.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797423411.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797423416.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797423555.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797423555.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797423629.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797423629.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797424738.000000 frame XRService[2018]: [CVP] System initialization done!
+1797424738.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797424740.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797424744.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797424744.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797424767.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797424768.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797424773.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797424773.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797424783.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797424784.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797424790.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797424791.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797424795.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797424796.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797425110.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797425110.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797425269.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797425269.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797425275.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797425275.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797425308.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797425309.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797425314.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797425314.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797425420.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797425420.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797425594.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797425594.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797426017.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797426017.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797426022.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797426022.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797426039.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797426039.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797426046.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797426046.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797426050.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797426051.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797426233.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797426233.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797427111.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797427112.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797427117.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797427117.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797427190.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797427190.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797427294.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797427294.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797428847.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797428847.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797428853.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797428853.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797428857.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797428857.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797428862.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797428862.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797428890.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797428890.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797428897.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797428897.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797428899.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797428899.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797429349.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797429349.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797429564.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797429564.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797429574.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797429574.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797429576.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797429576.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797429603.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797429603.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797429610.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797429611.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797429616.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797429616.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797429717.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797429717.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797430215.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797430215.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797430215.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797430222.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797430230.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797430244.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797430321.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797430321.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797431097.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797431097.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797433002.000000 frame XRService[2018]: [CVP] System initialization done!
+1797433002.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797433003.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797433167.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797433167.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797433263.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797433263.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797433271.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797433271.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797433335.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797433335.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797433345.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797433345.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797433351.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797433351.000000 frame XRService[2018]: [CVP] System initialization done!
+1797433351.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797433387.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797433387.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797433396.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797433397.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797436590.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797436590.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797436592.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797436595.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797436607.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797436607.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797436609.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797436611.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797436615.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797436615.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797436617.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797436617.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797438506.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797438506.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797438508.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797438513.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797438653.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797438653.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797439255.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797439255.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797439261.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797439261.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797439269.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797439269.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797439280.000000 frame XRService[2018]: [CVP] System initialization done!
+1797439280.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797439283.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797439301.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797439301.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797439346.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797439347.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797440940.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797440940.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797443046.000000 frame XRService[2018]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797443046.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Disabled
+1797443088.000000 frame XRService[2018]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797443088.000000 frame XRService[2018]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797443125.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797443126.000000 frame XRService[2030]: [CVP] System initialization done!
+1797443126.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797443132.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797443132.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797443158.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797443159.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797443180.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797443180.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797444367.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797444368.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797444373.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797444373.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797444382.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797444383.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797444390.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797444390.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797444392.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797444393.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797444662.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797444662.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797444805.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797444805.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797444811.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797444811.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797444853.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797444854.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797444859.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797444859.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797507210.000000 frame XRService[2030]: [CVP] System initialization done!
+1797507210.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797507211.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797507215.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797507215.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797507349.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797507350.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797507355.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797507355.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797507359.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797507359.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797507364.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797507364.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797507394.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797507395.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797507400.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797507400.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797507404.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797507405.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797507409.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797507410.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797507413.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797507413.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797507422.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797507422.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797507698.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797507698.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797507705.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797507705.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797507708.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797507709.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797507714.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797507714.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797507715.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797507715.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797507720.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797507720.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797510919.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797510920.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797510963.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797510963.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797510965.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797510965.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797511017.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797511017.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797511065.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797511065.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797511824.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797511824.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797513234.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797513234.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797513239.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797513239.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797513245.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797513245.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797513250.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797513250.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797513726.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797513726.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797513731.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797513731.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797513736.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797513736.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797513741.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797513741.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797515705.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797515705.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797515710.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797515710.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797515715.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797515715.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797515720.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797515720.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797517786.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797517787.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797517792.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797517792.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797517796.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797517797.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797517802.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797517802.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797525757.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797525757.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797525760.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: DIPr
+1797525764.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797525764.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797525765.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797525766.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797525777.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797525777.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797525778.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797525778.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797526923.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: DIPr
+1797526940.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797526940.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797527114.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797527122.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797527859.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797527859.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797527903.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797527903.000000 frame XRService[2030]: [CVP] System initialization done!
+1797527904.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797527910.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797527910.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797527951.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797527952.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797527957.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797527957.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797530389.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797530389.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797530394.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797530394.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797530399.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797530401.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797530405.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797530405.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797530483.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797530483.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797530525.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: DIPr
+1797530528.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797531328.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797531328.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797531695.000000 frame XRService[2030]: [CVP] System initialization done!
+1797531695.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797531695.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797531742.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797531742.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797531933.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797531933.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797531939.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797531939.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797531943.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797531949.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797532160.000000 frame XRService[2030]: [CVP] System initialization done!
+1797532160.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797532160.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797532297.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797532297.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797532386.000000 frame XRService[2030]: [CVP] System initialization done!
+1797532386.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797532392.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797532437.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797532438.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797532458.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797532458.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797532490.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797532490.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797532545.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797532545.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797532549.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797532576.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797532606.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797532606.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797533161.000000 frame XRService[2030]: [CVP] System initialization done!
+1797533161.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797533166.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797533180.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797533180.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797533184.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797533192.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797533223.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797533228.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797533232.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797533238.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797533413.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797533413.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797534245.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797534245.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797535012.000000 frame XRService[2030]: [CVP] System initialization done!
+1797535012.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797535013.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797535238.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: DIPr
+1797535239.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797536010.000000 frame XRService[2030]: [CVP] Timed out after waiting for a response to a packet for more than 500 ms (unit: 0, expectedResponsePacketType: 67244035, expectedConfigOperationId: 0, size: 392)
+1797536647.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: DIPr
+1797537032.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797537032.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797537206.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.

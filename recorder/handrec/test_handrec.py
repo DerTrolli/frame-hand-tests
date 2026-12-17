@@ -527,7 +527,7 @@ class Mode(unittest.TestCase):
             os.makedirs(kit)
             shutil.copy(os.path.join(HERE, "trolli-tab"), kit)
             os.symlink(HERE, os.path.join(kit, "handrec"))
-            for f in ("record_poses.py", "record_shots.py"):
+            for f in ("record_poses.py", "record_shots.py", "headwatch.py"):
                 os.symlink(os.path.join(REC, f), os.path.join(kit, f))
             env = dict(os.environ, TROLLI_MODE_FILE=os.path.join(td, "mode"), TROLLI_CONFIG=os.path.join(td, "cfg"))
             for name, want in (("gaze+touch", 3), ("hand", 0), ("touch", 2)):
@@ -842,6 +842,39 @@ class Card(unittest.TestCase):
             a.draw_card = lambda st, pos, now=None: seen.append(st) or handrec.App.draw_card(a, st, pos, now)
             a.show_card(a.card_state, (1, 1))
             self.assertFalse(seen[-1].get("alert"))
+
+    def test_head_tracking_card_and_ending(self):
+        """Dec 17 (headwatch.py): head tracking broke mid-run. The card says so, the done screen says what to do,
+        and the closing voice asks for a SteamVR restart."""
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            seen = []
+            a.draw_card = lambda st, pos, now=None: seen.append(st) or handrec.App.draw_card(a, st, pos, now)
+            st = dict(self.state("quick_palms_1", "recording", 2), phase="head_lost")
+            a.show_card(st, (1, 1))
+            self.assertTrue(self.gap_is_empty(handrec.App.draw_card(a, st, (1, 1), now=time.time())))
+            a.person, a.place, a.results = "p1", "bedroom", {"1": (2, 4, "head tracking")}
+            a.last_outcome = "head tracking"
+            a.screen = "done"
+            a.draw_screen()
+            import inspect
+            self.assertIn('"head tracking": "Stopped: SteamVR', inspect.getsource(handrec.App.screen_done))
+            self.assertIn(texts.HEAD_RESTART, texts.ALL)
+            self.assertIn(rs.HEAD_LOST, rs.PHRASES)
+
+    def test_head_tracking_refusal_is_named(self):
+        """The recorder refuses to start on a broken SteamVR (exit 4, no manifest): the app names it."""
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            a.person, a.place, a.position, a.light = "p1", "bedroom", "sitting", "C"
+            open(os.path.join(td, "recorder.log"), "w").write(
+                "x ERROR: head tracking: SteamVR's head tracking stopped working. Nothing recorded.\n")
+            fake = os.path.join(td, "fake_rec.py")
+            open(fake, "w").write("import sys\nprint('ERROR: head tracking: broken. Nothing recorded.', "
+                                  "file=sys.stderr)\nsys.exit(4)\n")
+            a.recorder_cmd = lambda g, out, cf: [sys.executable, fake]
+            self.assertEqual(a.run_one("1", os.path.join(td, "out"), os.path.join(td, "c.json"), (1, 1)),
+                             "head tracking")
 
     def test_dashboard_copy_only_while_open(self):
         with tempfile.TemporaryDirectory() as td:

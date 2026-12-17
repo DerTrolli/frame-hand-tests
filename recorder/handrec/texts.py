@@ -59,10 +59,12 @@ NOTHING = "Nothing was recorded this time. Hand tracking is back on."
 STILL_THERE = ("The headset thinks nobody is wearing it. If you are still here, move your head a little, or open "
                "the menu for a moment.")
 TAKEN_OFF = "The headset was taken off, so the recording stops here. What was recorded is kept."
+# Dec 17 (headwatch.py): SteamVR's head tracking broke mid-run; only a SteamVR restart brings it back.
+HEAD_RESTART = "Head tracking is not working right now. Please restart SteamVR before you record again."
 NEEDS_SIT = "This group needs you to sit down."
 NEEDS_STAND = "This group needs you to stand up."
 ALL = (NEEDS_SIT, NEEDS_STAND, STOPPED_EARLY, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, START, FIRST_REF, BREAK, STOPPED_DONE, PAUSED, ALL_DONE, DELETED, NOTHING,
-       STILL_THERE, TAKEN_OFF)
+       STILL_THERE, TAKEN_OFF, HEAD_RESTART)
 
 
 def all_sentences():

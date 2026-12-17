@@ -859,6 +859,7 @@ class App:
                "cameras off": "Stopped: the cameras did not start. Put the headset on, look around, and try again.",
                "stopped": "Stopped.", "disk full": "Stopped: the headset is full. Move recordings to the SD card.",
                "camera lost": "Stopped: the cameras went away. Try again.",
+               "head tracking": "Stopped: SteamVR's head tracking stopped working. Restart SteamVR, then try again.",
                "failed": "Stopped: the recorder did not start. Try again."}.get(self.last_outcome, "")
         if not kept:
             y = self.header(cv, "Nothing recorded" if self.last_outcome != "stopped" else "Stopped",
@@ -1120,10 +1121,12 @@ class App:
         shot = st.get("shot") or "ref"
         phase = st.get("phase")
         alert = st.get("alert")
-        if phase in self.ENDINGS + ("paused",) or phase == "camera_lost" or alert:   # no hand guide: stop, rest
+        if phase in self.ENDINGS + ("paused", "head_lost") or phase == "camera_lost" or alert:   # no hand guide: stop, rest
             st = dict(st, targets=None, start_targets=None, hands={}, cues=None, cue=None)
         if phase == "camera_lost" and not alert:
             alert = ("Cameras stopped", rs.CAMERA_LOST, "Waiting for the cameras")
+        if phase == "head_lost" and not alert:     # Dec 17: SteamVR's head tracking broke (headwatch.py)
+            alert = ("Head tracking stopped", rs.HEAD_LOST, "Restart SteamVR before recording again")
         piece = st.get("piece") and phase in ("ready", "recording", "saving")
         more = st.get("more") and phase in ("saving", "recorded", "kept")      # another piece follows at once
         preview = self.previewing(st)
@@ -1740,7 +1743,8 @@ class App:
             self.show()
             self.panel.send("open")
             nothing = not sum(r[0] for r in self.results.values())
-            self.say(texts.STOPPED_EARLY if nothing and self.last_outcome == "stopped" else
+            self.say(texts.HEAD_RESTART if self.last_outcome == "head tracking" else
+                     texts.STOPPED_EARLY if nothing and self.last_outcome == "stopped" else
                      texts.NOTHING if nothing and self.last_outcome != "finished" else
                      {"finished": texts.ALL_DONE, "no hands": texts.PAUSED,
                       "stopped": texts.STOPPED_DONE}.get(self.last_outcome, texts.BREAK))
@@ -1884,7 +1888,8 @@ class App:
                 tail = open(os.path.join(self.rt, "recorder.log")).read()[-2000:]
             except OSError:
                 tail = ""
-            why = ("cameras off" if "no camera connection" in tail else "failed")   # never "standby": controllers send it too (B5)
+            why = ("cameras off" if "no camera connection" in tail else
+                   "head tracking" if "ERROR: head tracking" in tail else "failed")   # never "standby": controllers send it too (B5)
             log(f"recorder ended without a manifest: {why}")
             self.results[g] = (0, len(rs.group_ids(g, posture=self.position)), why)
             return why
