@@ -4,7 +4,7 @@ Use it before changing the labeller's speed settings (stride, --fp16): the faste
 
     python3 compare_labels.py BOXES_A BOXES_B [--session TEXT]
 
-Per take and camera: labelled share (frames with every hand boxed) of each run, and on the frames both runs analysed and
+Per take and camera: share of frames with any hand boxed and with all hands boxed (the summary.md 'labelled' column is the latter) of each run, and on the frames both runs analysed and
 both labelled: how many boxes match (IoU >= 0.7, best pairing). Frames only one run analysed are ignored.
 """
 import argparse
@@ -49,8 +49,11 @@ def compare(A, B):
         both = [t for t in common if fa[t] and fb[t]]
         boxes = sum(max(len(fa[t]), len(fb[t])) for t in both)
         hit = sum(match(fa[t], fb[t]) for t in both)
+        most = max([len(v) for v in list(fa.values()) + list(fb.values())] or [0])
         rows.append(dict(key=key, share_a=sum(bool(v) for v in fa.values()) / max(1, len(fa)),
                          share_b=sum(bool(v) for v in fb.values()) / max(1, len(fb)),
+                         all_a=sum(len(v) >= most > 0 for v in fa.values()) / max(1, len(fa)),
+                         all_b=sum(len(v) >= most > 0 for v in fb.values()) / max(1, len(fb)),
                          common=len(common), both=len(both), agree=hit / boxes if boxes else float("nan")))
     return rows
 
@@ -63,7 +66,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     rows = compare(load(a.a, a.session), load(a.b, a.session))
     for r in rows:
-        print(f"{r['key'][0][9:30]} {r['key'][1]} {r['key'][2]}: labelled A {r['share_a']:.0%} B {r['share_b']:.0%}, "
+        print(f"{r['key'][0][9:30]} {r['key'][1]} {r['key'][2]}: any hand boxed A {r['share_a']:.0%} B {r['share_b']:.0%}, all hands boxed A {r['all_a']:.0%} B {r['all_b']:.0%}, "
               f"{r['common']} common frames, {r['both']} labelled in both, boxes matching {r['agree']:.1%}")
     ok = [r["agree"] for r in rows if r["agree"] == r["agree"]]
     if ok:
