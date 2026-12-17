@@ -15,6 +15,7 @@
 # finder.onnx, with the training run's metrics.json as finder.json (threshold). Every step checks itself and stops
 # with FAIL on anything unexpected; install puts the old tracker back by itself if the new one doesn't come up.
 # The finder only ever runs inside a window (at most 60 s per step here), so a test can't be left on.
+# Don't mix with install_patched.sh while a finder build is installed: roll back here first (each keeps its own backup).
 set -euo pipefail
 ROOT="$HOME/.local/share/frame-hand-tracking"
 BIN="$ROOT/bin"
@@ -30,31 +31,34 @@ fail() { printf '[finder] FAIL: %s\n' "$*" >&2; exit 1; }
 journal_since() { journalctl --user -u fht-trackerd --since "$1" --no-pager -o cat 2>/dev/null || true; }
 
 set_conf_keys() {  # set_conf_keys "key = value" ...: drop every trolli_finder* line, then append the given ones
-    [ -f "$CONF" ] || fail "no $CONF"
-    local tmp
+    [ -f "$CONF" ] && [ ! -L "$CONF" ] || fail "$CONF is missing or a link: not touching it"
+    local tmp rc=0 pat='^[[:space:]]*trolli_finder([_a-z]*)?[[:space:]]*='
     tmp=$(mktemp "$CONF.XXXX")
-    grep -v -E '^[[:space:]]*trolli_finder([_a-z]*)?[[:space:]]*=' "$CONF" > "$tmp" || true
+    grep -E "$pat" "$CONF" | grep -v -E '^[[:space:]]*trolli_finder[[:space:]]*=' | sed 's/^/[finder] removing own setting: /' || true
+    grep -v -E "$pat" "$CONF" > "$tmp" || rc=$?
+    if [ "$rc" -ge 2 ] || [ ! -s "$tmp" ]; then rm -f "$tmp"; fail "couldn't read $CONF: left as it was"; fi
     for kv in "$@"; do printf '%s\n' "$kv" >> "$tmp"; done
     chmod --reference="$CONF" "$tmp" 2>/dev/null || true
     mv -f "$tmp" "$CONF"
 }
 
-restart_and_check() {  # restart the tracker, wait for frames; print the finder's start line. Returns 1 if not healthy.
-    local since
+restart_and_check() {  # restart the tracker; healthy = still running after the restart AND camera frames coming in
+    local since log
+    sleep 1  # journal --since has 1 s steps: keep the old instance's last lines out
     since=$(date '+%Y-%m-%d %H:%M:%S')
     systemctl --user restart fht-trackerd
-    for _ in $(seq 1 20); do
+    local frames=0
+    for _ in $(seq 1 25); do
         sleep 1
-        systemctl --user is-active --quiet fht-trackerd || continue
-        if journal_since "$since" | grep -q -E 'frames/s in|trolli finder:.*(loaded|stays off)|backend'; then break; fi
+        if journal_since "$since" | grep -q -E '[1-9][0-9]* frames/s in'; then frames=1; break; fi
     done
-    systemctl --user is-active --quiet fht-trackerd || { say "tracker not running after restart"; return 1; }
-    sleep 2
-    local log
+    sleep 3
+    systemctl --user is-active --quiet fht-trackerd || { say "tracker not running after the restart"; return 1; }
     log=$(journal_since "$since")
     printf '%s\n' "$log" | grep -E 'trolli finder' | head -3 || true
     if printf '%s\n' "$log" | grep -q -E 'trolli finder:.*(didn.t load|isn.t a finder)'; then say "the model didn't load"; return 1; fi
-    systemctl --user is-active --quiet fht-trackerd
+    if [ "$frames" != 1 ]; then say "no camera frames in 25 s (is the headset asleep? press power once)"; return 1; fi
+    return 0
 }
 
 cmd_install() {
@@ -71,17 +75,28 @@ cmd_install() {
     # The model must load and run here before anything is swapped.
     install -d "$BIN" "$MODELS"
     install -m 755 "$dir/fht_finder_bench" "$BIN/fht_finder_bench"
-    "$BIN/fht_finder_bench" --model "$dir/finder.onnx" --runs 3 --threads 1 > /tmp/finder-precheck.txt 2>&1 ||
-        { cat /tmp/finder-precheck.txt; fail "the model doesn't run with the new build (nothing changed)"; }
-    grep -E 'model |thread' /tmp/finder-precheck.txt | head -2
-    # Backups: the running tracker (once per install round) and the settings file.
-    [ -f "$BIN/fht-trackerd.before-finder" ] || cp -p "$BIN/fht-trackerd" "$BIN/fht-trackerd.before-finder"
-    cp -p "$CONF" "$CONF.before-finder"
+    local pre
+    pre=$(mktemp)
+    "$BIN/fht_finder_bench" --model "$dir/finder.onnx" --runs 3 --threads 1 > "$pre" 2>&1 ||
+        { cat "$pre"; rm -f "$pre"; fail "the model doesn't run with the new build (nothing changed)"; }
+    grep -E 'model |thread|px' "$pre" | head -3 || true
+    rm -f "$pre"
+    # Backup of the running tracker. Refreshed unless the running one is our own last finder install (then the backup
+    # from before it stays), so a tracker swapped in by another tool since is what rollback brings back.
+    local cur mine=""
+    cur=$(sha256sum "$BIN/fht-trackerd" | cut -d' ' -f1)
+    [ -f "$BIN/.finder-installed.sha" ] && mine=$(cat "$BIN/.finder-installed.sha")
+    if [ ! -f "$BIN/fht-trackerd.before-finder" ] || [ "$cur" != "$mine" ]; then
+        cp -p "$BIN/fht-trackerd" "$BIN/fht-trackerd.before-finder"
+        say "backup of the running tracker: fht-trackerd.before-finder ${cur:0:16}"
+    fi
+    [ -f "$CONF.before-finder" ] || cp -p "$CONF" "$CONF.before-finder"
     install -m 644 "$dir/finder.onnx" "$MODELS/.finder.onnx.new" && mv -f "$MODELS/.finder.onnx.new" "$MODELS/finder.onnx"
     if [ -f "$dir/finder.json" ]; then install -m 644 "$dir/finder.json" "$MODELS/finder.json"; else rm -f "$MODELS/finder.json"; fi
     rm -f "$WINDOW"
     set_conf_keys "trolli_finder = $allow"
     install -m 755 "$dir/fht-trackerd" "$BIN/.fht-trackerd.new" && mv -f "$BIN/.fht-trackerd.new" "$BIN/fht-trackerd"
+    sha256sum "$BIN/fht-trackerd" | cut -d' ' -f1 > "$BIN/.finder-installed.sha"
     if restart_and_check; then
         say "installed: tracker $(sha256sum "$BIN/fht-trackerd" | cut -c1-16), model $(sha256sum "$MODELS/finder.onnx" | cut -c1-16), trolli_finder = $allow"
         say "undo: $0 rollback"
@@ -95,7 +110,8 @@ cmd_install() {
 cmd_rollback() {
     rm -f "$WINDOW"
     [ -f "$BIN/fht-trackerd.before-finder" ] || fail "no $BIN/fht-trackerd.before-finder: nothing to roll back"
-    mv -f "$BIN/fht-trackerd.before-finder" "$BIN/fht-trackerd"
+    install -m 755 "$BIN/fht-trackerd.before-finder" "$BIN/.fht-trackerd.new" && mv -f "$BIN/.fht-trackerd.new" "$BIN/fht-trackerd"
+    rm -f "$BIN/.finder-installed.sha"
     set_conf_keys
     if restart_and_check; then say "rolled back: tracker $(sha256sum "$BIN/fht-trackerd" | cut -c1-16), trolli_finder settings removed"
     else fail "the tracker from before doesn't run either: check 'journalctl --user -u fht-trackerd'"; fi
@@ -119,24 +135,40 @@ cmd_bench() {
 cmd_step() {
     local name="${1:-}" secs="${2:-20}" mode="${3:-shadow}"
     [[ "$name" =~ ^[A-Za-z0-9_-]{1,32}$ ]] || fail "usage: finder.sh step NAME [SECONDS] [shadow|assist] (NAME: letters, digits, - _)"
-    [[ "$secs" =~ ^[0-9]+$ ]] && [ "$secs" -ge 3 ] && [ "$secs" -le "$MAX_STEP_S" ] || fail "SECONDS: 3 to $MAX_STEP_S"
+    [[ "$secs" =~ ^[0-9]{1,3}$ ]] || fail "SECONDS: 3 to $MAX_STEP_S"
+    secs=$((10#$secs))
+    [ "$secs" -ge 3 ] && [ "$secs" -le "$MAX_STEP_S" ] || fail "SECONDS: 3 to $MAX_STEP_S"
     case "$mode" in shadow|assist) ;; *) fail "mode: shadow or assist";; esac
-    grep -q -E '^[[:space:]]*trolli_finder[[:space:]]*=[[:space:]]*(shadow|assist)' "$CONF" ||
-        fail "trolli_finder is off in $CONF (finder.sh allow shadow)"
-    local since until
+    local allowed
+    allowed=$(grep -E '^[[:space:]]*trolli_finder[[:space:]]*=' "$CONF" | tail -1 | sed -E 's/.*=[[:space:]]*//; s/[[:space:]]+$//' || true)
+    case "$allowed" in shadow|assist) ;; *) fail "trolli_finder is not shadow/assist in $CONF (finder.sh allow shadow)";; esac
+    if [ "$mode" = assist ] && [ "$allowed" = shadow ]; then say "the tracker allows shadow only: this step runs as shadow"; mode=shadow; fi
+    systemctl --user is-active --quiet fht-trackerd || fail "the tracker isn't running"
+    [ -f "$WINDOW" ] && fail "a window is already open ($(cat "$WINDOW")): wait for it or finder.sh close"
+    local since until t0
+    sleep 1
     since=$(date '+%Y-%m-%d %H:%M:%S')
-    until=$(( $(date +%s) + secs ))
+    t0=$(date +%s)
+    until=$(( t0 + secs ))
+    trap 'rm -f "$WINDOW"; say "stopped early: window closed"; exit 130' INT TERM HUP
     printf '%s %s %s\n' "$mode" "$until" "$name" > "$WINDOW.tmp" && mv -f "$WINDOW.tmp" "$WINDOW"
     say "step $name: $mode for $secs s (closes by itself at $(date -d "@$until" '+%H:%M:%S'))"
-    trap 'rm -f "$WINDOW"; say "stopped early: window closed"; exit 130' INT TERM
     sleep "$secs"
     rm -f "$WINDOW"
-    trap - INT TERM
+    trap - INT TERM HUP
     sleep 3  # the last 2-s summary
     local lines
     lines=$(journal_since "$since" | grep -E 'trolli finder' || true)
     printf '%s\n' "$lines"
-    printf '%s\n' "$lines" | grep -q 'runs' || say "no searches ran in this window (both hands followed the whole time, or the tracker is paused)"
+    if ! printf '%s\n' "$lines" | grep -q 'runs'; then
+        if systemctl --user is-active --quiet fht-trackerd; then
+            say "no searches ran in this window (both hands followed the whole time, or no frames: headset asleep?)"
+        else
+            say "the tracker stopped during the step: check 'journalctl --user -u fht-trackerd'"
+        fi
+    fi
+    local today="$LOGDIR/searches-$(date +%Y%m%d).jsonl"
+    [ -f "$today" ] && python3 "$HERE/shadow_report.py" "$today" --since "$t0" || true
     say "step $name done, window closed"
 }
 
@@ -148,10 +180,11 @@ cmd_status() {
     if [ -f "$WINDOW" ]; then say "window file: $(cat "$WINDOW") (now $(date +%s))"; else say "no window open"; fi
 }
 
-cmd_report() {
-    local f="${1:-$LOGDIR/searches-$(date +%Y%m%d).jsonl}"
+cmd_report() {  # report [FILE] [--since UNIX_SECONDS]
+    local f="$LOGDIR/searches-$(date +%Y%m%d).jsonl"
+    if [ -n "${1:-}" ] && [ "${1:-}" != "--since" ]; then f="$1"; shift; fi
     [ -f "$f" ] || fail "no search log $f"
-    python3 "$HERE/shadow_report.py" "$f"
+    python3 "$HERE/shadow_report.py" "$f" "$@"
 }
 
 case "${1:-}" in

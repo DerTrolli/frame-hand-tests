@@ -138,7 +138,7 @@ class Script(unittest.TestCase):
 
     def test_step_needs_allow_and_closes_window(self):
         p = self.sh("step", "right", "3", ok=False)
-        self.assertIn("trolli_finder is off", p.stderr)
+        self.assertIn("trolli_finder is not shadow/assist", p.stderr)
         self.sh("allow", "shadow")
         t0 = time.time()
         p = self.sh("step", "right", "3")
@@ -161,6 +161,54 @@ class Script(unittest.TestCase):
         p.terminate()
         p.wait(10)
         self.assertFalse(os.path.exists(f"{self.run_dir}/fht-trolli-finder"))  # stopped early: closed too
+
+    def test_step_assist_capped_and_one_window_at_a_time(self):
+        self.sh("allow", "shadow")
+        p = self.sh("step", "both", "003", "assist")
+        self.assertIn("runs as shadow", p.stdout)
+        self.assertIn("step both: shadow for 3 s", p.stdout)
+        with open(f"{self.run_dir}/fht-trolli-finder", "w") as f:
+            f.write("shadow 99999999999 other\n")
+        p = self.sh("step", "left", "3", ok=False)
+        self.assertIn("already open", p.stderr)
+        self.sh("close")
+        self.assertFalse(os.path.exists(f"{self.run_dir}/fht-trolli-finder"))
+
+    def test_install_refuses_bad_artifacts_without_changes(self):
+        d = os.path.join(self.home, "art")
+        os.makedirs(d)
+        before = open(self.conf).read()
+        p = self.sh("install", d, ok=False)
+        self.assertIn("missing", p.stderr)
+        for n in ("fht-trackerd", "fht_finder_bench", "finder.onnx"):
+            with open(os.path.join(d, n), "w") as f:
+                f.write(n)
+        with open(os.path.join(d, "SHA256SUMS"), "w") as f:
+            f.write("0" * 64 + "  fht-trackerd\n")
+        p = self.sh("install", d, "--allow", "shadow", ok=False)
+        self.assertIn("checksums", p.stderr)
+        self.assertEqual(open(self.conf).read(), before)
+        self.assertNotEqual(self.sh("install", d, "--allow", "full", ok=False).returncode, 0)
+
+    def test_rollback_restores_and_keeps_backup(self):
+        b = os.path.join(self.home, ".local/share/frame-hand-tracking/bin")
+        os.makedirs(b)
+        with open(os.path.join(b, "fht-trackerd"), "w") as f:
+            f.write("finder build")
+        with open(os.path.join(b, "fht-trackerd.before-finder"), "w") as f:
+            f.write("old build")
+        self.sh("allow", "shadow")
+        p = self.sh("rollback")
+        self.assertIn("rolled back", p.stdout)
+        self.assertEqual(open(os.path.join(b, "fht-trackerd")).read(), "old build")
+        self.assertTrue(os.path.exists(os.path.join(b, "fht-trackerd.before-finder")))
+        self.assertNotIn("trolli_finder", open(self.conf).read().replace("# trolli_finder = assist", ""))
+
+    def test_no_frames_is_unhealthy(self):
+        with open(self.journal, "w") as f:
+            f.write("fht-trackerd: 0 frames/s in (0 scene, 0 dark)\n")
+        p = self.sh("allow", "shadow", ok=False)
+        self.assertIn("no camera frames", p.stdout)
 
     def test_rollback_without_backup_fails_cleanly(self):
         p = self.sh("rollback", ok=False)

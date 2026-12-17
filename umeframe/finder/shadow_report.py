@@ -5,7 +5,9 @@
 Step names say what was in view, so they are the answer key: right / left (that hand only), both, none (no hands).
 Other names are listed without a verdict. For each step: how many searches ran and how long ours took; our boxes and
 MediaPipe's confirmed hands, split by side; for a one-hand step, how often each said the right side; for "none", any box
-is a false alarm. A box is counted once per search (a hand seen in many searches counts many times).
+is a false alarm. A box is counted once per search (a hand seen in many searches counts many times). The MediaPipe
+side is MediaPipe's own, also in assist steps (the tracker logs it before assist replaces it); hands only ours found
+are listed apart. "both" only checks sides, not that both hands were found: look at the counts.
 Plain Python 3, no packages: runs on the Frame.
 """
 import argparse
@@ -32,7 +34,7 @@ def load(path, since=0.0):
             except ValueError:
                 print(f"line {n}: not JSON, skipped", file=sys.stderr)
                 continue
-            if r.get("t", 0) >= since:
+            if isinstance(r, dict) and isinstance(r.get("t"), (int, float)) and r["t"] >= since:
                 rows.append(r)
     return rows
 
@@ -40,9 +42,11 @@ def load(path, since=0.0):
 def summarise(rows):
     steps = OrderedDict()
     for r in rows:
-        s = steps.setdefault(r.get("step") or "(no step)", dict(runs=0, ms=[], cams={}, ours={"right": 0, "left": 0},
+        key = (r.get("step") or "(no step)", r.get("mode", "?"))
+        s = steps.setdefault(key, dict(runs=0, ms=[], cams={}, ours={"right": 0, "left": 0},
                                                                     mp={"right": 0, "left": 0}, both_saw=0, same=0, hands=0,
-                                                                    ours_runs=0, mode=set(), t0=r["t"], t1=r["t"]))
+                                                                    ours_runs=0, mode=set(), t0=r["t"], t1=r["t"],
+                                       added=0, assisted=0))
         s["runs"] += 1
         s["ms"].append(r.get("ms", 0))
         s["cams"][r.get("cam", "?")] = s["cams"].get(r.get("cam", "?"), 0) + 1
@@ -53,6 +57,10 @@ def summarise(rows):
         for b in ours:
             s["ours"][side(b[5])] += 1
         for h in r.get("hands", []):
+            if h.get("from_ours"):  # assist: a hand only ours found is not a MediaPipe hand
+                s["added"] += 1
+                continue
+            s["assisted"] += bool(h.get("assisted"))
             s["hands"] += 1
             s["mp"][side(h.get("right", 0.5))] += 1
             k = h.get("ours", -1)
@@ -81,7 +89,7 @@ def verdict(name, counts):
 
 def report(steps):
     out = []
-    for name, s in steps.items():
+    for (name, _mode), s in steps.items():
         ms = sorted(s["ms"])
         med = ms[len(ms) // 2] if ms else 0
         out.append(f"step {name} ({'/'.join(sorted(s['mode']))}, {s['t1'] - s['t0']:.0f} s): {s['runs']} searches "
@@ -91,6 +99,8 @@ def report(steps):
         out.append(f"  MediaPipe: {s['mp']['right']} right, {s['mp']['left']} left hands"
                    f"   {verdict(name, s['mp'])}")
         out.append(f"  both on the same hand: {s['both_saw']} of {s['hands']} MediaPipe hands, same side {s['same']} of {s['both_saw']}")
+        if s["added"] or s["assisted"]:
+            out.append(f"  assist: side set on {s['assisted']} hands, {s['added']} hands found only by ours")
     return "\n".join(out)
 
 
