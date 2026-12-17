@@ -101,6 +101,13 @@ view; on the thighs the hands lie flat. Judgement calls, each tested: a palms-up
 back to the centre" (the take's own facing again); a hanging hand lifted to belly height turns palm-in, fingers
 forward; "Thumbs up" is always palm-in; a sentence naming "Right hand." / "Left hand." changes only that hand.
 
+Low and lap lines (Trolli's feedback and the app's rewrite d3cd3ac/456f81c, Dec 17): "belly height, half an arm in
+front of you" (keyboard) = 0.40 m below and 0.38 m in front of the eyes, palms down, fingers forward. A tap is a
+movement: pinch while the step says tap ("Keep tapping" too), open again at the next step unless a shape is named;
+"Right hand, tap ..." scopes that sentence. "Slide forward on your thighs / away from your body" moves the lap hands
+0.10 m forward, "close to your body" 0.08 m back, until a new place is named (the dots can't show depth).
+"hang", "hanging", "palms to your legs" = palm to the leg; "palms forward" = back of the hand to you.
+
 Pieces: a take split into parts (`record_shots.PARTS`, e.g. `both_sweep_fists` and `both_sweep_fists_2`) is one take
 to the person. The later piece starts with only "Next part", so the words of the earlier pieces come first
 (`ghost.earlier_words`, used by `App.said`; review, Dec 17): fists stay fists, pinches stay pinches into part 2.
