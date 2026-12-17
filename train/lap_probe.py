@@ -39,8 +39,9 @@ def tile_boxes(h, w, n=2, overlap=0.25):
     and turned about 45 degrees), so tiles must cover the top too."""
     tw, th = int(w / (n - (n - 1) * overlap)), int(h / (n - (n - 1) * overlap))
     sx, sy = int(tw * (1 - overlap)), int(th * (1 - overlap))
-    return [(min(i * sx, w - tw), min(j * sy, h - th), min(i * sx, w - tw) + tw, min(j * sy, h - th) + th)
-            for j in range(n) for i in range(n)]
+    xs = [w - tw if i == n - 1 else i * sx for i in range(n)]
+    ys = [h - th if j == n - 1 else j * sy for j in range(n)]
+    return [(x, y, x + tw, y + th) for y in ys for x in xs]
 
 
 def run_tiles(img, det, thr, tiles):
