@@ -2,10 +2,16 @@
 //   - the dashboard tab "Trolli Tools" (menus; clicked with the hand laser while the tracker runs),
 //   - a floating card in front of the head (the current shot while recording, when there is no hand laser).
 // The app draws every picture as a PNG and sends one command per line on stdin; this helper answers on stdout.
-//   stdin:  menu <png> | card <png> | card-hide | place | distance <m> | keyboard <pN|room> [name] | open | keepawake on|off | quit
+//   stdin:  menu <png> | card <png> | card-hide | place | distance <m> | keyboard <pN|room> [name] | open | keepawake on|off |
+//           ghost-shapes <file> | ghost on|off | ghost-recenter | ghost <L|R> hide |
+//           ghost <L|R> <glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz> | quit
 //   stdout: ready | click <x> <y> (pixels, origin top left) | dashboard 1|0 | worn 1|0 | standby 1|0 |
 //           activity <0-4> | moving | keepawake <seconds before> <seconds now> | card <shown 0|1> <degrees from gaze, -1> |
-//           error ... | bye
+//           ghost <n> shapes | error ... | bye
+// The ghost (docs/GHOST-HAND.md): two see-through guide hands drawn by fht_handview from UDP packets to 127.0.0.1:27873
+// (HANDREC_GHOST_PORT overrides the port, for tests). A sender thread owns the timing (60 Hz while something glides,
+// 10 Hz otherwise); the main loop only hands it commands and the head pose. "ghost off", quit, stdin EOF and signals
+// all end with one valid=0 per hand that was showing.
 // "keepawake on" (only when asked; user OK needed): SteamVR's power/turnOffScreensTimeout goes up for the run, so a
 // still head (sweeps) does not send the headset to standby, which switched the cameras off (Dec 15). The old value
 // is kept in ~/.config/trolli-tools/keepawake.orig and put back on "off", on quit, and at the next start after a crash.
@@ -17,24 +23,36 @@
 //   handrec-panel --install <launcher>   register the tab with SteamVR so it starts with it (app key trolli.tools,
 //                                        the same key and manifest file as the older gaze tab, which it replaces)
 //   handrec-panel --uninstall            undo that
+//   handrec-panel --ghost-demo <shapes> <script> <seconds>
+//                                        play a timed script ("<t> <ghost line>" per line) on the ghost hands for at most
+//                                        min(seconds, 60) s, then hide them and exit (no overlays: a background app)
 #include <openvr.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <atomic>
 #include <climits>
+#include <condition_variable>
 #include <cmath>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include "ghost_core.h"
 #include "gl_texture.h"
 #include "panel_core.h"
 
@@ -216,6 +234,228 @@ int install(const char* launcher) {
     return rc;
 }
 
+// The ghost hands' sender. One mutex guards the ghost state; the thread ticks it (anchor, glides, what to send) and
+// sends the packets, so a slow main loop (a picture upload) never stalls the 60 Hz stream or its 10 Hz keep-alive.
+// No OpenVR call is made here: the main thread reads the head pose and hands it over.
+class GhostSender {
+public:
+    GhostSender() {
+        int port = ghost::kPort;
+        if (const char* e = std::getenv("HANDREC_GHOST_PORT")) {
+            const long v = std::strtol(e, nullptr, 10);
+            if (v > 0 && v < 65536) port = int(v);
+        }
+        fd_ = ::socket(AF_INET, SOCK_DGRAM, 0);
+        to_.sin_family = AF_INET;
+        to_.sin_port = htons(uint16_t(port));
+        inet_pton(AF_INET, "127.0.0.1", &to_.sin_addr);
+        th_ = std::thread([this] { run(); });
+    }
+    ~GhostSender() { stop(); }
+    GhostSender(const GhostSender&) = delete;
+    GhostSender& operator=(const GhostSender&) = delete;
+
+    std::vector<std::string> command(const std::string& line) {
+        const ghost::Cmd c = ghost::parse_command(line);
+        if (c.verb == ghost::Verb::Shapes) {   // read and parse without the lock: a slow disk must not stall the stream
+            ghost::ShapeLib fresh;
+            std::vector<std::string> errors, say;
+            std::string why;
+            const bool ok = ghost::load_shape_file(c.text, fresh, errors, why);
+            std::lock_guard<std::mutex> lk(m_);
+            return g_.install_shapes(c.text, ok, why, fresh, errors);
+        }
+        std::vector<std::string> say;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            say = g_.command(line);
+        }
+        cv_.notify_one();   // the thread re-reads its next due time
+        return say;
+    }
+    bool on() {
+        std::lock_guard<std::mutex> lk(m_);
+        return g_.on;
+    }
+    void set_head(const float m[3][4]) {
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            g_.set_head(ghost::head_from_matrix(m));   // ignored while off, and when not a usable pose
+        }
+        cv_.notify_one();
+    }
+    // Both hands off (those that were showing), then the thread ends. Safe to call twice.
+    void stop() {
+        if (!th_.joinable()) return;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            quit_ = true;
+        }
+        cv_.notify_one();
+        th_.join();
+        std::vector<ghost::HandPacket> out;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            g_.shutdown(out);
+        }
+        for (const auto& p : out) send(p);
+        if (fd_ >= 0) ::close(fd_);
+        fd_ = -1;
+    }
+
+private:
+    static double now_s() {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    void send(const ghost::HandPacket& p) {
+        if (fd_ >= 0) ::sendto(fd_, &p, sizeof p, 0, reinterpret_cast<const sockaddr*>(&to_), sizeof to_);   // a lost one is fine
+    }
+    void run() {
+        std::vector<ghost::HandPacket> out;
+        std::unique_lock<std::mutex> lk(m_);
+        while (!quit_) {
+            out.clear();
+            g_.tick(now_s(), nullptr, out);
+            const double wait = g_.wait();
+            if (!out.empty()) {
+                lk.unlock();
+                for (const auto& p : out) send(p);
+                lk.lock();
+                continue;   // a command may have come in meanwhile: look again before sleeping
+            }
+            // Sleep until the next packet is due, or for ever when nothing can be due (off, no head, no hand); a command,
+            // a head pose or stop() wakes the thread. A wake-up with nothing due just goes round again.
+            if (std::isfinite(wait))
+                cv_.wait_for(lk, std::chrono::duration<double>(std::min(std::max(wait, 0.0003), 3600.0)));
+            else
+                cv_.wait(lk);
+        }
+    }
+    std::mutex m_;
+    std::condition_variable cv_;
+    ghost::Ghost g_;
+    bool quit_ = false;   // under m_
+    int fd_ = -1;
+    sockaddr_in to_{};
+    std::thread th_;
+};
+
+// The head in the viewer's space (TrackingUniverseRawAndUncalibrated; the card uses Standing, the two differ).
+bool feed_head(GhostSender& gs) {
+    vr::TrackedDevicePose_t pose{};
+    vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseRawAndUncalibrated, 0.f, &pose, 1);
+    if (!pose.bPoseIsValid) return false;
+    gs.set_head(pose.mDeviceToAbsoluteTracking.m);
+    return true;
+}
+
+// True once SteamVR asked its applications to quit.
+bool vr_quit_requested() {
+    vr::VREvent_t ev;
+    bool quit = false;
+    while (vr::VRSystem()->PollNextEvent(&ev, sizeof ev))
+        if (ev.eventType == vr::VREvent_Quit) quit = true;
+    return quit;
+}
+
+// --ghost-demo: plays a timed script on the ghost for a look from inside the headset, then hides it and exits.
+int ghost_demo(const char* shapes, const char* script, const char* seconds_arg) {
+    double seconds = 0;
+    if (!ghost::to_number(seconds_arg, seconds) || seconds <= 0) {
+        std::fprintf(stderr, "ghost-demo: <seconds> must be a positive number, got '%s'\n", seconds_arg);
+        return 2;
+    }
+    seconds = std::min(seconds, 60.0);   // a demo never runs longer than a minute
+    std::vector<ghost::Timed> steps;
+    {
+        std::ifstream f(script);
+        if (!f) {
+            std::fprintf(stderr, "ghost-demo: cannot read %s\n", script);
+            return 2;
+        }
+        std::string raw;
+        int n = 0, bad = 0;
+        double last = 0;
+        while (std::getline(f, raw)) {
+            ++n;
+            ghost::Timed t;
+            bool skip = false;
+            std::string why;
+            if (!ghost::parse_timed(raw, t, skip, why) || (!skip && (t.dump || t.t < last))) {
+                std::fprintf(stderr, "ghost-demo: %s line %d: %s\n", script, n,
+                             why.empty() ? "dump lines and times going back are not allowed" : why.c_str());
+                ++bad;
+                continue;
+            }
+            if (skip) continue;
+            const ghost::Cmd c = ghost::parse_command(t.line);
+            if (c.verb == ghost::Verb::None || c.verb == ghost::Verb::Error) {
+                std::fprintf(stderr, "ghost-demo: %s line %d: %s\n", script, n,
+                             c.verb == ghost::Verb::None ? "not a ghost line" : c.text.c_str());
+                ++bad;
+                continue;
+            }
+            last = t.t;
+            steps.push_back(t);
+        }
+        if (bad) return 2;
+    }
+    {   // look at the shapes before touching SteamVR: a typo should not cost a headset session
+        ghost::ShapeLib lib;
+        std::vector<std::string> errors;
+        std::string why;
+        if (!ghost::load_shape_file(shapes, lib, errors, why) || lib.size() == 0 || !errors.empty()) {
+            std::fprintf(stderr, "ghost-demo: %s\n", why.empty() ? (errors.empty() ? "no shapes" : errors[0].c_str()) : why.c_str());
+            return 2;
+        }
+    }
+    vr::EVRInitError err = vr::VRInitError_None;
+    vr::VR_Init(&err, vr::VRApplication_Background);
+    if (err != vr::VRInitError_None) {
+        say("error SteamVR not reachable: %s", vr::VR_GetVRInitErrorAsEnglishDescription(err));
+        return 1;
+    }
+    {
+        GhostSender gs;
+        for (const auto& l : gs.command(std::string("ghost-shapes ") + shapes)) say("%s", l.c_str());
+        // "ghost on" only once the headset has a valid pose, so the anchor starts at the eyes and not at a guess
+        gs.command("ghost on");
+        const auto tw = std::chrono::steady_clock::now();
+        bool head_ok = false, quit_req = false;
+        while (!g_stop && !quit_req && !(head_ok = feed_head(gs))) {
+            quit_req = vr_quit_requested();
+            if (std::chrono::steady_clock::now() - tw > std::chrono::seconds(30)) break;
+            sleep_ms(10);
+        }
+        if (!head_ok) {
+            if (!g_stop && !quit_req) say("error ghost-demo: no valid head pose");
+            gs.command("ghost off");
+            gs.stop();
+            vr::VR_Shutdown();
+            say("bye");
+            return g_stop || quit_req ? 0 : 1;
+        }
+        say("ready");
+        const auto t0 = std::chrono::steady_clock::now();
+        size_t next = 0;
+        for (;;) {
+            const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            if (g_stop || t >= seconds || vr_quit_requested()) break;
+            feed_head(gs);
+            while (next < steps.size() && steps[next].t <= t) {
+                for (const auto& l : gs.command(steps[next].line)) say("%s", l.c_str());
+                ++next;
+            }
+            sleep_ms(10);
+        }
+        gs.command("ghost off");
+        gs.stop();   // valid = 0 for each hand showing
+    }
+    vr::VR_Shutdown();
+    say("bye");
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -227,6 +467,13 @@ int main(int argc, char** argv) {
     sigaction(SIGTERM, &sa, nullptr);
     sigaction(SIGINT, &sa, nullptr);
     sigaction(SIGHUP, &sa, nullptr);
+    if (argc >= 2 && !std::strcmp(argv[1], "--ghost-demo")) {
+        if (argc != 5) {
+            std::fprintf(stderr, "usage: handrec-panel --ghost-demo <shapes> <script> <seconds>\n");
+            return 2;
+        }
+        return ghost_demo(argv[2], argv[3], argv[4]);
+    }
     if (argc < 4) {
         std::fprintf(stderr, "usage: handrec-panel <width> <height> <icon.png>\n");
         return 2;
@@ -327,6 +574,7 @@ int main(int argc, char** argv) {
         ov->SetOverlayFromFile(dash, path);
     };
     auto is_raw = [&](const std::string& p) { return use_gl && p.size() > 5 && p.compare(p.size() - 5, 5, ".rgba") == 0; };
+    GhostSender ghost_tx;   // after the overlays: its destructor runs first on any return, and hides the hands
     say("ready");
     if (use_gl) say("gl 1");
     else say("gl 0 %s", gl.why.empty() ? "off" : gl.why.c_str());
@@ -425,6 +673,8 @@ int main(int argc, char** argv) {
                 const bool ch = restore_awake();
                 awake_on = false;
                 say("keepawake off %s %g", ch ? "restored" : "unchanged", screens_timeout());
+            } else if (c.verb.compare(0, 5, "ghost") == 0) {
+                for (const auto& l : ghost_tx.command(line)) say("%s", l.c_str());
             } else if (c.verb == "quit") {
                 quit = true;
             }
@@ -559,6 +809,7 @@ int main(int argc, char** argv) {
                 have_head = true;
             }
         }
+        if (ghost_tx.on()) feed_head(ghost_tx);
         if (!card_wanted) ++ticks;
         const int act = int(vr::VRSystem()->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd));
         if (act != activity_was) {
@@ -567,6 +818,8 @@ int main(int argc, char** argv) {
         }
         sleep_ms(30);
     }
+    ghost_tx.command("ghost off");   // quit, stdin EOF or a signal: the hands go first, the viewer need not wait 300 ms
+    ghost_tx.stop();
     if (awake_on || access(orig_path().c_str(), F_OK) == 0) restore_awake();
     if (g_stop) say("stopped by signal");
     // Gentle teardown, as gazedot does it.

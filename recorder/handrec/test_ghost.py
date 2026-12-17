@@ -1,0 +1,853 @@
+#!/usr/bin/env python3
+"""The ghost hands (docs/GHOST-HAND.md, check 1): shapes, facings, placement, reach, every step of every take, the
+words, the sender's lines, and a whole fake run with the ghost on."""
+import io, json, math, os, re, shutil, subprocess, sys, tempfile, unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REC = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+sys.path.insert(0, REC)
+import ghost as gh  # noqa: E402
+import handrec  # noqa: E402
+import record_shots as rs  # noqa: E402
+import test_handrec as th  # noqa: E402
+
+S = gh.SHAPES
+UP, DOWN = (0, 1, 0), (0, -1, 0)
+
+
+def setUpModule():
+    th.setUpModule()          # the fonts for the fake run
+
+
+def tearDownModule():
+    th.tearDownModule()
+
+
+def close(a, b, tol=1e-6):
+    return all(abs(x - y) <= tol for x, y in zip(a, b))
+
+
+def angle(a, b):
+    return math.degrees(math.acos(max(-1.0, min(1.0, gh.dot(gh.unit(a), gh.unit(b))))))
+
+
+def az_el(p):
+    return math.degrees(math.atan2(p[0], -p[2])), math.degrees(math.atan2(p[1], math.hypot(p[0], p[2])))
+
+
+def normal_of(joints, side):
+    """Where the palm faces, from the joints only: index knuckle x little knuckle seen from the wrist (a left hand
+    is the mirror image: the other way round)."""
+    w = joints[1]
+    n = gh.unit(gh.cross(gh.sub(joints[7], w), gh.sub(joints[22], w)))
+    return gh.mul(n, -1.0) if side == "left" else n
+
+
+def fingers_of(goal):
+    return gh.fingers_dir(goal.rot)        # the hand's -Z, which the shapes' fingers follow
+
+
+STAGED = [(g, p, t) for g, _, _ in rs.GROUPS for p in ("sitting", "standing") if rs.group_available(g, p)
+          for t in rs.group_takes(g, p)]
+
+
+def parts_of(tid):
+    return [next(s for s in rs.SHOTS if s["id"] == p) for p in rs.PARTS.get(tid, [tid])]
+
+
+def steps(sh):
+    """(say text, targets, state) for every spoken step of one shot, as the card is in the recording phase."""
+    says = [x[1] for x in sh.get("script") or () if x[0] == "say"]
+    for k, text in enumerate(says):
+        st = dict(shot=sh["id"], phase="recording", hands=sh["hands"], instruction=sh["text"], cues=says, cue=k,
+                  targets=sh["targets"][k], staged=True)
+        yield text, sh["targets"][k], st
+
+
+class Shapes(unittest.TestCase):
+    def test_every_shape_has_26_joints_and_a_fixed_palm(self):
+        self.assertEqual(set(S), set(gh.SHAPE_NAMES))
+        for n, p in S.items():
+            self.assertEqual(len(p), 26, n)
+            self.assertEqual(p[1], (0.0, 0.0, 0.0), n)       # the wrist is the origin
+            self.assertEqual(p[0], gh.PALM, n)               # so a goal's wrist never depends on the shape
+
+    def test_proportions_of_an_adult_hand(self):
+        o = S["open"]
+        self.assertTrue(0.18 <= gh.dist(o[1], o[15]) <= 0.19, gh.dist(o[1], o[15]))    # wrist to the middle fingertip
+        self.assertTrue(0.05 <= gh.dist(o[7], o[22]) <= 0.07)       # index to little knuckle: the hand is about 8 cm wide
+        bones = {"index": (6, 7, 8, 9, 10), "middle": (11, 12, 13, 14, 15), "ring": (16, 17, 18, 19, 20),
+                 "little": (21, 22, 23, 24, 25)}
+        want = {"index": (0.036, 0.046), "middle": (0.040, 0.050), "ring": (0.038, 0.048), "little": (0.028, 0.038)}
+        for f, ids in bones.items():
+            self.assertTrue(want[f][0] <= gh.dist(o[ids[1]], o[ids[2]]) <= want[f][1], f)    # proximal phalanx
+            self.assertTrue(0.075 <= gh.dist(o[1], o[ids[1]]) <= 0.105, f)       # wrist to knuckle
+        self.assertTrue(0.040 <= gh.dist(o[2], o[3]) <= 0.055)      # thumb metacarpal
+        self.assertTrue(0.025 <= gh.dist(o[4], o[5]) <= 0.035)      # distal phalanx
+
+    def test_bone_lengths_do_not_change_between_shapes(self):
+        pairs = [(i, i + 1) for i in (2, 3, 4)] + [(a, a + 1) for s in (6, 11, 16, 21) for a in (s + 1, s + 2, s + 3)]
+        for n, p in S.items():
+            for a, b in pairs:
+                self.assertAlmostEqual(gh.dist(p[a], p[b]), gh.dist(S["open"][a], S["open"][b]), places=5, msg=(n, a, b))
+
+    def test_a_right_hand_is_right_handed(self):
+        for n, p in S.items():
+            self.assertLess(p[3][0], -0.03, n)                               # the thumb is on -X
+            self.assertTrue(p[7][0] < p[12][0] < p[17][0] < p[22][0], n)    # index, middle, ring, little: left to right
+            nrm = gh.unit(gh.cross(gh.sub(p[7], p[1]), gh.sub(p[22], p[1])))
+            self.assertLess(nrm[1], -0.95, n)                                # the palm faces -Y, the back +Y
+            for i in range(26):
+                self.assertTrue(p[i][2] <= 0.0005, (n, i))                   # nothing behind the wrist
+
+    def test_shapes(self):
+        o, f, p, po, tu, m = (S[k] for k in ("open", "fist", "pinch", "point", "thumb_up", "middle"))
+        straight = lambda p, ids: all(gh.dist(gh.unit(gh.sub(p[ids[-1]], p[ids[0]])), gh.unit(gh.sub(p[ids[1]], p[ids[0]]))) < 0.02 for _ in (0,))  # noqa: E731
+        for ids in ((7, 8, 9, 10), (12, 13, 14, 15), (17, 18, 19, 20), (22, 23, 24, 25)):
+            self.assertTrue(straight(o, ids))
+        self.assertLess(gh.dist(p[5], p[10]), 0.01)                                   # pinch: the tips touch
+        for ids in ((12, 13, 14, 15), (17, 18, 19, 20), (22, 23, 24, 25)):
+            self.assertTrue(straight(p, ids) and p[ids[-1]][2] < -0.14)               # and the others stay up
+        self.assertTrue(straight(po, (7, 8, 9, 10)) and po[10][2] < -0.16)            # point: the index is out
+        for ids in ((12, 13, 14, 15), (17, 18, 19, 20), (22, 23, 24, 25)):
+            self.assertGreater(po[ids[-1]][2], -0.09)                                # the others are curled
+        for ids in ((7, 8, 9, 10), (12, 13, 14, 15), (17, 18, 19, 20), (22, 23, 24, 25)):
+            self.assertGreater(f[ids[-1]][2], -0.09)                                  # fist
+            self.assertLess(f[ids[-1]][1], 0.0)
+        self.assertLess(tu[5][0], -0.11)                                              # thumb up: out along -X
+        self.assertLess(abs(tu[5][1]), 0.03)
+        self.assertTrue(straight(m, (12, 13, 14, 15)) and m[15][2] < -0.17)           # middle: only that one
+        for ids in ((7, 8, 9, 10), (17, 18, 19, 20), (22, 23, 24, 25)):
+            self.assertGreater(m[ids[-1]][2], -0.09)
+        for n in ("fist", "point", "middle"):                                          # a tucked thumb lies across the fingers
+            self.assertGreater(S[n][5][0], -0.03)
+
+    def test_write_and_read_shapes(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = gh.write_shapes(os.path.join(td, "s.txt"))
+            lines = [x for x in open(path).read().splitlines() if x and not x.startswith("#")]
+            self.assertEqual(len(lines), 7)
+            for ln in lines:
+                t = ln.split()
+                self.assertEqual((t[0], len(t)), ("shape", 2 + 78))
+            back = gh.read_shapes(path)
+            for n in gh.SHAPE_NAMES:
+                for a, b in zip(S[n], back[n]):
+                    self.assertTrue(close(a, b, 1e-5))
+
+    def test_left_hand_is_the_mirror(self):
+        for facing in gh.FACINGS:
+            for target in ([0.67, 0.5], [0.94, 0.08], [0.67, 1.06, 1.0], [0.67, -0.08]):
+                r = gh.goal_at("right", "fist", facing, target)
+                left = gh.goal_at("left", "fist", facing, [1.0 - target[0]] + target[1:])
+                jr, jl = gh.world_joints(r, "right"), gh.world_joints(left, "left")
+                for a, b in zip(jr, jl):
+                    self.assertTrue(close(gh.mirror_pos(a), b, 1e-6), (facing, target))
+                self.assertTrue(close(gh.mirror_pos(r.pos), left.pos))
+                m = gh.mat_from_quat(left.rot)                  # rot' = M R M
+                mr = gh.mat_from_quat(r.rot)
+                for i in range(3):
+                    for j in range(3):
+                        self.assertAlmostEqual(m[i][j], mr[i][j] * (-1 if (i == 0) != (j == 0) else 1), places=6)
+
+
+class Facings(unittest.TestCase):
+    TARGETS = [[0.5, 0.5], [0.67, 0.5], [0.94, 0.08], [0.94, 0.92], [0.06, 0.5], [0.67, 0.72], [0.67, 0.5, 0.6],
+               [0.67, 0.5, 2.0], [0.67, 1.06], [0.5, 0.98], [0.67, 1.08], [0.67, -0.08], [1.05, 0.5]]
+
+    def test_each_facing_is_that_facing(self):
+        for side in gh.SIDES:
+            for target in self.TARGETS:
+                for facing in gh.FACINGS:
+                    g = gh.goal_at(side, "open", facing, target)
+                    j = gh.world_joints(g, side)
+                    palm = j[0]
+                    d = gh.unit(palm)
+                    n, f = normal_of(j, side), fingers_of(g)
+                    thumb_side = gh.unit(gh.sub(j[5], j[1]))
+                    msg = (side, target, facing)
+                    if facing == "hang" and target[1] < gh.MAP["hang_y"]:
+                        facing = "side"             # lifted from hanging: palm in, fingers forward (a judgement call)
+                    lvl = gh.unit((d[0], 0, d[2]))
+                    if facing == "palm":        # the palm faces the eyes, the fingers up
+                        self.assertLess(angle(n, gh.mul(d, -1)), 1.0, msg)
+                        self.assertGreater(gh.dot(f, UP), 0.25, msg)      # up as far as d allows (d is steep at the hips)
+                        self.assertAlmostEqual(gh.dot(f, d), 0.0, delta=0.05)
+                    elif facing == "back":
+                        self.assertLess(angle(n, d), 1.0, msg)
+                        self.assertGreater(gh.dot(f, UP), 0.25, msg)      # up as far as d allows (d is steep at the hips)
+                    elif facing in ("down", "up"):
+                        # flat, turned MAP flat_tilt towards the eyes in the view (edge-on was unreadable), flat in
+                        # the body frame (thighs); the fingers stay forward, in the plane of d and up
+                        tilt = gh.MAP["flat_tilt"] if g.frame == "v" else 0.0
+                        lean = gh.add(gh.mul(UP, math.cos(math.radians(tilt))), gh.mul(lvl, -math.sin(math.radians(tilt))))
+                        want = gh.mul(lean, -1) if facing == "down" else lean       # where the palm faces
+                        self.assertLess(angle(n, want), 1.0, msg)
+                        self.assertLess(angle(gh.unit((f[0], 0, f[2])), lvl), 1.0, msg)
+                        if g.frame == "v" and d[1] < -0.1:   # below the eyes the back (down) or the palm (up) faces them
+                            self.assertGreater(gh.dot(n, gh.mul(d, -1)) if facing == "up" else gh.dot(n, d), 0.3, msg)
+                    elif facing == "side":      # palm in (the back outward), fists forward, thumb up
+                        out = (1, 0, 0) if side == "right" else (-1, 0, 0)
+                        self.assertGreater(gh.dot(gh.mul(n, -1), out), 0.99, msg)
+                        self.assertLess(angle(f, (0, 0, -1)), 1.0, msg)
+                        self.assertGreater(thumb_side[1], 0.2, msg)
+                    elif facing == "side_up":   # palms towards each other, fingers up, thumbs towards you
+                        out = (1, 0, 0) if side == "right" else (-1, 0, 0)
+                        self.assertLess(angle(gh.mul(n, -1), out), 1.0, msg)
+                        self.assertLess(angle(f, UP), 1.0, msg)
+                    elif facing == "hang":
+                        out = (1, 0, 0) if side == "right" else (-1, 0, 0)
+                        self.assertLess(angle(gh.mul(n, -1), out), 1.0, msg)
+                        self.assertLess(angle(f, DOWN), 1.0, msg)
+
+    def test_quaternions_are_unit_and_proper(self):
+        for facing in gh.FACINGS:
+            q = gh.orient(facing, (0.1, -0.1, -0.35))
+            self.assertAlmostEqual(sum(x * x for x in q), 1.0, places=9)
+            self.assertGreaterEqual(q[0], 0.0)
+            m = gh.mat_from_quat(q)
+            c = [tuple(m[i][k] for i in range(3)) for k in range(3)]
+            self.assertTrue(close(gh.cross(c[0], c[1]), c[2], 1e-9))      # a rotation, not a mirror
+
+
+class Placement(unittest.TestCase):
+    def test_the_values_in_the_spec(self):
+        def az_el_of(t):
+            frame, p = gh.place(t)
+            self.assertEqual(frame, "v")
+            return az_el(p), gh.norm(p)
+        (az, el), d = az_el_of([0.67, 0.5])
+        self.assertAlmostEqual(az, 17.0, delta=0.1)
+        self.assertAlmostEqual(el, -8.0, delta=0.1)
+        self.assertAlmostEqual(d, 0.38, places=3)
+        self.assertAlmostEqual(az_el_of([0.33, 0.5])[0][0], -17.0, delta=0.1)
+        self.assertAlmostEqual(az_el_of([0.94, 0.5])[0][0], 44.0, delta=0.1)
+        self.assertAlmostEqual(az_el_of([0.06, 0.5])[0][0], -44.0, delta=0.1)
+        self.assertAlmostEqual(az_el_of([0.5, 0.08])[0][1], 32.0, delta=0.3)       # top edge: near the display's
+        self.assertAlmostEqual(az_el_of([0.5, 0.92])[0][1], -48.0, delta=0.3)      # bottom edge (+-50)
+        self.assertAlmostEqual(az_el_of([0.5, 0.72])[0][1], -29.0, delta=0.3)
+        self.assertAlmostEqual(az_el_of([0.5, 0.5, 2.0])[1], 0.19, places=3)
+        self.assertAlmostEqual(az_el_of([0.5, 0.5, 0.75])[1], 0.5067, places=3)
+        self.assertAlmostEqual(az_el_of([0.5, 0.5, 0.6])[1], 0.6333, places=3)
+        self.assertEqual(gh.place([0.5, -0.04])[0], "v")           # above the top edge is still in view
+        self.assertEqual(gh.place([0.5, 0.94])[0], "v")
+
+    def test_body_targets(self):
+        def at(t, posture, want):
+            frame, p = gh.place(t, posture)
+            self.assertEqual(frame, "b")
+            self.assertTrue(close(p, want, 1e-9), (t, p, want))
+        at([0.67, 1.06], "sitting", (0.17 * 0.7, -0.55, -0.32))
+        at([0.33, 1.06], "sitting", (-0.17 * 0.7, -0.55, -0.32))
+        at([0.5, 1.06], "standing", (0.0, -0.65, -0.22))
+        at([0.67, 0.98], "sitting", (0.17 * 0.7, -0.45, -0.30))
+        at([0.67, 1.08], "standing", (0.17 * 1.3, -0.75, -0.03))
+        at([0.67, -0.08], "sitting", (0.17 * 0.8, 0.22, -0.12))
+        at([0.0, -0.08], "sitting", (-0.5 * 0.8, 0.22, -0.12))
+
+    def test_every_dot_target_of_every_take_is_placed(self):
+        seen = set()
+        for sh in rs.SHOTS:
+            for tg in sh.get("targets") or ():
+                for t in tg.values():
+                    seen.add(tuple(t))
+        self.assertGreater(len(seen), 20)
+        for t in seen:
+            for posture in ("sitting", "standing"):
+                frame, p = gh.place(list(t), posture)
+                self.assertIn(frame, ("v", "b"))
+                self.assertTrue(all(math.isfinite(v) for v in p))
+
+    def test_a_visible_ghost_stays_inside_50_degrees(self):
+        for t in seen_targets():
+            if -0.05 <= t[1] < 0.95 and 0.0 <= t[0] <= 1.0:
+                az, el = az_el(gh.place(list(t))[1])
+                self.assertLessEqual(abs(az), 50.5, t)
+
+
+def seen_targets():
+    return {tuple(t) for sh in rs.SHOTS for tg in (sh.get("targets") or ()) for t in tg.values()}
+
+
+class EveryStep(unittest.TestCase):
+    def test_every_step_of_every_take_has_a_pose_or_a_deliberate_hide(self):
+        n = 0
+        for g, posture, tid in STAGED:
+            for sh in parts_of(tid):
+                for text, tg, st in steps(sh):
+                    for side in gh.SIDES:
+                        goal = gh.goal_for(st, side, posture)
+                        if side in tg:
+                            self.assertIsNotNone(goal, (tid, text, side))
+                            self.assertIn(goal.shape, gh.SHAPE_NAMES)
+                            self.assertTrue(all(math.isfinite(v) for v in goal.pos + goal.rot))
+                            n += 1
+                        else:
+                            self.assertIsNone(goal, (tid, text, side))      # behind the back: hidden
+        self.assertGreater(n, 500)
+
+    def test_takes_without_targets(self):
+        for tid in ("both_pray", "both_clap", "both_cover_left", "both_cover_right"):
+            st = dict(shot=tid, phase="recording", hands={"left": "x", "right": "x"}, targets=None)
+            self.assertTrue(all(gh.goal_for(st, s, "sitting") for s in gh.SIDES), tid)
+            self.assertIsNone(gh.goal_for(dict(st, phase="saving"), "left"), tid)       # not while saving
+            self.assertIsNone(gh.goal_for(dict(st, hands={}), "left"), tid)             # stopped / paused / alert
+        for tid in ("both_folded", "none_look_1", "ref"):
+            st = dict(shot=tid, phase="recording", hands={"left": "x"}, targets=None)
+            self.assertIsNone(gh.goal_for(st, "left"), tid)           # both_folded keeps the picture
+
+    def test_palm_projects_back_to_the_dot_and_reach(self):
+        for g, posture, tid in STAGED:
+            for sh in parts_of(tid):
+                for text, tg, st in steps(sh):
+                    for side, t in tg.items():
+                        goal = gh.goal_for(st, side, posture)
+                        palm = gh.world_joints(goal, side)[0]
+                        msg = (tid, posture, text, side, t)
+                        # the palm is where MAP puts it (the left hand mirrored)
+                        fr, want = gh.place([1.0 - t[0] if side == "left" else t[0]] + list(t[1:]), posture)
+                        want = gh.mirror_pos(want) if side == "left" else want
+                        spread = gh.palm_places(tg, posture)[side][1] != gh.palm_place(side, t, posture)[1]
+                        if spread:      # pushed apart sideways (MAP min_gap): only x changes, and only outwards
+                            got = gh.palm_places(tg, posture)[side][1]
+                            self.assertAlmostEqual(got[1], gh.palm_place(side, t, posture)[1][1], places=9)
+                            self.assertGreater(abs(got[0]), abs(gh.palm_place(side, t, posture)[1][0]), msg)
+                            continue
+                        self.assertEqual(goal.frame, fr, msg)
+                        # the same direction; only pulled in when the arm could not reach (the stretched top edge)
+                        self.assertTrue(close(gh.unit(palm), gh.unit(want), 1e-6), msg)
+                        self.assertLessEqual(gh.norm(palm), gh.norm(want) + 1e-9, msg)
+                        if gh.dist(want, (0.18 if side == "right" else -0.18, -0.22, 0.08)) <= gh.REACH_M:
+                            self.assertTrue(close(palm, want, 1e-6), msg)
+                        y = t[1]
+                        if -0.05 <= y < 0.95:           # in the view: back to the dot's azimuth, elevation and size
+                            az, el = az_el(palm)
+                            self.assertAlmostEqual(az, (t[0] - 0.5) * gh.MAP["az_per_x"], places=4, msg=msg)
+                            self.assertAlmostEqual(el, gh.MAP["el_mid"] - (y - 0.5) * gh.MAP["el_per_y"], places=4, msg=msg)
+                            self.assertLessEqual(gh.norm(palm), 0.38 / (t[2] if len(t) > 2 else 1.0) + 1e-9, msg)
+                        shoulder = (0.18 if side == "right" else -0.18, -0.22, 0.08)
+                        self.assertLessEqual(gh.dist(palm, shoulder), gh.REACH_M, msg)
+
+    def test_the_palm_faces_what_the_words_say(self):
+        """At each step the badge's words and the ghost agree: palm/back/down/up as spoken."""
+        for g, posture, tid in STAGED:
+            for sh in parts_of(tid):
+                for text, tg, st in steps(sh):
+                    said = handrec.App.said(st)
+                    badge = handrec.App.badge(st["hands"], said)
+                    for side, t in tg.items():
+                        goal = gh.goal_for(st, side, posture, said)
+                        j = gh.world_joints(goal, side)
+                        n, d = normal_of(j, side), gh.unit(j[0])
+                        if badge in ("PALM", "PALMS") and "palm" in " ".join(said).lower():
+                            if all("up" not in s.lower() and "down" not in s.lower() for s in said[-1:]):
+                                self.assertLess(gh.dot(n, d), -0.5, (tid, text, said[-1]))
+                        if badge in ("BACK", "BACKS") and "backs up" not in said[-1].lower() \
+                                and "palms up" not in said[-1].lower():
+                            self.assertGreater(gh.dot(n, d), 0.5, (tid, text, said[-1], badge))
+
+    def test_goal_lines_have_the_panel_format(self):
+        g = gh.goal_at("right", "fist", "palm", [0.67, 0.5])
+        t = g.line("right", 1.2).split()
+        self.assertEqual(t[:6], ["ghost", "R", "1.2", "fist", "v", t[5]])
+        self.assertEqual(len(t), 12)
+        self.assertEqual(g.line("left", 0).split()[:3], ["ghost", "L", "0"])
+
+
+class Words(unittest.TestCase):
+    W = staticmethod(gh.words_to_hands)
+
+    def test_the_last_named_shape_and_facing_win(self):
+        w = self.W(["Hand shapes. Start with palms facing you. Right hand first, then left.",
+                    "Right hand in. Elbow bent, about a forearm away. Hold still.",
+                    "Make a fist. Backs facing you."], {"left": "cameras", "right": "cameras"})
+        self.assertEqual(w["right"], ("fist", "back"))
+        self.assertEqual(w["left"], ("fist", "back"))
+        w = self.W(["x. Palms facing you.", "Open your hands. Tap thumb and index finger together.", "Point up with both index fingers."])
+        self.assertEqual(w["right"], ("point", "palm"))
+        self.assertEqual(self.W(["", "Thumbs up."])["right"], ("thumb_up", "side"))
+        self.assertEqual(self.W(["", "Show both middle fingers."])["left"][0], "middle")
+        self.assertEqual(self.W(["", "Make a fist.", "Open your hands. Palms facing you."])["left"], ("open", "palm"))
+        self.assertEqual(self.W(["", "Pinch thumb and index finger. Let go."])["left"][0], "open")
+
+    def test_a_named_hand_changes_only_that_hand(self):
+        base = ["Finger taps. Palms down. Left hand first, then right.", "Left hand on your left thigh. Hold still."]
+        w = self.W(base + ["Right hand. Tap thumb and index finger."], {"left": "down", "right": "down"})
+        self.assertEqual((w["right"][0], w["left"][0]), ("pinch", "open"))
+        w = self.W(base + ["Right hand. Tap thumb and index finger.", "Left hand. Tap thumb and index finger."])
+        self.assertEqual((w["right"][0], w["left"][0]), ("pinch", "pinch"))
+        w = self.W(base + ["Left hand. Make fists.", "Both hands. Tap your fingers together."])
+        self.assertEqual((w["right"][0], w["left"][0]), ("pinch", "pinch"))
+        self.assertEqual(self.W(["Right hand in. Make a fist."])["left"][0], "fist")      # "Right hand in" is not a scope
+
+    def test_hands_value_when_no_words(self):
+        for hands, facing in (("cameras", "palm"), ("away", "back"), ("sideways", "side"), ("down", "down"), ("in", "hang")):
+            self.assertEqual(self.W([""], {"left": hands})["left"], ("open", facing))
+        self.assertEqual(self.W([""], {"left": "practice"})["left"], ("open", "palm"))
+
+    def test_lap_facings_come_back_to_the_takes_own(self):
+        said = ["Palms facing you. Right hand first.", "Both hands up. Top edge.",
+                "Down onto your thighs. Palms up. Out of view is fine.", "Straight up. Back to the center."]
+        self.assertEqual(self.W(said[:3])["right"][1], "up")
+        self.assertEqual(self.W(said)["right"][1], "palm")
+        said = ["Backs of your hands facing you.", "Down onto your thighs. Backs up. Out of view is fine."]
+        self.assertEqual(self.W(said)["left"][1], "down")
+        self.assertEqual(self.W(said + ["Straight up. Back to the center."])["left"][1], "back")
+
+    def test_hang_lifted_to_belly_is_palm_in(self):
+        g = gh.goal_at("right", "open", "hang", [0.67, 0.98])
+        self.assertTrue(close(g.rot, gh.orient("side", gh.place([0.67, 0.98])[1])))
+        g = gh.goal_at("right", "open", "hang", [0.67, 1.08])
+        self.assertTrue(close(g.rot, gh.orient("hang", gh.place([0.67, 1.08])[1])))
+
+    def test_the_words_of_the_standing_twin(self):
+        sh = next(s for s in rs.SHOTS if s["id"] == "stand_palms_1")
+        says = [x[1] for x in sh["script"] if x[0] == "say"]
+        hips = next(t for t in says if "hips" in t)
+        w = self.W([sh["text"]] + says[:says.index(hips) + 1], sh["hands"])
+        self.assertEqual(w["right"][1], "palm", hips)
+
+
+class GhostSender(unittest.TestCase):
+    def setUp(self):
+        self.sent, self.posture = [], ["sitting"]
+        self.g = gh.Ghost(self.sent.append, lambda: self.posture[0])
+        self.hands = {"left": "cameras", "right": "cameras"}
+
+    def st(self, targets, **kw):
+        return dict(shot="x", phase="recording", hands=self.hands, instruction="Palms facing you.", cues=[], cue=None,
+                    targets=targets, **kw)
+
+    def test_nothing_before_on_and_after_off(self):
+        self.g.update(self.st({"right": [0.67, 0.5]}))
+        self.assertEqual(self.sent, [])
+        self.g.on()
+        self.assertEqual(self.sent, ["ghost on"])
+        self.g.off()
+        self.g.off()
+        self.g.update(self.st({"right": [0.67, 0.5]}))
+        self.assertEqual(self.sent, ["ghost on", "ghost off"])
+
+    def test_appear_glide_hide_and_only_on_change(self):
+        self.g.on()
+        self.g.update(self.st({}))
+        self.assertEqual(self.sent, ["ghost on"])                    # hidden stays hidden: no line
+        self.g.update(self.st({"right": [0.67, 0.5]}), 1.0)
+        self.assertEqual(len(self.sent), 2)
+        t = self.sent[1].split()
+        self.assertEqual((t[:3], t[3:5]), (["ghost", "R", "0"], ["open", "v"]))      # appears at once
+        self.g.update(self.st({"right": [0.67, 0.5]}), 1.1)
+        self.g.update(self.st({"right": [0.67, 0.5]}), 5.0)
+        self.assertEqual(len(self.sent), 2)                            # the same goal: nothing
+        self.g.update(self.st({"right": [0.94, 0.08], "left": [0.06, 0.08]}), 6.0)
+        self.assertEqual([s.split()[:3] for s in self.sent[2:]], [["ghost", "L", "0"], ["ghost", "R", "1.2"]])
+        self.g.update(self.st({"left": [0.06, 0.08]}), 7.0)
+        self.assertEqual(self.sent[-1], "ghost R hide")
+        self.g.update(self.st({}), 8.0)
+        self.assertEqual(self.sent[-1], "ghost L hide")
+        n = len(self.sent)
+        self.g.update(self.st({}), 9.0)
+        self.assertEqual(len(self.sent), n)
+        self.g.update(self.st({"right": [0.67, 0.5]}), 10.0)
+        self.assertEqual(self.sent[-1].split()[2], "0")              # after hiding it appears at once again
+
+    def test_shape_and_words_change_the_goal(self):
+        self.g.on()
+        tg = {"right": [0.67, 0.5]}
+        self.g.update(self.st(tg), said=["Palms facing you."])
+        self.g.update(self.st(tg), said=["Palms facing you.", "Make a fist. Backs facing you."])
+        self.assertEqual([s.split()[3] for s in self.sent[1:]], ["open", "fist"])
+
+    def test_posture_changes_the_lap_goal(self):
+        sit = gh.goal_for(self.st({"right": [0.5, 1.06]}), "right", "sitting")
+        stand = gh.goal_for(self.st({"right": [0.5, 1.06]}), "right", "standing")
+        self.assertNotEqual(sit.pos, stand.pos)
+
+    def test_holds(self):
+        self.g.on()
+        self.g.update(dict(shot="both_pray", phase="ready", hands={"left": "sideways", "right": "sideways"}, targets=None))
+        self.assertEqual(len(self.sent), 3)
+        self.g.update(dict(shot="both_pray", phase="saving", hands={"left": "sideways", "right": "sideways"}, targets=None))
+        self.assertEqual(self.sent[-2:], ["ghost L hide", "ghost R hide"])
+
+    def test_hold_geometry(self):
+        mk = lambda shot, side: gh.world_joints(gh.hold_goals(shot)[side], side)  # noqa: E731
+        fingers_of = lambda shot, side: gh.fingers_dir(gh.hold_goals(shot)[side].rot)  # noqa: E731
+        # pray: palms touching (3 cm centre to centre), fingers up (leaning away), centre
+        l, r = mk("both_pray", "left"), mk("both_pray", "right")
+        self.assertAlmostEqual(gh.dist(l[0], r[0]), 0.031, delta=0.004)
+        for side in gh.SIDES:
+            f = fingers_of("both_pray", side)
+            self.assertGreater(gh.dot(f, UP), 0.9)
+            self.assertLess(f[2], -0.2)                              # forearm away: the fingers lean forward
+        self.assertLess(angle(normal_of(r, "right"), gh.sub(l[0], r[0])), 5.0)    # the palms face each other
+        self.assertLess(angle(normal_of(l, "left"), gh.sub(r[0], l[0])), 5.0)
+        # clap: 12 cm apart
+        l, r = mk("both_clap", "left"), mk("both_clap", "right")
+        self.assertAlmostEqual(gh.dist(l[0], r[0]), 0.12, delta=0.002)
+        self.assertLess(angle(normal_of(r, "right"), gh.sub(l[0], r[0])), 5.0)
+        # cover: the left palm to you, the right hand 3 cm nearer you with its back to you, on it
+        l, r = mk("both_cover_left", "left"), mk("both_cover_left", "right")
+        d = gh.unit(l[0])
+        self.assertLess(angle(normal_of(l, "left"), gh.mul(d, -1)), 1.0)
+        self.assertLess(angle(normal_of(r, "right"), d), 1.0)              # the right palm faces away from you, on the left palm
+        self.assertAlmostEqual(gh.dist(l[0], r[0]), gh.COVER_M, places=4)
+        self.assertLess(gh.norm(r[0]), gh.norm(l[0]))
+        l, r = mk("both_cover_right", "left"), mk("both_cover_right", "right")
+        self.assertLess(angle(normal_of(r, "right"), gh.mul(gh.unit(r[0]), -1)), 1.0)
+        self.assertLess(angle(normal_of(l, "left"), gh.unit(l[0])), 1.0)
+        self.assertLess(gh.norm(l[0]), gh.norm(r[0]))
+
+
+class ReviewFixes(unittest.TestCase):
+    """The outside review of the app code (Dec 17): pieces carry their hand shape, a broken guide never ends a run."""
+
+    def test_a_later_piece_keeps_the_shape_of_the_earlier_one(self):
+        both = {"left": "cameras", "right": "cameras"}
+        for shot, shape in (("both_sweep_fists_2", "fist"), ("both_low_use_2", "pinch"), ("both_shapes_2", "point")):
+            hands = gh.words_to_hands(gh.earlier_words(shot) + ["Next part."], both)
+            self.assertEqual({hands[s][0] for s in gh.SIDES}, {shape}, shot)
+        self.assertEqual(gh.earlier_words("both_sweep_fists"), [])             # a first piece has nothing before it
+        self.assertEqual(gh.earlier_words("no_such_take"), [])
+
+    def test_an_exception_in_update_turns_the_guide_off(self):
+        sent = []
+        g = gh.Ghost(sent.append)
+        g.on()
+
+        def boom(st, side, posture, said):
+            raise ValueError("bad")
+        with mock.patch.object(gh, "goal_for", boom), mock.patch("sys.stderr", io.StringIO()):
+            g.update({"targets": {"right": [0.5, 0.5]}})
+        self.assertEqual(sent, ["ghost on", "ghost off"])
+        self.assertFalse(g.active)
+        g.update({"targets": {"right": [0.5, 0.5]}, "phase": "recording", "instruction": "Palms facing you."})
+        self.assertEqual(sent, ["ghost on", "ghost off"])                        # and stays off for the run
+
+    def test_a_driver_txt_that_is_not_utf8(self):
+        with tempfile.TemporaryDirectory() as td:
+            drv = os.path.join(td, "driver.txt")
+            with open(drv, "wb") as f:
+                f.write(b"# \xff\xfe look\nhand_model = solid\n")
+            with mock.patch.dict(os.environ, {"FHT_HANDVIEW": os.path.join(td, "none"), "FHT_DRIVER_TXT": drv}):
+                self.assertTrue(gh.viewer_ok())
+
+
+class Viewer(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.mkdtemp()
+        self.view, self.drv = os.path.join(self.td, "fht_handview"), os.path.join(self.td, "driver.txt")
+        os.environ["FHT_HANDVIEW"], os.environ["FHT_DRIVER_TXT"] = self.view, self.drv
+
+    def tearDown(self):
+        shutil.rmtree(self.td, ignore_errors=True)
+        os.environ.pop("FHT_HANDVIEW", None)
+        os.environ.pop("FHT_DRIVER_TXT", None)
+
+    def test_viewer_ok(self):
+        self.assertTrue(gh.viewer_ok())                                          # nothing installed: unset
+        for model, ok in (("glove", False), ("ghost", True), ("solid", True), ("capsules", True), ("off", False), ("Glove", False)):
+            open(self.drv, "w").write(f"# look\nhand_model = {model}\nhand_model_when = always\n")
+            self.assertEqual(gh.viewer_ok(), ok, model)
+        open(self.drv, "w").write("# hand_model = glove\n")
+        self.assertTrue(gh.viewer_ok())                                          # a comment is no setting
+        open(self.drv, "w").write("hand_model = glove\n")
+        open(self.view, "wb").write(b"\x7fELF....hand_guide_color_left....")
+        self.assertTrue(gh.viewer_ok())                                          # the patched viewer draws it whatever
+        open(self.view, "wb").write(b"\x7fELF....nothing here")
+        self.assertFalse(gh.viewer_ok())
+
+
+class Storyboard(unittest.TestCase):
+    def test_storyboard_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "sb.json")
+            gh.storyboard(path)
+            d = json.load(open(path))
+        self.assertEqual(d["eyes"], [[-0.032, 0, 0], [0.032, 0, 0]])
+        keys = {(t["take"], t["posture"]) for t in d["takes"]}
+        self.assertEqual(len(keys), len(d["takes"]))
+        self.assertIn(("quick_palms", "sitting"), keys)
+        self.assertIn(("stand_palms", "standing"), keys)
+        self.assertNotIn(("both_hang", "sitting"), keys)       # a standing group
+        self.assertNotIn(("both_lap_rest", "standing"), keys)  # a sitting group
+        take = next(t for t in d["takes"] if t["take"] == "quick_palms" and t["posture"] == "sitting")
+        says = [x[1] for p in parts_of("quick_palms") for x in p["script"] if x[0] == "say"]
+        self.assertEqual([f["text"] for f in take["frames"]], says)
+        f = take["frames"][0]
+        self.assertTrue({"text", "dots", "hands"} <= set(f))
+        self.assertEqual([h["side"] for h in f["hands"]], [1])         # the right hand comes in first
+        self.assertEqual(len(f["hands"][0]["joints"]), 26)
+        self.assertEqual([x["side"] for x in f["dots"]], ["R"])          # the renderer's crosses: place() points
+        self.assertTrue(close(f["dots"][0]["p"], gh.place([0.67, 0.5])[1], 1e-4))
+        both = take["frames"][1]
+        self.assertEqual(sorted(h["side"] for h in both["hands"]), [0, 1])
+        self.assertTrue(all(len(h["joints"]) == 26 for h in both["hands"]))
+        for t in d["takes"]:                                    # a hand wherever there is a dot
+            for f in t["frames"]:
+                if t["take"] not in gh.HOLD_SHOTS:
+                    self.assertEqual(sorted(h["side"] for h in f["hands"]), sorted("LR".index(x["side"]) for x in f["dots"]))
+        pray = next(t for t in d["takes"] if t["take"] == "both_pray")
+        self.assertEqual(len(pray["frames"]), 1)
+        self.assertEqual(len(pray["frames"][0]["hands"]), 2)
+
+    def test_demo_script(self):
+        script = gh.demo_script()
+        self.assertEqual(script[0], (0.0, "ghost on"))
+        self.assertEqual(script[-1][1], "ghost off")
+        self.assertTrue(22.0 <= script[-1][0] <= 28.0)
+        self.assertEqual([t for t, _ in script], sorted(t for t, _ in script))
+        shapes = {l.split()[3] for _, l in script if re.match(r"ghost [LR] \d", l)}
+        self.assertEqual(shapes, {"open", "fist", "pinch", "point"})
+        self.assertTrue(any(l.startswith("ghost L hide") for _, l in script))
+        with tempfile.TemporaryDirectory() as td:
+            p = gh.write_demo(os.path.join(td, "d.txt"))
+            for ln in open(p).read().splitlines():
+                float(ln.split(" ", 1)[0])
+
+
+class FakeRun(unittest.TestCase):
+    """A whole recording against the fake camera feed, the ghost on: the lines sent to the panel."""
+    record = th.Flow.record
+
+    def setUp(self):
+        self.td = tempfile.mkdtemp()
+        os.environ["HANDREC_RUNTIME"] = os.path.join(self.td, "rt")
+        for k in ("FHT_HANDVIEW", "FHT_DRIVER_TXT"):
+            os.environ[k] = os.path.join(self.td, "none")
+        self.root = os.path.join(self.td, "hand-shots")
+        self.tracker, self.panel = [], handrec.FakePanel()
+        self.settings = handrec.Settings(os.path.join(self.td, "settings.json"))
+        self.settings.set("ghost", True)        # off by default until the first headset check (app thread, Dec 17)
+        self.app = handrec.App(handrec.Assets(th.ASSETS), self.panel, self.root,
+                               recorder_args=["--quiet", "--pause", "0", "--ready-timeout", "0.3"],
+                               tracker=self.tracker.append, voice=False, settings=self.settings, mode=handrec.FakeMode(),
+                               tracker_on=True, is_installed=lambda t: t == "gaze")
+
+    def tearDown(self):
+        shutil.rmtree(self.td, ignore_errors=True)
+        for k in ("HANDREC_RUNTIME", "FHT_HANDVIEW", "FHT_DRIVER_TXT"):
+            os.environ.pop(k, None)
+
+    def ghost_lines(self):
+        return [x for x in self.panel.sent if x.startswith("ghost")]
+
+    def test_a_run_turns_the_ghost_on_and_off_and_follows_the_dots(self):
+        a, seen = self.app, []
+        self.assertTrue(a.ghost)
+        orig = a.ghost.update
+
+        def spy(st, now=None, said=None):
+            orig(st, now, said)
+            want = {s for s in gh.SIDES if s in (st.get("targets") or {})}
+            have = {s for s in gh.SIDES if a.ghost.last.get(s) is not None}
+            seen.append((want, have, st.get("phase"), st.get("shot")))
+            if a.ghost.active and not (not want and st.get("shot") in gh.HOLD_SHOTS):
+                self.assertEqual(want, have, (st.get("phase"), st.get("shot")))      # hidden whenever the dots are gone
+        a.ghost.update = spy
+        self.record(["6"], seconds="0.3")
+        lines = self.ghost_lines()
+        self.assertTrue(lines[0].startswith("ghost-shapes "))
+        self.assertEqual(sum(1 for x in lines if x.startswith("ghost-shapes")), 1)
+        self.assertTrue(os.path.exists(lines[0].split(" ", 1)[1]))
+        self.assertEqual(lines[1], "ghost on")
+        self.assertEqual(lines[-1], "ghost off")
+        self.assertEqual(lines.count("ghost on"), 1)
+        self.assertEqual(lines.count("ghost off"), 1)
+        self.assertLess(self.panel.sent.index("ghost off"), len(self.panel.sent) - 1)        # then the menu opens again
+        self.assertEqual(self.panel.sent[-1], "open")
+        # the hands came in (at once), moved with glide, went away again, and nothing is repeated
+        mid = lines[2:-1]
+        self.assertTrue(any(re.match(r"ghost [LR] 0 ", x) for x in mid), mid[:3])
+        self.assertTrue(any(re.match(r"ghost [LR] 1\.2 ", x) for x in mid))
+        self.assertTrue(any(" hide" in x for x in mid))
+        self.assertTrue(any(" b " in x for x in mid), "the lap (frame b)")
+        self.assertTrue(any(" v " in x for x in mid), "in the view (frame v)")
+        last = {}
+        for x in mid:
+            if x.startswith("ghost-recenter"):
+                continue
+            t = x.split()
+            self.assertIn(t[1], "LR")
+            self.assertNotEqual(last.get(t[1]), t[3:] if t[2] != "hide" else x, x)     # sent only on change
+            last[t[1]] = t[3:] if t[2] != "hide" else x
+        places = self.panel.sent[self.panel.sent.index("ghost on"):].count("place")
+        self.assertEqual(mid.count("ghost-recenter"), places)           # a new take: the hands in front of the head
+        self.assertTrue(seen)
+        for side in "LR":                                      # every hand that came in has gone before the end
+            shown = False
+            for x in mid:
+                t = x.split()
+                if x.startswith("ghost-recenter") or t[1] != side:
+                    continue
+                shown = t[2] != "hide"
+            self.assertFalse(shown, side)
+
+    def test_off_by_default_until_the_headset_check(self):
+        self.assertFalse(handrec.Settings.DEFAULTS["ghost"])
+        app = handrec.App(handrec.Assets(th.ASSETS), handrec.FakePanel(), self.root, voice=False,
+                          settings=handrec.Settings(os.path.join(self.td, "fresh.json")), mode=handrec.FakeMode(),
+                          tracker_on=True)
+        self.assertIsNone(app.ghost)
+
+    def test_setting_off_means_no_ghost(self):
+        self.settings.set("ghost", False)
+        app = handrec.App(handrec.Assets(th.ASSETS), handrec.FakePanel(), self.root, voice=False, settings=self.settings,
+                          mode=handrec.FakeMode(), tracker_on=True)
+        self.assertIsNone(app.ghost)
+        self.assertEqual([x for x in app.panel.sent if x.startswith("ghost")], [])
+
+    def test_a_viewer_that_would_draw_it_wrong_means_no_ghost(self):
+        open(os.environ["FHT_DRIVER_TXT"], "w").write("hand_model = glove\n")
+        app = handrec.App(handrec.Assets(th.ASSETS), handrec.FakePanel(), self.root, voice=False, settings=self.settings,
+                          mode=handrec.FakeMode(), tracker_on=True)
+        self.assertIsNone(app.ghost)
+
+
+    def test_a_refused_ghost_line_is_logged_not_fatal(self):
+        a = self.app
+        with mock.patch("sys.stderr", io.StringIO()):
+            self.assertTrue(a.handle(["error", "ghost", "bad", "line:", "ghost", "R", "x"]))
+            self.assertIsNotNone(a.ghost)
+            a.ghost.on()
+            self.assertTrue(a.handle(["error", "ghost", "no", "usable", "shape", "in", "file"]))
+        self.assertIsNone(a.ghost)                                              # no shapes: every line would fail
+        self.assertEqual(self.ghost_lines()[-1], "ghost off")
+        self.assertFalse(a.handle(["error", "panel", "died"]))                  # other errors still end the app
+
+    def test_shapes_that_cannot_be_written_mean_no_ghost(self):
+        with mock.patch.object(gh, "write_shapes", side_effect=OSError("disk full")), \
+                mock.patch("sys.stderr", io.StringIO()):
+            app = handrec.App(handrec.Assets(th.ASSETS), handrec.FakePanel(), self.root, voice=False,
+                              settings=self.settings, mode=handrec.FakeMode(), tracker_on=True)
+        self.assertIsNone(app.ghost)
+        self.assertEqual([x for x in app.panel.sent if x.startswith("ghost")], [])
+
+
+class SharedWithTheDots(unittest.TestCase):
+    """The card and the ghost use the same effective state."""
+
+    def setUp(self):
+        self.td = tempfile.mkdtemp()
+        os.environ["HANDREC_RUNTIME"] = os.path.join(self.td, "rt")
+        self.app = handrec.App(handrec.Assets(th.ASSETS), handrec.FakePanel(), self.td, voice=False,
+                               settings=handrec.Settings(os.path.join(self.td, "s.json")), mode=handrec.FakeMode(), tracker_on=True)
+
+    def tearDown(self):
+        shutil.rmtree(self.td, ignore_errors=True)
+        os.environ.pop("HANDREC_RUNTIME", None)
+
+    def test_no_targets_after_a_take_or_with_an_alert(self):
+        a = self.app
+        st = dict(shot="quick_palms_1", phase="recording", staged=True, hands={"left": "cameras", "right": "cameras"},
+                  targets={"right": [0.67, 0.5]}, cues=["a"], cue=0, instruction="Palms facing you.")
+        self.assertEqual(a.view_targets(a.guide_state(st)), {"right": [0.67, 0.5]})
+        for phase in ("saving", "kept", "stopped", "paused", "ended", "stopask"):
+            self.assertEqual(a.view_targets(a.guide_state(dict(st, phase=phase))), {}, phase)
+        self.assertEqual(a.view_targets(a.guide_state(dict(st, phase="saving", more=True)), ), {"right": [0.67, 0.5]})
+        self.assertEqual(a.view_targets(a.guide_state(dict(st, alert=("x", "y")))), {})
+        self.assertEqual(a.view_targets(a.guide_state(dict(st, phase="camera_lost"))), {})
+
+    def test_the_preview_walk_gives_the_ghost_the_route(self):
+        a = self.app
+        a.gl = True
+        sh = next(s for s in rs.SHOTS if s["id"] == "quick_palms_1")
+        st = dict(shot="quick_palms_1", phase="asking", staged=True, hands=sh["hands"], targets=None, cues=[], instruction=sh["text"])
+        got = [a.guide_state(st, k * a.PREVIEW_STEP_S + 0.1) for k in range(len(sh["targets"]))]
+        self.assertEqual([g["targets"] for g in got], sh["targets"])
+        self.assertEqual([g["walk"] for g in got], list(range(len(sh["targets"]))))
+        a.gl = False
+        self.assertFalse(a.guide_state(st, 1.0).get("targets"))
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class CrossCheck(unittest.TestCase):
+    """ghost.py's math against the panel's (panel/ghost_core.h through panel/ghost_cli): the same lines must put the
+    same joints in the same places, with the head turned and pitched, mid-glide and after."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.cli = os.path.join(cls.tmp, "ghost_cli")
+        src = os.path.join(HERE, "panel", "ghost_cli.cpp")
+        cxx = shutil.which(os.environ.get("HOSTCXX", "g++"))
+        if not cxx:
+            raise unittest.SkipTest("no C++ compiler")
+        subprocess.run([cxx, "-std=c++20", "-O1", "-I" + os.path.join(HERE, "panel"), src, "-o", cls.cli], check=True)
+        cls.shapes = os.path.join(cls.tmp, "shapes.txt")
+        gh.write_shapes(cls.shapes)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def run_cli(self, lines, head=None):
+        args = [self.cli] + (["--head"] + [str(v) for v in head] if head else [])
+        r = subprocess.run(args, input="\n".join(lines) + "\n", capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return [json.loads(x) for x in r.stdout.splitlines() if x.strip()]
+
+    @staticmethod
+    def to_world(p, frame, head):
+        """The anchor frame (eyes at the origin) placed at a head: v = yaw then pitch, b = yaw only."""
+        x, y, z, yaw, pitch = head
+        yw, pt = math.radians(yaw), math.radians(pitch if frame == "v" else 0.0)
+        px, py, pz = p
+        py, pz = py * math.cos(pt) - pz * math.sin(pt), py * math.sin(pt) + pz * math.cos(pt)     # about x
+        px, pz = px * math.cos(yw) + pz * math.sin(yw), -px * math.sin(yw) + pz * math.cos(yw)    # about y
+        return (px + x, py + y, pz + z)
+
+    def test_every_step_lands_on_the_same_joints(self):
+        heads = [None, (0.1, 1.6, -0.2, 30.0, -10.0), (0.0, 1.2, 0.5, -120.0, 15.0)]
+        takes = [("quick_palms", "sitting"), ("both_shapes", "sitting"), ("both_hang", "standing"),
+                 ("both_lap_pinch", "sitting"), ("both_cross_left_first", "sitting"), ("both_sweep_use", "standing")]
+        for head in heads:
+            for tid, posture in takes:
+                sent = []
+                g = gh.Ghost(sent.append, lambda: posture)
+                g.on()
+                lines, expect, t = ["0 ghost-shapes " + self.shapes] + ["0 " + x for x in sent], [], 0.0
+                for sh in parts_of(tid):
+                    for text, tg, st in steps(sh):
+                        n0 = len(sent)
+                        g.update(st, t)
+                        lines += [f"{t:.3f} {x}" for x in sent[n0:] if x.startswith("ghost ")]
+                        t += 2.0                                   # past the 1.2 s glide
+                        lines.append(f"@{t - 0.01:.3f} dump")
+                        want = {}
+                        for side in gh.SIDES:
+                            goal = gh.goal_for(st, side, posture)
+                            if goal:
+                                j = gh.world_joints(goal, side)
+                                want[side] = [self.to_world(p, goal.frame, head) if head else p for p in j]
+                        expect.append((text, want))
+                got = self.run_cli(lines, head)
+                self.assertEqual(len(got), len(expect))
+                for row, (text, want) in zip(got, expect):
+                    for side, key in (("left", "L"), ("right", "R")):
+                        msg = (head, tid, text, side)
+                        if side not in want:
+                            self.assertIsNone(row[key], msg)
+                            continue
+                        self.assertIsNotNone(row[key], msg)
+                        err = max(gh.dist(a, b) for a, b in zip(row[key], want[side]))
+                        self.assertLess(err, 5e-4, msg)      # the line carries 0.1 mm and 1e-5 quaternions
+
+    def test_glide_midpoint(self):
+        a = gh.goal_at("right", "open", "palm", [0.67, 0.5])
+        b = gh.goal_at("right", "open", "palm", [0.67, 0.5, 0.6])          # the same direction, further out
+        lines = ["0 ghost-shapes " + self.shapes, "0 ghost on", "0 " + a.line("R", 0.0), "1 " + b.line("R", 1.2),
+                 "@1.6 dump", "@2.3 dump"]
+        mid, end = self.run_cli(lines)
+        ja, jb = gh.world_joints(a, "right"), gh.world_joints(b, "right")
+        self.assertLess(max(gh.dist(p, q) for p, q in zip(end["R"], jb)), 1e-4)
+        u = 0.6 / 1.2
+        k = u * u * (3 - 2 * u)                                                # smoothstep, as the dots glide
+        # the rotations differ only a little (fingers up at another distance): positions blend almost linearly
+        want = [gh.add(gh.mul(p, 1 - k), gh.mul(q, k)) for p, q in zip(ja, jb)]
+        self.assertLess(max(gh.dist(p, q) for p, q in zip(mid["R"], want)), 0.003)

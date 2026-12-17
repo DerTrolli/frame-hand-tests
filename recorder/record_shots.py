@@ -483,6 +483,8 @@ def step_targets(script, first, one_hand=False, start=None):
             pos = {k: (0.06 if k == "left" else 0.94, 0.92) for k in pos}
         elif ("into your lap" in t or "in front of your hips" in t) and len(pos) == 2:
             pos = {k: (0.42 if k == "left" else 0.58, LOW_Y["lap"]) for k in pos}     # bottom centre
+        elif "out to the sides" in t and "above your head" in t:     # the dots stood still here (ghost review, Dec 17)
+            pos = {k: (0.0 if k == "left" else 1.0, -0.08) for k in pos}
         elif "above your head" in t:
             pos = {k: (CENTER[k][0], -0.08) for k in pos}
         elif t.startswith("wider"):

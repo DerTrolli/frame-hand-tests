@@ -7,6 +7,15 @@ OPENVR="${OPENVR:?set OPENVR to an OpenVR SDK checkout (github.com/ValveSoftware
 CXX="${CXX:-aarch64-linux-gnu-g++}"
 mkdir -p "$here/build"
 "${HOSTCXX:-g++}" -std=c++20 -O1 -Wall -Wextra "$here/test_panel_core.cpp" -o "$here/build/test_panel_core"
+# The ghost's pure core. The packet layout is also compared with UmeFrame's real debug_view.h when it can be found
+# (UMEFRAME=/path/to/UmeFrame, default ~/UmeFrame).
+umeframe="${UMEFRAME:-$HOME/UmeFrame}"
+dv=()
+[ -f "$umeframe/include/fht/debug_view.h" ] && dv=(-DHAVE_DEBUG_VIEW -I"$umeframe/include")
+"${HOSTCXX:-g++}" -std=c++20 -O1 -Wall -Wextra -Werror "${dv[@]}" "$here/test_ghost_core.cpp" -o "$here/build/test_ghost_core"
+"$here/build/test_ghost_core"
+"${HOSTCXX:-g++}" -std=c++20 -O1 -Wall -Wextra -Werror "$here/ghost_cli.cpp" -o "$here/build/ghost_cli"
+echo "built $here/build/ghost_cli (host tool)"
 "$here/build/test_panel_core"
 "$CXX" -std=c++20 -O2 -Wall -Wextra -Werror \
   -I"$OPENVR/headers" "$here/handrec-panel.cpp" \
