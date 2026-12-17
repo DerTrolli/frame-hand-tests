@@ -181,6 +181,7 @@ SHAPE_MOVES = (("Make a fist. Backs facing you.",
                ("Show both middle fingers.",
                 "Thumbs up.",
                 "Open your hands. Palms facing you."))
+SKIP_HINT = "Know this already? Say next to skip it."    # said first (Trolli, Dec 17: same every run)
 BRIEF_MAIN = ("Just listen for now, with your hands down. Every take starts with your hands behind your back. "
               "Keep elbows bent, hands about a forearm away, until I say stretch. "
               "The cameras see more than you do, also your lap. Keep each hand shape until I name a new one. "
@@ -746,7 +747,7 @@ BUSY_PHRASE = ("Another app is using a lot of the headset's power. Please close 
                "steady picture.")
 CAMERA_LOST = "The cameras paused. Look around a little. I'll wait."     # no "standby": read as a false alarm (B3)
 CAMERA_BACK = "The cameras are back. We'll do that take again."
-PHRASES = (BRIEF_MAIN, ANYTIME_HINT, STOPPED_EARLY, STOPPED_KEPT, STOP_ASK, "Hands behind your back. Say yes when you're ready.", *(p[0] for p in PRACTICE), "Ready? Say yes.", "Paused. Hands down and rest. We do this part again.",
+PHRASES = (SKIP_HINT, BRIEF_MAIN, ANYTIME_HINT, STOPPED_EARLY, STOPPED_KEPT, STOP_ASK, "Hands behind your back. Say yes when you're ready.", *(p[0] for p in PRACTICE), "Ready? Say yes.", "Paused. Hands down and rest. We do this part again.",
            "Hands down. Rest your arms for a moment.", "Take your time. Say yes when you're ready.", "Say yes when you're ready. Or say next to skip.", "Stopped. That take was not saved.", BUSY_PHRASE, "3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
            "That was the last shot. Thank you.", "Once more, please.", "Look straight ahead. Both hands down, out of view.",
            "Group done.", "Hold still.", CAMERA_LOST, CAMERA_BACK,
@@ -1058,6 +1059,7 @@ class Session:
         self.pause_req = False  # "pause" said: cut the take, rest, then redo it after "yes" (Trolli, Dec 16)
         self.stop_req = self.stop_armed = False     # first "stop" asks; a second one ends (Philip, Dec 16)
         self.phase_before_stop = None
+        self.skip_intro = False         # "next" during the brief/practice (Trolli, Dec 17)
         self.resting = False    # the card shows "rest your arms" while asking
         self.ref, self.templates, self.last = None, {}, None
         self.kept, self.retakes = [], 0
@@ -1128,7 +1130,7 @@ class Session:
     def speak(self, text):
         """Our own voice; a voice-command listener ignores words meanwhile (its "Say yes" must not count)."""
         lis = getattr(self, "listener", None)
-        guard = any(w in (text or "").lower() for w in ("stop", "pause"))   # "Say stop or pause any time."
+        guard = any(w in (text or "").lower() for w in ("stop", "pause", "next"))   # "Say stop or pause any time."
         if lis:
             lis.speaking(True, guard=guard)
         try:
@@ -1187,6 +1189,8 @@ class Session:
             for line, dots in PRACTICE:
                 if self.abort:
                     return False
+                if getattr(self, "skip_intro", False):
+                    return True
                 self.practice_targets = dots
                 self.status(line, final=False)
                 if not self.quiet:
@@ -1194,7 +1198,7 @@ class Session:
                 else:
                     self.silent(line)
                 end = time.time() + (pause_s if dots else 0.5)
-                while time.time() < end and not self.abort:
+                while time.time() < end and not self.abort and not getattr(self, "skip_intro", False):
                     time.sleep(0.1)
             return not self.abort
         finally:
@@ -1730,7 +1734,15 @@ def wire_voice(sess, lis, q):
         print("heard: pause", file=sys.stderr, flush=True)
         sess.pause_req = True              # the take loop cuts the clip; paused() unmutes and says PAUSED
         hush()
+    def on_skip():
+        """"next" during the brief or the practice: skip the rest of both (Trolli, Dec 17: same every run)."""
+        if sess.phase not in ("brief", "practice") or getattr(sess, "skip_intro", False):
+            return
+        print("heard: next (skipping the intro)", file=sys.stderr, flush=True)
+        sess.skip_intro = True
+        hush()
     lis.on_stop, lis.on_pause = on_stop, on_pause
+    sess.on_skip = on_skip
 
 
 def reader(q, f):
@@ -1976,14 +1988,23 @@ def run(args):
         if not args.no_stdin:
             threading.Thread(target=reader, args=(q, sys.stdin), daemon=True).start()
         if args.brief:
+            lis_ = getattr(sess, "listener", None)
+            if lis_ is not None and getattr(sess, "on_skip", None):
+                lis_.on_next = sess.on_skip     # "next" skips brief + practice (Trolli, Dec 17)
             sess.phase = "brief"
             sess.status(BRIEF, final=False)
-            if not args.quiet:
-                sess.speak(BRIEF_MAIN)          # "stop" counts here (Trolli, Dec 16: nothing worked in the brief)
-                if not sess.abort:
-                    sess.speak(ANYTIME_HINT)    # names the words itself: guarded
-            if not sess.abort:
-                sess.practice()
+            try:
+                if not args.quiet:
+                    sess.speak(SKIP_HINT)           # names "next" itself: guarded
+                    if not sess.abort and not sess.skip_intro:
+                        sess.speak(BRIEF_MAIN)      # "stop" counts here (Trolli, Dec 16: nothing worked in the brief)
+                    if not sess.abort and not sess.skip_intro:
+                        sess.speak(ANYTIME_HINT)    # names the words itself: guarded
+                if not sess.abort and not sess.skip_intro:
+                    sess.practice()
+            finally:
+                if lis_ is not None:
+                    lis_.on_next = None
         while args.auto:
             try:
                 cmd = q.get_nowait().strip().lower()

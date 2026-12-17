@@ -69,7 +69,7 @@ BYTES_PER_S = 15 * 2 * rp.EST_BYTES_PER_FRAME               # guest capture at l
 
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
-    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, consented={}, upper=True,
+    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, consented={}, upper=True, intro=True,
                     compress=True, delete_raw=False)   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
@@ -677,10 +677,15 @@ class App:
                         "on" if self.settings["card"] == k else "normal"))
         y += 150
         cv.text(f, 60, y, "Cameras recorded")     # Trolli (Dec 16): all four by default, for everyone
-        for bid, x, yy, w, h in row(["set:upper:on", "set:upper:off"], 60, y + 34, 760, 90):
+        for bid, x, yy, w, h in row(["set:upper:on", "set:upper:off"], 60, y + 34, 560, 90):
             on = bid.endswith("on")
-            out.append((bid, x, yy, w, h, "All four" if on else "Lower two", "" if on else "no hands above the head",
+            out.append((bid, x, yy, w, h, "All four" if on else "Lower two", "" if on else "none above head",
                         "on" if bool(self.settings["upper"]) == on else "normal"))
+        cv.text(f, 660, y, "Intro and practice")   # Trolli (Dec 17): the same every run; "next" also skips it
+        for bid, x, yy, w, h in row(["set:intro:on", "set:intro:off"], 660, y + 34, 560, 90):
+            on = bid.endswith("on")
+            out.append((bid, x, yy, w, h, "Once a visit" if on else "Skip", "" if on else "I know the rules",
+                        "on" if bool(self.settings["intro"]) == on else "normal"))
         return out
 
     def screen_person(self, cv):
@@ -780,7 +785,7 @@ class App:
         """Pick by family (Trolli, Dec 16 18:10 CET): first the Quick session or a family, then tick its small groups.
         Ticks stay when going back to the families; Start is on both pages."""
         sel = [g for g, _, _ in rs.GROUPS if g in self.selected]
-        mins = visit_minutes(sel, self.position, self.briefed)
+        mins = visit_minutes(sel, self.position, not any(self.wants_brief(g) for g in sel))
         fam = getattr(self, "family", None)
         note = getattr(self, "group_note", None)
         out = []
@@ -790,7 +795,7 @@ class App:
                      "Every finished group is kept.")
             y = self.header(cv, "What to record?", note or first)
             th = min(150, (580 - y - 20) // 2)
-            qm = visit_minutes(quick, self.position, self.briefed)
+            qm = visit_minutes(quick, self.position, not any(self.wants_brief(g) for g in quick))
             out.append(("sel:short", 60, y + 10, 560, th, "Quick session",
                         f"palms, backs, crossing · {fmt_min(qm)}", "on" if set(sel) == set(quick) else "normal"))
             tiles = [(660, y + 10), (60, y + 20 + th), (660, y + 20 + th)]
@@ -1283,7 +1288,7 @@ class App:
                "asking": ("bar_count", theme.ACCENT, "Say \"yes\" · next · pause · stop"),
                "paused": ("bar_wait", theme.CARD, "Paused · rest your arms"),
                "intro": ("bar_wait", theme.CARD, "Listen"),
-               "brief": ("bar_wait", theme.CARD, "Listen, then we record"),
+               "brief": ("bar_wait", theme.CARD, "Listen, or say next to skip"),
                "practice": ("bar_wait", theme.CARD, "Practice · nothing is recorded"),
                "stopask": ("bar_count", theme.ACCENT, "Say \"stop\" to end · \"yes\" to go on"),
                "note": ("bar_wait", theme.CARD, st.get("bar") or "Working…"),
@@ -1471,7 +1476,8 @@ class App:
         elif kind == "set":
             key, _, val = arg.partition(":")
             self.settings.set(key, {"start": val, "pause": float(val) if key == "pause" else val,
-                                    "voice": val == "on", "card": val, "upper": val == "on"}[key])
+                                    "voice": val == "on", "card": val, "upper": val == "on",
+                                    "intro": val == "on"}[key])
             self.show()
         elif bid == "start":
             self.new_visit()
@@ -1640,6 +1646,14 @@ class App:
         self.run_thread = threading.Thread(target=self.run_groups, args=(groups,), daemon=True)
         self.run_thread.start()
 
+    def wants_brief(self, g):
+        """The rules + practice once per visit, before the first group with hands; never for No hands, never with
+        the "Intro and practice: Skip" setting (Trolli, Dec 17: the same every run, and useless for no-hands runs)."""
+        if self.briefed or not self.settings["intro"]:
+            return False
+        return not all(s.get("extra", {}).get("no_hands") for s in rs.SHOTS
+                       if s["id"] in rs.group_ids(g, self.person, self.position) and s["id"] != "ref")
+
     def recorder_cmd(self, g, out, consent_file):
         return [sys.executable, os.path.join(REC, "record_shots.py"), "run", "--light", self.light, "--group", g,
                 "--auto", "--guest", "--person", self.person, "--place", self.place, "--position", self.position,
@@ -1648,7 +1662,7 @@ class App:
                 "--pause", str(self.settings["pause"]), "--frames", APP_FRAMES] \
             + ([] if self.settings["upper"] else ["--lower-only"]) \
             + (["--quiet"] + ([] if "--keep-all" in self.recorder_args else ["--read-pace"])
-                 if not self.settings["voice"] else []) + (["--brief"] if not self.briefed else []) \
+                 if not self.settings["voice"] else []) + (["--brief"] if self.wants_brief(g) else []) \
             + self.recorder_args
 
     def run_groups(self, groups):
@@ -1824,7 +1838,8 @@ class App:
                                      preexec_fn=gentle_preexec)
         logger = threading.Thread(target=self._recorder_log, args=(self.proc,), daemon=True)
         logger.start()
-        self.briefed = True
+        if "--brief" in cmd:
+            self.briefed = True
         seq, stop_sent, shown, take = None, False, 0.0, None
         self.card_pos = pos
         self.card_state = dict(group=g, phase="starting", shot="ref", total=len(rs.group_ids(g, self.person, self.position)),

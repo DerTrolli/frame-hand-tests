@@ -45,10 +45,11 @@ def script(groups, posture="sitting", person="p1"):
         out.append(("head", f"Group {g}: {title}", "", 0))
         intro = texts.group_intro(g, title, len(rs.group_takes(g, posture)), texts.group_is_sweep(ids))
         out.append(("app", intro, "Group card · " + bullets(intro), max(secs(intro), min_read_s(intro))))
-        if not briefed:
+        hands = not all(shots[i].get("extra", {}).get("no_hands") for i in ids if i != "ref")
+        if not briefed and hands:      # never before No hands (Trolli, Dec 17)
             briefed = True
-            out.append(("say", rs.BRIEF_MAIN, "Brief card (all rules at once) · " + bullets(rs.BRIEF),
-                        secs(rs.BRIEF_MAIN) + secs(rs.ANYTIME_HINT)))
+            out.append(("say", rs.SKIP_HINT + " " + rs.BRIEF_MAIN, "Brief card (all rules at once) · " + bullets(rs.BRIEF),
+                        secs(rs.SKIP_HINT) + secs(rs.BRIEF_MAIN) + secs(rs.ANYTIME_HINT)))
             out.append(("say", rs.ANYTIME_HINT, "(same brief card)", 0))
             for line, _ in rs.PRACTICE:
                 out.append(("say", line, "Practice · " + bullets(line) + " (dots show where)", secs(line) + 2.5))

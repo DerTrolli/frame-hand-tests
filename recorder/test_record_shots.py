@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """record_shots.py: the checks on synthetic pictures, and a whole session against the fake camera feed."""
-import json, os, subprocess, sys, tempfile, time, unittest, zlib
+import json, os, queue, subprocess, sys, tempfile, time, unittest, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -323,6 +323,43 @@ class VoiceCommands(unittest.TestCase):
         self.assertEqual(len(resets), 1)
         self.assertEqual(lis.wait(0.01), "yes")
         self.assertIsNone(lis.wait(0.01))                     # only the person's one
+
+    def test_next_skips_the_intro_only_while_it_runs(self):
+        """Trolli, Dec 17: "next" was not accepted during the brief. It counts at any time while on_next is set (the
+        brief and practice), from a finished phrase or a clear partial, and not at all otherwise."""
+        import voicecmd
+        skips = []
+        lis = voicecmd.Listener(recognizer=lambda d: None, audio=None)
+        lis.inject("next")                          # no brief running: an ordinary word, nobody asked
+        self.assertEqual(skips, [])
+        lis.on_next = lambda: skips.append(1)
+        lis.speaking(True)                          # our voice plays: still counts
+        self.assertEqual(lis.clear_word("next", ""), "next")
+        lis.inject("next")
+        self.assertEqual(skips, [1])
+        lis.on_next = None
+        self.assertIsNone(lis.clear_word("next", ""))
+
+    def test_next_during_the_brief_skips_brief_and_practice(self):
+        sess = rs.Session(tempfile.mkdtemp(), "C", [shot("r_palm")], None, None, {}, quiet=True)
+        said = []
+        sess.status = lambda *a, **k: None
+        sess.silent = said.append
+
+        class Lis:
+            on_stop = on_pause = on_next = None
+        rs.wire_voice(sess, Lis(), queue.Queue())
+        sess.phase = "practice"
+        sess.on_skip()
+        self.assertTrue(sess.skip_intro)
+        t0 = time.time()
+        self.assertTrue(sess.practice())
+        self.assertLess(time.time() - t0, 0.5)
+        self.assertEqual(said, [])                  # not one practice line after "next"
+        sess.phase = "asking"
+        sess.skip_intro = False
+        sess.on_skip()                              # a take's "next" is not for the intro
+        self.assertFalse(sess.skip_intro)
 
     def test_stop_works_any_time(self):
         """B5: "stop" was ignored while the voice played. It counts at any time, also from a partial phrase."""

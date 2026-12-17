@@ -63,6 +63,7 @@ class Listener:
         self.reset = None           # drops a half-heard phrase (our own prompt) from the recognizer
         self.on_stop = None         # "stop" works at any time, also during a take (B4: it did nothing)
         self.on_pause = None        # "pause": cut the take, rest, redo it after "yes" (Trolli, Dec 16)
+        self.on_next = None         # set during the brief/practice only: "next" skips them (Trolli, Dec 17)
         self.guard_until = 0.0      # our own sentence says "stop"/"pause" (the brief): those don't count meanwhile
         self.was_deaf = True
         self.was_guarded = False
@@ -115,7 +116,7 @@ class Listener:
         if w not in self.words:
             return
         print(f"heard: {w} ({how})", file=sys.stderr, flush=True)
-        cb = {"stop": self.on_stop, "pause": self.on_pause}.get(w)
+        cb = self.callbacks().get(w)
         if cb:
             cb()
         elif self.open:
@@ -156,7 +157,7 @@ class Listener:
             # "stop" for "Hello there." and "[unk] stop" for "Ready? Say yes."): a finished phrase that is just the
             # word, or a partial that has been just the word for PARTIAL_RUN chunks in a row.
             hit = None if guarded else self.clear_word(final, partial)
-            cb = {"stop": self.on_stop, "pause": self.on_pause}.get(hit)
+            cb = self.callbacks().get(hit)
             if cb:
                 self.run_n = -10 ** 6   # the same word still in the partials is the same "stop": once
                 cb()
@@ -164,8 +165,17 @@ class Listener:
                     self.reset()
                 continue
             w = pick(final, self.words) if final else None
-            if w and w not in ANYTIME and self.open and not deaf:
+            if w and w not in self.anytime() and self.open and not deaf:
                 self.heard.put(w)
+
+    def callbacks(self):
+        cb = {"stop": self.on_stop, "pause": self.on_pause}
+        if self.on_next:
+            cb["next"] = self.on_next
+        return cb
+
+    def anytime(self):
+        return ANYTIME + (("next",) if self.on_next else ())
 
     PARTIAL_RUN = 4     # chunks of 0.125 s: a partial that says only "stop" for half a second
 
@@ -174,7 +184,7 @@ class Listener:
         def alone(text):
             toks = (text or "").lower().split()
             real = [t for t in toks if t != "[unk]"]
-            if real and all(t == real[0] for t in real) and real[0] in ANYTIME and len(toks) - len(real) == 0:
+            if real and all(t == real[0] for t in real) and real[0] in self.anytime() and len(toks) - len(real) == 0:
                 return real[0]
             return None
         if final is not None:

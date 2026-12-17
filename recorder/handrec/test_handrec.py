@@ -206,8 +206,15 @@ class Flow(unittest.TestCase):
         self.assertIn("--quiet", cmd)
         self.assertIn("--brief", cmd)                         # the rules are said before the visit's first take
         self.assertEqual(cmd[cmd.index("--frames") + 1], "lit15")
+        self.assertNotIn("--brief", a.recorder_cmd("15", "/x", "/c"))   # No hands: no rules, no practice (Dec 17)
         a.briefed = True
         self.assertNotIn("--brief", a.recorder_cmd("2", "/x", "/c"))
+        a.briefed = False
+        click_id(a, "set:intro:off")                          # "Intro and practice: Skip" (Trolli, Dec 17)
+        self.assertFalse(handrec.Settings(self.settings.path)["intro"])
+        self.assertNotIn("--brief", a.recorder_cmd("1", "/x", "/c"))
+        click_id(a, "set:intro:on")
+        self.assertIn("--brief", a.recorder_cmd("1", "/x", "/c"))
 
     def test_menu_path_needs_place_and_consent(self):
         a = self.app
