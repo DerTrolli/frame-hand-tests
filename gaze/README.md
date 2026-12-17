@@ -1,5 +1,7 @@
 # Gaze + pinch (experimental)
 
+Current state, results and decisions: [STATUS.md](STATUS.md).
+
 Goal: look at something and pinch to select it, as a toggle next to UmeFrame's hand tracking.
 
 ## What's here
@@ -30,7 +32,7 @@ with about 18 ms latency. Both eyes were tracked almost the whole time, with a r
 1. **Gaze source.** SteamVR's own eye tracker, the same one Babble Frame Runtime reads. It
    self-calibrates (improved in SteamOS 0.5.8), which is fine for foveated rendering but not for
    clicking. Frametop measured about 2.7° median error raw and about 1.7° after a dot calibration.
-2. **gazed** (next): a small user service reads the mmap, applies the user's correction,
+2. **gazed** (built, see below): a small user service reads the mmap, applies the user's correction,
    smooths fixations, drops blinks, and publishes the corrected head-relative gaze ray to
    `/dev/shm/gazepinch-ray` (timestamp, yaw, pitch, valid).
 3. **UmeFrame "gaze aim" toggle** (driver patch): while it's on, the laser pose
@@ -82,9 +84,9 @@ Never run this during a hand test-kit `--live` run (`local_driver=0` leaves Stea
 - `gazed.py` keeps the lessons (`~/.config/gazepinch/lessons.jsonl`) as a correction field over the view:
   near a lesson the gaze moves by sum(w·d)/(1+sum(w)), with w falling off over 12° and halving every hour.
   Newer lessons win, since SteamVR restarts its eye model on every restart. Moves over 10° don't count.
-- **No beam:** `gazedot --laser-width 0` sets SteamVR's `dashboard.laserRayWidthScale` (applied at the next
-  SteamVR start; Frametop found live changes are ignored). Only the hit dot stays. It applies to every
-  laser, including the hand's. `gazedot --laser-width 1` puts the default back.
+- **No beam:** the beam is hidden per mode by starting the laser just before its hit (`gazehit`, above). A global
+  `gazedot --laser-width 0` (SteamVR's `dashboard.laserRayWidthScale`, applied at the next SteamVR start) was dropped
+  on Dec 14 because it also hides the hand laser; `gazedot --laser-width 1` puts the default back.
 
 ## Credits
 
