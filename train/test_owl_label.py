@@ -16,6 +16,9 @@ class Filter(unittest.TestCase):
     def test_clean_drops_sizes_and_overlaps(self):
         raw = [[100, 100, 200, 200, 0.3], [105, 100, 205, 198, 0.2], [0, 0, 900, 900, 0.5], [10, 10, 14, 14, 0.4]]
         self.assertEqual(ol.clean(raw, 1056, 1024), [[100, 100, 200, 200, 0.3]])
+        big = [[0, 0, 600, 500, 0.4]]
+        self.assertEqual(ol.clean(big, 1056, 1024), [])
+        self.assertEqual(ol.clean(big, 1056, 1024, max_area=0.4), big)
 
     def test_steady_hand_beats_flicker(self):
         frames = []

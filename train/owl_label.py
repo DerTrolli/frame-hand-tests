@@ -32,12 +32,12 @@ import autolabel as al
 MIN_AREA, MAX_AREA = 0.0008, 0.12     # of the picture: 0.08% is a 30 px hand in a 1056 px picture, 12% a hand at the nose
 
 
-def clean(raw, w, h, nms=0.5):
+def clean(raw, w, h, nms=0.5, max_area=MAX_AREA):
     """Raw [x0, y0, x1, y1, score] boxes -> plausible sizes only, overlapping ones merged to the best."""
     ok = []
     for b in sorted(raw, key=lambda b: -b[4]):
         area = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1]) / (w * h)
-        if MIN_AREA <= area <= MAX_AREA and all(al.iou(b, k) < nms for k in ok):
+        if MIN_AREA <= area <= max_area and all(al.iou(b, k) < nms for k in ok):
             ok.append(b)
     return ok
 
@@ -110,7 +110,7 @@ def label_take(job, det, a):
             if not frames:
                 continue
             h, w = frames[0][1].shape
-            raw = [clean(det(im, a.thr), w, h) for _, im in frames]
+            raw = [clean(det(im, a.thr), w, h, max_area=a.max_area) for _, im in frames]
             hand_tr, other_tr = (choose(link(raw), len(frames), want, a.min_cover) if want
                                  else ([], choose(link(raw), len(frames), 9, a.min_cover)[0]))
             kept = [[] for _ in frames]
@@ -200,6 +200,8 @@ def main(argv=None, det=None):
     ap.add_argument("--min-cover", type=float, default=0.4,
                     help="a box must last this share of a take's frames; use about 0.15 for sweep takes, where the hand "
                          "leaves a camera's view for part of the take")
+    ap.add_argument("--max-area", type=float, default=MAX_AREA,
+                    help="largest box as a share of the picture (default 0.12; close hands in the lower cameras can be bigger)")
     ap.add_argument("--overlays", type=int, default=3)
     ap.add_argument("--model", default=None, help="another OWLv2 checkpoint, e.g. google/owlv2-large-patch14-ensemble")
     ap.add_argument("--device", default=None)
