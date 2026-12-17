@@ -45,7 +45,8 @@ def unit(key, posture, n):
 
 def group_is_sweep(ids):
     import record_shots as rs
-    return any(rs.is_sweep(s) for s in rs.SHOTS if s["id"] in ids or s.get("extra", {}).get("take") in ids)
+    return any(rs.is_sweep(s) or s.get("extra", {}).get("no_hands")      # no-hands look-around: also "takes"
+               for s in rs.SHOTS if s["id"] in ids or s.get("extra", {}).get("take") in ids)
 
 
 def group_intros():
@@ -54,15 +55,13 @@ def group_intros():
                  for k, t, ids in rs.GROUPS for pos in ("sitting", "standing"))
 
 
-TURN = ("Halfway there. Please turn your chair around, so the window is on the other side of you. Sit the same way "
-        "as before. The next group starts in a moment.")
 NOTHING = "Nothing was recorded this time. Hand tracking is back on."
 STILL_THERE = ("The headset thinks nobody is wearing it. If you are still here, move your head a little, or open "
                "the menu for a moment.")
 TAKEN_OFF = "The headset was taken off, so the recording stops here. What was recorded is kept."
 NEEDS_SIT = "This group needs you to sit down."
 NEEDS_STAND = "This group needs you to stand up."
-ALL = (NEEDS_SIT, NEEDS_STAND, STOPPED_EARLY, TURN, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, START, FIRST_REF, BREAK, STOPPED_DONE, PAUSED, ALL_DONE, DELETED, NOTHING,
+ALL = (NEEDS_SIT, NEEDS_STAND, STOPPED_EARLY, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, START, FIRST_REF, BREAK, STOPPED_DONE, PAUSED, ALL_DONE, DELETED, NOTHING,
        STILL_THERE, TAKEN_OFF)
 
 

@@ -162,6 +162,11 @@ def room_slug(name):
     return re.sub(r"[^a-z0-9]", "", (name or "").lower())[:20]
 
 
+def min_read_s(text):
+    """Seconds a card with this text stays up at least: about 4 words a second plus a moment to look (Dec 17)."""
+    return 1.5 + len((text or "").split()) / 4.0
+
+
 def has_frames(d):
     """True when any take in a session folder recorded frames (a frames.csv somewhere below it)."""
     return any("frames.csv" in files for _, _, files in os.walk(d))
@@ -500,6 +505,7 @@ class App:
     def new_visit(self):
         self.person, self.place, self.light, self.position = None, None, "C", "sitting"
         self.naming = False
+        self.turned = False               # facing the usual way unless the person picks Turned
         self.sun = self.lamps = None       # the two light questions, unanswered until pressed
         rooms = self.rooms()
         self.place = room_slug(rooms[0]) if rooms else None     # the room used last, one tap to change
@@ -732,13 +738,25 @@ class App:
         cv.text(self.a.font("dim"), 640, y - 260, "Position")
         for bid, x, yy, w, h in row([f"pos:{p}" for p in POSITIONS], 640, y - 226, 580, 80):
             out.append((bid, x, yy, w, h, bid[4:].capitalize(), "", "on" if bid[4:] == self.position else "normal"))
+        # Facing (Trolli, Dec 17): a turned session is the person's own choice for the whole visit, never a cue in
+        # the middle; it puts "turned" into the session names (training reads it).
+        cv.text(self.a.font("dim"), 640, y - 130, "Facing")
+        for bid, x, yy, w, h in row(["facing:usual", "facing:turned"], 640, y - 96, 580, 80):
+            out.append((bid, x, yy, w, h, "Usual way" if bid.endswith("usual") else "Turned", "",
+                        "on" if getattr(self, "turned", False) == bid.endswith("turned") else "normal"))
         out.append(("consent", 920, 680, 300, 90, "Next", "", "on" if self.place_ready() else "normal"))
         return out
 
     def rooms(self):
         """Room names, the one used last first. Old settings counted rooms ("room": 1): everything recorded so far
         was in the bedroom (Trolli, Dec 17), so room1 is the Bedroom."""
-        return [r for r in (self.settings["rooms"] or []) if room_slug(r)]
+        out, seen = [], set()
+        for r in self.settings["rooms"] or []:     # one entry per room, also for lists saved by 177b2c1 (Trolli, Dec 17:
+            k = room_slug(r)                       # "Bedroom" twice, both picked together)
+            if k and k not in seen:
+                seen.add(k)
+                out.append(r)
+        return out
 
     def room_name(self, slug):
         if slug == "room1":
@@ -1470,8 +1488,11 @@ class App:
                 self.go("place")
             else:
                 self.go("person")
+        elif kind == "facing":
+            self.turned = arg == "turned"
+            self.show()
         elif kind == "room":
-            self.place = arg
+            self.place = "bedroom" if arg == "room1" else arg
             self.show()
         elif bid == "room_new":
             self.kb_for = "room"                # SteamVR's keyboard; the answer is "name room <text>"
@@ -1628,12 +1649,13 @@ class App:
 
     def run_groups(self, groups):
         os.makedirs(self.root, exist_ok=True)
-        self.turned = False
         consent_file = os.path.join(self.rt, f"consent-{self.person}.json")
         json.dump(self.consent, open(consent_file, "w"), indent=1)
+        if self.place == "room1":               # the numbered rooms are gone: room1 was the bedroom
+            self.place = "bedroom"
         if self.place:                          # the room used last comes first next time
             name = self.room_name(self.place)
-            self.settings.set("rooms", [name] + [r for r in self.rooms() if room_slug(r) != self.place])
+            self.settings.set("rooms", [name] + [r for r in self.rooms() if room_slug(r) != room_slug(name)])
         self.panel.send("hide-dashboard")      # the card floats free (Trolli: the Steam menu stayed open on top)
         self.pre_listen()                       # "stop" counts from now on, also before the recorder runs
         self.say(texts.START)
@@ -1654,19 +1676,18 @@ class App:
                 if self.stop_requested:
                     self.last_outcome = "stopped"
                     break
-                if self.sun and len(groups) >= 2 and k == len(groups) // 2 and not self.turned:
-                    self.turned = True          # facing and back to the window, without asking about it
-                    self.show_card(dict(group=g, phase="intro", shot="ref", total=1, index=0, kept=0, hands={},
-                                        instruction=texts.TURN), (k + 1, len(groups)))
-                    self.say(texts.TURN)
-                    self.voice_wait()
+                # No "turn your chair around" between groups any more (Trolli, Dec 17: seats are often fixed, and a
+                # turned view is another setting; rooms and directions are separate sessions).
                 ids = rs.group_ids(g, self.person, self.position)
                 intro = texts.group_intro(g, GROUP_TITLE[g], len(rs.group_takes(g, self.position)),
                                           texts.group_is_sweep(ids))
                 self.show_card(dict(group=g, phase="intro", shot=ids[1], total=len(ids), index=0, kept=0,
                                     hands={}, staged=True, instruction=intro), (k + 1, len(groups)))
+                shown_t = time.time()
                 self.say(intro)
                 self.voice_wait()
+                if not os.environ.get("FHT_TEST_SECONDS"):     # the card stays long enough to read (Trolli, Dec 17)
+                    time.sleep(max(0.0, min_read_s(intro) - (time.time() - shown_t)))
                 if self.stop_requested:         # "stop" during the start or the group's intro: nothing is recorded
                     self.last_outcome = "stopped"
                     break
@@ -2025,7 +2046,7 @@ def self_test(app, dwell=0.0, say=print):
         screen, _, app.family = screen.partition(":")      # "groups:focus" = the Focus family's tick list
         app.family = app.family or None
         app.screen, app.person, app.place, app.light = screen, "p1", "bedroom", "C"
-        app.sun, app.lamps, app.naming, app.kb_for = False, True, False, None
+        app.sun, app.lamps, app.naming, app.kb_for, app.turned = False, True, False, None, False
         app.consent = dict(version=texts.CONSENT_VERSION, text=texts.CONSENT, person="p1", agreed_at="test", how="test")
         app.selected = {"1"}
         app.tracker_on = True
@@ -2049,11 +2070,11 @@ def self_test(app, dwell=0.0, say=print):
             already = next(b.kind for b in app.buttons if b.id == bid) == "on"   # pressing what is already chosen
             before = (app.screen, app.mode(), json.dumps(app.settings.v, sort_keys=True), sorted(app.selected),
                       app.person, app.place, app.light, app.position, app.naming, getattr(app, "group_note", None),
-                      getattr(app, "family", None), getattr(app, "kb_for", None))
+                      getattr(app, "family", None), getattr(app, "kb_for", None), getattr(app, "turned", False))
             app.handle(["click", str(cx), str(cy)])
             after = (app.screen, app.mode(), json.dumps(app.settings.v, sort_keys=True), sorted(app.selected),
                      app.person, app.place, app.light, app.position, app.naming, getattr(app, "group_note", None),
-                     getattr(app, "family", None), getattr(app, "kb_for", None))
+                     getattr(app, "family", None), getattr(app, "kb_for", None), getattr(app, "turned", False))
             pic = app.panel.sent[-1] if app.panel.sent else ""
             problems = []
             if not pic.startswith("menu ") or pic == before_pic:
@@ -2364,7 +2385,7 @@ def main(argv=None):
     rc = sub.add_parser("record", help="run groups with the card, no menu (checks over SSH, dry runs)")
     rc.add_argument("--group", action="append", required=True, choices=[k for k, _, _ in rs.GROUPS])
     rc.add_argument("--person", default="p0")
-    rc.add_argument("--place", default="room1")
+    rc.add_argument("--place", default="bedroom")
     rc.add_argument("--light", default="C", choices=sorted(rs.LIGHTS))
     rc.add_argument("--desk", action="store_true", help="unworn check on the desk: never stop for no presence")
     rc.add_argument("--keep-all", action="store_true", help="dry run: keep every take, never stop for missing hands")

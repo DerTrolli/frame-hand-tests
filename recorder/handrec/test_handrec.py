@@ -304,12 +304,15 @@ class Flow(unittest.TestCase):
             self.assertIn("ref", ids)          # (a slow fake camera under load can retake the ref later)
             self.assertEqual(set(man["cameras"]) >= {"0", "3"}, True)
             for p in man["poses"]:
-                self.assertEqual(sorted(p["frames"]), ["0", "1", "2", "3"])      # all four cameras (Trolli, Dec 16)
+                sh = next((s for s in rs.SHOTS if s["id"] == p["id"]), {})
+                four = not (sh.get("extra", {}).get("low") or sh.get("extra", {}).get("upper") is False)
+                want = list("0123") if four else ["0", "3"]       # lap/low takes: lower cameras only (Dec 17)
+                self.assertEqual(sorted(p["frames"]), want, p["id"])
                 secs = (p["end_timestamp_ns"] - p["start_timestamp_ns"]) / 1e9
                 for n in ("0", "3") if "script" not in next((s for s in rs.SHOTS if s["id"] == p["id"]), {}) else ():
                     self.assertTrue(11 <= p["frames"][n] / secs <= 19, (p["frames"], secs))   # about 15 of 60 a second
                 shot = os.path.join(d, p["id"])
-                self.assertEqual(sorted(f for f in os.listdir(shot) if f.startswith("cam")), [f"cam{n}.raw" for n in "0123"])
+                self.assertEqual(sorted(f for f in os.listdir(shot) if f.startswith("cam")), [f"cam{n}.raw" for n in want])
         # the card was drawn for the phases, and the menu came back at the end
         cards = [c for c in self.panel.sent if c.startswith("card ")]
         self.assertGreater(len(cards), 5)
@@ -333,6 +336,20 @@ class Flow(unittest.TestCase):
         for p in man["poses"]:
             self.assertGreater(sum(p["frames"].values()), 0)
             self.assertFalse([f for f in os.listdir(os.path.join(dirs[0], p["id"])) if f.startswith("cam")])
+
+    def test_lap_takes_keep_the_lower_cameras_only(self):
+        """Trolli, Dec 17: the upper cameras never see a hand in the lap. Lap/low takes and no-hands stretches keep
+        the lower cameras (fake nodes 0 and 3); the no-hands shot at the start keeps all four."""
+        dirs = self.record(["6"], seconds="0.15")
+        man = json.load(open(os.path.join(dirs[0], "manifest.json")))
+        poses = {p["id"]: p for p in man["poses"]}
+        self.assertEqual(sorted(poses["ref"]["frames"]), ["0", "1", "2", "3"])
+        self.assertEqual(poses["ref"]["cameras"], "all")
+        for sid in ("r_lap_lift", "l_lap_lift"):
+            self.assertEqual(sorted(poses[sid]["frames"]), ["0", "3"], sid)
+            self.assertEqual(poses[sid]["cameras"], ["0", "3"])
+            self.assertTrue(poses[sid]["check_passed"], poses[sid]["checks"])
+            self.assertFalse([f for f in os.listdir(os.path.join(dirs[0], sid)) if f.startswith(("cam1", "cam2"))])
 
     def test_staged_sweeps_store_the_real_cue_times(self):
         dirs = self.record(["2"], seconds="0.15")
@@ -543,6 +560,16 @@ class Place(unittest.TestCase):
             self.assertEqual(labels["room:kitchentable"], "Kitchen table")
             self.assertIn("room_new", labels)
             self.assertEqual(handrec.room_slug("Anna's flat_2"), "annasflat2")   # never a "_" in a session name
+            st.set("rooms", ["Bedroom", "Living room", "Bedroom", "bed room"])     # as saved by 177b2c1 (Trolli, Dec 17)
+            app.place = "room1"                                  # an old place: the recorder run saves it as Bedroom
+            app.settings.set("rooms", [app.room_name(app.place)] + [r for r in app.rooms()
+                                                                     if handrec.room_slug(r) != "bedroom"])
+            self.assertEqual(app.rooms(), ["Bedroom", "Living room"])
+            app.place = "bedroom"
+            app.draw_screen()
+            ids = [b.id for b in app.buttons if b.id.startswith("room:")]
+            self.assertEqual(ids, ["room:bedroom", "room:livingroom"])       # each room once
+            self.assertEqual(sum(b.kind == "on" for b in app.buttons if b.id.startswith("room:")), 1)
             for sun, lamps, want in (("yes", "yes", "S"), ("yes", "no", "A"), ("no", "yes", "C"), ("no", "no", "D")):
                 click_id(app, "sun:" + sun)
                 click_id(app, "lamps:" + lamps)
@@ -878,7 +905,7 @@ class Voice(unittest.TestCase):
                         self.assertIn(s["text"], have, sid)
                     for t in rs.script_texts(s.get("script") or []):
                         self.assertIn(t, have, sid)
-        for t in (texts.START, texts.TURN, texts.ALL_DONE, texts.PAUSED, texts.BREAK, texts.STOPPED_DONE, rs.BRIEF_MAIN, rs.ANYTIME_HINT, rs.STOPPED_EARLY, rs.CAMERA_LOST,
+        for t in (texts.START, texts.ALL_DONE, texts.PAUSED, texts.BREAK, texts.STOPPED_DONE, rs.BRIEF_MAIN, rs.ANYTIME_HINT, rs.STOPPED_EARLY, rs.CAMERA_LOST,
                   rs.CAMERA_BACK, "Three.", "Two.", "One.", "Go.", "Check passed.", "Group done.",
                   "Once more, please."):
             self.assertIn(t, have)

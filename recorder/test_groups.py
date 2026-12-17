@@ -73,7 +73,7 @@ class Families(unittest.TestCase):
             for pos in ("sitting", "standing"):
                 if rs.group_available(g, pos):
                     self.assertLess(handrec.group_minutes(g, pos), 4, (g, pos))
-        self.assertEqual(keys, sorted(keys, key=lambda g: fams.index(rs.GROUP_FAMILY[g])))   # menu order = families
+        # the menu shows one family at a time, in GROUPS order (group 15 "No hands" came later, into General)
         self.assertEqual([rs.GROUP_FAMILY[g] for g in ("1", "2")], ["general", "general"])
         self.assertEqual(rs.SHORT_SET, ("1", "2", "3"))
         for g in rs.SHORT_SET:          # the quick session works sitting and standing
@@ -389,7 +389,7 @@ class ShowWhatComes(unittest.TestCase):
         self.assertIn("both_lap_pinch", names["3"])
         self.assertTrue({"both_lap_rest", "both_low_use"} <= set(names["5"]))
         self.assertTrue({"both_hang", "both_hands_up"} <= set(names["4"]))
-        self.assertEqual(rs.group_takes("1", "standing"), ["stand_palms"])
+        self.assertEqual(rs.group_takes("1", "standing"), ["stand_palms", "both_overhead"])   # over the head: everyone (Dec 17)
         self.assertEqual(rs.group_takes("3", "standing"), ["both_cross_right_first"])    # no lap taps standing
         self.assertTrue(rs.needs_rest(SHOTS["both_hands_up_1"]))          # arms up: rest between the parts
 
@@ -517,7 +517,7 @@ class Drawing(unittest.TestCase):
 
     def test_brief_and_other_text_cards_show_every_sentence(self):
         app = self.app
-        for phase, text in (("brief", rs.BRIEF), ("note", texts.TURN)):
+        for phase, text in (("brief", rs.BRIEF), ("note", texts.STILL_THERE)):
             app.draw_card(dict(group="1", shot="ref", total=6, index=1, phase=phase, text=text, since=990.0),
                           (1, 6), now=1000.0)
             self.assertFalse(app.card_cut, phase)

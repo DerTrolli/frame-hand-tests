@@ -282,6 +282,25 @@ HANDS_UP_MOVES = (("Both hands up. Above your head.",
                    "Hands down to your hips."))
 
 
+# Hands over the head, palms facing you (Trolli, Dec 17): only the upper cameras see them there, and nothing of it was
+# recorded yet. Short, one part, in every quick session (group 1), sitting or standing.
+OVERHEAD_MOVES = (("Both hands up. Above your head.",
+                   "Out to the sides. Still above your head.",
+                   "Back together, above your head.",
+                   "Lower your hands to the top edge of your view."),)
+
+# No hands at all, looking around the room (Trolli's list, Dec 17): pictures for the finder to learn "nothing here".
+# Lower cameras only (upper = room only). Timed cues, no staged dots: the hands stay behind the back.
+LOOK_CUES = ((2.0, "Look slowly to the left."), (9.0, "Now slowly to the right."), (17.0, "Look up at the ceiling."),
+             (24.0, "Down at the floor in front of you."), (31.0, "Look around the room, slowly."),
+             (50.0, "Back to the front. Hold still."))
+LOOK_INTRO = "No hands. Keep your hands behind your back. Move only your head. Follow the voice."
+LOOK_SHOTS = [(f"none_look_{k}", f"No hands ({k}/3)", 56, {}, None, LOOK_INTRO if k == 1 else "Next part. Hands stay "
+               "behind your back.", LOOK_CUES, {"motion": "look_around", "no_hands": True, "upper": False,
+                                                 "take": "none_look", "part": k, "parts": 3})
+              for k in (1, 2, 3)]
+
+
 def lap_lift_moves(hand):
     return (("Lift your hand slowly to chest height.",       # one part (shorter groups, Dec 16)
              "Up into the middle of your view.",
@@ -602,6 +621,8 @@ SWEEPS = [  # (id, title, seconds, hands, first, intro (spoken before the clip),
     *take("both_hands_up", "Hands up", BACKS, "right",
           staged_intro(7, "hands up. Backs of your hands facing you"), BACK, HANDS_UP_MOVES,
           {"motion": "sweep_hands_up"}),
+    *take("both_overhead", "Over your head", BOTH, "right", staged_intro(11, "hands over your head. Palms facing you"),
+          PALM, OVERHEAD_MOVES, {"motion": "sweep_overhead"}),
     *take("stand_palms", "Standing, palms", BOTH, "right", staged_intro(8, "standing. Palms facing you"), PALM,
           STAND_MOVES, {"motion": "sweep_square", "standing": True}),
     *take("both_sweep_pinch", "Pinch", BOTH, "left", staged_intro(9, "pinch. Thumb and index finger together. Palms facing you"),
@@ -648,6 +669,7 @@ def standing_twins():
 
 
 SWEEPS += standing_twins()
+SWEEPS += LOOK_SHOTS
 SWEEP_MIN_SEEN = 0.30   # a sweep passes "hand seen" when one slam camera sees a hand in 30% of its sampled frames
 
 
@@ -669,7 +691,7 @@ def needs_rest(shot):
     return bool(shot.get("extra", {}).get("rest"))
 
 
-REF = dict(id="ref", text="Hands down, out of view. Keep still.",
+REF = dict(id="ref", text="First, a few seconds with no hands in view.",     # script review Dec 17: "hands down" + "behind your back" were two poses
            hands={}, seconds=3, title="No hands", side_check=False, extra={})
 FIRST_SET = ("ref", "r_palm", "l_palm", "r_back", "l_back", "both_palms", "both_backs")
 # Groups for the in-headset app (recorder/handrec) and `run --group N`. Groups 1-5 are the short guest set (about 20
@@ -697,7 +719,7 @@ LEGACY_GROUPS = [
 # over the whole view, into the lap (standing: in front of the hips) and straight up (sweeps/PROTOCOL.md, Dec 16).
 # Group numbers 2-6 meant other groups before Dec 16; training goes by take ids, not group numbers.
 GROUPS = [       # small focused groups, 1-3 min each, picked by family (Trolli, Dec 16 18:10 CET; SMALL-GROUPS.md)
-    ("1", "Palms", ("quick_palms",)),
+    ("1", "Palms", ("quick_palms", "both_overhead")),
     ("2", "Backs", ("quick_backs",)),
     ("3", "Crossing, taps", ("both_cross_right_first", "both_lap_pinch")),
     ("4", "Arms hang, up", ("both_hang", "both_hands_up")),
@@ -711,9 +733,10 @@ GROUPS = [       # small focused groups, 1-3 min each, picked by family (Trolli,
     ("12", "Fists", ("both_sweep_fists",)),
     ("13", "Fingers", ("both_sweep_pinch", "both_shapes")),
     ("14", "Using hands", ("both_sweep_use",)),
+    ("15", "No hands", tuple(x[0] for x in LOOK_SHOTS)),       # general family, shown after group 4 (Trolli's list, Dec 17)
 ]
 FAMILIES = (("general", "General"), ("focus", "Focus"), ("shapes", "Hand shapes"))   # menu headings, in this order
-GROUP_FAMILY = {**{g: "general" for g in ("1", "2", "3", "4")}, **{g: "focus" for g in ("5", "6", "7", "8", "9", "10", "11")},
+GROUP_FAMILY = {**{g: "general" for g in ("1", "2", "3", "4", "15")}, **{g: "focus" for g in ("5", "6", "7", "8", "9", "10", "11")},
                 **{g: "shapes" for g in ("12", "13", "14")}}
 SHORT_SET = ("1", "2", "3")     # the quick session: palms, backs, crossing (with the lap taps when sitting)
 GUEST_ROLES = ("slam_left", "slam_right")   # the two lower cameras; the upper ones see the room and people
@@ -903,8 +926,8 @@ def check_shot(shot, counts, grids, ref, templates, ir, light, expect_cameras=2,
         # room lights on). It is stored per take (measured.ir), so the trainer can sort by it; never a failed take.
         res.append(("infrared", None, f"headset infrared light {'on' if ir > 0 else 'off'} ({ir}); "
                     f"lighting {light} usually has it {'on' if want_on else 'off'}"))
-    if shot["id"] == "ref" or ref is None:
-        res.append(("light", None, f"brightness {bright:.0f} of 255"))
+    if shot["id"] == "ref" or ref is None or shot.get("extra", {}).get("no_hands"):
+        res.append(("light", None, f"brightness {bright:.0f} of 255"))   # looking around: the picture changes, fine
         return res
     ref_b = mean([mean(g) for g in ref.values()])
     ratio = bright / max(ref_b, 1.0)
@@ -1191,7 +1214,7 @@ class Session:
     def announce(self):
         if self.i >= len(self.shots):
             self.phase = "finished"
-            self.say("That was the last shot. Thank you.")
+            print("   That was the last shot.", flush=True)     # "Group done." follows: one closing line (Dec 17)
             return "All shots done."
         s = self.shots[self.i]
         self.phase = "ready"
@@ -1293,8 +1316,26 @@ class Session:
         finally:
             lis.close_ask()
 
+    def cams_for(self, s):
+        """Node numbers to keep for this take, or None for all (Trolli, Dec 17): the upper cameras see a hand only from
+        about arm's length up, never in the lap, so lap/low takes and no-hands stretches keep the lower ones only."""
+        base, lower = getattr(self, "base_nodes", None), getattr(self, "lower_nodes", None)
+        ex = s.get("extra", {})
+        if base is None and lower and s["id"] != "ref" and (ex.get("low") or ex.get("upper") is False):
+            return list(lower)
+        return base
+
+    def use_cams(self, s):
+        nodes = self.cams_for(s)
+        lock = getattr(self.recv, "lock", None)
+        if lock is not None and hasattr(self.recv, "keep_nodes"):
+            with lock:          # frame rate state stays as it is; only which cameras are written changes
+                self.recv.keep_nodes = set(nodes) if nodes is not None else None
+        self.take_cams = nodes
+
     def record(self, auto=False):
         s = self.shots[self.i]
+        self.use_cams(s)
         pdir = os.path.join(self.sdir, s["id"])
         shutil.rmtree(pdir, ignore_errors=True)
         if continues(s):
@@ -1398,7 +1439,8 @@ class Session:
         frames = clip_frames(pdir, pairs=12 if is_sweep(s) else 4) if sum(res["counts"].values()) else {}
         grids = clip_grids(frames)
         checks = check_shot(s, res["counts"], grids, self.ref, self.templates, read_ir(), self.light,
-                            expect_cameras=self.expect_cameras or max(2, len(self.recv.nodes)),
+                            expect_cameras=(len(self.take_cams) if getattr(self, "take_cams", None)
+                                            else self.expect_cameras or max(2, len(self.recv.nodes))),
                             seen=seen_fraction(frames, self.ref) if is_sweep(s) else None,
                             min_fps=getattr(self, "min_fps", 20))
         write_preview(os.path.join(self.sdir, "preview", s["id"] + ".png"), frames)
@@ -1407,7 +1449,10 @@ class Session:
         self.last = dict(res=res, grids=grids, checks=checks, ok=ok)
         self.phase = "recorded"
         if ok and not more_follow(s):
-            self.say("Check passed.")
+            if auto:        # hands-free: a passed check is silent (script review, Dec 17: said after every take)
+                print("   Check passed.", flush=True)
+            else:
+                self.say("Check passed.")
         elif not auto:
             self.say("Please check this one.")
         lines = [f"Shot {s['id']}: {'CHECK PASSED' if ok else 'PLEASE CHECK'}"]
@@ -1458,6 +1503,7 @@ class Session:
             id=s["id"], instruction=s["text"], hand=hand, palm=palms.pop() if len(palms) == 1 else "mixed" if palms else "none",
             fingers={}, extra=dict(s["extra"], hands=s["hands"], seconds=s["seconds"], light=self.light),
             pose_set="shots", frames=res["counts"], total_frames=sum(res["counts"].values()),
+            cameras=[str(n) for n in self.take_cams] if getattr(self, "take_cams", None) else "all",
             dropped=res.get("dropped", {}), attempt=self.attempt + 1,
             start_timestamp_ns=res["start_ts_ns"], end_timestamp_ns=res["end_ts_ns"],
             checks=[dict(name=c[0], ok=c[1], text=c[2]) for c in L["checks"]], check_passed=L["ok"],
@@ -1529,9 +1575,9 @@ class Session:
                  and self.shots[self.i - 1]["id"] in self.kept)
         if tired:                       # Trolli (Dec 16): arms out and crossing are tiring: a break, then "yes"
             self.resting = True
+            if self.start_mode == "voice" and getattr(self, "listener", None):
+                self.speak(self.REST)   # first the rest, then what comes (script review Dec 17: it was the other way)
         self.status(self.announce())
-        if tired and self.start_mode == "voice" and getattr(self, "listener", None):
-            self.speak(self.REST)
         if not piece and self.start_mode == "voice" and getattr(self, "listener", None):
             w = self.ask_ready()
             self.resting = False
@@ -1608,8 +1654,8 @@ class Session:
         self.phase = "kept"
         self.i -= 1                     # status() shows the shot that was just kept
         self.status(f"{s['id']}: kept" + (f" with failed checks ({', '.join(sorted(failed))})" if failed else ""))
-        self.i += 1                     # no extra beep here: "Check passed." says it, and beeps mean steps (user)
-        sleep(0.8)
+        self.i += 1                     # no extra beep here: beeps mean steps (user)
+        sleep(1.6)                      # the "Saved" card stays readable (Trolli, Dec 17: cards went too fast)
         if self.no_hand_streak >= 2 and not self.keep_all:
             return "paused"
         return "finished" if self.i >= len(self.shots) else "next"
@@ -1711,7 +1757,7 @@ SWAP_FIRST = {"both_cross_right_first": "both_cross_left_first", "both_cross_lef
 GROUP_POSTURE = {"4": "standing", "5": "sitting", "6": "sitting"}
 # Standing, palms are the standing twin and crossing runs without the lap taps (research thread, Dec 16); every take
 # with a lap stop becomes its "_st" twin (in front of the hips) in group_takes.
-STANDING_TAKES = {"1": ("stand_palms",), "3": ("both_cross_right_first",)}
+STANDING_TAKES = {"1": ("stand_palms", "both_overhead"), "3": ("both_cross_right_first",)}
 
 
 def group_available(key, posture=None):
@@ -1907,6 +1953,8 @@ def run(args):
         sess = Session(sdir, args.light, shots, recv, comp, roles, quiet=args.quiet, tags=tags,
                        expect_cameras=len(nodes) if nodes else None, group=args.group)
         sess.read_pace = getattr(args, "read_pace", False)
+        sess.base_nodes = [int(n) for n in nodes] if nodes else None
+        sess.lower_nodes = [int(n) for n in guest_nodes(roles)] if args.guest else None
         sess.min_fps = {"lit15": 12, "lit30": 24}.get(frames, 20)
         sess.start_mode, sess.ready_timeout, sess.watch = args.start, args.ready_timeout, nodes
         if args.start == "voice":
