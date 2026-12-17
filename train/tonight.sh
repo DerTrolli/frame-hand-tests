@@ -31,7 +31,7 @@ Q=${Q:-$HOME/handtrain/labelq}
 O=${O:-$HOME/handtrain/overnight}
 TODAY=${TODAY:-20261217}
 DEC16=${DEC16:-20261216}                          # name text of the earlier sessions that train in C4A
-HOLDOUTS=${HOLDOUTS:-"p2:_p2_ livingroom:livingroom"}   # name:session-name-text, add dark:<text> when that session exists
+HOLDOUTS=${HOLDOUTS:-"p2:_p2_ darkbed:203303,203827,204255"}   # name:session-name-text, add dark:<text> when that session exists
 SEEDS=${SEEDS:-"1 2 3"}
 NEED_GB=${NEED_GB:-14}
 # Dry run (DRY=1, see tonight_dry.sh): no gate, no waiting for other jobs, no old caches, CPU, 1 epoch, scratch folders.
@@ -45,7 +45,7 @@ mkdir -p "$O/state" "$O/log"
 cd "$HERE" || exit 2
 say() { echo "$(date '+%m-%d %H:%M') $*" | tee -a "$O/progress.txt"; }
 low() { nice -n 19 ionice -c3 "$@"; }
-hold() { [ -n "$1" ] && echo "--holdout $1"; }   # empty text = no holdout (dry run)
+hold() { [ -n "$1" ] && echo "--holdout ${1//,/ }"; }   # name:text1,text2 = several session texts   # empty text = no holdout (dry run)
 
 need() {
     [ "$DRY" = 1 ] && return 0
