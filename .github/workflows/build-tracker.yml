@@ -19,6 +19,11 @@ jobs:
           for p in umeframe/patches/*.patch; do git -C ume apply --index "$PWD/$p"; done
       - name: Tools
         run: sudo apt-get update && sudo apt-get install -y cmake g++ patchelf file git libfreetype-dev libegl-dev
+      - name: Finder test data (patch 0007; made-up pictures and a tiny made-up model)
+        run: |
+          python3 -m pip install --quiet numpy opencv-python-headless onnx onnxruntime
+          python3 umeframe/finder/gen_testdata.py
+          mkdir -p ume/tests/data/finder && cp umeframe/finder/testdata/* ume/tests/data/finder/
       - uses: actions/cache@v4
         id: ort-cache
         with: { path: ort, key: "ort-aarch64-${{ env.ORT_VERSION }}" }
@@ -37,13 +42,20 @@ jobs:
           cmake -S ume -B build -DCMAKE_BUILD_TYPE=Release -DFHT_ONNXRUNTIME_DIR=$PWD/ort -DFHT_NCNN_DIR=$PWD/ncnn \
             -DFHT_BUILD_STEAMVR_DRIVER=OFF | tee cmake.log
           grep -q "model backends: ncnn" cmake.log
-          cmake --build build -j$(nproc) --target fht-trackerd fht_tests
+          cmake --build build -j$(nproc) --target fht-trackerd fht_tests fht_finder_tests fht_finder_model_tests fht_finder_bench
       - name: Tests
-        run: ./build/fht_tests
+        run: |
+          ./build/fht_tests
+          ./build/fht_finder_tests
+          ./build/fht_finder_model_tests
+          ./build/fht_finder_bench --model ume/tests/data/finder/tiny_finder.onnx --runs 20 --threads 1 --nice 0 --dump fb.bin
+          python3 umeframe/finder/check_model.py ume/tests/data/finder/tiny_finder.onnx --dump fb.bin
       - name: Package
         run: |
-          mkdir -p dist && cp build/fht-trackerd dist/
+          mkdir -p dist && cp build/fht-trackerd build/fht_finder_bench dist/
           patchelf --set-rpath '$ORIGIN:$ORIGIN/../onnxruntime/lib' dist/fht-trackerd
+          patchelf --set-rpath '$ORIGIN:$ORIGIN/../onnxruntime/lib' dist/fht_finder_bench
+          (cd dist && sha256sum fht-trackerd fht_finder_bench > SHA256SUMS)
           cp umeframe/UPSTREAM dist/ && git rev-parse --short HEAD > dist/PATCHES_REV
           file dist/fht-trackerd
       - uses: actions/upload-artifact@v4
