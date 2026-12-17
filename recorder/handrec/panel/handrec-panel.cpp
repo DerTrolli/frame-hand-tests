@@ -2,7 +2,7 @@
 //   - the dashboard tab "Trolli Tools" (menus; clicked with the hand laser while the tracker runs),
 //   - a floating card in front of the head (the current shot while recording, when there is no hand laser).
 // The app draws every picture as a PNG and sends one command per line on stdin; this helper answers on stdout.
-//   stdin:  menu <png> | card <png> | card-hide | place | distance <m> | keyboard <pN> [name] | open | keepawake on|off | quit
+//   stdin:  menu <png> | card <png> | card-hide | place | distance <m> | keyboard <pN|room> [name] | open | keepawake on|off | quit
 //   stdout: ready | click <x> <y> (pixels, origin top left) | dashboard 1|0 | worn 1|0 | standby 1|0 |
 //           activity <0-4> | moving | keepawake <seconds before> <seconds now> | card <shown 0|1> <degrees from gaze, -1> |
 //           error ... | bye
@@ -390,14 +390,15 @@ int main(int argc, char** argv) {
                 placer.placed = false;                       // the next card starts in front of the head again
                 for (auto h : cards) ov->HideOverlay(h);
             } else if (c.verb == "keyboard" && !c.arg.empty()) {
-                // "keyboard <pN> [current name]": SteamVR's keyboard for a person's name; answer "name <pN> <text>".
+                // "keyboard <pN|room> [current name]": SteamVR's keyboard for a person's or room's name; answer
+                // "name <pN|room> <text>".
                 const size_t sp = c.arg.find(' ');
                 kb_person = c.arg.substr(0, sp);
                 const std::string cur = sp == std::string::npos ? "" : c.arg.substr(sp + 1);
                 kb_cur = cur;
                 const vr::EVROverlayError ke = ov->ShowKeyboardForOverlay(
                     dash, vr::k_EGamepadTextInputModeNormal, vr::k_EGamepadTextInputLineModeSingleLine,
-                    vr::KeyboardFlag_Modal, "Name for this person", 20, cur.c_str(), 0);
+                    vr::KeyboardFlag_Modal, kb_person == "room" ? "Name of this room" : "Name for this person", 20, cur.c_str(), 0);
                 if (ke != vr::VROverlayError_None) say("error keyboard: %s", ov->GetOverlayErrorNameFromEnum(ke));
                 else say("keyboard shown %s", kb_person.c_str());
             } else if (c.verb == "distance" && !c.arg.empty()) {

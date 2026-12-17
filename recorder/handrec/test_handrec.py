@@ -216,14 +216,12 @@ class Flow(unittest.TestCase):
         self.assertEqual(a.screen, "person")
         click_id(a, "person:p3")
         self.assertEqual((a.screen, a.person), ("place", "p3"))
-        click_id(a, "consent")
-        self.assertEqual(a.screen, "place")                     # no room picked yet
-        click_id(a, "room:new")
+        self.assertEqual(a.place, "bedroom")                    # the room used last is already picked
         click_id(a, "sun:no")
         click_id(a, "consent")
         self.assertEqual(a.screen, "place")                     # the room lights question is not answered yet
         click_id(a, "lamps:no")
-        self.assertEqual((a.place, a.light), ("room1", "D"))    # first room ever; no sun, no lights = dark
+        self.assertEqual((a.place, a.light), ("bedroom", "D"))  # no sun, no lights = dark
         click_id(a, "pos:standing")
         click_id(a, "consent")
         self.assertEqual(a.screen, "consent")
@@ -264,7 +262,7 @@ class Flow(unittest.TestCase):
         threading.Thread(target=feed, daemon=True).start()
         try:
             a = self.app
-            a.person, a.place, a.light = "p2", "room1", "C"
+            a.person, a.place, a.light = "p2", "livingroom", "C"
             a.consent = dict(version=1, text=texts.CONSENT, person="p2", agreed_at="now", how="test")
             a.selected = set(groups)
             a.screen = "groups"
@@ -296,7 +294,8 @@ class Flow(unittest.TestCase):
         for d in dirs:
             man = json.load(open(os.path.join(d, "manifest.json")))
             self.assertEqual(man["person"], "p2")
-            self.assertEqual(man["place"], "room1")
+            self.assertEqual(man["place"], "livingroom")
+            self.assertIn("_C_p2_livingroom_g", os.path.basename(d))   # date_time_light_person_room_gN: training parses it
             self.assertEqual(man["position"], "sitting")
             self.assertEqual(man["capture"], dict(cameras="all", frames="lit15", mode="guest"))   # all four cameras for everyone (Trolli, Dec 16)
             self.assertEqual(man["consent"]["person"], "p2")
@@ -513,22 +512,37 @@ class Mode(unittest.TestCase):
 
 
 class Place(unittest.TestCase):
-    def test_rooms_are_counted_and_light_is_two_questions(self):
+    def test_named_rooms_and_light_is_two_questions(self):
+        """Trolli, Dec 17: rooms by name (one tap for rooms used before, New room = type a short name), not numbers."""
         with tempfile.TemporaryDirectory() as td:
             st = handrec.Settings(os.path.join(td, "s.json"))
-            st.set("room", 3)
-            app = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False, settings=st,
+            st.set("room", 1)                                    # an old settings file: everything so far = bedroom
+            panel = handrec.FakePanel()
+            app = handrec.App(handrec.Assets(ASSETS), panel, td, voice=False, settings=st,
                               mode=handrec.FakeMode(), tracker_on=True)
             app.new_visit()
             app.person = "p1"
             app.go("place")
-            self.assertEqual(app.place, "room3")                  # same room as last time by default
-            click_id(app, "room:new")
-            self.assertEqual(app.place, "room4")
-            click_id(app, "room:new")
-            self.assertEqual(app.place, "room4")                  # only one new room per visit
-            click_id(app, "room:same")
-            self.assertEqual(app.place, "room3")
+            self.assertEqual(app.place, "bedroom")
+            self.assertEqual(app.room_name("room1"), "Bedroom")  # old session names
+            click_id(app, "room:livingroom")
+            self.assertEqual(app.place, "livingroom")
+            self.assertIn("Living room", app.who())
+            click_id(app, "room_new")
+            self.assertTrue(any(x.startswith("keyboard room") for x in panel.sent))
+            app.handle(["name", "room", "Kitchen", "table"])
+            self.assertEqual(app.place, "kitchentable")
+            self.assertEqual(st["rooms"][0], "Kitchen table")
+            app.handle(["name", "room", "living", "ROOM"])      # typed again: the same room, not a second one
+            self.assertEqual(app.place, "livingroom")
+            self.assertEqual(len(st["rooms"]), 3)
+            app.handle(["name", "room", "!!"])                   # nothing usable: nothing changes
+            self.assertEqual((app.place, len(st["rooms"])), ("livingroom", 3))
+            app.draw_screen()
+            labels = {b.id: b.label for b in app.buttons}
+            self.assertEqual(labels["room:kitchentable"], "Kitchen table")
+            self.assertIn("room_new", labels)
+            self.assertEqual(handrec.room_slug("Anna's flat_2"), "annasflat2")   # never a "_" in a session name
             for sun, lamps, want in (("yes", "yes", "S"), ("yes", "no", "A"), ("no", "yes", "C"), ("no", "no", "D")):
                 click_id(app, "sun:" + sun)
                 click_id(app, "lamps:" + lamps)

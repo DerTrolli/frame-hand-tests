@@ -67,7 +67,7 @@ PROMPT_S = 6.0                                               # per shot on top o
 
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
-    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, keepawake=True, card="near", names={}, consented={}, upper=True,
+    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, consented={}, upper=True,
                     compress=True, delete_raw=False)   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
@@ -154,6 +154,12 @@ def group_minutes(g, posture=None):
 
 def group_gb(g):
     return group_seconds(g) * BYTES_PER_S / 1e9
+
+
+def room_slug(name):
+    """The room in the session folder name: lower case letters and digits only ("Living room" -> "livingroom"), so
+    the name's "_" fields stay as they are for training."""
+    return re.sub(r"[^a-z0-9]", "", (name or "").lower())[:20]
 
 
 def has_frames(d):
@@ -495,9 +501,8 @@ class App:
         self.person, self.place, self.light, self.position = None, None, "C", "sitting"
         self.naming = False
         self.sun = self.lamps = None       # the two light questions, unanswered until pressed
-        last = int(self.settings["room"] or 0)
-        self.room_n = last or 1
-        self.place = f"room{self.room_n}"
+        rooms = self.rooms()
+        self.place = room_slug(rooms[0]) if rooms else None     # the room used last, one tap to change
         self.selected = set(rs.SHORT_SET)   # the quick session; focus groups are marked and one tap away
         self.consent = None
         self.briefed = False              # the rules for every take are said once per visit, before the first take
@@ -574,7 +579,7 @@ class App:
 
     def who(self):
         bits = [self.person and ((self.settings["names"] or {}).get(self.person) or
-                                 f"Person {self.person[1:]}"), self.place and self.place.replace("room", "Room "),
+                                 f"Person {self.person[1:]}"), self.place and self.room_name(self.place),
                 dict(LIGHTS).get(self.light), self.position]
         return " · ".join(b for b in bits if b)
 
@@ -703,17 +708,19 @@ class App:
     def screen_place(self, cv):
         y = self.header(cv, "Where are you?", self.who().split(" · ")[0] + ". A few quick questions about the room.")
         out = []
-        last = int(self.settings["room"] or 0)
-        cv.text(self.a.font("dim"), 60, y, "Room")
-        if last:
-            same, new = f"room{last}", f"room{last + 1}"
-            for (bid, x, yy, w, h), (lab, sub, val) in zip(row(["room:same", "room:new"], 60, y + 34, 1160, 90),
-                                                         (("Same room", f"as last time (Room {last})", same),
-                                                          ("New room", f"becomes Room {last + 1}", new))):
-                out.append((bid, x, yy, w, h, lab, sub, "on" if self.place == val else "normal"))
-        else:
-            out.append(("room:new", 60, y + 34, 560, 90, "This room", "becomes Room 1",
-                        "on" if self.place == "room1" else "normal"))
+        typing = getattr(self, "kb_for", None) == "room"
+        cv.text(self.a.font("dim"), 60, y, "Type the room's name, then press Done or Enter." if typing else
+                "Room  ·  tap the room you are in, or add a new one")     # named rooms (Trolli, Dec 17), not numbers
+        rooms = self.rooms()[:4]
+        cols = row([f"room:{room_slug(r)}" for r in rooms] + ["room_new"], 60, y + 34, 1160, 90, gap=16)
+        for (bid, x, yy, w, h), name in zip(cols, rooms + [None]):
+            if name is None:
+                out.append((bid, x, yy, w, h, "New room", "type its name", "on" if typing else "normal"))
+            else:
+                f, label = self.a.font("btn"), name
+                while f.width(label) > w - 24 and len(label) > 4:     # measured, not guessed
+                    label = label[:-2].rstrip() + "."
+                out.append((bid, x, yy, w, h, label, "", "on" if self.place == room_slug(name) else "normal"))
         y += 145
         for key, q, val in (("sun", "Is there sunlight in the room?", self.sun),
                             ("lamps", "Are the room lights on?", self.lamps)):
@@ -727,6 +734,16 @@ class App:
             out.append((bid, x, yy, w, h, bid[4:].capitalize(), "", "on" if bid[4:] == self.position else "normal"))
         out.append(("consent", 920, 680, 300, 90, "Next", "", "on" if self.place_ready() else "normal"))
         return out
+
+    def rooms(self):
+        """Room names, the one used last first. Old settings counted rooms ("room": 1): everything recorded so far
+        was in the bedroom (Trolli, Dec 17), so room1 is the Bedroom."""
+        return [r for r in (self.settings["rooms"] or []) if room_slug(r)]
+
+    def room_name(self, slug):
+        if slug == "room1":
+            return "Bedroom"
+        return next((r for r in self.rooms() if room_slug(r) == slug), slug)
 
     def place_ready(self):
         return bool(self.place) and self.sun is not None and self.lamps is not None
@@ -1454,8 +1471,11 @@ class App:
             else:
                 self.go("person")
         elif kind == "room":
-            last = int(self.settings["room"] or 0)
-            self.place = f"room{last if arg == 'same' and last else last + 1}"
+            self.place = arg
+            self.show()
+        elif bid == "room_new":
+            self.kb_for = "room"                # SteamVR's keyboard; the answer is "name room <text>"
+            self.panel.send("keyboard room")
             self.show()
         elif kind in ("sun", "lamps"):
             setattr(self, kind, arg == "yes")
@@ -1611,8 +1631,9 @@ class App:
         self.turned = False
         consent_file = os.path.join(self.rt, f"consent-{self.person}.json")
         json.dump(self.consent, open(consent_file, "w"), indent=1)
-        if self.place and self.place.startswith("room") and self.place[4:].isdigit():
-            self.settings.set("room", int(self.place[4:]))
+        if self.place:                          # the room used last comes first next time
+            name = self.room_name(self.place)
+            self.settings.set("rooms", [name] + [r for r in self.rooms() if room_slug(r) != self.place])
         self.panel.send("hide-dashboard")      # the card floats free (Trolli: the Steam menu stayed open on top)
         self.pre_listen()                       # "stop" counts from now on, also before the recorder runs
         self.say(texts.START)
@@ -1842,6 +1863,16 @@ class App:
             if ev[1] != "shown":
                 self.kb_for = None
                 self.show()
+        elif ev[0] == "name" and len(ev) >= 2 and ev[1] == "room":
+            self.kb_for = None
+            text = " ".join(ev[2:]).strip()[:20]
+            if text and room_slug(text):
+                old = {room_slug(r): r for r in self.rooms()}
+                self.place = room_slug(text)    # a name typed again (any case or spacing) is the same room
+                if self.place not in old:
+                    self.settings.set("rooms", [text] + self.rooms())
+                log(f"room: {self.place}")
+            self.show()
         elif ev[0] == "name" and len(ev) >= 2 and ev[1] in PERSONS:
             self.kb_for = None
             names = dict(self.settings["names"] or {})
@@ -1993,8 +2024,8 @@ def self_test(app, dwell=0.0, say=print):
     def setup(screen):
         screen, _, app.family = screen.partition(":")      # "groups:focus" = the Focus family's tick list
         app.family = app.family or None
-        app.screen, app.person, app.place, app.light = screen, "p1", "room1", "C"
-        app.sun, app.lamps, app.naming = False, True, False
+        app.screen, app.person, app.place, app.light = screen, "p1", "bedroom", "C"
+        app.sun, app.lamps, app.naming, app.kb_for = False, True, False, None
         app.consent = dict(version=texts.CONSENT_VERSION, text=texts.CONSENT, person="p1", agreed_at="test", how="test")
         app.selected = {"1"}
         app.tracker_on = True
@@ -2018,11 +2049,11 @@ def self_test(app, dwell=0.0, say=print):
             already = next(b.kind for b in app.buttons if b.id == bid) == "on"   # pressing what is already chosen
             before = (app.screen, app.mode(), json.dumps(app.settings.v, sort_keys=True), sorted(app.selected),
                       app.person, app.place, app.light, app.position, app.naming, getattr(app, "group_note", None),
-                      getattr(app, "family", None))
+                      getattr(app, "family", None), getattr(app, "kb_for", None))
             app.handle(["click", str(cx), str(cy)])
             after = (app.screen, app.mode(), json.dumps(app.settings.v, sort_keys=True), sorted(app.selected),
                      app.person, app.place, app.light, app.position, app.naming, getattr(app, "group_note", None),
-                     getattr(app, "family", None))
+                     getattr(app, "family", None), getattr(app, "kb_for", None))
             pic = app.panel.sent[-1] if app.panel.sent else ""
             problems = []
             if not pic.startswith("menu ") or pic == before_pic:
