@@ -1096,9 +1096,13 @@ class Session:
     DARK_CHECKS = 3    # this many black looks in a row (one a second): cameras off
 
     def head_fault(self):
-        """SteamVR's head-tracking fault (headwatch.py), or None. A fault ends the run: takes so far are kept."""
+        """SteamVR's head-tracking fault (headwatch.py) now, or any seen since this run began (a 6 s IMU-only stretch
+        that recovered in an unpolled moment still ends the run: the person saw the world freeze), or None. A fault
+        ends the run: takes so far are kept."""
         head = getattr(self, "head", None)
-        return head.fault() if head is not None else None
+        if head is None:
+            return None
+        return head.fault() or head.tripped_since(getattr(self, "head_t0", 0.0))
 
     def cams_problem(self):
         """None while the cameras deliver, else why not: "closed", "no frames", "dark", "head tracking". Dec 15: in
@@ -1122,7 +1126,7 @@ class Session:
         self.say(CAMERA_LOST)
         t0 = time.time()
         while time.time() - t0 < limit:
-            if self.recv.closed.is_set():
+            if self.recv.closed.is_set() or self.head_fault():     # head tracking: run() ends the run
                 return False
             if not self.cams_problem():
                 s = self.shots[self.i] if self.i < len(self.shots) else None
@@ -2005,12 +2009,22 @@ def run(args):
         head = headwatch.HeadWatch(journalctl=os.environ.get("FHT_HEADWATCH_JOURNALCTL"),
                                    since=float(since) if since else None,
                                    log=lambda m: print(m, file=sys.stderr, flush=True)).start()
-        head.ready.wait(HEAD_READY_S)   # XRService's log since it started: a broken one must not be recorded on
+        if not head.ready.wait(HEAD_READY_S):   # XRService's log since it started: a broken one must not be recorded on
+            print("warning: head tracking: the earlier log is still being read; a fault found there stops the run",
+                  file=sys.stderr, flush=True)
+        if not head.available():
+            print("warning: head tracking watch off (the journal can't be read)", file=sys.stderr, flush=True)
         if head.fault():                # broken (or on IMU only right now): nothing is recorded
             print(f"ERROR: head tracking: {headwatch.MESSAGES[head.fault()]} Nothing recorded.", file=sys.stderr)
             head.stop()
             if comp.is_alive():
                 comp.finish()
+            for p in (ctl, os.path.join(root, "latest") if not args.out else None):
+                try:
+                    if p and (p == ctl or os.path.realpath(p) == os.path.realpath(sdir)):
+                        os.unlink(p)
+                except OSError:
+                    pass
             if not any("frames.csv" in f for _, _, f in os.walk(sdir)):
                 shutil.rmtree(sdir, ignore_errors=True)    # nothing was recorded: no empty session folder
             return 4
@@ -2032,7 +2046,7 @@ def run(args):
         sess = Session(sdir, args.light, shots, recv, comp, roles, quiet=args.quiet, tags=tags,
                        expect_cameras=len(nodes) if nodes else None, group=args.group)
         sess.read_pace = getattr(args, "read_pace", False)
-        sess.head = head
+        sess.head, sess.head_t0 = head, time.time()
         sess.base_nodes = [int(n) for n in nodes] if nodes else None
         sess.lower_nodes = [int(n) for n in guest_nodes(roles)] if args.guest else None
         sess.min_fps = {"lit15": 12, "lit30": 24}.get(frames, 20)
@@ -2083,6 +2097,8 @@ def run(args):
                 continue                # the check at the top of the loop ends the run
             if r == "camera":
                 if not sess.wait_cameras():
+                    if sess.head_fault():
+                        continue        # the check at the top of the loop ends the run (head tracking, rc 4)
                     outcome, rc = "camera lost", 1
                     sess.say("The cameras did not come back. The recording stops here. What was recorded is kept.")
                     break

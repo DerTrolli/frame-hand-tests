@@ -192,6 +192,24 @@ def watch(follow=None, backlog=None, env=None, since=1.0, clock=time.time):
                 os.environ[k] = v
 
 
+class WaitCameras(unittest.TestCase):
+    def test_head_fault_ends_the_camera_wait_at_once(self):
+        class Recv:
+            closed = threading.Event()
+            last_frame_t = time.monotonic() - 10
+        class Head:
+            def fault(self):
+                return "cvp"
+            def tripped_since(self, t0):
+                return "cvp"
+        sess = rs.Session(tempfile.mkdtemp(), "C", [rs.SHOTS[0]], Recv(), None, {}, quiet=True)
+        sess.say = lambda t: None
+        sess.head = Head()
+        t = time.time()
+        self.assertFalse(sess.wait_cameras(limit=30, sleep=lambda d: time.sleep(0.01)))
+        self.assertLess(time.time() - t, 2)
+
+
 class Journal(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.mkdtemp()
@@ -304,6 +322,18 @@ class Recorder(unittest.TestCase):
             self.assertIn(rs.HEAD_LOST, p.stderr + p.stdout)
             for r in man.get("rejected", []):                                # a cut take is set aside, not lost
                 self.assertEqual(r["why"], "camera: head tracking")
+
+    def test_loss_that_recovers_still_ends_the_run(self):
+        """6 s on IMU only, back before the next check: the person saw the world freeze, so the run ends anyway."""
+        with tempfile.TemporaryDirectory() as td:
+            follow = os.path.join(td, "follow")
+            open(follow, "w").write("+3.0 SLAMConsole: [IMUFallback] Enabled, type: DIPr\n"
+                                    "+9.5 SLAMConsole: [IMUFallback] Disabled\n")
+            p, out = self.run_rec(td, dict(FAKE_JOURNAL_FOLLOW=follow), only="ref,r_palm,l_palm,r_back,l_back")
+            self.assertEqual(p.returncode, 4, p.stdout[-2000:] + p.stderr[-2000:])
+            man = json.load(open(os.path.join(out, "manifest.json")))
+            self.assertEqual(man["outcome"], "head tracking")
+            self.assertEqual([f for _, f in man["head_tracking"]["tripped"]], ["lost"])
 
     def test_broken_xrservice_records_nothing(self):
         with tempfile.TemporaryDirectory() as td:

@@ -1885,7 +1885,8 @@ class App:
             man = json.load(open(os.path.join(out, "manifest.json")))
         except (OSError, ValueError):
             try:
-                tail = open(os.path.join(self.rt, "recorder.log")).read()[-2000:]
+                tail = open(os.path.join(self.rt, "recorder.log")).read()[-20000:]
+                tail = tail[tail.rfind("recorder start:"):] if "recorder start:" in tail else tail   # this run only
             except OSError:
                 tail = ""
             why = ("cameras off" if "no camera connection" in tail else

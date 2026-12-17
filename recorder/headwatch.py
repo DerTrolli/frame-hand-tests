@@ -44,7 +44,7 @@ _RULES = (
 MESSAGES = {
     "cvp": "SteamVR's head tracking stopped working (its vision chip stopped answering). Restart SteamVR.",
     "backlog": "SteamVR's head tracking fell behind and is not catching up. Restart SteamVR.",
-    "lost": "SteamVR lost head tracking (IMU only).",
+    "lost": "SteamVR lost head tracking (IMU only). If it does not come back, restart SteamVR.",
     "unstable": "SteamVR's head tracking keeps dropping out. Restart SteamVR.",
 }
 
@@ -84,8 +84,9 @@ class Health:
             self.tripped.append((t, fault))
 
     def feed(self, kind, t):
-        if kind == "xr_start":         # a new XRService: a fresh CVP, a fresh start
+        if kind == "xr_start":         # a new XRService: a fresh CVP, a fresh start (its first moments are a wake-up)
             self.reset()
+            self.wake_t = t
         elif kind == "cvp_timeout":
             self._trip(t, "cvp")
         elif kind == "kf_full":
@@ -161,6 +162,7 @@ class HeadWatch:
     """Follows XRService's journal lines on a thread and keeps a Health. fault() is safe to call from any thread."""
     BACKLOG_TIMEOUT_S = 15.0
     UNFILTERED_S = 1800.0
+    LOOKBACK_S = 86400.0
 
     def __init__(self, journalctl=None, on_fault=None, clock=time.time, log=None, since=None):
         self.journalctl = journalctl or shutil.which("journalctl")
@@ -201,10 +203,9 @@ class HeadWatch:
         isn't "lost" an hour on); None = now."""
         with self.lock:
             f = self.health.fault(self.clock() if t is None else t)
-        if not f:
-            self._told = None
-        elif f != self._told:
+            new = bool(f) and f != self._told
             self._told = f
+        if new:
             self.log(f"head tracking: {f}: {MESSAGES[f]}")
             if self.on_fault:
                 try:
@@ -215,6 +216,11 @@ class HeadWatch:
     def fault(self):
         with self.lock:
             return self.health.fault(self.clock())
+
+    def tripped_since(self, t0):
+        """The first fault seen at or after t0 (Unix seconds), even if it has cleared since, or None."""
+        with self.lock:
+            return next((f for t, f in self.health.tripped if t >= t0), None)
 
     def summary(self):
         with self.lock:
@@ -249,6 +255,8 @@ class HeadWatch:
             return self
         now = self.clock()
         since = self.since if self.since is not None else xrservice_start_epoch()
+        if since is not None and self.since is None:
+            since = max(since, now - self.LOOKBACK_S)   # a long-running XRService: the last day is enough
         try:
             self.proc = subprocess.Popen(self._cmd(["-f", "--since", f"@{now:.0f}"]), stdout=subprocess.PIPE,
                                          stderr=subprocess.PIPE, text=True, bufsize=1)
@@ -265,14 +273,20 @@ class HeadWatch:
             err = self.proc.stderr.read() if self.proc.stderr else ""
             if "pattern" in err.lower() and not self.stopping:        # journalctl without -g: follow unfiltered instead
                 try:
-                    self.proc = subprocess.Popen(self._cmd(["-f", "--since", f"@{now:.0f}"], grep=False),
-                                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+                    with self.lock:
+                        if self.stopping:
+                            return
+                        self.proc = subprocess.Popen(self._cmd(["-f", "--since", f"@{now:.0f}"], grep=False),
+                                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                                     bufsize=1)
                     for line in self.proc.stdout:
+                        self.ready.wait(self.BACKLOG_TIMEOUT_S + 5)
                         self._feed_line(line)
                 except OSError:
                     pass
             if not self.stopping:
                 self.ok = False         # the journal stopped: the watch can't see anything any more
+                self.log("head tracking watch stopped: the journal can't be read (" + err.strip()[:160] + ")")
 
         def backlog():
             if since is not None:
@@ -289,15 +303,18 @@ class HeadWatch:
         self._check()
 
     def stop(self):
-        self.stopping = True
-        if self.proc and self.proc.poll() is None:
+        with self.lock:
+            self.stopping = True
+            proc = self.proc
+        if proc and proc.poll() is None:
             try:
-                self.proc.terminate()
-                self.proc.wait(timeout=2)
+                proc.terminate()
+                proc.wait(timeout=2)
             except (OSError, subprocess.TimeoutExpired):
                 try:
-                    self.proc.kill()
-                except OSError:
+                    proc.kill()
+                    proc.wait(timeout=2)
+                except (OSError, subprocess.TimeoutExpired):
                     pass
 
 
