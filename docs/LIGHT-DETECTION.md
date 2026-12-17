@@ -27,7 +27,7 @@ Ground truth is the app's light letter: S sunlight (3 sessions), A daylight with
 ## Draft detector (a hypothesis fitted by eye on this room, not validated)
 Left camera, brighter frame of a pair: **natural** = saturated blob >= 0.75% of the picture with centre 25-45% down, **or** noise < 4.5.
 **Artificial** = saturated blob >= 0.3% in the top 15% of the picture. Result on the 28 sessions (`light_analyze.py`): all 7 natural sessions flagged natural,
-0 of 21 C sessions flagged natural, 24 of 28 flagged artificial correctly or at least plausibly (the 3 unflagged and 1 odd C sessions are the dusk/midday/p0 ones). The thresholds were
+0 of 21 C sessions flagged natural, 18 of 21 C sessions flagged artificial (the 3 missed are 232002, 115229 and 160521: p0's seat, midday and dusk), 0 of 7 natural flagged artificial. The thresholds were
 chosen after looking at the same sessions, so expect worse on another room, other seat or hair/clothing change.
 
 ## What still must be asked
