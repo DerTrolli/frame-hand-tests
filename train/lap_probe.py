@@ -77,7 +77,7 @@ def filtered_share(per_frame, n):
     return round(len(have) / max(1, n), 3), len(keep)
 
 
-def sheet_row(img, found, text, h_top=0.4, side=360):
+def sheet_row(img, found, text, h_top=0.0, side=360):
     import cv2
     o = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
     h, w = img.shape
@@ -105,6 +105,7 @@ def main(argv=None, det=None):
     ap.add_argument("--cameras", nargs="*", default=["slam"])
     ap.add_argument("--frames", type=int, default=30, help="frames per take and camera, evenly spread")
     ap.add_argument("--sheet-frames", type=int, default=4, help="frames per take and camera on the sheets")
+    ap.add_argument("--top", type=float, default=0.0, help="sheets show the picture from this height down (0 = whole picture)")
     ap.add_argument("--model", default="google/owlv2-large-patch14-ensemble")
     ap.add_argument("--device", default=None)
     a = ap.parse_args(argv)
@@ -143,7 +144,7 @@ def main(argv=None, det=None):
                     per[v].append(found[v])
                 results.append(dict(session=session, take=name, role=role, frame=i, found=found))
                 if k in {int(len(frames) * (q + 0.5) / a.sheet_frames) for q in range(a.sheet_frames)}:
-                    sheet.append(sheet_row(im, found, f"{session[9:]} {name} {role} #{i}"))
+                    sheet.append(sheet_row(im, found, f"{session[9:]} {name} {role} #{i}", h_top=a.top))
             row = dict(session=session, take=name, role=role, frames=len(frames),
                        mean=round(float(np.mean([x["mean"] for x in nums])), 1), std=round(float(np.mean([x["std"] for x in nums])), 1),
                        dark=round(float(np.mean([x["dark"] for x in nums])), 3))
