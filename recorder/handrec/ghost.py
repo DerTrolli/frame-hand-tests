@@ -235,7 +235,10 @@ MAP = dict(
     lap_y=1.00,                       # from this y: the lap / in front of the hips; between view and lap: the belly
     lap=dict(down=0.55, fwd=0.32, xs=0.70),
     hips=dict(down=0.65, fwd=0.22, xs=0.70),
-    belly=dict(down=0.45, fwd=0.30, xs=0.70),
+    # "belly height, half an arm in front of you", like typing on a keyboard (Trolli, Dec 17: "in front of the belly"
+    # was too close; a keyboard is half an arm out, a little below chest height)
+    belly=dict(down=0.40, fwd=0.38, xs=0.70),
+    lap_depth=dict(forward=0.10, close=-0.08),   # "slide forward on your thighs" / "close to your body" (m)
     hang=dict(down=0.75, fwd=0.03, xs=1.30),
     above=dict(up=0.22, fwd=0.12, xs=0.80),
 )
@@ -322,13 +325,18 @@ def thumb_dir(q):
 FALLBACK_FACING = {"cameras": "palm", "away": "back", "sideways": "side", "down": "down", "in": "hang"}
 SENT = re.compile(r"(?<=[.!?])\s+")
 SCOPE = re.compile(r"(right|left|both) hands?\.?$")
+LEAD = re.compile(r"(right|left|both) hands?,\s*")        # "Right hand, tap ...": that sentence only
+TAP = re.compile(r"\btap|\btapping")
+# a tap is a movement, not a held shape: the pinch lasts while the steps say tap, then the hand is open again unless a
+# shape is named ("Palms down. Raise both hands" after the taps: flat hands, Trolli's lap feedback Dec 17)
 # the last hit in a sentence wins; (pattern, value)
-SHAPE_WORDS = ((r"\bfists?\b", "fist"), (r"pinch|tap thumb|thumb and index|tap your fingers", "pinch"), (r"\bpoint\b", "point"),
+SHAPE_WORDS = ((r"\bfists?\b", "fist"), (r"pinch|tap thumb|thumb and index|tap your fingers|keep tapping", "pinch"),
+               (r"\bpoint\b", "point"),
                (r"thumbs? up", "thumb_up"), (r"middle fingers?", "middle"), (r"open your hands?|open hands?|let go", "open"),
                (r"relaxed|fingers loose", "relaxed"))
 FACING_WORDS = ((r"palms? (?:still )?(?:facing|towards?|to) you\b", "palm"),
                 (r"backs?(?: of your hands?)? (?:still )?(?:facing|towards?|to) you\b", "back"),
-                (r"palms? down|backs? up", "down"), (r"palms? up", "up"), (r"palms? facing your legs", "hang"),
+                (r"palms? down|backs? up", "down"), (r"palms? up", "up"), (r"palms? (?:facing|to|towards?) your legs|\bhang\b|\bhanging\b", "hang"),
                 (r"fists? forward", "side"), (r"palms? (?:pressed )?together|palms? facing each other", "side_up"))
 # after the lap or hips the hands go back to where the take had them (the take's own facing); "Palms up" on the
 # thighs is said for the lap only
@@ -349,16 +357,26 @@ def words_to_hands(said, hands=None):
     shape = {s: "open" for s in SIDES}
     facing = {s: FALLBACK_FACING.get(hands.get(s), "palm") for s in SIDES}
     base = dict(facing)
+    tapping = {s: False for s in SIDES}
     for k, text in enumerate(said or ()):
         scope, named = SIDES, False
+        shaped = set()
         for sent in SENT.split((text or "").strip()):
             low = sent.lower().strip()
             m = SCOPE.match(low)
             if m:
                 scope = SIDES if m.group(1) == "both" else (m.group(1),)
                 continue
+            here = scope
+            m = LEAD.match(low)
+            if m:
+                here = SIDES if m.group(1) == "both" else (m.group(1),)
             sh, fc = _last(SHAPE_WORDS, low), _last(FACING_WORDS, low)
-            for s in scope:
+            for s in here:
+                if sh:
+                    shaped.add(s)
+                    tapping[s] = sh == "pinch" and bool(TAP.search(low))
+            for s in here:
                 if sh:
                     shape[s] = sh
                 if fc:
@@ -368,6 +386,9 @@ def words_to_hands(said, hands=None):
                 if fc is None and RESET_AFTER_LAP and RESET_WORDS.search(low):
                     facing[s] = base[s]
             named = named or bool(fc)
+        for s in SIDES:
+            if tapping[s] and s not in shaped:
+                shape[s], tapping[s] = "open", False
         if k == 0:
             base = dict(facing)
     return {s: (shape[s], facing[s]) for s in SIDES}
@@ -497,13 +518,37 @@ def hold_goals(shot):
     return {}
 
 
+DEPTH_WORDS = ((re.compile(r"forward on your thighs|away from your body"), "forward"),
+               (re.compile(r"close to your body|back towards your hips"), "close"))
+# steps that leave the hands where they are on the thighs (a slide forward or back stays until a new place is named)
+STAY = re.compile(r"(?:hold still|hands stay on your thighs|turn both palms (?:up|down)|palms? (?:up|down)|keep tapping|"
+                  r"make fists|(?:(?:right|left|both) hands?,? )?tap .*)\.?$")
+
+
+def lap_depth(said):
+    """Forward (+) or back (-) on the thighs in m, from the last step that slid the hands and every step since that
+    left them in place."""
+    for text in reversed(list(said or ())):
+        low = (text or "").lower().strip()
+        for rx, what in DEPTH_WORDS:
+            if rx.search(low):
+                return MAP["lap_depth"][what]
+        if not all(STAY.match(x.strip()) for x in SENT.split(low) if x.strip()):
+            return 0.0
+    return 0.0
+
+
 def goal_for(state, side, posture="sitting", said=None):
     """The goal of one hand for the effective card state (what the dots are drawn from), or None = hidden."""
     targets = state.get("targets") or {}
     if side in targets:
-        words = words_to_hands(said if said is not None else state.get("said") or said_of(state), state.get("hands"))
-        shape, facing = words[side]
-        return goal_at(side, shape, facing, targets[side], posture, palm_places(targets, posture)[side])
+        said = said if said is not None else state.get("said") or said_of(state)
+        shape, facing = words_to_hands(said, state.get("hands"))[side]
+        frame, palm = palm_places(targets, posture)[side]
+        y = float(targets[side][1])
+        if frame == "b" and posture != "standing" and MAP["lap_y"] <= y < MAP["hang_y"]:
+            palm = add(palm, (0.0, 0.0, -lap_depth(said)))     # the dots can't show forward/back on the thighs
+        return goal_at(side, shape, facing, targets[side], posture, (frame, palm))
     if (not targets and state.get("hands") and state.get("shot") in HOLD_SHOTS and state.get("phase") in HOLD_PHASES
             and not state.get("alert")):
         return hold_goals(state["shot"]).get(side)

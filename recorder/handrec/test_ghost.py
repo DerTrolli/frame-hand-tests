@@ -242,7 +242,7 @@ class Placement(unittest.TestCase):
         at([0.67, 1.06], "sitting", (0.17 * 0.7, -0.55, -0.32))
         at([0.33, 1.06], "sitting", (-0.17 * 0.7, -0.55, -0.32))
         at([0.5, 1.06], "standing", (0.0, -0.65, -0.22))
-        at([0.67, 0.98], "sitting", (0.17 * 0.7, -0.45, -0.30))
+        at([0.67, 0.98], "sitting", (0.17 * 0.7, -0.40, -0.38))      # keyboard: half an arm out (Trolli, Dec 17)
         at([0.67, 1.08], "standing", (0.17 * 1.3, -0.75, -0.03))
         at([0.67, -0.08], "sitting", (0.17 * 0.8, 0.22, -0.12))
         at([0.0, -0.08], "sitting", (-0.5 * 0.8, 0.22, -0.12))
@@ -316,6 +316,8 @@ class EveryStep(unittest.TestCase):
                             self.assertGreater(abs(got[0]), abs(gh.palm_place(side, t, posture)[1][0]), msg)
                             continue
                         self.assertEqual(goal.frame, fr, msg)
+                        if fr == "b" and gh.lap_depth(gh.said_of(st)):
+                            continue        # slid forward/back on the thighs (LowAndLapLines checks it)
                         # the same direction; only pulled in when the arm could not reach (the stretched top edge)
                         self.assertTrue(close(gh.unit(palm), gh.unit(want), 1e-6), msg)
                         self.assertLessEqual(gh.norm(palm), gh.norm(want) + 1e-9, msg)
@@ -345,7 +347,8 @@ class EveryStep(unittest.TestCase):
                             if all("up" not in s.lower() and "down" not in s.lower() for s in said[-1:]):
                                 self.assertLess(gh.dot(n, d), -0.5, (tid, text, said[-1]))
                         if badge in ("BACK", "BACKS") and "backs up" not in said[-1].lower() \
-                                and "palms up" not in said[-1].lower():
+                                and "palms up" not in said[-1].lower() \
+                                and gh.words_to_hands(said, st["hands"])[side][1] != "hang":     # arms hanging: palms in
                             self.assertGreater(gh.dot(n, d), 0.5, (tid, text, said[-1], badge))
 
     def test_goal_lines_have_the_panel_format(self):
@@ -377,7 +380,7 @@ class Words(unittest.TestCase):
         w = self.W(base + ["Right hand. Tap thumb and index finger."], {"left": "down", "right": "down"})
         self.assertEqual((w["right"][0], w["left"][0]), ("pinch", "open"))
         w = self.W(base + ["Right hand. Tap thumb and index finger.", "Left hand. Tap thumb and index finger."])
-        self.assertEqual((w["right"][0], w["left"][0]), ("pinch", "pinch"))
+        self.assertEqual((w["right"][0], w["left"][0]), ("open", "pinch"))     # a tap ends when the step moves on
         w = self.W(base + ["Left hand. Make fists.", "Both hands. Tap your fingers together."])
         self.assertEqual((w["right"][0], w["left"][0]), ("pinch", "pinch"))
         self.assertEqual(self.W(["Right hand in. Make a fist."])["left"][0], "fist")      # "Right hand in" is not a scope
@@ -506,7 +509,7 @@ class ReviewFixes(unittest.TestCase):
 
     def test_a_later_piece_keeps_the_shape_of_the_earlier_one(self):
         both = {"left": "cameras", "right": "cameras"}
-        for shot, shape in (("both_sweep_fists_2", "fist"), ("both_low_use_2", "pinch"), ("both_shapes_2", "point")):
+        for shot, shape in (("both_sweep_fists_2", "fist"), ("both_shapes_2", "point")):
             hands = gh.words_to_hands(gh.earlier_words(shot) + ["Next part."], both)
             self.assertEqual({hands[s][0] for s in gh.SIDES}, {shape}, shot)
         self.assertEqual(gh.earlier_words("both_sweep_fists"), [])             # a first piece has nothing before it
@@ -533,6 +536,73 @@ class ReviewFixes(unittest.TestCase):
                 f.write(b"# \xff\xfe look\nhand_model = solid\n")
             with mock.patch.dict(os.environ, {"FHT_HANDVIEW": os.path.join(td, "none"), "FHT_DRIVER_TXT": drv}):
                 self.assertTrue(gh.viewer_ok())
+
+
+class LowAndLapLines(unittest.TestCase):
+    """The Dec 17 rewrite of the low and lap lines (Trolli: palm, height and distance were unclear): the ghost shows
+    exactly what each step says (app thread d3cd3ac, script/LOW-LINES-DEC17.md)."""
+
+    def steps(self, tid, posture="sitting"):
+        sh = next(s for s in rs.SHOTS if s["id"] == tid)
+        says = [x[1] for x in sh["script"] if x[0] == "say"]
+        out = []
+        for k, t in enumerate(says):
+            st = dict(shot=tid, phase="recording", hands=sh["hands"], instruction=sh["text"], cues=says, cue=k,
+                      targets=sh["targets"][k], staged=True)
+            wh = gh.words_to_hands(gh.said_of(st), sh["hands"])
+            out.append((t, {s: (gh.goal_for(st, s, posture), wh[s]) for s in gh.SIDES if s in sh["targets"][k]}))
+        return out
+
+    def test_a_tap_is_a_movement_not_a_held_shape(self):
+        both = {"left": "down", "right": "down"}
+        w = gh.words_to_hands(["Palms down.", "Both hands tap thumb and index finger.", "Hold still."], both)
+        self.assertEqual(w["right"], ("open", "down"))
+        w = gh.words_to_hands(["Palms down.", "Both hands tap thumb and index finger.", "Palms up. Keep tapping."], both)
+        self.assertEqual(w["right"], ("pinch", "up"))
+        w = gh.words_to_hands(["Palms down.", "Right hand, tap thumb and index finger."], both)
+        self.assertEqual((w["right"][0], w["left"][0]), ("pinch", "open"))           # only the named hand
+        w = gh.words_to_hands(["Make fists.", "Hold still."], both)
+        self.assertEqual(w["right"][0], "fist")                                       # a named shape is kept
+
+    def test_keyboard_height(self):
+        for t, hands in self.steps("both_low_use_1"):
+            for side, (g, (shape, facing)) in hands.items():
+                self.assertEqual((g.frame, facing), ("b", "down"), t)
+                palm = gh.palm_place(side, [0.67 if side == "right" else 0.33, 0.98])[1]
+                self.assertAlmostEqual(palm[1], -0.40, 2, t)                            # a little below chest height
+                self.assertAlmostEqual(-palm[2], 0.38, 2, t)                            # half an arm out
+        shapes = [hands["right"][1][0] for _, hands in self.steps("both_low_use_1")]
+        self.assertEqual(shapes, ["open", "open", "open", "point", "pinch", "open"])
+        self.assertEqual([hands["right"][1] for _, hands in self.steps("both_low_use_2")],
+                         [("open", "down")] * 4)                                       # flat hands after the taps
+
+    def test_sliding_on_the_thighs(self):
+        z = [hands["right"][0].pos[2] for _, hands in self.steps("both_lap_rest_1")]
+        self.assertLess(z[2], z[1] - 0.08)                       # forward, away from the body
+        self.assertGreater(z[3], z[1] + 0.06)                    # back, close to the body
+        self.assertAlmostEqual(z[4], z[3], delta=0.01)                  # turning the palms up keeps the place
+        z2 = [hands["right"][0].pos[2] for _, hands in self.steps("both_lap_rest_2")]
+        self.assertAlmostEqual(z2[0], z[3], delta=0.01)                  # still close to the body into part 2
+        self.assertAlmostEqual(z2[2], z[1], delta=0.01)                  # "back to the outside": the normal place again
+        self.assertEqual(gh.lap_depth(["Slide both hands forward on your thighs.", "Hold still."]), 0.10)
+        self.assertEqual(gh.lap_depth(["Close to your body.", "Raise both hands."]), 0.0)
+
+    def test_hanging_means_palms_to_the_legs(self):
+        for tid in ("both_hang", "both_hands_up_2"):
+            for posture in ("sitting", "standing"):
+                for t, hands in self.steps(tid, posture):
+                    if "hang" in t.lower():
+                        for side, (g, (shape, facing)) in hands.items():
+                            self.assertEqual(facing, "hang", (tid, t))
+        last = self.steps("both_hang")[-2][1]["right"][1]
+        self.assertEqual(last, ("open", "hang"))                 # "Let them hang, palms to your legs."
+
+    def test_flat_on_the_right_thigh_goes_to_the_right_thigh(self):
+        for tid, side in (("r_lap_lift", "right"), ("l_lap_lift", "left")):
+            steps = self.steps(tid)
+            self.assertIn("thigh", steps[3][0])
+            self.assertEqual(steps[3][1][side][0].pos, steps[0][1][side][0].pos, tid)
+            self.assertEqual(steps[2][1][side][0].frame, "v")       # eye level: in the view
 
 
 class Viewer(unittest.TestCase):

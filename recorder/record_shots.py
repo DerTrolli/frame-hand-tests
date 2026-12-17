@@ -495,8 +495,8 @@ def step_targets(script, first, one_hand=False, start=None):
             pos = {k: (0.42 if k == "left" else 0.58, LOW_Y["thigh"]) for k in pos}
         elif "middle of your lap" in t:
             pos = {k: (0.5 if one_hand else 0.44 if k == "left" else 0.56, LOW_Y["thigh"]) for k in pos}
-        elif re.search(r"onto your (left|right) thigh", t) and pos and not t.startswith(("left", "right")):
-            side = re.search(r"onto your (left|right) thigh", t).group(1)
+        elif re.search(r"\bon(?:to)? your (left|right) thigh", t) and pos and not t.startswith(("left", "right")):
+            side = re.search(r"\bon(?:to)? your (left|right) thigh", t).group(1)     # also "Flat on your right thigh" (Dec 17)
             pos = {k: (CENTER[side][0] if one_hand else CENTER[k][0], LOW_Y["thigh"]) for k in pos}
         elif "other thigh" in t:
             pos = {k: (1 - x, LOW_Y["thigh"]) for k, (x, _) in pos.items()}
