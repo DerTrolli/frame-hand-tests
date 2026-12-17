@@ -647,6 +647,17 @@ def stop_audio():
             pass
 
 
+def cut_audio():
+    """Cut the sentence being played, but keep speaking after it ("next" skips the intro, Dec 17; stop_audio's mute
+    left the whole run silent)."""
+    p = _PLAYING["proc"]
+    if p is not None:
+        try:
+            p.kill()
+        except OSError:
+            pass
+
+
 def unmute():
     _PLAYING["muted"] = False
 

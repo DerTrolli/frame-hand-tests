@@ -537,7 +537,7 @@ class App:
             t = self.voice_q.get()
             self.speaking = True
             lis = getattr(self, "pre_lis", None)
-            guard = any(w in (t or "").lower() for w in ("stop", "pause"))
+            guard = rs.spoken_commands(t)
             if lis:             # our own voice is not the person: only a clear "stop" counts meanwhile
                 lis.speaking(True, guard=guard)
             try:

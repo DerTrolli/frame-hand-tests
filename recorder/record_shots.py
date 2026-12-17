@@ -185,7 +185,7 @@ SKIP_HINT = "Know this already? Say next to skip it."    # said first (Trolli, D
 BRIEF_MAIN = ("Just listen for now, with your hands down. Every take starts with your hands behind your back. "
               "Keep elbows bent, hands about a forearm away, until I say stretch. "
               "The cameras see more than you do, also your lap. Keep each hand shape until I name a new one. "
-              "A high beep means next, two low beeps mean done.")
+              "A high beep starts each move, two low beeps mean done.")   # no "next": it is a command (Dec 17)
 ANYTIME_HINT = "Say pause to rest, or stop to end, at any time."
 BRIEF = BRIEF_MAIN + " " + ANYTIME_HINT     # the card; said as two lines, so "stop" counts during the first one
 STOPPED_EARLY = "Okay, stopped. Nothing was recorded."
@@ -1051,6 +1051,11 @@ def read_ir():
 # --------------------------------------------------------------------------
 # Session
 # --------------------------------------------------------------------------
+def spoken_commands(text):
+    """The any-time words a sentence of ours says itself (the microphone hears our speaker)."""
+    return tuple(w for w in ("stop", "pause", "next") if re.search(r"\b" + w + r"\b", (text or "").lower()))
+
+
 class Session:
     def __init__(self, sdir, light, shots, recv, comp, roles, quiet=False, tags=None, expect_cameras=None, group=None):
         self.sdir, self.light, self.shots, self.recv, self.comp, self.roles = sdir, light, shots, recv, comp, roles
@@ -1130,7 +1135,7 @@ class Session:
     def speak(self, text):
         """Our own voice; a voice-command listener ignores words meanwhile (its "Say yes" must not count)."""
         lis = getattr(self, "listener", None)
-        guard = any(w in (text or "").lower() for w in ("stop", "pause", "next"))   # "Say stop or pause any time."
+        guard = spoken_commands(text)      # "Say stop or pause any time.": only those words wait (Dec 17)
         if lis:
             lis.speaking(True, guard=guard)
         try:
@@ -1740,9 +1745,32 @@ def wire_voice(sess, lis, q):
             return
         print("heard: next (skipping the intro)", file=sys.stderr, flush=True)
         sess.skip_intro = True
-        hush()
+        rp.cut_audio()                      # not hush(): that mutes for "stop", and the run went silent (Dec 17)
+        while not sess.cue_q.empty():
+            sess.cue_q.get_nowait()
     lis.on_stop, lis.on_pause = on_stop, on_pause
     sess.on_skip = on_skip
+
+
+def run_brief(sess, quiet=False):
+    """The rules once per visit, then the practice; "next" skips both (Trolli, Dec 17)."""
+    lis_ = getattr(sess, "listener", None)
+    if lis_ is not None and getattr(sess, "on_skip", None):
+        lis_.on_next = sess.on_skip     # "next" skips brief + practice (Trolli, Dec 17)
+    sess.phase = "brief"
+    sess.status(BRIEF, final=False)
+    try:
+        if not quiet:
+            sess.speak(SKIP_HINT)           # names "next" itself: guarded
+            if not sess.abort and not sess.skip_intro:
+                sess.speak(BRIEF_MAIN)      # "stop" counts here (Trolli, Dec 16: nothing worked in the brief)
+            if not sess.abort and not sess.skip_intro:
+                sess.speak(ANYTIME_HINT)    # names the words itself: guarded
+        if not sess.abort and not sess.skip_intro:
+            sess.practice()
+    finally:
+        if lis_ is not None:
+            lis_.on_next = None
 
 
 def reader(q, f):
@@ -1988,23 +2016,7 @@ def run(args):
         if not args.no_stdin:
             threading.Thread(target=reader, args=(q, sys.stdin), daemon=True).start()
         if args.brief:
-            lis_ = getattr(sess, "listener", None)
-            if lis_ is not None and getattr(sess, "on_skip", None):
-                lis_.on_next = sess.on_skip     # "next" skips brief + practice (Trolli, Dec 17)
-            sess.phase = "brief"
-            sess.status(BRIEF, final=False)
-            try:
-                if not args.quiet:
-                    sess.speak(SKIP_HINT)           # names "next" itself: guarded
-                    if not sess.abort and not sess.skip_intro:
-                        sess.speak(BRIEF_MAIN)      # "stop" counts here (Trolli, Dec 16: nothing worked in the brief)
-                    if not sess.abort and not sess.skip_intro:
-                        sess.speak(ANYTIME_HINT)    # names the words itself: guarded
-                if not sess.abort and not sess.skip_intro:
-                    sess.practice()
-            finally:
-                if lis_ is not None:
-                    lis_.on_next = None
+            run_brief(sess, args.quiet)
         while args.auto:
             try:
                 cmd = q.get_nowait().strip().lower()

@@ -65,6 +65,7 @@ class Listener:
         self.on_pause = None        # "pause": cut the take, rest, redo it after "yes" (Trolli, Dec 16)
         self.on_next = None         # set during the brief/practice only: "next" skips them (Trolli, Dec 17)
         self.guard_until = 0.0      # our own sentence says "stop"/"pause" (the brief): those don't count meanwhile
+        self.guard_words = set()
         self.was_deaf = True
         self.was_guarded = False
 
@@ -156,7 +157,9 @@ class Listener:
             # Only a CLEAR word counts (Philip's run, Dec 16: false stops; the PC repro showed Vosk partials flash
             # "stop" for "Hello there." and "[unk] stop" for "Ready? Say yes."): a finished phrase that is just the
             # word, or a partial that has been just the word for PARTIAL_RUN chunks in a row.
-            hit = None if guarded else self.clear_word(final, partial)
+            hit = self.clear_word(final, partial)
+            if guarded and hit in self.guard_words:
+                hit = None
             cb = self.callbacks().get(hit)
             if cb:
                 self.run_n = -10 ** 6   # the same word still in the partials is the same "stop": once
@@ -198,10 +201,13 @@ class Listener:
         return w if w and self.run_n >= self.PARTIAL_RUN else None
 
     def speaking(self, on, guard=False):
-        """Our own voice plays (on) or just ended (off): no words count meanwhile. guard: the sentence itself says
-        "stop" or "pause", so those don't count either until it has ended."""
+        """Our own voice plays (on) or just ended (off): no words count meanwhile. guard: the any-time words the
+        sentence itself says (True = all of them), which don't count until it has ended. Per word since Dec 17: the
+        brief said "beep means next", and the old all-words guard ignored the person's "next" for the whole brief."""
         self.quiet_until = float("inf") if on else time.monotonic() + ECHO_S
         if guard or self.guard_until == float("inf"):
+            if on:
+                self.guard_words = set(ANYTIME + ("next",)) if guard is True else set(guard)
             self.guard_until = float("inf") if on else time.monotonic() + ECHO_S
 
     def ask(self):

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """record_shots.py: the checks on synthetic pictures, and a whole session against the fake camera feed."""
-import json, os, queue, subprocess, sys, tempfile, time, unittest, zlib
+import io, json, os, queue, subprocess, sys, tempfile, time, unittest, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -360,6 +360,78 @@ class VoiceCommands(unittest.TestCase):
         sess.skip_intro = False
         sess.on_skip()                              # a take's "next" is not for the intro
         self.assertFalse(sess.skip_intro)
+
+    def test_next_is_heard_while_the_brief_plays(self):
+        """Dec 17 on the headset: "next" said ~20 times during the brief was ignored, because the brief said "beep
+        means next" and our own sentence blocked every any-time word. Now only the words a sentence says wait."""
+        import voicecmd
+        self.assertNotIn("next", rs.spoken_commands(rs.BRIEF_MAIN))
+        for line in [rs.BRIEF_MAIN, rs.ANYTIME_HINT] + [p[0] for p in rs.PRACTICE]:
+            skips = []
+
+            class Audio:
+                n = 0
+                def read(self, k):
+                    Audio.n += 1
+                    return b"x" if Audio.n <= 2 else b""
+            lis = voicecmd.Listener(recognizer=lambda d: ("next", ""), audio=Audio())
+            lis.on_next = lambda: skips.append(1)
+            lis.speaking(True, guard=rs.spoken_commands(line))
+            lis._run()
+            self.assertTrue(skips, line)
+        lis = voicecmd.Listener(recognizer=lambda d: ("next", ""), audio=io.BytesIO(b"x" * 8000))
+        skips = []
+        lis.on_next = lambda: skips.append(1)
+        lis.speaking(True, guard=rs.spoken_commands(rs.SKIP_HINT))     # our own "say next": not the person
+        lis._run()
+        self.assertEqual(skips, [])
+
+    def test_brief_skipped_by_next_from_the_fifo_and_the_voice_comes_back(self):
+        """Dec 17: after "next" skipped the practice, no voice line played for the rest of the run (the skip used
+        stop's mute). A simulated brief with "next" written to HANDREC_HEAR_FIFO; later prompts must not be muted."""
+        import contextlib
+        import voicecmd
+        td = tempfile.mkdtemp()
+        fifo = os.path.join(td, "hear")
+        os.environ["HANDREC_HEAR_FIFO"] = fifo
+        try:
+            lis = voicecmd.Listener()
+            self.assertIsNone(lis.start())
+            sess = rs.Session(td, "C", [shot("r_palm")], None, None, {}, quiet=False)
+            sess.status = lambda *a, **k: None
+            rs.wire_voice(sess, lis, queue.Queue())
+            orig = rs.rp.speak
+            said = []
+
+            def speak(text):
+                said.append(text)
+                if text == rs.BRIEF_MAIN:           # the person says "next" while the brief plays
+                    with open(fifo, "w") as f:
+                        f.write("next\n")
+                    t0 = time.time()
+                    while not sess.skip_intro and time.time() - t0 < 5:
+                        time.sleep(0.02)
+                return orig(text)
+            rs.rp.speak = speak
+            err = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(err):
+                    rs.run_brief(sess)
+                    sess.speak("Hands behind your back. Say yes when you're ready.")
+            finally:
+                rs.rp.speak = orig
+                lis.stop_ev.set()
+            log = err.getvalue()
+            self.assertTrue(sess.skip_intro, log)
+            self.assertIn("heard: next", log)
+            self.assertNotIn(rs.ANYTIME_HINT, said)             # the rest of the brief is skipped
+            self.assertFalse(any(p[0] in said for p in rs.PRACTICE))   # and the practice
+            self.assertIn("say: Hands behind your back", log)
+            self.assertNotIn("(muted)", log)                  # every later line is really spoken
+            self.assertIsNone(lis.on_next)                    # "next" is an ordinary word again
+        finally:
+            os.environ.pop("HANDREC_HEAR_FIFO", None)
+            rs.rp.unmute()
 
     def test_stop_works_any_time(self):
         """B5: "stop" was ignored while the voice played. It counts at any time, also from a partial phrase."""
