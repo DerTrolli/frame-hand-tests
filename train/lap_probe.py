@@ -34,12 +34,13 @@ def contrast(img, clip=3.0, grid=8):
     return cv2.createCLAHE(clipLimit=clip, tileGridSize=(grid, grid)).apply(img)
 
 
-def tile_boxes(h, w, top=0.4, n=3, overlap=0.3):
-    """Tiles (x0, y0, x1, y1) over the lower part: n tiles across, each as tall as the lower part, overlapping."""
-    y0 = int(h * top)
-    tw = int(w / (n - (n - 1) * overlap))
-    step = int(tw * (1 - overlap))
-    return [(min(i * step, w - tw), y0, min(i * step, w - tw) + tw, h) for i in range(n)]
+def tile_boxes(h, w, n=2, overlap=0.25):
+    """n x n tiles over the whole picture, overlapping. The lap sits at the picture rim (the lower cameras are fish-eye
+    and turned about 45 degrees), so tiles must cover the top too."""
+    tw, th = int(w / (n - (n - 1) * overlap)), int(h / (n - (n - 1) * overlap))
+    sx, sy = int(tw * (1 - overlap)), int(th * (1 - overlap))
+    return [(min(i * sx, w - tw), min(j * sy, h - th), min(i * sx, w - tw) + tw, min(j * sy, h - th) + th)
+            for j in range(n) for i in range(n)]
 
 
 def run_tiles(img, det, thr, tiles):
