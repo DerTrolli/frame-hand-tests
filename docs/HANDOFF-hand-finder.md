@@ -1,4 +1,4 @@
-# Hand finder: hand-off (state of Dec 17, 01:30 CET)
+# Hand finder: hand-off (state of Dec 17, 07:50 CET)
 
 For whoever continues the hand-tracking training work. Read this first, then the files it points to.
 Recordings, picture sheets and anything showing people or rooms never go into this repository.
@@ -59,6 +59,29 @@ Model: CenterNet-style, 141k weights, grey 384 px input, outputs heat, side and 
 - Round 2 (adds the reviewed moving takes): crossed session side 100% and 99.4% (two seeds); eye height finds
   88.5% (one seed). The remaining seeds are in the overnight chain.
 
+## First test on recordings never trained on (Dec 17 morning, labels unreviewed)
+
+`r2_all` (all reviewed data of the owner; 97.2 / 98.4 / side 98.7 on its own check pictures, threshold 0.4), scored
+with `finder.py eval` on the Dec 16 sessions. Finds / boxes right / side right:
+
+| Sessions | Result | Reading |
+|---|---|---|
+| owner, lamp light, crossing (C_p1 g2) | 97.9 / 96.5 / 100 | holds up |
+| owner, sunlight (S_p1 g1) | 85.3 / 93.8 / 91.2 | some loss in new light |
+| owner, daylight without lamps (A_p1 g1) | 25.9 / 55.2 / 64.6 | dim pictures; the teacher's boxes look unreliable on the sheets, so not trustworthy either way |
+| guest, lamp light, Quick session (C_p2 g1) | 73.3 / 98.8 / 87.2 | a quarter of a new person's hands missed |
+| guest, lamp light, crossing (C_p2 g4) | 93.2 / 99.3 / 54.4 | side at chance |
+
+0 false alarms in 776 no-hands pictures. Open questions from the first look at the sheets:
+
+- Guest crossing side 54%: the labels of the one-hand takes (`r_cross_back_sweep`) look right on the sheet. Guess,
+  unchecked: back of a right hand on the left side has the outline of a left palm, and training has almost none of
+  that. `eval` reports per session only; a per-take breakdown is the next thing to add.
+- Lap: about 10,000 camera pictures fall into lap cue windows or lap takes. The teacher boxes few of them: in the
+  owner's sunlight lap take one small box at the picture edge, in the guest's lap take none (dark clothes, hands
+  at the edge or out of view). More lap recordings of the same kind will not help until lap hands can be labelled.
+- Labelling the 30 takes took 5 hours with two labeller parts (02:02 to 07:11). Plan for that.
+
 ## Running now
 
 `overnight.sh` at b9bfd6b, started Dec 17 00:18 CET, full power since 00:30. Order: `r2_all` (all reviewed data),
@@ -69,8 +92,10 @@ resumes it after a crash (see OVERNIGHT.md in the project files).
 
 ## Next steps, in order
 
-1. Collect SUMMARY.md, the r3 sheets, the label summary and the manifests. Report three-seed averages.
-2. Review the r3 sheets, write `hand-tests/r3/exclude.reviewed.json`, prepare the reviewed cache.
+1. Done: files are in the project files root (SUMMARY.md, progress.txt, r3-label-summary.md, r3-labels.zip,
+   r3-manifests.zip, new_sessions.json, r3-sheets-p1-*.zip, r3-sheets-p2-*.zip). Still to report: three-seed
+   averages once the remaining seed runs finish.
+2. Review the r3 sheets (only four were looked at so far), write `hand-tests/r3/exclude.reviewed.json`, prepare the reviewed cache.
 3. Count lap frames per session and how many of them the teacher boxed. Decide whether the lap group is needed.
 4. Round 3: train on everything reviewed; "train on the owner, check on the guest" with three seeds; daylight held out.
 5. Check how dark the owner's nail polish looks in the infrared pictures (unmeasured so far).
