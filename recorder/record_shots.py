@@ -242,35 +242,38 @@ def crossed_moves(first):
 # Lap and low (Trolli, Dec 16: "that is where the hands are 90% of the time"; protocol in sweeps/PROTOCOL.md).
 # Sitting, eyes straight ahead: the hands are below the view. First hand alone for a moment, as everywhere.
 LOW_STARTS = {     # where: (first hand's line, other hand's line)
-    "lap": ("{A} hand on your {a} thigh. Hold still.", "{B} hand onto your {b} thigh."),
-    "belly": ("{A} hand in front of your belly. Hold still.", "{B} hand in beside it."),
+    "lap": ("{A} hand flat on your {a} thigh. Hold still.", "{B} hand flat on your {b} thigh."),   # flat = palm down
+    # Trolli, Dec 17: "in front of your belly" put the hands too close; a keyboard is belly height, half an arm out
+    "belly": ("{A} hand at belly height, half an arm in front of you. Palm down. Hold still.",
+              "{B} hand beside it, a hand-width apart. Same height, palm down."),
     "hang": ("Let your {a} arm hang at your side. Hold still.", "Now your {b} arm too."),
 }
 # One place word for the lap: thighs (Philip, Dec 16: "knees" and "lap" sent his hands to different spots, and
 # "tap twice" could mean tapping the knees). Fingers are named in every tap.
-LAP_REST_MOVES = (("Slide both hands forward on your thighs.",
-                   "Slide back towards your hips.",
-                   "Turn both palms up."),
-                  ("Palms down again.",
-                   "Both hands to your inner thighs. Hands apart.",
-                   "Back to the outside of your thighs."),)
+# Every step names palm, place and how far (Trolli, Dec 17: "towards your hips" read as beside the hips, and it was
+# unclear which hand shape carried over). Nothing relies on "same as before".
+LAP_REST_MOVES = (("Palms down. Slide both hands forward on your thighs, away from your body.",
+                   "Palms down. Slide them back on your thighs, close to your body.",
+                   "Hands stay on your thighs. Turn both palms up."),
+                  ("Hands stay on your thighs. Turn both palms down.",
+                   "Palms down. Both hands to your inner thighs.",
+                   "Palms down. Back to the outside of your thighs."),)
 # One part (Trolli, Dec 16 18:09: shorter groups): taps, palms up, fists.
-LAP_PINCH_MOVES = (("Right hand. Tap thumb and index finger.",
-                    "Left hand. Tap thumb and index finger.",
-                    "Both hands. Tap your fingers together.",
-                    "Palms up. Tap your fingers together again.",
-                    "Hands stay on your thighs. Make fists."),)
-LOW_USE_MOVES = (("Type in the air.",
-                  "Point forward from the hip. Both hands.",
-                  "Tap thumb and index finger. Both hands."),
-                 ("Raise both slowly into your view.",
-                  "Lower both slowly again.",
-                  "Rest them on your thighs."),)
-HANG_MOVES = (("Swing both arms a little forward and back.",
-               "Tap thumb and index finger. Both hands.",
-               "Lift both hands to belly height.",
-               "Point forward with both index fingers.",
-               "Let them hang again."),)
+LAP_PINCH_MOVES = (("Right hand, tap thumb and index finger.",       # palms down from the start line
+                    "Left hand, tap thumb and index finger.",
+                    "Both hands tap thumb and index finger.",
+                    "Palms up. Keep tapping.",
+                    "Palms down on your thighs. Make fists."),)
+LOW_USE_MOVES = (("Same height, palms down. Type in the air.",
+                  "Same height, palms down. Point index fingers forward, others curled.",
+                  "Same height, palms down. Both hands tap thumb and index finger."),
+                 ("Palms down. Raise both hands slowly into your view.",
+                  "Palms down. Lower both slowly to belly height.",
+                  "Rest both hands flat on your thighs, palms down."),)
+HANG_MOVES = (("Swing your arms, forward and back.",
+               "Arms still hanging. Tap thumb and index finger.",
+               "Elbows bent. Belly height, half an arm out, palms down.",
+               "Let them hang, palms to your legs."),)       # pointing is in Hands in lap (parts stay under 60 s)
 
 
 # "Hands up", as when the police say so (Trolli, Dec 16): above the head and out to the sides, where only the upper
@@ -280,7 +283,7 @@ HANDS_UP_MOVES = (("Both hands up. Above your head.",
                    "Back above your head."),
                   ("Both hands up. Above your head.",
                    "Slowly down to shoulder height.",
-                   "Hands down to your hips."))
+                   "Arms down. Let them hang beside your hips."))
 
 
 # Hands over the head, palms facing you (Trolli, Dec 17): only the upper cameras see them there, and nothing of it was
@@ -303,9 +306,9 @@ LOOK_SHOTS = [(f"none_look_{k}", f"No hands ({k}/3)", 56, {}, None, LOOK_INTRO i
 
 
 def lap_lift_moves(hand):
-    return (("Lift your hand slowly to chest height.",       # one part (shorter groups, Dec 16)
-             "Up into the middle of your view.",
-             f"Slowly back down to your {hand} thigh."),)
+    return (("Palm down. Lift your hand slowly to chest height, half an arm in front of you.",   # one part (Dec 16)
+             "Palm down. Higher, to eye level, the middle of your view.",
+             f"Slowly back down. Flat on your {hand} thigh, palm down."),)
 
 
 MOVE_S = 4.0         # time to do a move after its sentence
@@ -497,7 +500,7 @@ def step_targets(script, first, one_hand=False, start=None):
             pos = {k: (x, LOW_Y["belly"]) for k, (x, _) in pos.items()}
         elif "into your view" in t:
             pos = {k: (x, 0.6) for k, (x, _) in pos.items()}
-        elif "hang again" in t or "let them hang" in t:
+        elif "hang again" in t or "let them hang" in t or t.startswith("arms hang"):
             pos = {k: (x, LOW_Y["hang"]) for k, (x, _) in pos.items()}
         elif "thigh" in t or "hips" in t or "down to your lap" in t or "into your lap" in t:
             pos = {k: (0.5 if one_hand else CENTER[k][0], LOW_Y["thigh"]) for k in pos}   # each on its own thigh
@@ -614,7 +617,8 @@ SWEEPS = [  # (id, title, seconds, hands, first, intro (spoken before the clip),
           staged_intro(4, "left hand from your lap. Palm down"), "resting on the thigh, palm down",
           lap_lift_moves("left"), {"motion": "sweep_lap", "low": True}, True, "lap"),
     *take("both_low_use", "Hands low", {"left": "down", "right": "down"}, "right",
-          staged_intro(5, "hands low, like on a keyboard. Palms down"), "in front of the belly, palm down",
+          staged_intro(5, "hands low, like typing on a keyboard. Belly height, half an arm in front of you. Palms down"),
+          "belly height, half an arm out, palm down",
           LOW_USE_MOVES, {"motion": "sweep_low", "low": True}, False, "belly"),
     *take("both_hang", "Arms hanging", {"left": "in", "right": "in"}, "right",
           staged_intro(6, "standing, arms hanging. Palms facing your legs"), "arm hanging, palm towards the leg",
