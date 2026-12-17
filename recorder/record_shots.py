@@ -178,7 +178,7 @@ QUICK_MOVES = EDGE_MOVES
 SHAPE_MOVES = (("Make a fist. Backs facing you.",
                 "Open your hands. Tap thumb and index finger together.",
                 "Point up with both index fingers."),
-               ("Middle fingers up, for the tracker.",
+               ("Show both middle fingers.",
                 "Thumbs up.",
                 "Open your hands. Palms facing you."))
 BRIEF_MAIN = ("Just listen for now, with your hands down. Every take starts with your hands behind your back. "
