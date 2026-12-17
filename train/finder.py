@@ -339,7 +339,7 @@ def prepare(a):
                 if want == 0 and st.get("other_tracks", 0) == 0 and st.get("raw_any", 0) > 0.3 * max(1, st.get("frames", 0)):
                     skipped += len(lines)
                     continue
-                sweep = want >= 1 and any(x in r["session"] for x in (a.sweep or []))
+                sweep = want >= 1 and any(x in r["session"] for x in (getattr(a, "sweep", None) or ["sweep"]))
                 if sweep:
                     labs = sweep_labels(lines, r["hands"], first_hand(a.shots, r["session"], r["take"]) if want == 2 else None)
                     known = sum(1 for lb in labs if lb and any(p[4] in (0, 1) for p in lb[0]))

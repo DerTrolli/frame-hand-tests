@@ -39,6 +39,7 @@ DRY=${DRY:-0}
 BASE=${BASE-"$C $C2"}            # caches every run trains on besides the round 3 ones
 XTRA=${XTRA:-}                    # extra finder.py train arguments
 ENC_ARGS=${ENC_ARGS:-}            # extra codec_test.py encode arguments
+export PATH="$HOME/handtrain/bin:$PATH"     # wrapper to the host ffmpeg (the box has none)
 HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$O/state" "$O/log"
 cd "$HERE" || exit 2
@@ -85,7 +86,13 @@ prep_all() {
     "$P" merge_boxes.py "$BN" "$BQ" --only "$TODAY" || return 1
     "$P" merge_boxes.py "$BA" "$B3B" "$B3" --only ${DEC16:-20261216} || return 1
     low "$P" finder.py prepare "$S" "$BA" --out "$C4A" --exclude "$EXCL" || return 1
+    ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libsvtav1 || { echo "FAIL: no ffmpeg with libsvtav1 on PATH"; return 1; }
     low "$P" codec_test.py encode "$S" --boxes "$BN" --sessions "$TODAY" --codecs raw "$CODEC" --out "$ENC" $ENC_ARGS || return 1
+    "$P" - "$ENC/takes.json" "$CODEC" <<'PY' || { echo "FAIL: codec $CODEC was not encoded (see encode log)"; return 1; }
+import json, sys
+c = json.load(open(sys.argv[1])).get("codecs", [])
+sys.exit(0 if sys.argv[2] in c and "raw" in c else 1)
+PY
     low "$P" codec_test.py cache "$BN" "$ENC" --codec raw --cache "$C4N" --exclude "$EXCL" || return 1
     low "$P" codec_test.py cache "$BN" "$ENC" --codec "$CODEC" --cache "$C4Z" --exclude "$EXCL"
 }
