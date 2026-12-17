@@ -42,6 +42,15 @@ def clean(raw, w, h, nms=0.5):
     return ok
 
 
+def clean_keep(raw, nms=0.5):
+    """Overlap removal only (tile pieces: a hand cut by a tile edge shows twice), no size limit."""
+    ok = []
+    for b in sorted(raw, key=lambda b: -b[4]):
+        if all(al.iou(b, k) < nms for k in ok):
+            ok.append(b)
+    return ok
+
+
 def link(frames, min_iou=0.25, max_gap=3):
     """frames: list (in time order) of lists of boxes. Returns tracks: lists of (frame position, box).
     A box continues the track whose last box it overlaps most, if that track ended at most max_gap frames ago."""
