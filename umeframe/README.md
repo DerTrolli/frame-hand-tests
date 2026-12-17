@@ -201,3 +201,23 @@ away, and bent fingertips seen from the palm side let nails peek out at the rim.
   `dashboard` only on the dashboard. `hand_model = off` shows none.
 
 Not yet run on a Frame.
+
+## 0007: Trolli hand finder next to the palm detector
+
+**What.** Our own hand finder (train/finder.py: ~141k weights, grey 384 px, boxes + left/right, trained on the Frame's
+lower cameras) runs in the tracker's hand search, on the same picture as MediaPipe's palm detector. It plugs in where
+new hands are found; following a hand (UmeTrack, every frame) is untouched. Code: `src/backends/finder/` and a hook in
+`src/backends/mediapipe/mediapipe_backend.cpp` (`run_camera`). It uses the ONNX Runtime the tracker already ships
+(1.23.1), so no new runtime on the Frame. Full design and evidence: [docs/FINDER-LIVE.md](../docs/FINDER-LIVE.md).
+
+**Switch.** `trolli_finder = off | shadow | assist` (read at start, default off: not even loaded). It only ever runs
+while the window file (`/run/user/<uid>/fht-trolli-finder`: `<shadow|assist> <until unix s> [step]`, at most 120 s
+ahead) is open, so every test closes by itself with no restart. shadow only logs; assist sets the side of new hands
+from its sure left/right and tries its own boxes as new hands (MediaPipe's landmark model still confirms them).
+Tools: `finder/finder.sh` (install, bench, step, report, rollback on the Frame), `fht_finder_bench` (timing).
+
+**Evidence (offline).** Picture squeeze identical to OpenCV INTER_AREA (0 of 147,456 pixels differ, 1056x1024 and
+640x480 to 384); the round-1 model gives the same output in the C++ and in Python ONNX Runtime (max difference 0);
+decode matches finder.decode; a full tracker replay (bench/fht_replay, MediaPipe backend, made-up pictures) gives
+byte-identical hand output with off, shadow and assist; UmeFrame's tests pass; CI builds and runs it all on arm64.
+Not yet run on a Frame.
