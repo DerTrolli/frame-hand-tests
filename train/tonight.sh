@@ -33,13 +33,20 @@ TODAY=${TODAY:-20261217}
 HOLDOUTS=${HOLDOUTS:-"p2:_p2_ livingroom:livingroom"}   # name:session-name-text, add dark:<text> when that session exists
 SEEDS=${SEEDS:-"1 2 3"}
 NEED_GB=${NEED_GB:-14}
+# Dry run (DRY=1, see tonight_dry.sh): no gate, no waiting for other jobs, no old caches, CPU, 1 epoch, scratch folders.
+DRY=${DRY:-0}
+BASE=${BASE-"$C $C2"}            # caches every run trains on besides the round 3 ones
+XTRA=${XTRA:-}                    # extra finder.py train arguments
+ENC_ARGS=${ENC_ARGS:-}            # extra codec_test.py encode arguments
 HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$O/state" "$O/log"
 cd "$HERE" || exit 2
 say() { echo "$(date '+%m-%d %H:%M') $*" | tee -a "$O/progress.txt"; }
 low() { nice -n 19 ionice -c3 "$@"; }
+hold() { [ -n "$1" ] && echo "--holdout $1"; }   # empty text = no holdout (dry run)
 
 need() {
+    [ "$DRY" = 1 ] && return 0
     while [ -f "$O/PAUSE" ]; do sleep 60; done
     while pgrep -af '^[^ ]*python[0-9.]* +(-[^ ]+ +)*(owl_label\.py|finder\.py +(train|prepare|eval)|bystander\.py|codec_test\.py)' >/dev/null; do sleep 60; done
     while [ "$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)" -lt "$NEED_GB" ]; do sleep 60; done
@@ -56,12 +63,13 @@ train() { local name=$1 out="" s; shift
     for s in "" _b _c _d _e; do [ ! -e "$R/$name$s" ] && { out="$R/$name$s"; break; }; done
     [ -n "$out" ] || { say "FAILED $name: no free folder"; return 1; }
     need; say "start $name"
-    if low "$P" finder.py train "$@" --out "$out" --workers 4 > "$O/log/$(basename "$out").log" 2>&1; then
+    if low "$P" finder.py train "$@" --out "$out" --workers "${WORKERS:-4}" $XTRA > "$O/log/$(basename "$out").log" 2>&1; then
         say "done $name: $(grep '^done:' "$O/log/$(basename "$out").log" | tail -1 | cut -c1-200)"
     else say "FAILED $name (see $O/log/$(basename "$out").log)"; return 1; fi
 }
 
 gate() {
+    [ "$DRY" = 1 ] && return 0
     local told=0
     while true; do
         [ -f "$O/PAUSE" ] && { sleep 60; continue; }
@@ -79,7 +87,7 @@ prep_all() {
     merge_boxes "$BN" "$BQ" || return 1
     merge_boxes "$BA" "$B3B" "$B3" || return 1
     low "$P" finder.py prepare "$S" "$BA" --out "$C4A" --exclude "$EXCL" || return 1
-    low "$P" codec_test.py encode "$S" --boxes "$BN" --sessions "$TODAY" --codecs raw "$CODEC" --out "$ENC" || return 1
+    low "$P" codec_test.py encode "$S" --boxes "$BN" --sessions "$TODAY" --codecs raw "$CODEC" --out "$ENC" $ENC_ARGS || return 1
     low "$P" codec_test.py cache "$BN" "$ENC" --codec raw --cache "$C4N" --exclude "$EXCL" || return 1
     low "$P" codec_test.py cache "$BN" "$ENC" --codec "$CODEC" --cache "$C4Z" --exclude "$EXCL"
 }
@@ -117,14 +125,14 @@ step prepare prep_all || exit 3
 for s in $SEEDS; do
     for h in $HOLDOUTS; do
         n=${h%%:*}; t=${h#*:}
-        train "r3_raw_${n}_s$s" "$C" "$C2" "$C4A" "$C4N" --holdout "$t" --seed "$s"
+        train "r3_raw_${n}_s$s" $BASE "$C4A" "$C4N" $(hold "$t") --seed "$s"
     done
 done
-train r3_all "$C" "$C2" "$C4A" "$C4N" --seed 1
+train r3_all $BASE "$C4A" "$C4N" --seed 1
 for s in $SEEDS; do
     for h in $HOLDOUTS; do
         n=${h%%:*}; t=${h#*:}
-        train "r3_av1_${n}_s$s" "$C" "$C2" "$C4A" "$C4Z" --holdout "$t" --seed "$s"
+        train "r3_av1_${n}_s$s" $BASE "$C4A" "$C4Z" $(hold "$t") --seed "$s"
     done
 done
 compare
