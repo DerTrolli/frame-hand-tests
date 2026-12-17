@@ -3,7 +3,8 @@
 # one heavy job, wait for free memory). Start once; it polls until the file $Q/STOP exists. Needs the handtrain venv active.
 #   SHOTS=~/hand-shots OUT=~/hand-boxes-r4 Q=~/handtrain/labelq SINCE=20261217 bash label_queue.sh
 # A session is "finished" when its newest file is older than QUIET minutes (default 10) and it has a manifest.json.
-# Q/PAUSE stops new jobs from starting. Sessions already labelled are listed in Q/done.txt. Nothing is ever deleted.
+# Q/PAUSE stops new jobs from starting; it also waits while finder.py train or prepare runs (keep overnight/PAUSE on while it works). Labelled sessions are
+# listed in Q/done.txt; a failed one goes to Q/failed.txt and is tried again once (twice in all). Nothing is ever deleted.
 SHOTS=${SHOTS:-$HOME/hand-shots}; OUT=${OUT:-$HOME/hand-boxes-r4}; Q=${Q:-$HOME/handtrain/labelq}
 SINCE=${SINCE:-20261217}; QUIET=${QUIET:-10}; NEED_GB=${NEED_GB:-14}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -16,16 +17,18 @@ while [ ! -e "$Q/STOP" ]; do
     [ -f "$d/manifest.json" ] || continue
     s=$(basename "$d")
     grep -qx "$s" "$Q/done.txt" && continue
+    [ "$(grep -cx "$s" "$Q/failed.txt" 2>/dev/null)" -ge 2 ] && continue
     [ -n "$(find "$d" -mmin -"$QUIET" -type f -print -quit)" ] && continue
     next=$s; break
   done
-  if [ -z "$next" ] || [ -e "$Q/PAUSE" ] || [ "$(free_gb)" -lt "$NEED_GB" ]; then sleep 120; continue; fi
+  heavy() { pgrep -f "finder.py (train|prepare)" > /dev/null; }
+  if [ -z "$next" ] || [ -e "$Q/PAUSE" ] || heavy || [ "$(free_gb)" -lt "$NEED_GB" ]; then sleep 120; continue; fi
   log "start $next"
   if nice -n 19 ionice -c3 python "$HERE/owl_label.py" "$SHOTS" --out "$OUT" --sessions "$next" \
        --model google/owlv2-large-patch14-ensemble --min-cover 0.15 --stride 1 --max-area 0.45 >> "$Q/$next.log" 2>&1; then
     echo "$next" >> "$Q/done.txt"; log "done $next"
   else
-    echo "$next" >> "$Q/done.txt"; log "FAILED $next (see $Q/$next.log), not retried"
+    echo "$next" >> "$Q/failed.txt"; log "FAILED $next (see $Q/$next.log); tries so far: $(grep -cx "$next" "$Q/failed.txt")"
   fi
 done
 log "stopped"
