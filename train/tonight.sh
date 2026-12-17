@@ -109,7 +109,7 @@ print("# Round 3: raw against compressed (today's sessions), per seed\n")
 print("Pass rule: every holdout within seed spread (about 5 points) in mean, hands found, boxes right, side right.\n")
 print("| Holdout | Seed | Raw found | AV1 found | Raw boxes | AV1 boxes | Raw side | AV1 side |")
 print("|---|---|---|---|---|---|---|---|")
-names = sorted({os.path.basename(os.path.dirname(p))[3:].rsplit("_s", 1)[0] for p in glob.glob(os.path.join(R, "r3_raw_*", "metrics.json"))})
+names = sorted({os.path.basename(os.path.dirname(p))[len("r3_raw_"):].rsplit("_s", 1)[0] for p in glob.glob(os.path.join(R, "r3_raw_*", "metrics.json"))})
 for h in names:
     d = {k: [] for k in ("rf", "zf", "rp", "zp", "rs", "zs")}
     for s in (1, 2, 3):
