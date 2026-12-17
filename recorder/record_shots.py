@@ -196,10 +196,14 @@ STOP_ASK = "I stopped this take. Your finished takes are kept. Say stop again to
 # A short practice after the brief, nothing recorded (Philip's first run, Dec 16: unsure when to lift the hands, and
 # started with the arms stretched). (line, dots) with the dots as in step_targets.
 PRACTICE = (("Let's practise once. Nothing is recorded.", {}),
-            ("Right hand in. Elbow bent, about a forearm away.", {"right": [0.67, 0.5]}),
-            ("Left hand in. Same height, same distance.", {"left": [0.33, 0.5], "right": [0.67, 0.5]}),
-            ("Now stretch your arms out, almost straight.", {"left": [0.33, 0.5, 0.6], "right": [0.67, 0.5, 0.6]}),
-            ("Elbows bent again. That is the normal distance.", {"left": [0.33, 0.5], "right": [0.67, 0.5]}),
+            # palm, fingers, height and distance named (fresh-reader check, Dec 17: practice gave none of them)
+            ("Right hand in, at chest height. Palm facing you, fingers up. Elbow bent, about a forearm away.",
+             {"right": [0.67, 0.5]}),
+            ("Left hand in, palm facing you. Same height, same distance.", {"left": [0.33, 0.5], "right": [0.67, 0.5]}),
+            ("Now stretch your arms out in front, almost straight. Palms still facing you.",
+             {"left": [0.33, 0.5, 0.6], "right": [0.67, 0.5, 0.6]}),
+            ("Elbows bent again, a forearm away. That is the normal distance.",
+             {"left": [0.33, 0.5], "right": [0.67, 0.5]}),
             ("Good. Hands behind your back. Now we record.", {}))
 # User (Dec 15 20:39-20:41): "relaxed" and "to the sides" were unclear (read as beside the head), and the loose-hand
 # takes were too long. Short, simple moves; "outside your view" only where the hands really leave it.
@@ -278,11 +282,11 @@ HANG_MOVES = (("Swing your arms, forward and back.",
 
 # "Hands up", as when the police say so (Trolli, Dec 16): above the head and out to the sides, where only the upper
 # cameras see the hands. Arms up is tiring: a rest between the parts.
-HANDS_UP_MOVES = (("Both hands up. Above your head.",
-                   "Wider. Out to the sides.",
-                   "Back above your head."),
-                  ("Both hands up. Above your head.",
-                   "Slowly down to shoulder height.",
+HANDS_UP_MOVES = (("Both hands up above your head, palms forward.",       # palms named (Dec 17 reader check)
+                   "Wider. Out to the sides, still above your head.",
+                   "Back together, above your head."),
+                  ("Both hands up above your head, palms forward.",
+                   "Palms forward. Slowly down to shoulder height, out to the sides.",
                    "Arms down. Let them hang beside your hips."))
 
 
