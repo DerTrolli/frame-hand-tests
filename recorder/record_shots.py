@@ -33,12 +33,12 @@ MIN_SMALL = 0.02   # every other hand shot: a fist with the thumb up measured 2.
 # The shot sheet: edit here. Rows = lighting, columns = positions; every cell is recorded once per session.
 # --------------------------------------------------------------------------
 LIGHTS = {
-    "A": ("Daylight, no room lights", "ir_off"),     # sunlight in, lamps off: bright enough, infrared off
+    "A": ("Natural light only", "ir_off"),     # daylight in (cloudy too), lamps off: the app's two light questions
     "B": ("Daylight, back to the window", "ir_off"),
-    "C": ("Evening, all room lights on", "ir_off"),
+    "C": ("Artificial light only", "ir_off"),
     "D": ("Lights off, headset infrared on", "ir_on"),
     "E": ("Dim, one lamp only", "ir_off"),
-    "S": ("Sunlight and room lights", "ir_off"),
+    "S": ("Natural and artificial light", "ir_off"),
 }
 OWN = "{side} half of your view"
 # (key, column title, seconds, palm label, instruction after "<Side> hand, ", side check possible, extra labels)

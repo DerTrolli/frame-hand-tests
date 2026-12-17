@@ -51,8 +51,10 @@ PERSONS = [f"p{i}" for i in range(1, 11)]
 # User (Dec 15 20:28 CET): no numbered room picker and no window-direction question. The app counts rooms itself
 # (same room / new room), and light is two yes/no questions. Training only reads the session name; the measured
 # brightness and infrared value of every take are in the manifest.
-LIGHTS = [("C", "Room lights, no sunlight"), ("A", "Sunlight, room lights off"), ("S", "Sunlight and room lights"),
-          ("D", "Dark, headset infrared"), ("E", "Dim, one lamp"), ("B", "Daylight, back to window")]
+# Trolli (Dec 17): "natural light" (any daylight through a window, cloudy too) and "artificial light" (lamps), not
+# "sunlight": a cloudy winter day is natural light, not sunshine. Same codes as before, so training stays the same.
+LIGHTS = [("C", "Artificial light only"), ("A", "Natural light only"), ("S", "Natural and artificial light"),
+          ("D", "Dark (headset infrared)"), ("E", "Dim, one lamp"), ("B", "Daylight, back to window")]
 
 
 def light_key(sun, lamps):
@@ -728,8 +730,8 @@ class App:
                     label = label[:-2].rstrip() + "."
                 out.append((bid, x, yy, w, h, label, "", "on" if self.place == room_slug(name) else "normal"))
         y += 145
-        for key, q, val in (("sun", "Is there sunlight in the room?", self.sun),
-                            ("lamps", "Are the room lights on?", self.lamps)):
+        for key, q, val in (("sun", "Natural light in the room? Daylight, also cloudy", self.sun),
+                            ("lamps", "Artificial light on? Lamps, ceiling lights", self.lamps)):
             cv.text(self.a.font("dim"), 60, y, q)
             for bid, x, yy, w, h in row([f"{key}:yes", f"{key}:no"], 60, y + 34, 560, 80):
                 out.append((bid, x, yy, w, h, bid.split(":")[1].capitalize(), "",

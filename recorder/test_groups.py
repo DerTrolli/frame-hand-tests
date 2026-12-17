@@ -800,7 +800,9 @@ class Posture(unittest.TestCase):
     def test_daylight_without_lamps_is_its_own_light(self):
         import handrec
         self.assertEqual(handrec.light_key(True, False), "A")
-        self.assertIn("no room lights", rs.LIGHTS["A"][0])
+        self.assertEqual(rs.LIGHTS["A"][0], "Natural light only")     # Trolli, Dec 17: natural, not "sunlight"
+        self.assertEqual([handrec.light_key(n, a) for n, a in ((True, True), (False, True), (False, False))],
+                         ["S", "C", "D"])          # the session-name codes stay as before (training)
 
 
 class DistanceAndCounts(unittest.TestCase):
