@@ -40,6 +40,7 @@ sys.path.insert(0, REC)
 import compress  # noqa: E402
 import review  # noqa: E402
 import texts  # noqa: E402
+import timeline  # noqa: E402
 import theme  # noqa: E402
 import trollimode  # noqa: E402
 from canvas import Canvas, Font, Image  # noqa: E402
@@ -64,7 +65,6 @@ GROUP_TITLE = {k: t for k, t, _ in rs.GROUPS}
 GROUP_IDS = {k: ids for k, _, ids in rs.GROUPS}
 APP_FRAMES = "lit15"    # Dec 15: 30 a second plus writing made SteamVR's compositor miss deadlines; 15 is plenty
 BYTES_PER_S = 15 * 2 * rp.EST_BYTES_PER_FRAME               # guest capture at lit15, about 32 MB/s
-PROMPT_S = 6.0                                               # per shot on top of the clip: voice, pause, check
 
 
 class Settings:
@@ -148,10 +148,14 @@ def group_seconds(g, posture=None):
 
 
 def group_minutes(g, posture=None):
-    """Whole group with the spoken setup of each take and the pauses."""
-    ids = rs.group_ids(g, posture=posture)
-    talk = sum(len(s["text"].split()) / rs.SPEECH_WPS for s in rs.SHOTS if s["id"] in ids)
-    return (group_seconds(g, posture) + talk + PROMPT_S * len(ids)) / 60
+    """Whole group as it plays: the spoken script, the clips, getting into each pose and answering yes, the recorder
+    start (timeline.py; Dec 17 the old count of clips and words said 2-3 minutes where groups 7+8 took over 10)."""
+    return timeline.group_seconds(g, posture or "sitting") / 60
+
+
+def visit_minutes(groups, posture=None, briefed=False):
+    """What the Start button promises: the picked groups plus the one-time brief if it is still to come."""
+    return timeline.visit_seconds(groups, posture or "sitting", briefed) / 60
 
 
 def group_gb(g):
@@ -164,9 +168,7 @@ def room_slug(name):
     return re.sub(r"[^a-z0-9]", "", (name or "").lower())[:20]
 
 
-def min_read_s(text):
-    """Seconds a card with this text stays up at least: about 4 words a second plus a moment to look (Dec 17)."""
-    return 1.5 + len((text or "").split()) / 4.0
+min_read_s = timeline.min_read_s
 
 
 def has_frames(d):
@@ -778,7 +780,7 @@ class App:
         """Pick by family (Trolli, Dec 16 18:10 CET): first the Quick session or a family, then tick its small groups.
         Ticks stay when going back to the families; Start is on both pages."""
         sel = [g for g, _, _ in rs.GROUPS if g in self.selected]
-        mins = sum(group_minutes(g, self.position) for g in sel)
+        mins = visit_minutes(sel, self.position, self.briefed)
         fam = getattr(self, "family", None)
         note = getattr(self, "group_note", None)
         out = []
@@ -788,7 +790,7 @@ class App:
                      "Every finished group is kept.")
             y = self.header(cv, "What to record?", note or first)
             th = min(150, (580 - y - 20) // 2)
-            qm = sum(group_minutes(g, self.position) for g in quick)
+            qm = visit_minutes(quick, self.position, self.briefed)
             out.append(("sel:short", 60, y + 10, 560, th, "Quick session",
                         f"palms, backs, crossing · {fmt_min(qm)}", "on" if set(sel) == set(quick) else "normal"))
             tiles = [(660, y + 10), (60, y + 20 + th), (660, y + 20 + th)]
@@ -1937,11 +1939,11 @@ class App:
             return False
         return True
 
-    SET_DOWN_S = 60.0
+    SET_DOWN_S = 600.0      # Dec 17: encode only after 10 minutes off the head (it cost head tracking while worn)
 
     def compress_mode(self, now=None):
-        """hold while a run is on, full once the headset is set down (not worn, head still a minute) and no run
-        is on, light otherwise (it may be worn: one encoder thread)."""
+        """hold while a run is on, full once the headset is set down (not worn, head still 10 minutes) and no run
+        is on, light otherwise (it may be worn: the encoder waits, paused)."""
         now = now or time.time()
         running = self.screen == "running"
         if self.screen == "review":     # files may be deleted right now: the encoder waits
@@ -2192,7 +2194,9 @@ def cmd_record(args):
         if app.compressor:      # a command line run is its own visit: over now
             app.compressor.release(list(app.visit_sessions))
             last = None
-            while app.compressor.busy and not getattr(app, "quit", False):
+            if app.compressor.busy and app.compress_mode() != "full":   # Dec 17: never encode while maybe worn
+                log("compress: waits until the headset is set down; the app picks these sessions up later")
+            while app.compressor.busy and app.compress_mode() == "full" and not getattr(app, "quit", False):
                 t = app.compressor.text()
                 if t != last:
                     log(f"{t} ({app.compress_mode()})")

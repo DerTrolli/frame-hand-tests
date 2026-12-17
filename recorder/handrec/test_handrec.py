@@ -489,6 +489,11 @@ class CompressHolds(unittest.TestCase):
                 self.assertEqual(app.compress_mode(), "hold", ph)
             app.screen, app.worn, app.moved_t = "done", False, 0
             self.assertEqual(app.compress_mode(now=10 ** 6), "full")
+            # Dec 17: off the head for 5 minutes is not enough, 10 are (the encode cost head tracking while worn)
+            self.assertEqual(app.compress_mode(now=300), "light")
+            self.assertEqual(app.compress_mode(now=601), "full")
+            app.worn = True
+            self.assertEqual(app.compress_mode(now=10 ** 6), "light")
 
 
 class Private(unittest.TestCase):

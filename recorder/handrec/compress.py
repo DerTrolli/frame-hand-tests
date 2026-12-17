@@ -2,9 +2,11 @@
 them to the PC through an outbox that the PC's puller (pc_pull.sh) reads over SSH.
 
 How hard it works depends on the headset (compositor crashes Dec 14/15 came from heavy jobs while worn):
-  hold   a take is recording: the encoder is paused (SIGSTOP), nothing is sent
-  light  the headset may be worn: 1 encoder thread on CPUs 0-3, nice 19, idle I/O; the PC does not pull
-  full   set down (not worn and no head motion for a minute) or no run: 4 threads; the PC may pull
+  hold   a run or the review screen is on: the encoder is paused (SIGSTOP), nothing is sent
+  light  the headset may be worn: the encoder does not start, a running one is paused (SIGSTOP); the PC does not
+         pull. Dec 17 17:44-18:02: one AV1 thread still took 112-134% CPU and 20 s after it started while Trolli
+         wore the headset, SteamVR head tracking fell back to IMU only (passthrough black when turning)
+  full   set down (not worn and no head motion for 10 minutes): 4 threads on CPUs 0-3, nice 19; the PC may pull
 Raw files are KEPT by default (Trolli's rule: originals stay until the compressed copies are proven equal and he
 says so); `delete_raw` is a setting, off by default.
 
@@ -24,7 +26,7 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-THREADS = {"light": 1, "full": 4}
+THREADS = {"full": 4}           # only set down: never encode while the headset may be worn
 
 
 def outbox_dir():
@@ -143,8 +145,8 @@ class Compressor(threading.Thread):
         n = len(self.queue) + (1 if self.current else 0)
         if not n:
             return None
-        if self.paused:
-            return "Compressing · paused while recording"
+        if self.paused or not self.current:
+            return "Compressing · waits until the headset is set down"
         part = f" · take {min(self.done + 1, self.total)} of {self.total}" if self.total else ""
         return f"Compressing{part}" + (f" · {n} sessions" if n > 1 else "")
 
@@ -157,7 +159,7 @@ class Compressor(threading.Thread):
         while not self.stop:
             self.publish()
             with self.lock:
-                nxt = self.queue.pop(0) if self.queue and self.mode() != "hold" else None
+                nxt = self.queue.pop(0) if self.queue and self.mode() == "full" else None
                 self.current = nxt
             if nxt is None:
                 time.sleep(self.poll_s)
@@ -178,7 +180,7 @@ class Compressor(threading.Thread):
         if not self.encoder:
             print("compress: encode_session.py not found", file=sys.stderr)
             return False
-        threads = THREADS.get(self.mode(), 1)
+        threads = THREADS["full"]
         gentle = (["nice", "-n", "19"] if shutil.which("nice") else []) + (["ionice", "-c", "3"] if shutil.which("ionice")
                                                                            else [])
         cmd = gentle + [sys.executable, self.encoder, session, "--codec", self.codec,
@@ -210,8 +212,8 @@ class Compressor(threading.Thread):
                 print("compress: " + line, file=sys.stderr)
 
     def _pace(self):
-        """Pause the encoder while a take records, go on otherwise."""
-        hold = self.mode() == "hold"
+        """Pause the encoder unless the headset is set down (worn again = paused within a poll)."""
+        hold = self.mode() != "full"
         if hold and not self.paused:
             self._signal(signal.SIGSTOP)
             self.paused = True

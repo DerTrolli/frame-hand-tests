@@ -10,8 +10,8 @@ CONSENT = ("This records short infrared video clips from the headset's four came
            "recording deleted at any time.")
 WELCOME = "Hand recording. Pick your number, then the room and the light."
 CONSENT_ASK = "Please listen to how your recording is used. If you agree, press I agree."
-GROUPS_ASK = ("The quick session is already picked and takes about eight minutes. Press start, or tap a family "
-              "to add more groups.")
+GROUPS_ASK = ("The quick session is already picked. Press start, or tap a family to add more groups.")
+# no minutes in the voice: the Start button shows the time for what is picked (Dec 17: a fixed number went stale)
 START = ("Starting. Hand tracking switches off while we record. Tuck long hair behind your ears. "
          "It can cover the top cameras.")     # Philip, Dec 16: hair covered both upper cameras in every take
 STOPPED_EARLY = "Okay, stopped. Nothing was recorded."      # "stop" before the first take (Trolli, Dec 16)

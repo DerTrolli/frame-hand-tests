@@ -1797,7 +1797,8 @@ def clean_tag(v):
 
 CALM = {"vrcompositor", "vrserver", "vrmonitor", "vrwebhelper", "vrdashboard", "xrservice", "XRService", "pipewire",
         "wireplumber", "pipewire-pulse", "fht-trackerd", "kwin_wayland", "gamescope", "python3", "steam",
-        "steamwebhelper", "handrec-panel"}
+        "steamwebhelper", "handrec-panel",
+        "eyetracking"}      # SteamVR's eye tracking, 13-16% of a core all the time (Dec 17: 3 false busy warnings)
 
 
 STEAMVR_PARTS = ("xrservice", "vrserver", "vrcompositor", "vrmonitor", "vrdashboard", "vrstartup", "steamvr",
@@ -1822,7 +1823,11 @@ def calm_process(proc, pid, name):
     return any(p in os.path.basename(exe) for p in STEAMVR_PARTS)
 
 
-def busy_apps(seconds=1.0, limit=15.0, proc="/proc", sleep=time.sleep):
+BUSY_LIMIT = 40.0   # % of one core per app. Dec 17 (Trolli): 15 % fired on SteamVR eye tracking (~2 % of the 8 cores);
+                    # Dec 15's real problem was a Firefox tab at 60 %. Sampled over 2 s so a short spike doesn't count.
+
+
+def busy_apps(seconds=2.0, limit=BUSY_LIMIT, proc="/proc", sleep=time.sleep):
     """[(name, percent of one core)] of other programs busy right now (Dec 15: a Firefox tab using 60% of a core plus a
     recording made SteamVR's compositor miss its deadline). SteamVR, audio and our own tools are not counted."""
     def snap():

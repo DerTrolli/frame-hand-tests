@@ -41,7 +41,7 @@ class Compress(unittest.TestCase):
         self.ob = os.path.join(self.td.name, "outbox")
         self.enc = os.path.join(self.td.name, "fake_encode.py")
         open(self.enc, "w").write(FAKE)
-        self.mode = "light"
+        self.mode = "full"
         self.comps = []
 
     def tearDown(self):
@@ -71,14 +71,14 @@ class Compress(unittest.TestCase):
             json.dump({"cameras": {"0": {}}}, open(os.path.join(s, t, "compressed.json"), "w"))
         self.assertFalse(compress.needs_compress(s))
 
-    def test_raw_kept_by_default_and_light_uses_one_thread(self):
+    def test_raw_kept_by_default_and_set_down_uses_four_threads(self):
         s = make_session(self.root, "a")
         c = self.comp()
         c.add(s)
         self.wait(lambda: s in c.finished)
         argv = open(os.path.join(self.root, "argv.txt")).read()
         self.assertIn("--keep-raw", argv)
-        self.assertIn("--threads 1", argv)
+        self.assertIn("--threads 4", argv)
         self.assertIn("--cpus 0-3", argv)
         self.assertIn("--timeout-per-frame 0", argv)
 
@@ -97,6 +97,7 @@ class Compress(unittest.TestCase):
             compress.outbox_mark_sent("../x", self.ob)
 
     def test_no_pull_while_it_may_be_worn(self):
+        self.mode = "light"
         c = self.comp()
         self.wait(lambda: os.path.exists(os.path.join(self.ob, "state.json")))
         self.assertFalse(compress.outbox_list(self.ob)["may_send"])
@@ -113,10 +114,10 @@ class Compress(unittest.TestCase):
         self.wait(lambda: c.proc is not None)
         self.mode = "hold"
         self.wait(lambda: c.paused)
-        self.assertIn("paused", c.text())
+        self.assertIn("set down", c.text())
         time.sleep(1.0)
         self.assertNotIn(s, c.finished)          # stopped, not done
-        self.mode = "light"
+        self.mode = "full"
         self.wait(lambda: s in c.finished, 15)
 
     def test_hold_really_stops_the_cpu_load_of_the_encoder_and_its_children(self):
@@ -151,7 +152,7 @@ class Compress(unittest.TestCase):
         self.wait(lambda: c.paused)
         time.sleep(0.2)
         self.assertLess(cpu_s(1.0), 0.02)                # and nothing while held
-        self.mode = "light"
+        self.mode = "full"
         self.wait(lambda: not c.paused)
         self.assertGreater(cpu_s(), 0.3)                 # and goes on afterwards
         c.close()
@@ -167,6 +168,27 @@ class Compress(unittest.TestCase):
         self.mode = "full"
         self.wait(lambda: s in c.finished)
         self.assertIn("--threads 4", open(os.path.join(self.root, "argv.txt")).read())
+
+    def test_never_encodes_while_the_headset_may_be_worn(self):
+        """Dec 17 18:01: one AV1 thread (112-134% CPU) started while Trolli still wore the headset; 20 s later SteamVR
+        head tracking fell back to IMU only and passthrough went black. Maybe worn = nothing starts, and a running
+        encoder is paused the moment the headset is put on again."""
+        os.environ["FAKE_SLEEP"] = "0.6"
+        s = make_session(self.root, "a", takes=3)
+        self.mode = "light"
+        c = self.comp()
+        c.add(s)
+        time.sleep(0.4)
+        self.assertIsNone(c.proc)
+        self.assertIn("set down", c.text())
+        self.mode = "full"
+        self.wait(lambda: c.proc is not None)
+        self.mode = "light"                       # put on again
+        self.wait(lambda: c.paused)
+        time.sleep(1.0)
+        self.assertNotIn(s, c.finished)
+        self.mode = "full"
+        self.wait(lambda: s in c.finished, 15)
 
     def test_failed_session_never_goes_out(self):
         os.environ["FAKE_RC"] = "1"

@@ -206,7 +206,8 @@ class Busy(unittest.TestCase):
     def test_busy_apps_ignores_steamvr_and_counts_others(self):
         with tempfile.TemporaryDirectory() as td:
             ticks = {"1": ["vrcompositor", 0], "2": ["firefox", 0], "3": ["Isolated Web Co", 0], "4": ["sleepy", 0],
-                     "5": ["XRServiceLoopTh", 0], "6": ["ffmpeg", 0]}
+                     "5": ["XRServiceLoopTh", 0], "6": ["ffmpeg", 0],
+                     "7": ["eyetracking", 0]}
 
             def write():
                 for pid, (name, t) in ticks.items():
@@ -224,10 +225,17 @@ class Busy(unittest.TestCase):
                 ticks["3"][1] += hz // 4     # 25%
                 ticks["4"][1] += 1           # ~1%
                 ticks["6"][1] += hz          # our own compressor (C9 desk check: false busy warning)
+                ticks["7"][1] += hz // 6     # SteamVR eye tracking ~15% (Dec 17: false busy warnings)
                 write()
             got = dict(rs.busy_apps(1.0, 15.0, proc=td, sleep=advance))
             self.assertEqual(set(got), {"firefox", "Isolated Web Co"})
             self.assertEqual(got["firefox"], 50)
+            # the default limit (Dec 17, Trolli: less sensitive): only the 50 % app, not 25 % or eye tracking's 15 %
+            for t in ticks.values():
+                t[1] = 0
+            write()
+            got = dict(rs.busy_apps(1.0, proc=td, sleep=advance))
+            self.assertEqual(set(got), {"firefox"})
 
 
 class Ready(unittest.TestCase):

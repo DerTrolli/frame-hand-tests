@@ -72,7 +72,7 @@ class Families(unittest.TestCase):
         for g in keys:      # small focused groups (Trolli, Dec 16 18:10 CET): a few minutes each, both postures
             for pos in ("sitting", "standing"):
                 if rs.group_available(g, pos):
-                    self.assertLess(handrec.group_minutes(g, pos), 4, (g, pos))
+                    self.assertLess(handrec.group_minutes(g, pos), 5, (g, pos))   # real time incl. waits (Dec 17)
         # the menu shows one family at a time, in GROUPS order (group 15 "No hands" came later, into General)
         self.assertEqual([rs.GROUP_FAMILY[g] for g in ("1", "2")], ["general", "general"])
         self.assertEqual(rs.SHORT_SET, ("1", "2", "3"))
