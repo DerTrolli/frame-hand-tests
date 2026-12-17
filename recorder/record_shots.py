@@ -160,7 +160,7 @@ def edge_moves(stretch="Stretch your arms out, almost straight. Same hand shape.
 
 EDGE_MOVES = edge_moves()
 # Stretched fists cannot tilt up: they face forward, as in a punch (user, Dec 15 21:09).
-FIST_MOVES = edge_moves("Stretch your arms out. Fists forward, like a slow punch.")
+FIST_MOVES = edge_moves("Stretch your arms out. Fists forward.")
 STAND_MOVES = edge_moves(square=SQUARE_STANDING)
 # Pinch along the square, close only: a pinch at stretched arms is too small to see.
 PINCH_MOVES = (SQUARE,)
@@ -169,16 +169,16 @@ PINCH_MOVES = (SQUARE,)
 TOP_NEAR_MOVES = (("Both hands up. Above the top edge.",
                    "Out to the top corners.",
                    "Back to the center."),
-                  ("Both hands close to your face.",
+                  ("Both hands close to your face. Don't touch the headset.",
                    "Up to the top edge. Still close.",
                    "Down to the bottom edge. Still close.",
-                   "Back to the center. Half arm's length."))
+                   "Back to the center. About a forearm away."))
 # Quick session (user, Dec 15 21:17): one triangle near, then stretched out and back. About a minute a take.
 QUICK_MOVES = EDGE_MOVES
 SHAPE_MOVES = (("Make a fist. Backs facing you.",
                 "Open your hands. Tap thumb and index finger together.",
                 "Point up with both index fingers."),
-               ("Show both middle fingers.",
+               ("Middle fingers up, for the tracker.",
                 "Thumbs up.",
                 "Open your hands. Palms facing you."))
 BRIEF_MAIN = ("Just listen for now, with your hands down. Every take starts with your hands behind your back. "
@@ -217,8 +217,8 @@ def cross_one_moves(hand):
     other = "left" if hand == "right" else "right"
     across = f"Move your {hand} hand across. To the {other} edge of your view."
     square = (across,
-              "Up to the top edge there.",
-              "Down that side. Bottom edge.",
+              "Up to the top edge, same side.",
+              "Down the same side. Bottom edge.",
               f"Down onto your {other} thigh. Keep looking ahead.",
               "Straight up. Back to the center.")
     return (square,)    # one part: the close-to-the-face repeat went (shorter groups, Trolli Dec 16)
@@ -251,7 +251,7 @@ LAP_REST_MOVES = (("Slide both hands forward on your thighs.",
                    "Slide back towards your hips.",
                    "Turn both palms up."),
                   ("Palms down again.",
-                   "Both hands inward on your thighs. Don't touch.",
+                   "Both hands to your inner thighs. Hands apart.",
                    "Back to the outside of your thighs."),)
 # One part (Trolli, Dec 16 18:09: shorter groups): taps, palms up, fists.
 LAP_PINCH_MOVES = (("Right hand. Tap thumb and index finger.",
@@ -259,7 +259,7 @@ LAP_PINCH_MOVES = (("Right hand. Tap thumb and index finger.",
                     "Both hands. Tap your fingers together.",
                     "Palms up. Tap your fingers together again.",
                     "Hands stay on your thighs. Make fists."),)
-LOW_USE_MOVES = (("Type on the keyboard.",
+LOW_USE_MOVES = (("Type in the air.",
                   "Point forward from the hip. Both hands.",
                   "Tap thumb and index finger. Both hands."),
                  ("Raise both slowly into your view.",
@@ -292,11 +292,11 @@ OVERHEAD_MOVES = (("Both hands up. Above your head.",
 # No hands at all, looking around the room (Trolli's list, Dec 17): pictures for the finder to learn "nothing here".
 # Lower cameras only (upper = room only). Timed cues, no staged dots: the hands stay behind the back.
 LOOK_CUES = ((2.0, "Look slowly to the left."), (9.0, "Now slowly to the right."), (17.0, "Look up at the ceiling."),
-             (24.0, "Down at the floor in front of you."), (31.0, "Look around the room, slowly."),
+             (24.0, "Look down, then at the floor."), (31.0, "Look around the room, slowly."),
              (50.0, "Back to the front. Hold still."))
 LOOK_INTRO = "No hands. Keep your hands behind your back. Move only your head. Follow the voice."
-LOOK_SHOTS = [(f"none_look_{k}", f"No hands ({k}/3)", 56, {}, None, LOOK_INTRO if k == 1 else "Next part. Hands stay "
-               "behind your back.", LOOK_CUES, {"motion": "look_around", "no_hands": True, "upper": False,
+LOOK_SHOTS = [(f"none_look_{k}", f"No hands ({k}/3)", 56, {}, None, LOOK_INTRO if k == 1 else f"Same again, part {k} of 3. "
+               "Hands stay behind your back.", LOOK_CUES, {"motion": "look_around", "no_hands": True, "upper": False,
                                                  "take": "none_look", "part": k, "parts": 3})
               for k in (1, 2, 3)]
 
@@ -481,7 +481,7 @@ def step_targets(script, first, one_hand=False, start=None):
             pos = {k: (0.0 if k == "left" else 1.0, y) for k, (_, y) in pos.items()}
         elif "shoulder height" in t:
             pos = {k: (CENTER[k][0], 0.3) for k in pos}
-        elif "inward on your thighs" in t:
+        elif "inner thighs" in t:
             pos = {k: (0.42 if k == "left" else 0.58, LOW_Y["thigh"]) for k in pos}
         elif "middle of your lap" in t:
             pos = {k: (0.5 if one_hand else 0.44 if k == "left" else 0.56, LOW_Y["thigh"]) for k in pos}
@@ -589,16 +589,16 @@ SWEEPS = [  # (id, title, seconds, hands, first, intro (spoken before the clip),
     *take("both_sweep_use", "Using the hands", BACKS, "right", staged_intro(5, "using your hands. Palms down, fingers forward"),
           "palm facing down, fingers pointing forward, away from you", USE_MOVES, {"motion": "sweep_use"}),
     *take("r_cross_palm", "Right hand, other side", {"right": "cameras"}, "right",
-          staged_intro(1, "right hand, other side. Palm facing you, fingers up"), PALM + UP, cross_one_moves("right"),
+          staged_intro(1, "right hand, across to the other side. Palm facing you, fingers up"), PALM + UP, cross_one_moves("right"),
           {"motion": "sweep_cross_one", "where": "other_half"}, True, "the center of your view"),
     *take("l_cross_palm", "Left hand, other side", {"left": "cameras"}, "left",
-          staged_intro(2, "left hand, other side. Palm facing you, fingers up"), PALM + UP, cross_one_moves("left"),
+          staged_intro(2, "left hand, across to the other side. Palm facing you, fingers up"), PALM + UP, cross_one_moves("left"),
           {"motion": "sweep_cross_one", "where": "other_half"}, True, "the center of your view"),
     *take("r_cross_back_sweep", "Right back, other side", {"right": "away"}, "right",
-          staged_intro(3, "right hand, other side. Back facing you, fingers up"), BACK + UP, cross_one_moves("right"),
+          staged_intro(3, "right hand, across to the other side. Back facing you, fingers up"), BACK + UP, cross_one_moves("right"),
           {"motion": "sweep_cross_one", "where": "other_half"}, True, "the center of your view"),
     *take("l_cross_back_sweep", "Left back, other side", {"left": "away"}, "left",
-          staged_intro(4, "left hand, other side. Back facing you, fingers up"), BACK + UP, cross_one_moves("left"),
+          staged_intro(4, "left hand, across to the other side. Back facing you, fingers up"), BACK + UP, cross_one_moves("left"),
           {"motion": "sweep_cross_one", "where": "other_half"}, True, "the center of your view"),
     *take("both_lap_rest", "Hands in your lap", {"left": "down", "right": "down"}, "right",
           staged_intro(1, "hands in your lap. Palms down"), "resting on the thigh, palm down", LAP_REST_MOVES,

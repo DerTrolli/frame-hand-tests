@@ -30,7 +30,7 @@ def group_intro(key, title, shots, sweep=False):
     """Spoken before a group; the card shows the same."""
     n = NUMBERS[int(key)] if key.isdigit() and int(key) < len(NUMBERS) else key
     how = ("Follow the voice and the card." if sweep     # small groups (Dec 16): the brief explains the rest once
-           else "For each one, copy the picture and hold still.")
+           else "For each one, copy the pose on the card, in front of your chest, and hold still.")
     word = ("take" if sweep else "shot") + ("" if shots == 1 else "s")
     return f"Group {n}: {title.lower()}. {shots} {word}. {how}"
 
