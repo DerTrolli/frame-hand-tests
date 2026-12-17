@@ -30,6 +30,7 @@ CODEC=${CODEC:-av1_crf30}                         # harsher than the headset def
 Q=${Q:-$HOME/handtrain/labelq}
 O=${O:-$HOME/handtrain/overnight}
 TODAY=${TODAY:-20261217}
+DEC16=${DEC16:-20261216}                          # name text of the earlier sessions that train in C4A
 HOLDOUTS=${HOLDOUTS:-"p2:_p2_ livingroom:livingroom"}   # name:session-name-text, add dark:<text> when that session exists
 SEEDS=${SEEDS:-"1 2 3"}
 NEED_GB=${NEED_GB:-14}
@@ -79,13 +80,10 @@ gate() {
         sleep 120
     done
 }
-merge_boxes() {   # merge_boxes DEST SRC...   first source wins; symlinks only
-    mkdir -p "$1"; local d=$1; shift
-    for s in "$@"; do [ -d "$s" ] && cp -rsn "$s"/. "$d"/; done
-}
 prep_all() {
-    merge_boxes "$BN" "$BQ" || return 1
-    merge_boxes "$BA" "$B3B" "$B3" || return 1
+    # one summary.json per merged folder; the first source wins per take (relabelled r3b before r3)
+    "$P" merge_boxes.py "$BN" "$BQ" --only "$TODAY" || return 1
+    "$P" merge_boxes.py "$BA" "$B3B" "$B3" --only ${DEC16:-20261216} || return 1
     low "$P" finder.py prepare "$S" "$BA" --out "$C4A" --exclude "$EXCL" || return 1
     low "$P" codec_test.py encode "$S" --boxes "$BN" --sessions "$TODAY" --codecs raw "$CODEC" --out "$ENC" $ENC_ARGS || return 1
     low "$P" codec_test.py cache "$BN" "$ENC" --codec raw --cache "$C4N" --exclude "$EXCL" || return 1
@@ -119,7 +117,7 @@ PY
 }
 
 say "round 3 chain starts (pid $$)"
-step tests "$P" -m unittest test_finder test_owl_label test_autolabel test_codec_test || exit 2
+step tests "$P" -m unittest test_finder test_owl_label test_autolabel test_codec_test test_merge_boxes || exit 2
 gate
 step prepare prep_all || exit 3
 for s in $SEEDS; do
