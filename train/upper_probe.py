@@ -94,6 +94,7 @@ def main(argv=None, det=None):
         jl = os.path.join(a.boxes, session, name.replace("/", "_") + ".jsonl")
         roles = {n: c.get("role", "") for n, c in cams.items()}
         up = [n for n, r in roles.items() if r.startswith("upper")]
+        up = [n for n in up if os.path.exists(os.path.join(tdir, f"cam{n}.raw")) or os.path.exists(os.path.join(tdir, f"cam{n}.raw.z"))]   # manifest lists them even where nothing was recorded
         slam = [n for n, r in roles.items() if r.startswith("slam")]
         if not up or not os.path.isfile(jl):
             continue
