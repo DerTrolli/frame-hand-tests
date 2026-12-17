@@ -334,7 +334,7 @@ SHAPE_WORDS = ((r"\bfists?\b", "fist"), (r"pinch|tap thumb|thumb and index|tap y
                (r"\bpoint\b", "point"),
                (r"thumbs? up", "thumb_up"), (r"middle fingers?", "middle"), (r"open your hands?|open hands?|let go", "open"),
                (r"relaxed|fingers loose", "relaxed"))
-FACING_WORDS = ((r"palms? (?:still )?(?:facing|towards?|to) you\b", "palm"),
+FACING_WORDS = ((r"palms? (?:still )?(?:facing|towards?|to) you\b", "palm"), (r"palms? forward", "back"),
                 (r"backs?(?: of your hands?)? (?:still )?(?:facing|towards?|to) you\b", "back"),
                 (r"palms? down|backs? up", "down"), (r"palms? up", "up"), (r"palms? (?:facing|to|towards?) your legs|\bhang\b|\bhanging\b", "hang"),
                 (r"fists? forward", "side"), (r"palms? (?:pressed )?together|palms? facing each other", "side_up"))

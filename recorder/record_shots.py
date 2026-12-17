@@ -489,6 +489,8 @@ def step_targets(script, first, one_hand=False, start=None):
             pos = {k: (CENTER[k][0], -0.08) for k in pos}
         elif t.startswith("wider"):
             pos = {k: (0.0 if k == "left" else 1.0, y) for k, (_, y) in pos.items()}
+        elif "shoulder height" in t and "out to the sides" in t:      # arms spread wide (Dec 17 hands up line)
+            pos = {k: (0.0 if k == "left" else 1.0, 0.3) for k in pos}
         elif "shoulder height" in t:
             pos = {k: (CENTER[k][0], 0.3) for k in pos}
         elif "inner thighs" in t:
@@ -507,7 +509,7 @@ def step_targets(script, first, one_hand=False, start=None):
         elif "into your view" in t:
             pos = {k: (x, 0.6) for k, (x, _) in pos.items()}
         elif "hang again" in t or "let them hang" in t or t.startswith("arms hang"):
-            pos = {k: (x, LOW_Y["hang"]) for k, (x, _) in pos.items()}
+            pos = {k: (CENTER[k][0], LOW_Y["hang"]) for k in pos}     # beside the hips, wherever the hands were
         elif "thigh" in t or "hips" in t or "down to your lap" in t or "into your lap" in t:
             pos = {k: (0.5 if one_hand else CENTER[k][0], LOW_Y["thigh"]) for k in pos}   # each on its own thigh
         elif "cross your hands" in t or "over to the" in t or "cross again" in t or "cross them again" in t:

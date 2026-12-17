@@ -597,6 +597,15 @@ class LowAndLapLines(unittest.TestCase):
         last = self.steps("both_hang")[-2][1]["right"][1]
         self.assertEqual(last, ("open", "hang"))                 # "Let them hang, palms to your legs."
 
+    def test_hands_up_palms_forward_then_hang_beside_the_hips(self):
+        self.assertEqual(gh.words_to_hands(["Both hands up above your head, palms forward."])["right"][1], "back")
+        steps = self.steps("both_hands_up_2")
+        wide = next(h for t, h in steps if "out to the sides" in t)
+        self.assertGreater(wide["right"][0].pos[0], 0.25)                   # spread wide at shoulder height
+        hang = next(h for t, h in steps if "hang beside your hips" in t)
+        self.assertLess(abs(hang["right"][0].pos[0]), 0.3)                  # beside the hips, not out at the sides
+        self.assertEqual(hang["right"][1][1], "hang")
+
     def test_flat_on_the_right_thigh_goes_to_the_right_thigh(self):
         for tid, side in (("r_lap_lift", "right"), ("l_lap_lift", "left")):
             steps = self.steps(tid)
