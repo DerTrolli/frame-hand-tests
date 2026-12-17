@@ -22,6 +22,10 @@ def command_words(text, code):
     return {lang.command_words(code).get(w) for w in words} - {None}
 
 
+def setUpModule():
+    lang.reset()
+
+
 class Table(unittest.TestCase):
     # German leaves the count out on purpose ("Alle 0 gerade aufgenommenen Sitzungen von ..." read badly)
     DROPS_COUNT = {"All # sessions of {} recorded just now are deleted from the headset."}
@@ -66,7 +70,7 @@ class Spoken(unittest.TestCase):
     def setUp(self):
         import make_voice
         self.texts = make_voice.all_texts()
-        lang.MISSES.clear()
+        lang.reset()        # misses are noted on the first lookup only
 
     def test_every_spoken_line_has_german(self):
         said = [lang.tr(t, "de") for t in self.texts]
@@ -97,9 +101,9 @@ class Titles(unittest.TestCase):
         """Menu tiles cut at about 13 characters (STYLE.md 8). Take titles may run longer than the English: clear
         words (Handrücken, not Rücken) beat the 16 characters there, and the card head has a smaller font."""
         import record_shots as rs
+        lang.reset()
         for _, title, _ in rs.GROUPS:
             self.assertLessEqual(len(lang.tr(title, "de")), 13, title)
-        lang.MISSES.clear()
         for s in rs.SHOTS:
             if s.get("title"):
                 self.assertNotIn(s["title"], lang.MISSES)
@@ -127,6 +131,29 @@ class Voice(unittest.TestCase):
                 os.environ.clear()
                 os.environ.update(old)
 
+    def test_switch_after_drawing_english(self):
+        """A card wrapped in English, then the Deutsch button: the same text must come out German (review, Dec 17)."""
+        import canvas
+        import subprocess
+        old = os.environ.get("HANDREC_LANG")
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run([sys.executable, os.path.join(HR, "make_assets.py"), "fonts", d], check=True,
+                           capture_output=True)
+            f = canvas.Font(d, "body")
+            try:
+                lang.set_current("en")
+                self.assertEqual(f.wrap("Hands down.", 900), ["Hands down."])
+                lang.set_current("de")
+                self.assertEqual(f.wrap("Hands down.", 900), [DE["Hands down."]])
+                self.assertEqual(lang.tr("Hands down."), DE["Hands down."])
+                lang.set_current("en")
+                self.assertEqual(f.wrap("Hands down.", 900), ["Hands down."])
+            finally:
+                lang.set_current(old or "en")
+
+    def test_typed_names_stay(self):
+        self.assertEqual(lang.tr("Saved: Back.", "de"), DE["Saved: {}."].replace("{}", "Back"))
+
     def test_german_command_words(self):
         import voicecmd as vc
         self.assertEqual(vc.pick("ja", code="de"), "yes")
@@ -136,6 +163,10 @@ class Voice(unittest.TestCase):
         self.assertEqual(vc.pick("pause", code="de"), "pause")
         self.assertIsNone(vc.pick("ja", code="en"))
         self.assertEqual(vc.pick("yes", code="en"), "yes")
+        lis = vc.Listener(recognizer=lambda d: None, audio=None)
+        lis.open = True
+        lis.inject("stop now")          # one word only, as before the change
+        self.assertTrue(lis.heard.empty())
         self.assertEqual(set(vc.spoken_words(code="de")), {"ja", "weiter", "nochmal", "stopp", "stop", "pause"})
         self.assertTrue(vc.default_model("de").endswith("vosk-model-de"))
         self.assertTrue(vc.default_model("en").endswith("vosk-model"))
@@ -182,7 +213,7 @@ class Screens(unittest.TestCase):
         H.assets_dir = lambda: self.assets
         try:
             os.environ["HANDREC_LANG"] = "de"
-            lang.MISSES.clear()
+            lang.reset()
             with tempfile.TemporaryDirectory() as out:
                 app = R.make_app(out)
                 app.settings.set("lang", "de")

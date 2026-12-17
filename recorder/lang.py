@@ -101,10 +101,9 @@ def _wild(s, t):
         m = rx.match(s)
         if m:
             groups = sorted(m.groupdict().items(), key=lambda kv: int(kv[0][1:]))
-            before = set(MISSES)
-            names = iter([_tr(g, t) for k, g in groups if k[0] == "n"])    # "Person 3 · Bedroom" inside, too
-            MISSES.clear()                  # a typed name is no missing translation
-            MISSES.update(before)
+            # a typed name stays as it is ("Back" is a name there); a "who" line inside is translated piece by
+            # piece ("Person 3 · Bedroom · sitting"), and what it can't translate is a name, not a miss
+            names = iter([_tr(g, t, note=False) if " · " in g else g for k, g in groups if k[0] == "n"])
             nums = [g for k, g in groups if k[0] == "d"]
             return _fill(re.sub(r"\{\}", lambda _: next(names, "{}"), v), nums)
     return None
@@ -128,7 +127,7 @@ def _unit(s, t):
     return out
 
 
-def _tr(s, t):
+def _tr(s, t, note=True):
     core = s.strip()
     if not core or core in KEEP or core.startswith("Trolli Tools ") or not re.search(r"[A-Za-z]", core):
         return s
@@ -137,35 +136,49 @@ def _tr(s, t):
     if out is None:
         parts = _SENTENCE.split(core)
         if len(parts) > 1:
-            out = " ".join(_tr(p, t) for p in parts)
+            out = " ".join(_tr(p, t, note) for p in parts)
         elif " · " in core:
-            out = " · ".join(_tr(p, t) for p in core.split(" · "))
+            out = " · ".join(_tr(p, t, note) for p in core.split(" · "))
         elif core.startswith("• "):
-            out = "• " + _tr(core[2:], t)
+            out = "• " + _tr(core[2:], t, note)
         else:
-            MISSES.add(core)
+            if note:
+                MISSES.add(core)
             out = core
     return lead + out + trail
 
 
-_DONE = {}
-_OUT = set()        # every translated text and every line wrapped from one: drawn again, they stay as they are
+_DONE = {}          # language -> {English text: translation}
+_OUT = {}           # language -> every translated text and every line wrapped from one: drawn again, they stay
 
 
-def mark(lines):
-    """Lines made from translated text (Font.wrap): Canvas.text must not look them up again."""
-    _OUT.update(lines)
+def mark(lines, code=None):
+    """Lines made from translated text (Font.wrap): Canvas.text must not look them up again. English marks nothing."""
+    code = code or current()
+    if code != "en":
+        _OUT.setdefault(code, set()).update(lines)
+
+
+def reset():
+    """Forget cached translations and misses (tests, and a changed table)."""
+    _DONE.clear()
+    _OUT.clear()
+    _WILD.clear()
+    MISSES.clear()
 
 
 def tr(text, code=None):
     """What a person sees or hears for this English text, in the language of this run."""
     code = code or current()
-    if code == "en" or not text or text in _OUT:
+    if code == "en" or not text:
+        return text
+    out = _OUT.setdefault(code, set())
+    if text in out:
         return text
     cache = _DONE.setdefault(code, {})
     if text not in cache:
         cache[text] = _tr(text, table(code))
-        _OUT.add(cache[text])
+        out.add(cache[text])
     return cache[text]
 
 

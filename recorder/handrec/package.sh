@@ -45,7 +45,8 @@ python3 "$k/make_voice.py" --kokoro "${2:?Kokoro URL}" --out "$k/voice" | tail -
 #     PIPER_PY=<python with piper-tts 1.9.2> PIPER_DE=<path>/de_DE-thorsten-high.onnx ./finish-on-pc.sh ...
 #     Without them the German setting falls back to the English voice (the cards are still German).
 if [ -n "${PIPER_DE:-}" ]; then
-  "${PIPER_PY:-python3}" "$k/make_voice.py" --lang de --piper "$PIPER_DE" --out "$k/voice/de" | tail -1
+  "${PIPER_PY:-python3}" "$k/make_voice.py" --lang de --piper "$PIPER_DE" --out "$k/voice/de" | tail -5 \
+    || echo "German voice NOT rendered (see above); the kit falls back to the English voice"
 fi
 # 4. optional, VOSK_PY=3.x (the Frame's python3 version): offline voice commands ("yes", "next", ...). Vosk + cffi
 #    wheels for arm64 into pylib/, the small English model (about 40 MB) into vosk-model/, the German one into

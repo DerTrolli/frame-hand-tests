@@ -130,7 +130,8 @@ class Listener:
 
     def inject(self, w, how="injected"):
         """A word as if heard: "stop"/"pause" call back at once, the others count while asking."""
-        w = pick((w or "").strip().lower(), self.words)     # also "weiter" in a German run
+        toks = (w or "").strip().lower().split()
+        w = pick(toks[0], self.words) if len(toks) == 1 else None    # one word, as before; "weiter" in German
         if w is None:
             return
         print(f"heard: {w} ({how})", file=sys.stderr, flush=True)

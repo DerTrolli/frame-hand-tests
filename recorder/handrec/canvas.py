@@ -14,7 +14,7 @@ except ImportError:                         # pragma: no cover - canvas on its o
     def tr(s):
         return s
 
-    def _mark(lines):
+    def _mark(lines, code=None):
         pass
 
 
