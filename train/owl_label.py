@@ -194,6 +194,7 @@ def main(argv=None, det=None):
     ap.add_argument("root")
     ap.add_argument("--out", required=True)
     ap.add_argument("--sessions", nargs="*")
+    ap.add_argument("--takes", nargs="*", help="only takes whose name contains one of these texts")
     ap.add_argument("--cameras", nargs="*", default=["slam"])
     ap.add_argument("--stride", type=int, default=3)
     ap.add_argument("--thr", type=float, default=0.12)
@@ -212,6 +213,8 @@ def main(argv=None, det=None):
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
     jobs = al.jobs_of(a.root, a)
+    if a.takes:
+        jobs = [j for j in jobs if any(t in j[2] for t in a.takes)]
     part_file = None
     if a.part:
         try:
