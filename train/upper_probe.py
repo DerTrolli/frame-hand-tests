@@ -85,7 +85,8 @@ def main(argv=None, det=None):
         import teacher_probe as tp
         det = tp.Detector(a.model, a.device or ("cuda" if torch.cuda.is_available() else "cpu"), fp16=a.fp16).boxes
     a.stride, a.cameras = 1, None
-    cells, sheet, records = {}, [], []
+    cells, sheet, usheet, records = {}, [], [], []
+    n_up_read = n_up_none = 0
     for sdir, tdir, name, hands, cams, *_ in al.jobs_of(a.shots, a):
         if a.takes and not any(t in name for t in a.takes):
             continue
@@ -119,7 +120,7 @@ def main(argv=None, det=None):
                         continue
                     where += [cell(b, w, h) for b in got[0]]
                     row.append(draw(im, got[0], (0, 255, 0), 0.4))
-                found = {}
+                found, urow = {}, []
                 for n in up:
                     if n not in clips:
                         continue
@@ -127,11 +128,14 @@ def main(argv=None, det=None):
                     _, _, w, h, off = idx[n][i]
                     im = clips[n].frame(w, h, off)
                     if im is None:
+                        n_up_none += 1
                         continue
+                    n_up_read += 1
                     bx = det(im, a.thr)
                     found[roles[n]] = bx
                     any_up |= bool(bx)
                     row.append(draw(im, bx, (0, 220, 255), 0.64))
+                    urow.append(draw(im, bx, (0, 220, 255), 0.64))
                 for c in set(where):
                     k = (kind(name), c)
                     cells.setdefault(k, [0, 0])
@@ -144,10 +148,14 @@ def main(argv=None, det=None):
                     r = np.hstack(row)
                     cv2.putText(r, f"{session[9:25]} {name}", (4, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 0), 1)
                     sheet.append(r)
+                if urow:
+                    ur = np.hstack(urow)
+                    cv2.putText(ur, f"{session[9:25]} {name}", (4, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 0), 1)
+                    usheet.append(ur)
         finally:
             for c in clips.values():
                 c.close()
-        print(f"{session} {name}: {len(pick)} moments", flush=True)
+        print(f"{session} {name}: {len(pick)} moments, slam nodes {slam}, upper nodes {up}, upper frames read {n_up_read}, unreadable {n_up_none}", flush=True)
     lines = ["# Upper cameras: moments where they show a hand box, by where the slam camera sees the hand", "",
              "Cell = place of the hand box centre in the slam picture (row, column of a 3 x 3 grid, row 0 = top). "
              "Share = moments with a hand box in either upper camera. Counts boxes, not correct hands.", "",
@@ -162,6 +170,8 @@ def main(argv=None, det=None):
         w = max(r.shape[1] for r in sheet[s:s + 8])
         cv2.imwrite(os.path.join(a.out, f"sheet_{s // 8:02d}.jpg"),
                     np.vstack([np.pad(r, ((0, 0), (0, w - r.shape[1]), (0, 0))) for r in sheet[s:s + 8]]), [cv2.IMWRITE_JPEG_QUALITY, 80])
+    for s in range(0, len(usheet), 8):
+        cv2.imwrite(os.path.join(a.out, f"upper_only_{s // 8:02d}.jpg"), np.vstack(usheet[s:s + 8]), [cv2.IMWRITE_JPEG_QUALITY, 80])
     print(f"done: {len(records)} moments, {len(sheet)} sheet rows in {a.out}")
     return 0 if records else 1
 
