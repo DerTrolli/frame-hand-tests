@@ -201,6 +201,9 @@ Anchor frame at the identity head. `ghost_storyboard` writes `<id>_<NN>.png`; `s
 
 1. Read-only, during a normal recording: `pgrep -a fht_handview` and its log's last lines: is it still running with
    the tracker stopped?
+   **Done Dec 17 ~19:54 CET: yes.** With fht-trackerd stopped, the driver-started viewer (`--from-driver`, 0.6% CPU,
+   45 MB) kept running and logged 0 packets/s, showing nothing; the same process drew again (~20 packets/s) when the
+   tracker came back. So the guide packets reach a live viewer during a run.
 2. `handrec.py ghost-demo` (30 s, ends by itself and hides the ghost; refuses while a recording runs, and when the
    viewer can't draw the guide look unless `--force`; hands down, because the tracker is on and a tracked real hand
    would flicker with the guide): both palms at the centre, edges, lap, fist,
