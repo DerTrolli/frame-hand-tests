@@ -1052,4 +1052,4 @@ class LapWords(unittest.TestCase):
 
     def test_fists_in_the_lap_say_where_the_hands_stay(self):
         says = rs.script_texts(SHOTS["both_lap_pinch"]["script"])
-        self.assertIn("Hands stay on your thighs. Make fists.", says)
+        self.assertIn("Palms down on your thighs. Make fists.", says)     # place and palm named (Dec 17)
