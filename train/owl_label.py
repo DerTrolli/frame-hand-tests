@@ -205,6 +205,7 @@ def main(argv=None, det=None):
                     help="largest box as a share of the picture (default 0.12; close hands in the lower cameras can be bigger)")
     ap.add_argument("--overlays", type=int, default=3)
     ap.add_argument("--model", default=None, help="another OWLv2 checkpoint, e.g. google/owlv2-large-patch14-ensemble")
+    ap.add_argument("--fp16", action="store_true", help="half precision on the GPU (faster; compare with compare_labels.py first)")
     ap.add_argument("--device", default=None)
     ap.add_argument("--part", default=None, metavar="K/N",
                     help="label only every N-th take, starting at the K-th (1..N). Start N of these side by side, same "
@@ -232,7 +233,7 @@ def main(argv=None, det=None):
     if det is None:
         import torch
         import teacher_probe as tp
-        d = tp.Detector(a.model or tp.OWL, a.device or ("cuda" if torch.cuda.is_available() else "cpu"))
+        d = tp.Detector(a.model or tp.OWL, a.device or ("cuda" if torch.cuda.is_available() else "cpu"), fp16=a.fp16)
         det = d.boxes
         print(f"{d.name} on {d.device}", flush=True)
     rows, failed = [], 0
