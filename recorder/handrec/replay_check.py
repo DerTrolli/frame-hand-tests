@@ -83,7 +83,7 @@ def replay(sdir, helper, tol, log, clock=None):
             continue
         rows, read = frames(tdir)
         end = max(r[-1][0] for r in rows.values())
-        tally = {}
+        tally, misses = {}, {}
         for k, (t_k, _text) in enumerate(cues):
             if k >= len(sh["targets"]):
                 break
@@ -106,15 +106,25 @@ def replay(sdir, helper, tol, log, clock=None):
                         raise SystemExit("the helper stopped")
                     cams[cam] = dict(w=w, h=h, boxes=[[b["x0"], b["y0"], b["x1"], b["y1"], b["score"], b["p_right"],
                                                        b["gate"]] for b in ans[0]])
-                for side, ok in hc.judge(st, dict(time=t, cams=cams), said).items():
+                judged = hc.judge(st, dict(time=t, cams=cams), said)
+                for side, ok in judged.items():
                     a = tally.setdefault(side, [0, 0])
                     a[0] += bool(ok)
                     a[1] += 1
+                    if not ok:      # why: no box at all, nearest box too far (and how far), or near but not usable
+                        near = [c["near"] for c in hc.last_trace if c["side"] == side and c["near"]]
+                        best = min(near, key=lambda n: n[0]) if near else None
+                        why = ("no box" if best is None else "near, not usable" if best[0] <= 1.0 else
+                               "1-2x tolerance off" if best[0] < 2 else "far off")
+                        m = misses.setdefault(side, {})
+                        m[why] = m.get(why, 0) + 1
                 t += STEP_S
         clock[0] += end + 10.0
-        line = dict(session=os.path.basename(sdir), take=pose["id"], **{s: v for s, v in tally.items()})
+        line = dict(session=os.path.basename(sdir), take=pose["id"], misses=misses, **{s: v for s, v in tally.items()})
         out.append(line)
-        log(f"{line['session']} {pose['id']:32s} " + "  ".join(f"{s} {a}/{n}" for s, (a, n) in sorted(tally.items())))
+        log(f"{line['session']} {pose['id']:32s} " + "  ".join(f"{s} {a}/{n}" for s, (a, n) in sorted(tally.items()))
+            + ("   misses: " + "; ".join(f"{s} " + ", ".join(f"{k} {v}" for k, v in sorted(m.items()))
+                                         for s, m in sorted(misses.items())) if misses else ""))
     return out
 
 
