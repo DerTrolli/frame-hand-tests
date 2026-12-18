@@ -11,9 +11,10 @@ CONSENT = ("This records short infrared video clips from the headset's four came
 WELCOME = "Hand recording. Pick your number, then the room and the light."
 CONSENT_ASK = "Please listen to how your recording is used. If you agree, press I agree."
 GROUPS_ASK = ("The quick session is already picked. Press start, or tap a family to add more groups.")
+GROUPS_ASK_MISSING = "The groups still missing here are picked. Press start, or tap a family to change them."
 # no minutes in the voice: the Start button shows the time for what is picked (Dec 17: a fixed number went stale)
 START = ("Starting. Hand tracking switches off while we record. Tuck long hair behind your ears. "
-         "It can cover the top cameras.")     # Philip, Dec 16: hair covered both upper cameras in every take
+         "It can cover the top cameras.")     # Alex, Dec 16: hair covered both upper cameras in every take
 STOPPED_EARLY = "Okay, stopped. Nothing was recorded."      # "stop" before the first take (Trolli, Dec 16)
 FIRST_REF = "First, look straight ahead and put both hands down, out of view."
 BREAK = "Short break. Hand tracking is back on."
@@ -59,10 +60,12 @@ NOTHING = "Nothing was recorded this time. Hand tracking is back on."
 STILL_THERE = ("The headset thinks nobody is wearing it. If you are still here, move your head a little, or open "
                "the menu for a moment.")
 TAKEN_OFF = "The headset was taken off, so the recording stops here. What was recorded is kept."
+# Dec 17 (headwatch.py): SteamVR's head tracking broke mid-run; only a SteamVR restart brings it back.
+HEAD_RESTART = "Head tracking is not working right now. Please restart SteamVR before you record again."
 NEEDS_SIT = "This group needs you to sit down."
 NEEDS_STAND = "This group needs you to stand up."
-ALL = (NEEDS_SIT, NEEDS_STAND, STOPPED_EARLY, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, START, FIRST_REF, BREAK, STOPPED_DONE, PAUSED, ALL_DONE, DELETED, NOTHING,
-       STILL_THERE, TAKEN_OFF)
+ALL = (NEEDS_SIT, NEEDS_STAND, STOPPED_EARLY, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, GROUPS_ASK_MISSING, START, FIRST_REF, BREAK, STOPPED_DONE, PAUSED, ALL_DONE, DELETED, NOTHING,
+       STILL_THERE, TAKEN_OFF, HEAD_RESTART)
 
 
 def all_sentences():

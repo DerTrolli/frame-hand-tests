@@ -586,7 +586,7 @@ class Menu(unittest.TestCase):
             frames, problems = rm.walk(app, td, save=False)
             self.assertEqual(problems, [])
             self.assertIn("keyboard p2 ", app.panel.sent)
-            self.assertEqual(app.settings["names"].get("p2"), "Philip")
+            self.assertEqual(app.settings["names"].get("p2"), "Alex")
             self.assertIsNone(getattr(app, "kb_for", None))
             app = rm.make_app(td)
             app.a = handrec.Assets(ASSETS)
@@ -812,11 +812,11 @@ class DistanceAndCounts(unittest.TestCase):
         self.assertIn("about a forearm away", rs.BRIEF_MAIN)
 
     def test_brief_says_hands_stay_down_while_listening(self):
-        """Philip, Dec 16: unsure during the brief whether to put his hands out already."""
+        """Alex, Dec 16: unsure during the brief whether to put his hands out already."""
         self.assertTrue(rs.BRIEF_MAIN.startswith("Just listen for now, with your hands down."))
 
     def test_every_lap_or_hip_stop_says_the_palm_direction(self):
-        """Philip, Dec 16: "into your lap" got palms down while the take wanted palms facing him."""
+        """Alex, Dec 16: "into your lap" got palms down while the take wanted palms facing him."""
         for x in rs.SHOTS:
             for t in rs.script_texts(x.get("script") or []):
                 self.assertNotIn("..", t, x["id"])
@@ -826,7 +826,7 @@ class DistanceAndCounts(unittest.TestCase):
                         self.assertRegex(t.lower(), r"facing|(palms?|backs?) up", f"{x['id']}: name palms/backs: {t}")
 
     def test_after_stretched_arms_the_words_say_bend_them_again(self):
-        """Philip, Dec 16: kept his arms stretched after "back to the center"."""
+        """Alex, Dec 16: kept his arms stretched after "back to the center"."""
         self.assertIn("Straight up. Elbows bent again. Back to the center.",
                       rs.script_texts(SHOTS["quick_palms_2"]["script"]))
         for x in rs.SHOTS:
@@ -899,7 +899,7 @@ class DistanceAndCounts(unittest.TestCase):
 
 
 class StopIsSafe(unittest.TestCase):
-    """Philip, Dec 16: one panicked "stop" in a later take; it sounded like everything was gone."""
+    """Alex, Dec 16: one panicked "stop" in a later take; it sounded like everything was gone."""
 
     def session(self, phase="recording", armed=False):
         import queue as Q
@@ -976,7 +976,7 @@ class StopIsSafe(unittest.TestCase):
 
 
 class FalseStops(unittest.TestCase):
-    """Philip's run, Dec 16: "Okay, stopped" with nobody speaking. Vosk partials flash "stop" (PC repro)."""
+    """Alex's run, Dec 16: "Okay, stopped" with nobody speaking. Vosk partials flash "stop" (PC repro)."""
 
     def run_listener(self, outputs, speaking=False):
         hits, it = [], iter(outputs)
@@ -1010,7 +1010,7 @@ class FalseStops(unittest.TestCase):
 
 
 class FalseStopsGerman(unittest.TestCase):
-    """Philip, Dec 16: "Index ist der Zeigefinger?" stopped the run. Like Vosk's partials for it: "stop" flashes
+    """Alex, Dec 16: "Index ist der Zeigefinger?" stopped the run. Like Vosk's partials for it: "stop" flashes
     inside other sounds, and the final is not "stop" alone. Never a stop; a confirmed stop still works."""
 
     def test_question_in_german_does_not_stop(self):
@@ -1021,7 +1021,7 @@ class FalseStopsGerman(unittest.TestCase):
 
 
 class CrossingSaysPalmsOrBacks(unittest.TestCase):
-    """Philip, Dec 16: in the first crossing take he was unsure whether palms or backs were wanted."""
+    """Alex, Dec 16: in the first crossing take he was unsure whether palms or backs were wanted."""
 
     def test_every_crossing_line_names_the_side_facing_him(self):
         n = 0
@@ -1040,7 +1040,7 @@ class CrossingSaysPalmsOrBacks(unittest.TestCase):
 
 
 class LapWords(unittest.TestCase):
-    """Philip, Dec 16: one lap word (thighs), never knees; every tap names the fingers."""
+    """Alex, Dec 16: one lap word (thighs), never knees; every tap names the fingers."""
 
     def test_no_knees_and_taps_name_the_fingers(self):
         for x in rs.SHOTS:
@@ -1048,7 +1048,7 @@ class LapWords(unittest.TestCase):
                 self.assertNotRegex(t.lower(), r"\bknees?\b", x["id"])
                 if re.search(r"\btap\b", t.lower()):
                     self.assertRegex(t.lower(), r"finger", f"{x['id']}: {t}")
-                self.assertNotRegex(t.lower(), r"\btap\b.*\btwice\b", f"{x['id']}: {t}")   # Philip: just "tap"
+                self.assertNotRegex(t.lower(), r"\btap\b.*\btwice\b", f"{x['id']}: {t}")   # Alex: just "tap"
 
     def test_fists_in_the_lap_say_where_the_hands_stay(self):
         says = rs.script_texts(SHOTS["both_lap_pinch"]["script"])

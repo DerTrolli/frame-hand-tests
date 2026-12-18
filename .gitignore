@@ -14,3 +14,4 @@ venv/
 recorder/voice/
 recorder/handrec/panel/build/
 recorder/handrec/assets/
+/recorder/--help/

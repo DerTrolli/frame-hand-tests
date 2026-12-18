@@ -40,7 +40,9 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, REC)
 import compress  # noqa: E402
 import ghost  # noqa: E402
+import lang  # noqa: E402
 import review  # noqa: E402
+import coverage  # noqa: E402
 import texts  # noqa: E402
 import timeline  # noqa: E402
 import theme  # noqa: E402
@@ -72,7 +74,7 @@ BYTES_PER_S = 15 * 2 * rp.EST_BYTES_PER_FRAME               # guest capture at l
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
     DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, consented={}, upper=True, intro=True,
-                    compress=True, delete_raw=False, ghost=False)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
+                    compress=True, delete_raw=False, ghost=False, lang="en")   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
         self.path = path or os.environ.get("HANDREC_CONFIG") or os.path.expanduser("~/.config/trolli-tools/handrec.json")
@@ -477,6 +479,8 @@ class App:
                  mode=None, is_installed=None, tracker_on=None):
         self.a, self.panel, self.root = assets, panel, root
         self.settings = settings or Settings()
+        if not os.environ.get("HANDREC_LANG"):    # set: a render or test asked for a language (it wins)
+            lang.set_current(self.settings["lang"])   # the voice, the panels and the recorder it starts (env)
         self.mode_file = mode
         self.is_installed = is_installed or installed
         self.tracker_on = tracker_on if tracker_on is not None else tracker_active()
@@ -525,6 +529,7 @@ class App:
         rooms = self.rooms()
         self.place = room_slug(rooms[0]) if rooms else None     # the room used last, one tap to change
         self.selected = set(rs.SHORT_SET)   # the quick session; focus groups are marked and one tap away
+        self._auto_pick = set(rs.SHORT_SET)     # what the app picked itself (replaced when the place changes)
         self.consent = None
         self.briefed = False              # the rules for every take are said once per visit, before the first take
         self.visit_sessions = []          # session folders recorded for this person in this visit
@@ -615,7 +620,14 @@ class App:
         out = [("quit_app", 1050, 28, 170, 76, "Close")]
         if self.screen != "home":
             out.insert(0, ("back", 860, 28, 170, 76, "Back"))
+        else:       # where Back sits elsewhere: the other language, named in itself, so a guest can find it
+            out.insert(0, ("lang", 860, 28, 170, 76, self.other_lang()[1]))
         return out
+
+    def other_lang(self):
+        codes = [c for c, _ in lang.LANGS]
+        code = codes[(codes.index(lang.current()) + 1) % len(codes)]
+        return code, dict(lang.LANGS)[code]
 
     # ---- screens: each draws its text and returns its buttons
     def mode(self):
@@ -802,20 +814,25 @@ class App:
         out = []
         if fam is None:
             quick = [g for g in rs.SHORT_SET if rs.group_available(g, self.position)]
-            first = ("The quick session is a good start. Picks from all families add up; the Start button counts them. "
-                     "Every finished group is kept.")
+            first = ("Still missing here: what this person has not recorded in this room and light. "
+                     "Picks from all families add up. Every finished group is kept.")
             y = self.header(cv, "What to record?", note or first)
             th = min(150, (580 - y - 20) // 2)
             qm = visit_minutes(quick, self.position, not any(self.wants_brief(g) for g in quick))
-            out.append(("sel:short", 60, y + 10, 560, th, "Quick session",
+            miss, _ = self.suggestion()     # Trolli, Dec 18: who, where, which light -> what is still missing
+            mm = visit_minutes(miss, self.position, not any(self.wants_brief(g) for g in miss))
+            out.append(("sel:missing", 60, y + 10, 560, th, "Still missing here",
+                        (f"groups {', '.join(miss)} · {fmt_min(mm)}" if miss else "nothing to suggest"),
+                        "on" if miss and set(sel) == set(miss) else "normal"))
+            out.append(("sel:short", 660, y + 10, 560, th, "Quick session",
                         f"palms, backs, crossing · {fmt_min(qm)}", "on" if set(sel) == set(quick) else "normal"))
-            tiles = [(660, y + 10), (60, y + 20 + th), (660, y + 20 + th)]
+            tiles = [(60, y + 20 + th), (460, y + 20 + th), (860, y + 20 + th)]
             for (x, yy), (key, head) in zip(tiles, rs.FAMILIES):
                 gs = [g for g, _, _ in rs.GROUPS if rs.GROUP_FAMILY.get(g) == key]
                 ok = [g for g in gs if rs.group_available(g, self.position)]
                 picked = [g for g in gs if g in self.selected]
                 sub = f"{len(ok)} groups · {len(picked) or 'none'} picked"      # same form on every family
-                out.append((f"fam:{key}", x, yy, 560, th, head, sub))      # orange = picked groups only
+                out.append((f"fam:{key}", x, yy, 360, th, head, sub))      # orange = picked groups only
             if sel:
                 out.append(("sel:none", 60, 600, 270, 70, "None"))
         else:
@@ -835,6 +852,9 @@ class App:
                     sub = f"{n} {texts.unit(g, self.position, n)} · {fmt_min(group_minutes(g, self.position))}"
                     if g in self.focus:
                         sub = f"Needed · {fmt_min(group_minutes(g, self.position))}"
+                    here = self.done_here().get(g, {}).get("here", 0)
+                    if here:                            # recorded before by this person in this room and light
+                        sub = f"done here {here}× · {fmt_min(group_minutes(g, self.position))}"
                     if res:
                         sub = f"done · {res[0]} of {res[1]} kept"
                     off = not rs.group_available(g, self.position)
@@ -870,6 +890,7 @@ class App:
                "cameras off": "Stopped: the cameras did not start. Put the headset on, look around, and try again.",
                "stopped": "Stopped.", "disk full": "Stopped: the headset is full. Move recordings to the SD card.",
                "camera lost": "Stopped: the cameras went away. Try again.",
+               "head tracking": "Stopped: SteamVR's head tracking stopped working. Restart SteamVR, then try again.",
                "failed": "Stopped: the recorder did not start. Try again."}.get(self.last_outcome, "")
         if not kept:
             y = self.header(cv, "Nothing recorded" if self.last_outcome != "stopped" else "Stopped",
@@ -1003,7 +1024,7 @@ class App:
         """The state the card's dots are drawn from: nothing while stopped, paused, lost or with an alert, and during the
         preview (GL) the dots walk the take's route. Shared by the card and the ghost hands (Trolli, Dec 17)."""
         phase = st.get("phase")
-        if phase in self.ENDINGS + ("paused",) or phase == "camera_lost" or st.get("alert"):   # no hand guide: stop, rest
+        if phase in self.ENDINGS + ("paused", "head_lost") or phase == "camera_lost" or st.get("alert"):   # no guide
             st = dict(st, targets=None, start_targets=None, hands={}, cues=None, cue=None)
         if self.previewing(st):     # before the take: its route, and with GL the dots walk it (Trolli, Dec 16: show it first)
             sh = next((x for x in rs.SHOTS if x["id"] == (st.get("shot") or "ref")), {})
@@ -1072,7 +1093,7 @@ class App:
             cv.text(pf, x + size // 2, fy + max(dd[h] for h in above) // 2 + 14, "Above your view", anchor="c")
         zs = [t[2] for t in targets.values() if len(t) > 2]
         dist = ("Arms stretched out" if zs and max(zs) < 0.9 else "Close to your face" if zs and min(zs) > 1.5 else None)
-        if dist and not above:  # the dot size in words too (Philip, Dec 16: big dots alone did not say "bend")
+        if dist and not above:  # the dot size in words too (Alex, Dec 16: big dots alone did not say "bend")
             cv.text(pf, x + size // 2, fy + 12, dist, anchor="c")
         cap = ("Hands down and rest" if down and st.get("hands") else
                "Both hands behind your back" if len(hidden) == 2 else
@@ -1156,6 +1177,8 @@ class App:
         st = self.guide_state(st, now)
         if phase == "camera_lost" and not alert:
             alert = ("Cameras stopped", rs.CAMERA_LOST, "Waiting for the cameras")
+        if phase == "head_lost" and not alert:     # Dec 17: SteamVR's head tracking broke (headwatch.py)
+            alert = ("Head tracking stopped", rs.HEAD_LOST, "Restart SteamVR before recording again")
         piece = st.get("piece") and phase in ("ready", "recording", "saving")
         more = st.get("more") and phase in ("saving", "recorded", "kept")      # another piece follows at once
         preview = self.previewing(st)
@@ -1486,6 +1509,13 @@ class App:
             self.family, self.group_note = None, None       # a family's list goes back to the families
             self.show()
             return
+        if bid == "lang":
+            code = self.other_lang()[0]
+            self.settings.set("lang", code)
+            lang.set_current(code)
+            log(f"language: {code}")
+            self.show()
+            return
         if bid == "back":
             target = self.BACK.get(self.screen, "home")
             if self.screen == "person":
@@ -1569,7 +1599,7 @@ class App:
                                         agreed_at=had.get("agreed_at"),
                                         how="agreed earlier in the headset; not asked again")
                     log(f"consent: {self.person} agreed on {had.get('agreed_at')}, not asked again")
-                    self.go("groups", texts.GROUPS_ASK)
+                    self.groups_entry()
                 else:
                     self.go("consent", texts.CONSENT_ASK + " " + texts.CONSENT)
         elif bid == "agree":
@@ -1579,7 +1609,7 @@ class App:
             had = dict(self.settings["consented"] or {})
             had[self.person] = dict(version=texts.CONSENT_VERSION, agreed_at=self.consent["agreed_at"])
             self.settings.set("consented", had)
-            self.go("groups", texts.GROUPS_ASK)
+            self.groups_entry()
         elif kind == "group":
             self.group_note = None
             if rs.group_available(arg, self.position):
@@ -1595,7 +1625,8 @@ class App:
         elif kind == "sel":
             self.group_note = None
             fam = {g for g, _, _ in rs.GROUPS if rs.GROUP_FAMILY.get(g) == getattr(self, "family", None)}
-            self.selected = {"short": set(rs.SHORT_SET), "all": {g for g, _, _ in rs.GROUPS}, "none": set(),
+            self.selected = {"short": set(rs.SHORT_SET), "missing": set(self.suggestion()[0]),
+                             "all": {g for g, _, _ in rs.GROUPS}, "none": set(),
                              "focus": set(self.focus), "fam": self.selected | fam,
                              "famnone": self.selected - fam}[arg]
             self.selected = {g for g in self.selected if rs.group_available(g, self.position)}
@@ -1683,6 +1714,39 @@ class App:
         self.run_thread = threading.Thread(target=self.run_groups, args=(groups,), daemon=True)
         self.run_thread.start()
 
+    # ---- what is still missing (coverage.py)
+    def coverage_records(self):
+        """Sessions on this headset plus the PC's list of everything recorded (handrec-private/coverage.json)."""
+        here = [r for r in (coverage.record_of(n, m) for n, _, m in sessions(self.root)) if r]
+        return coverage.merge(coverage.load(os.path.join(private_dir(), coverage.FILE)), here)
+
+    def suggestion(self):
+        """(groups, counts) still missing for this person, room, light and posture; cached per visit choice."""
+        key = (self.person, self.place, getattr(self, "light", "C"), self.position, len(self.results))
+        if getattr(self, "_sugg_key", None) != key:
+            self._sugg_key = key
+            self._sugg = coverage.suggest(self.coverage_records(), self.person or "", self.place or "",
+                                          getattr(self, "light", "C") or "C", self.position or "sitting",
+                                          focus=set(self.focus), minutes=lambda g: group_minutes(g, self.position))
+        return self._sugg
+
+    def done_here(self):
+        return self.suggestion()[1]
+
+    def groups_entry(self):
+        """Into the group screen: the quick session the first time here, else what is still missing (Dec 18)."""
+        miss, c = self.suggestion()
+        quick = [g for g in rs.SHORT_SET if rs.group_available(g, self.position)]
+        untouched = not self.selected or self.selected == getattr(self, "_auto_pick", None)   # the person's own picks stay
+        if miss and all(c.get(g, {}).get("here", 0) for g in quick):
+            if untouched:
+                self.selected = self._auto_pick = set(miss)
+            self.go("groups", texts.GROUPS_ASK_MISSING if self.selected == set(miss) else texts.GROUPS_ASK)
+        else:
+            if untouched:
+                self.selected = self._auto_pick = set(quick)
+            self.go("groups", texts.GROUPS_ASK)
+
     def wants_brief(self, g):
         """The rules + practice once per visit, before the first group with hands; never for No hands, never with
         the "Intro and practice: Skip" setting (Trolli, Dec 17: the same every run, and useless for no-hands runs)."""
@@ -1703,33 +1767,36 @@ class App:
             + self.recorder_args
 
     def run_groups(self, groups):
-        os.makedirs(self.root, exist_ok=True)
-        consent_file = os.path.join(self.rt, f"consent-{self.person}.json")
-        json.dump(self.consent, open(consent_file, "w"), indent=1)
-        if self.place == "room1":               # the numbered rooms are gone: room1 was the bedroom
-            self.place = "bedroom"
-        if self.place:                          # the room used last comes first next time
-            name = self.room_name(self.place)
-            self.settings.set("rooms", [name] + [r for r in self.rooms() if room_slug(r) != room_slug(name)])
-        self.panel.send("hide-dashboard")      # the card floats free (Trolli: the Steam menu stayed open on top)
-        self.pre_listen()                       # "stop" counts from now on, also before the recorder runs
-        self.say(texts.START)
-        self.voice_wait()
-        # The recorder stops the tracker itself, right before it opens the camera socket, and starts it again when
-        # it ends (the Dec 14 path that worked). Dec 15 the app stopped the tracker 20+ s before the recorder
-        # listened: the camera connection never came and SteamVR went to standby soon after.
+        # Everything from here is inside try/finally (overnight review, Dec 18: an error in the setup left the screen
+        # on "running" with a dead menu until a restart).
         was_on = self.tracker_on
-        self.panel.send("distance " + ("1.8" if self.settings["card"] == "far" else "1.3"))
-        self.panel.send("place")
-        awake = bool(self.settings["keepawake"])    # changes a SteamVR setting for the run: only when switched on
-        self.awake, self.off_since, self.presence_alert = awake, None, None
-        if awake:
-            self.panel.send("keepawake on")
-        g = self.ghost
-        if g:               # the tracker is off during a run: nothing else draws hands (docs/GHOST-HAND.md)
-            g.on()
+        self.awake, self.presence_alert = False, None
         self.last_outcome = "finished"
         try:
+            os.makedirs(self.root, exist_ok=True)
+            consent_file = os.path.join(self.rt, f"consent-{self.person}.json")
+            json.dump(self.consent, open(consent_file, "w"), indent=1)
+            if self.place == "room1":               # the numbered rooms are gone: room1 was the bedroom
+                self.place = "bedroom"
+            if self.place:                          # the room used last comes first next time
+                name = self.room_name(self.place)
+                self.settings.set("rooms", [name] + [r for r in self.rooms() if room_slug(r) != room_slug(name)])
+            self.panel.send("hide-dashboard")      # the card floats free (Trolli: the Steam menu stayed open on top)
+            self.pre_listen()                       # "stop" counts from now on, also before the recorder runs
+            self.say(texts.START)
+            self.voice_wait()
+            # The recorder stops the tracker itself, right before it opens the camera socket, and starts it again when
+            # it ends (the Dec 14 path that worked). Dec 15 the app stopped the tracker 20+ s before the recorder
+            # listened: the camera connection never came and SteamVR went to standby soon after.
+            self.panel.send("distance " + ("1.8" if self.settings["card"] == "far" else "1.3"))
+            self.panel.send("place")
+            awake = bool(self.settings["keepawake"])    # changes a SteamVR setting for the run: only when switched on
+            self.awake, self.off_since, self.presence_alert = awake, None, None
+            if awake:
+                self.panel.send("keepawake on")
+            g = self.ghost
+            if g:               # the tracker is off during a run: nothing else draws hands (docs/GHOST-HAND.md)
+                g.on()
             for k, g in enumerate(groups):
                 if self.stop_requested:
                     self.last_outcome = "stopped"
@@ -1767,6 +1834,9 @@ class App:
                 if outcome != "finished":
                     break
                 self.selected.discard(g)
+        except Exception as e:         # never a dead menu: log it, end the run, show the done screen
+            log(f"run error: {type(e).__name__}: {e}")
+            self.last_outcome = "error"
         finally:
             self.pre_unlisten()
             g = self.ghost
@@ -1783,7 +1853,8 @@ class App:
             self.show()
             self.panel.send("open")
             nothing = not sum(r[0] for r in self.results.values())
-            self.say(texts.STOPPED_EARLY if nothing and self.last_outcome == "stopped" else
+            self.say(texts.HEAD_RESTART if self.last_outcome == "head tracking" else
+                     texts.STOPPED_EARLY if nothing and self.last_outcome == "stopped" else
                      texts.NOTHING if nothing and self.last_outcome != "finished" else
                      {"finished": texts.ALL_DONE, "no hands": texts.PAUSED,
                       "stopped": texts.STOPPED_DONE}.get(self.last_outcome, texts.BREAK))
@@ -1927,10 +1998,12 @@ class App:
             man = json.load(open(os.path.join(out, "manifest.json")))
         except (OSError, ValueError):
             try:
-                tail = open(os.path.join(self.rt, "recorder.log")).read()[-2000:]
+                tail = open(os.path.join(self.rt, "recorder.log")).read()[-20000:]
+                tail = tail[tail.rfind("recorder start:"):] if "recorder start:" in tail else tail   # this run only
             except OSError:
                 tail = ""
-            why = ("cameras off" if "no camera connection" in tail else "failed")   # never "standby": controllers send it too (B5)
+            why = ("cameras off" if "no camera connection" in tail else
+                   "head tracking" if "ERROR: head tracking" in tail else "failed")   # never "standby": controllers send it too (B5)
             log(f"recorder ended without a manifest: {why}")
             self.results[g] = (0, len(rs.group_ids(g, posture=self.position)), why)
             return why
@@ -2102,7 +2175,7 @@ def log(text):
     print(time.strftime("%H:%M:%S ") + text, file=sys.stderr, flush=True)
 
 
-UNSAFE = {"tracker_off", "go", "delete_yes", "move", "move_stop", "quit_app", "stop_run"}   # self-test: hit only, never pressed
+UNSAFE = {"lang", "tracker_off", "go", "delete_yes", "move", "move_stop", "quit_app", "stop_run"}   # self-test: hit only, never pressed
 
 
 def self_test(app, dwell=0.0, say=print):

@@ -7,6 +7,8 @@ import handrec as H
 import record_shots as rs
 from PIL import Image, ImageDraw
 
+if len(sys.argv) < 2 or sys.argv[1].startswith("-"):     # Dec 17: "--help" became a 47 MB output folder
+    sys.exit(__doc__)
 OUT = sys.argv[1]
 POSTURE = sys.argv[2] if len(sys.argv) > 2 else None     # "standing": the standing twins
 os.makedirs(OUT, exist_ok=True)
