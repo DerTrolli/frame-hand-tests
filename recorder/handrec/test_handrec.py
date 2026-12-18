@@ -355,6 +355,64 @@ class Flow(unittest.TestCase):
                 os.environ.pop(k, None)
         return sorted(os.path.join(self.root, d) for d in os.listdir(self.root))
 
+    def test_test_set_room_records_benchmark_sessions(self):
+        """Trolli, Dec 18: a room only for the frozen test set. Flow: room marked Test set only -> three taps about the
+        hands -> consent -> the test set picked (free play only there) -> raw benchmark sessions, never training."""
+        a = self.app
+        a.go("home")
+        click_id(a, "start")
+        click_id(a, "person:p4")
+        click_id(a, "sun:no")
+        click_id(a, "lamps:yes")
+        self.assertNotIn("16", {g for g, _, _ in handrec.rs.GROUPS if a.avail(g)})    # not in a training room
+        click_id(a, "use:test")
+        self.assertTrue(a.is_test())
+        click_id(a, "consent")
+        self.assertEqual(a.screen, "about")
+        click_id(a, "about_next")
+        self.assertEqual(a.screen, "about")                     # three answers first
+        for b in ("hand:heavy", "nails:none", "vr:none"):
+            click_id(a, b)
+        click_id(a, "about_next")
+        self.assertEqual(a.screen, "consent")
+        click_id(a, "agree")
+        self.assertEqual(a.screen, "groups")
+        self.assertEqual(a.selected, {"1", "2", "3", "16"})
+        cmd = a.recorder_cmd("16", "/x", "/c")
+        self.assertEqual(cmd[cmd.index("--place") + 1], "benchbedroom")
+        for flag, val in (("--purpose", "test"), ("--person-kind", "unseen"), ("--hand-build", "heavy"),
+                          ("--nails", "none"), ("--vr-experience", "none")):
+            self.assertEqual(cmd[cmd.index(flag) + 1], val)
+        self.assertTrue(a.first_timer())
+        a.start_game()
+        self.assertIsNone(a.game)                               # no game in the test set
+        click_id(a, "back")
+        a.go("place")
+        click_id(a, "use:train")                                # back to a training room: free play is gone
+        self.assertFalse(a.is_test())
+        self.assertNotIn("16", a.selected)
+        self.assertNotIn("--purpose", a.recorder_cmd("1", "/x", "/c"))
+
+    def test_free_play_in_a_test_room_end_to_end(self):
+        a = self.app
+        a.settings.set("test_rooms", ["livingroom"])
+        a.settings.set("bench_people", {"p2": dict(hand_build="slim", nails="polish", vr_experience="some")})
+        dirs = self.record(["16"], seconds="0.5")
+        self.assertEqual(len(dirs), 1)
+        self.assertIn("_benchlivingroom_", os.path.basename(dirs[0]))
+        self.assertTrue(os.path.basename(dirs[0]).endswith("_g16_bench"))
+        man = json.load(open(os.path.join(dirs[0], "manifest.json")))
+        self.assertEqual((man["purpose"], man["benchmark_version"], man["hand_build"], man["nails"],
+                          man["vr_experience"]), ("test", "v1", "slim", "polish", "some"))
+        poses = {p["id"]: p for p in man["poses"]}
+        self.assertEqual(poses["free_fast"]["motion"], "fast")
+        self.assertEqual(poses["free_play"]["motion"], "free")
+        self.assertEqual(poses["ref"]["motion"], "known_pose")
+        self.assertEqual([x["state"] for x in poses["free_lights"]["light_switch"]], ["dark", "bright"])
+        self.assertEqual(poses["free_play"]["posture"], "sitting")
+        rec = handrec.coverage.record_of(os.path.basename(dirs[0]), man)
+        self.assertEqual(handrec.coverage.suggest([rec], "p2", "livingroom", "C", "sitting")[1], {})  # not training
+
     def test_two_groups_hands_free(self):
         dirs = self.record(["6", "1"])
         a = self.app
@@ -549,6 +607,21 @@ class Flow(unittest.TestCase):
         self.assertNotIn("p2", json.dumps(man).replace('"p2"', "").replace("person", ""))  # no game data in the recording
         self.assertFalse([f for f in os.listdir(os.path.join(self.root, d)) if "game" in f or "score" in f])
 
+    def test_game_intro_card_once_per_game(self):
+        """Trolli, Dec 18: nothing said what the game was. A card at the start names it, once."""
+        a = self.app
+        a.person, a.place, a.light = "p1", "bedroom", "C"
+        a.settings.set("game", "stars")
+        a.start_game()
+        before = len(a.panel.sent)
+        a.game_intro()
+        cards = [x for x in a.panel.sent[before:] if x.startswith("card ")]
+        self.assertEqual(len(cards), 1)
+        self.assertTrue(a.game.intro_shown)
+        a.game_intro()
+        self.assertEqual(len([x for x in a.panel.sent[before:] if x.startswith("card ")]), 1)
+        a.settings.set("game", "off")
+
     def test_stop_keeps_what_was_recorded(self):
         a = self.app
         a.briefed = True        # no brief or practice: the stop lands after the first takes
@@ -643,7 +716,7 @@ class Mode(unittest.TestCase):
             os.makedirs(kit)
             shutil.copy(os.path.join(HERE, "trolli-tab"), kit)
             os.symlink(HERE, os.path.join(kit, "handrec"))
-            for f in ("record_poses.py", "record_shots.py", "headwatch.py", "lang.py", "lang_de.json"):    # as package.sh packs them
+            for f in ("record_poses.py", "record_shots.py", "headwatch.py", "findcheck.py", "lang.py", "lang_de.json"):    # as package.sh packs them
                 os.symlink(os.path.join(REC, f), os.path.join(kit, f))
             env = dict(os.environ, TROLLI_MODE_FILE=os.path.join(td, "mode"), TROLLI_CONFIG=os.path.join(td, "cfg"))
             for name, want in (("gaze+touch", 3), ("hand", 0), ("touch", 2)):

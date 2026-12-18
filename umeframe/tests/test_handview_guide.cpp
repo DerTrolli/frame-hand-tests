@@ -104,6 +104,50 @@ int main(int argc, char** argv) {
         check(!is_guide(p), "only bit 0 of pad[0] is the guide flag");
     }
 
+    // 2b. Own slots (Dec 18 headset demo: the guide and a tracked right hand took turns per packet): the tracked hand
+    // wins while it is live, the guide shows when it isn't, and a guide packet never replaces a tracked one.
+    {
+        using C = std::chrono::steady_clock;
+        const C::time_point t0 = C::now(), ms = t0;
+        auto at = [&](int m) { return ms + std::chrono::milliseconds(m); };
+        check(pick_slot(true, at(0), true, at(5), at(10)) == 0, "tracked and guide both live: the tracked hand");
+        int flips = 0, prev = -1;
+        for (int m = 0; m < 1000; m += 7) {     // packets interleaved: tracked at 72 Hz, guide at 60 Hz
+            const int k = pick_slot(true, at(m - m % 14), true, at(m - m % 16), at(m));
+            if (prev >= 0 && k != prev) ++flips;
+            prev = k;
+        }
+        check(flips == 0, "interleaved packets: no flicker between the two");
+        check(pick_slot(true, at(0), true, at(400), at(450)) == 1, "tracked hand gone 450 ms: the guide shows");
+        check(pick_slot(false, at(440), true, at(400), at(450)) == 1, "tracked hand lost (valid 0): the guide shows");
+        check(pick_slot(true, at(440), false, at(445), at(450)) == 0, "a guide hide (valid 0) leaves the tracked hand");
+        check(pick_slot(false, at(100), false, at(200), at(250)) == 1, "neither live: the newest packet (its valid 0 hides)");
+        check(pick_slot(false, at(0), false, at(0), at(500)) == 0, "nothing ever heard: slot 0 (valid 0, nothing drawn)");
+    }
+
+    // 2c. In place (pad[0] bit 1, live position check, Dec 18): outline and marks turn GREEN, thicker; the body keeps
+    // its side's color.
+    {
+        auto okp = [&](debugview::HandPacket p) { p.pad[0] |= 2; return p; };
+        check(is_guide_ok(okp(L(true))) && !is_guide_ok(L(true)) && !is_guide_ok(okp(L(false))),
+              "in place = guide bit and ok bit (a normal hand never is)");
+        auto plain = h.draw({L(true)}, quad(0.6f), eyes, st);
+        auto ok = h.draw({okp(L(true))}, quad(0.6f), eyes, st);
+        save("guide_in_place_left.png", ok);
+        Stats sp = stats(plain, E, 0, E), so = stats(ok, E, 0, E);
+        std::printf("left guide plain rgb %.0f %.0f %.0f, in place %.0f %.0f %.0f\n", sp.r / sp.n, sp.g / sp.n, sp.b / sp.n,
+                    so.r / so.n, so.g / so.n, so.b / so.n);
+        long green_plain = 0, green_ok = 0;
+        for (auto* im : {&plain, &ok})
+            for (size_t i = 0; i < im->size(); i += 4)
+                if ((*im)[i + 3] > 8 && (*im)[i + 1] > (*im)[i] + 40 && (*im)[i + 1] > (*im)[i + 2] + 20)
+                    ++(im == &plain ? green_plain : green_ok);
+        std::printf("green pixels: plain %ld, in place %ld\n", green_plain, green_ok);
+        check(green_plain < 50 && green_ok > 400, "in place: a green outline and ring appear");
+        check(std::labs(so.n - sp.n) < sp.n / 10, "same silhouette in place");
+        check(so.b / so.n > so.r / so.n + 20, "in place the left body stays blueish (side still readable)");
+    }
+
     // 3. Both hands in one picture (patch 0005): guide pair, and a guide next to a normal hand.
     Quad qm = quad(0.45f);
     auto gp = h.draw({L(true, -0.07f), R(true, 0.07f)}, qm, eyes, st);

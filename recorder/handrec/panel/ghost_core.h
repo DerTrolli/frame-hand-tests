@@ -288,6 +288,7 @@ inline HandPose blend(const HandPose& a, const HandPose& b, double s) {
 // over its own duration with smoothstep, starting from wherever the hand is right now (also in mid-glide).
 struct Hand {
     bool visible = false, gliding = false;
+    bool ok = false;   // "in place": the user's hand is where this one is (the viewer tints it green)
     char frame = 'v';
     HandPose from, to, cur;
     double t = 0, dur = 0;
@@ -298,6 +299,7 @@ struct Hand {
             cur = from = to = goal;
             gliding = false;
             visible = true;
+            ok = false;
             frame = new_frame;
             return;
         }
@@ -309,11 +311,12 @@ struct Hand {
         }
         from = cur;
         to = goal;
+        ok = false;   // a new goal: the app checks again and says ok again
         t = 0;
         dur = glide_s;
         gliding = true;
     }
-    void hide() { visible = gliding = false; }
+    void hide() { visible = gliding = ok = false; }
     void advance(double dt) {
         if (!visible || !gliding) return;
         t += dt;
@@ -344,7 +347,7 @@ struct HandPacket {
     uint32_t version = kVersion;
     uint8_t side = 0;   // 0 left, 1 right
     uint8_t valid = 0;  // 0: hand not tracked (hide it)
-    uint8_t pad[2] = {0, 0};   // pad[0] = 1: a guide hand (patch 0006)
+    uint8_t pad[2] = {0, 0};   // pad[0] bit 1: a guide hand, bit 2: in place (patch 0006)
     int64_t steady_ns = 0;
     float joints[kJoints][3] = {};
     float bones[kBones][3] = {};
@@ -357,11 +360,11 @@ struct HandPacket {
 static_assert(sizeof(HandPacket) == 4 + 4 + 4 + 8 + 2 * (kJoints * 12 + kBones * 12) + 28 + kBones * 16, "packet layout");
 static_assert(sizeof(HandPacket) == 1912, "packet layout");
 
-inline HandPacket make_packet(int side, bool valid, const Vec3* joints, int64_t steady_ns) {
+inline HandPacket make_packet(int side, bool valid, const Vec3* joints, int64_t steady_ns, bool ok = false) {
     HandPacket p;
     p.side = uint8_t(side);
     p.valid = valid ? 1 : 0;
-    p.pad[0] = 1;
+    p.pad[0] = uint8_t(valid && ok ? 3 : 1);
     p.steady_ns = steady_ns;
     p.device[3] = 1.f;   // an identity device rotation: nothing divides by a zero quaternion; bones stay zero
     if (valid && joints)
@@ -374,12 +377,13 @@ inline HandPacket make_packet(int side, bool valid, const Vec3* joints, int64_t 
 }
 
 // ---------------------------------------------------------------------------------------------------- commands
-enum class Verb { None, Shapes, On, Off, Recenter, Hide, Set, Error };
+enum class Verb { None, Shapes, On, Off, Recenter, Hide, Set, Ok, Error };
 struct Cmd {
     Verb verb = Verb::None;   // None: not a ghost line at all (the panel handles it)
     std::string text;         // Shapes: the file; Error: why
     int side = 0;             // 0 = L, 1 = R
     double glide_s = 0;
+    bool ok = false;          // Ok: in place or not
     std::string shape;
     char frame = 'v';
     Vec3 pos;
@@ -421,8 +425,14 @@ inline Cmd parse_command(const std::string& line) {
         c.verb = Verb::Hide;
         return c;
     }
+    if (t.size() >= 3 && t[2] == "ok") {
+        if (t.size() != 4 || (t[3] != "1" && t[3] != "0")) return err("ghost " + t[1] + " ok needs 1 or 0");
+        c.verb = Verb::Ok;
+        c.ok = t[3] == "1";
+        return c;
+    }
     if (t.size() != 12) {
-        return err("ghost " + t[1] + " needs 'hide' or '<glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz>' (" +
+        return err("ghost " + t[1] + " needs 'hide', 'ok 1|0' or '<glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz>' (" +
                    std::to_string(t.size() - 2) + " arguments given)");
     }
     if (!to_number(t[2], c.glide_s) || c.glide_s < 0 || c.glide_s > 60) return err("glide_s must be 0..60, got '" + t[2] + "'");
@@ -601,6 +611,12 @@ struct Ghost {
                 dirty = true;
                 break;
             }
+            case Verb::Ok:
+                // Ignored while off or while that hand is hidden; a change goes out at once, a repeat wakes nothing.
+                if (!on || !hand[c.side].visible || hand[c.side].ok == c.ok) break;
+                hand[c.side].ok = c.ok;
+                dirty = true;
+                break;
         }
         return say;
     }
@@ -636,7 +652,7 @@ struct Ghost {
             bool ok = true;
             for (int i = 0; i < kJoints; ++i) ok = ok && finite(w[i]);
             if (!ok) continue;   // never a NaN to the viewer
-            out.push_back(make_packet(s, true, w, ns));
+            out.push_back(make_packet(s, true, w, ns, hand[s].ok));
             lit[s] = true;
         }
         sched.sent(t);   // also when every packet was skipped: the next try is a period away, not a spin

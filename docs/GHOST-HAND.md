@@ -133,6 +133,8 @@ ghost-shapes <file>        load the shape library (lines: "shape <name> <78 floa
 ghost on | ghost off       on: anchor at the head now. off: both hands valid = 0 at once, nothing more is sent
 ghost-recenter             a new take: glide the anchor back in front of the head if it is > 5 deg off
 ghost <L|R> hide
+ghost <L|R> ok 1|0         in place (live position check): the viewer tints that guide green; ignored while off or
+                           hidden; a repeat does nothing; cleared by hide, off and every new hand line (send again)
 ghost <L|R> <glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz>
 ```
 stdout: `ghost <n> shapes` after loading, `error ghost ...` on a bad line.
@@ -150,7 +152,7 @@ numbers are refused with `error ghost ...`, and a shape file that yields no shap
 a recording); on "no usable shape" it turns the guide off for the session. An exception in the app's ghost code
 sends `ghost off` and disables it for the run; writing the shapes file failing means no ghost, the app runs on.
 
-Packets: `HandPacket` v3 as in `debug_view.h` (same size), `pad[0] = 1` (guide), joints only, bones zero, `device`
+Packets: `HandPacket` v3 as in `debug_view.h` (same size), `pad[0] = 1` (guide; 3 = guide in place, only on a shown hand), joints only, bones zero, `device`
 the identity pose (`device[3] = 1`, so no look can build a NaN rotation from it). A `valid = 0` goes only to a hand
 the ghost actually showed, so it never blanks a real tracked hand for a frame.
 Sent at 60 Hz while anything glides, else 15 Hz (keep-alive under the 300 ms timeout, 4 packets of margin). Head poses wake the sender only for the first one after `ghost on`; later ones are read at the next tick (review, Dec 18).
@@ -167,6 +169,23 @@ real hands, so a guide never hides a real hand in front of it (render check: 100
 is not running and the card's dots are the guide). Without the patch the guide still shows, in the user's own look
 (solid gray on Trolli's headset), and with `hand_model = glove` it would be wrong (zero bones): the panel only
 sends when the installed viewer has the patch or the look is ghost/solid (`ghost.viewer_ok()`).
+
+In place (Dec 18, live position check v1): `pad[0] & 3 == 3` turns the guide's outline, ring and dot
+`hand_guide_color_ok` (default 3EA868, Trolli Tools GREEN, "done"); the marks get 1.6x thicker. The body keeps its
+side's colour, so left and right stay readable. Render check: green pixels appear, same silhouette, body still blue.
+
+Tracked hands win (Dec 18): the viewer keeps guide packets in their own slot per side and draws the tracked hand
+while it is live, else the guide (no flicker when tracking is on, e.g. the demo). `ghost-demo` also stops the tracker
+for its 30 s (app thread).
+
+Headset group 2 (Trolli, Dec 18): (1) stretched-out hands were out of reach. A palm may now be at most 0.57 m from
+the shoulder (`REACH_M`): about 88 % ("almost straight") of a 0.65 m shoulder-grip length, the ANSUR II women's median
+(men's median 0.71 m, women's 5th percentile 0.60 m; NCSU Ergonomics Center summary tables of Gordon et al. 2014,
+https://www.ergocenter.ncsu.edu/wp-content/uploads/sites/18/2017/09/Anthropometric-Summary-Data-Tables.pdf). Next step
+if it still feels far: measure each person's reach from tracked hands while the tracker is on (practice). (2) At the
+bottom corners the fingertips pointed outwards (straight up in 3D), which a seated arm with armrests can't do: "fingers
+up" for palm/back hands now leans towards the view's middle below its height (`fingers_up_at`, about 27 deg at the
+bottom corners, 0 at and above the middle, not for lap/hips/hanging).
 
 ## Storyboard file (ghost.py storyboard -> ghost_storyboard)
 
@@ -216,3 +235,18 @@ Anchor frame at the identity head. `ghost_storyboard` writes `<id>_<NN>.png`; `s
    would flicker with the guide): both palms at the centre, edges, lap, fist,
    pinch. Trolli says whether the hands are where the words say and look like hands.
 3. Then a short group (group 2, Backs) with the ghost on.
+
+## Camera projection (live position check v1, Dec 18)
+
+`ghost.project(side_or_(goal, side), st, calib, cam, posture, head)` gives the pixel where a ghost hand shows in a
+camera picture, or None (no goal for that hand, behind the lens or off the picture). `calib =
+ghost.load_calibration(<session>/xrservice.json)` reads the cameras exactly as UmeFrame's tracker does
+(`src/common/frame_calibration.cpp`: the headset's cv `config.json` when found, else the file's CAD block; KB4
+fish-eye from `camera_model.h`). `test_ghost.Projection` compares 32 pixels with UmeFrame's own C++ on
+`recorder/handrec/testdata/fake_frame_calib.json` (made-up, Frame-shaped; max difference 7e-5 px). The hand's point is
+the mean of its 26 joints, since a finder box's centre covers the whole hand, not just the palm.
+
+Limits of v1: the goal lives in the panel's anchor frame, so `head` defaults to "the head is where the anchor was placed
+and looks level". That is right while the person looks straight ahead, as the cards ask. The panel holds the real
+anchor-to-head pose. For full accuracy it can print it (`ghost-anchor ...`) and the app passes it as `head`. Judge a
+hand only after its glide has ended. Review notes: /mnt/project-files/hand-tests/handrec/research-dec18/LIVE-POSITION-CHECK-review-ghost.md.

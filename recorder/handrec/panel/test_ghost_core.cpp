@@ -355,6 +355,10 @@ static void test_parse() {
     c = parse_command("ghost R 1.2 open v 0.1 -0.2 -0.4 2 0 0 0");
     CHECK(c.verb == Verb::Set && c.side == 1 && near(c.glide_s, 1.2) && c.shape == "open" && c.frame == 'v');
     CHECK(near(c.pos, {0.1, -0.2, -0.4}) && near(c.rot.w, 1) && near(c.rot.x, 0));     // quaternion normalized
+    c = parse_command("ghost L ok 1");
+    CHECK(c.verb == Verb::Ok && c.side == 0 && c.ok);
+    c = parse_command("ghost R ok 0");
+    CHECK(c.verb == Verb::Ok && c.side == 1 && !c.ok);
     c = parse_command("ghost L 0 fist b 0 0 0 0 0 1 0");
     CHECK(c.verb == Verb::Set && c.side == 0 && c.frame == 'b' && near(c.rot.y, 1));
     const char* bad[] = {
@@ -376,6 +380,10 @@ static void test_parse() {
         "ghost L 1 open v 0 0 0 1 0 0 0x",              // trailing junk in a number
         "ghost L hide now",                             // hide with arguments
         "ghost X hide",                                 // not a side
+        "ghost L ok",                                   // ok without 1|0
+        "ghost L ok 2",                                 // ok not 1|0
+        "ghost L ok yes",                               // ok not 1|0
+        "ghost L ok 1 0",                               // ok with junk
     };
     for (const char* b : bad) {
         Cmd e = parse_command(b);
@@ -814,6 +822,53 @@ static void test_review() {
     }
 }
 
+// "ghost L ok 1|0" (in place): pad[0] bit 2 on that hand's packets, sent at once; cleared by a new goal, hide, off.
+static void test_ok() {
+    Rig r;
+    CHECK(r.g.command("ghost L ok 1").empty());              // off: ignored, no error
+    r.cmd("ghost on");
+    r.cmd("ghost L ok 1");                                    // hidden: ignored
+    CHECK(!r.g.hand[0].ok);
+    r.cmd("ghost L 0 open v -0.1 0 -0.4 1 0 0 0");
+    r.cmd("ghost R 0 open v 0.1 0 -0.4 1 0 0 0");
+    r.run(0.3);
+    for (auto& s : r.sent) CHECK(s.second.pad[0] == 1);
+    const size_t n0 = r.sent.size();
+    r.cmd("ghost L ok 1");
+    CHECK(r.g.wait() == 0.0);                                  // a change goes out at once
+    r.run(0.004);
+    CHECK(r.sent.size() > n0);
+    bool l3 = false, r1 = true;
+    for (size_t i = n0; i < r.sent.size(); ++i) {
+        if (r.sent[i].second.side == 0) l3 = r.sent[i].second.pad[0] == 3;
+        else r1 = r1 && r.sent[i].second.pad[0] == 1;          // only the hand named
+    }
+    CHECK(l3 && r1);
+    r.run(0.5);
+    CHECK(r.sent.back().second.pad[0] == 3 || r.sent.back().second.side == 1);
+    int l_ok = 0;
+    for (auto& s : r.sent) if (s.first > 0.4 && s.second.side == 0) { CHECK(s.second.pad[0] == 3); ++l_ok; }
+    CHECK(l_ok >= 5);                                          // keep-alives carry it too
+    r.run(0.1);
+    r.cmd("ghost L ok 1");                                    // a repeat: nothing to wake for
+    CHECK(r.g.wait() > 0.0);
+    r.cmd("ghost L ok 0");
+    CHECK(!r.g.hand[0].ok && r.g.wait() == 0.0);
+    r.cmd("ghost L ok 1");
+    r.cmd("ghost L 0.5 fist v -0.1 0 -0.3 1 0 0 0");          // a new goal clears it
+    CHECK(!r.g.hand[0].ok);
+    r.cmd("ghost L ok 1");
+    r.cmd("ghost L hide");                                    // hide clears it
+    CHECK(!r.g.hand[0].ok);
+    r.cmd("ghost R ok 1");
+    r.cmd("ghost off");                                       // off clears it; the off packet is plain (valid 0, pad 1)
+    CHECK(!r.g.hand[1].ok);
+    r.run(0.05);
+    CHECK(r.sent.back().second.valid == 0 && r.sent.back().second.pad[0] == 1);
+    HandPacket p = make_packet(0, false, nullptr, 0, true);   // never "ok" on a hide packet
+    CHECK(p.pad[0] == 1);
+}
+
 int main() {
     test_math();
     test_shapes();
@@ -822,6 +877,7 @@ int main() {
     test_packet();
     test_parse();
     test_ghost();
+    test_ok();
     test_review();
     if (g_fail) {
         std::printf("ghost_core: %d of %d checks FAILED\n", g_fail, g_checks);

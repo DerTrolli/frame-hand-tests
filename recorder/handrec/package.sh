@@ -16,9 +16,9 @@ rm -rf "$kit" && mkdir -p "$kit/handrec/assets" "$kit/handrec/fonts"
 "$here/panel/build.sh" >/dev/null
 cp "$here/panel/build/handrec-panel" "$OPENVR/bin/linuxarm64/libopenvr_api.so" "$kit/handrec/"
 cp "$rec"/record_shots.py "$rec"/record_poses.py "$rec"/scoring.py "$rec"/fht_wire.py "$rec"/make_voice.py "$rec"/voicecmd.py "$rec"/encode_session.py \
-   "$rec"/headwatch.py "$rec"/lang.py "$rec"/lang_*.json "$kit/"
+   "$rec"/headwatch.py "$rec"/findcheck.py "$rec"/lang.py "$rec"/lang_*.json "$kit/"
 cp "$here"/trolli-tab "$here"/install.sh "$here"/uninstall.sh "$kit/"
-cp "$here"/start.sh "$here"/handrec.py "$here"/ghost.py "$here"/canvas.py "$here"/theme.py "$here"/texts.py "$here"/trollimode.py "$here"/compress.py "$here"/gamemodes.py "$here"/review.py "$here"/timeline.py "$here"/coverage.py \
+cp "$here"/start.sh "$here"/handrec.py "$here"/ghost.py "$here"/handcheck.py "$here"/canvas.py "$here"/theme.py "$here"/texts.py "$here"/trollimode.py "$here"/compress.py "$here"/gamemodes.py "$here"/review.py "$here"/timeline.py "$here"/coverage.py \
    "$here"/make_assets.py "$here"/README.md "$here"/focus.json "$kit/handrec/"
 cp "$here"/fonts/* "$kit/handrec/fonts/"
 python3 "$here/make_assets.py" fonts "$kit/handrec/assets" >/dev/null
@@ -52,7 +52,7 @@ if [ -n "${PIPER_DE:-}" ]; then
   "${PIPER_PY:-python3}" "$k/make_voice.py" --lang de --piper "$PIPER_DE" --out "$k/voice/de" | tail -5 \
     || echo "German voice NOT rendered (see above); the kit falls back to the English voice"
 fi
-# 4. optional, VOSK_PY=3.x (the Frame's python3 version): offline voice commands ("yes", "next", ...). Vosk + cffi
+# 4. optional, VOSK_PY=3.x (the Frame's python3 version, 3.14 since Dec 2026): offline voice commands ("yes", "next", ...). Vosk + cffi
 #    wheels for arm64 into pylib/, the small English model (about 40 MB) into vosk-model/, the German one into
 #    vosk-model-de/.
 if [ -n "${VOSK_PY:-}" ]; then

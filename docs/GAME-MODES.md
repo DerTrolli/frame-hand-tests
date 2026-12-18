@@ -10,17 +10,45 @@ and wants a guest to try a different mode each run and vote for a favourite. Opt
 "Making hand recording fun" (copy: /mnt/project-files/gamify/index.html). Trolli chose beat and statues and
 score after each take, and ruled out party games and any shared or online board.
 
-## The three modes (one scoring engine, three feels)
-All modes score the same way, so the local board compares like with like.
+## The modes (one scoring engine)
+All modes score the same way, so the local board compares like with like. Beat was built and dropped on Dec 18:
+Trolli's first try found it useless ("random beeping"). Stars is his favourite (it gets people to do the full run and
+new hands); Score stays as the plainer alternative.
 
 | Mode | What you notice |
 |---|---|
 | Stars | A chime when a take is kept (a longer one for a clean take), "Streak n" on the card, a weekly goal of 3 groups, badges at 10, 25, 50, 100, 250, 500 kept takes. |
-| Beat | A slow beat (60 BPM, accent every 4th) while the hands move. When a cue stays the same for 3 s it is a hold: the beat stops, a low tone plays and the card says "Freeze". The card shows "Beat 1..4". |
 | Score | The points and the reasons appear at once after each take ("+20 points. Clean take. New pose.") and in the green bar ("Saved ✓ · +20"). |
 
-"Rotate" (a setting, not a mode) gives each person the mode they played least, so a guest sees a different one each
+"Rotate" (a setting, not a mode) now alternates Stars and Score: each person gets the mode they played least, so a guest sees a different one each
 visit. One visit keeps one mode and one score, also over "Record more groups".
+
+## First real try (Trolli, Dec 18) and what changed
+Trolli played Stars (via Rotate, in German): one take plus the group bonus gave "40", nothing showed during the take,
+a song played at the end, and nothing said what 40 meant. Cause: not a bug. The group had one two-part take (10 +
+5 clean + 5 new = 20) plus the group bonus 20; the per-take chime exists but one chime is easy to miss; the chip was
+a small "N pts" and Stars only showed a streak from the second clean take. The unit was also confusing next to the
+mode name "Stars" (there are no stars to collect; the unit is always points, there is no maximum, nothing is lost).
+Fixes (this change):
+- A game card at the start of a run: the mode's name, three short sentences, and "Best to beat · N" (or "First run").
+- Every mode shows points after a take: the Saved bar ("Saved ✓ · +20 · streak 2") and the card text
+  ("+20 points. Clean take. New pose.").
+- The group bonus is paid and shown when the recorder says "finished" ("Group done · +20", "Group bonus: 20 points. 40
+  points in all."), once per group.
+- The end screen says what the score means: the total, against your best ("Your best is 62 points. 23 more to beat
+  it." / "New best!" / "First run."), your place on the board, then the mode's line (weekly goal, streak, badge).
+- The Game mode screen has "How points work".
+- German for all of it (lang_de.json). No spoken line for the game intro yet (voice files are rendered on the PC).
+
+## Where the most points are (Dec 18, Trolli: "the game tells them which setting earns the most")
+- "New" now comes from what is really recorded: the coverage records (the PC's list plus this headset's sessions) are
+  imported when a game starts, so a take recorded before the game existed is not "new" again. A take in another
+  room or light is new again.
+- The done screen ends with a tip: "Most points next time · <room> · <light>", the room and light this person has
+  recorded least (a room or light never recorded comes first; test-only rooms never count). `gamemodes.best_setting`.
+- The group screen already suggests the groups still missing here (coverage.suggest); those are exactly the groups with
+  the most new points. Not built yet: the tip before the run (on the room and light screens) and fingers-per-group hints
+  ("do fists"). The group-level tip comes from coverage.suggest, so a next step is naming the top group on the intro card.
 
 ## Points (no finder involved)
 - Kept take 10. Clean take (all checks passed on the first try) +5. New pose +5, where new means this person, this
@@ -49,11 +77,14 @@ The done screen has "Rate the game": 1 to 5 stars for the mode just played and a
 Game mode screen shows the average per mode and the local board (best run per person).
 
 ## Open items for the headset test
-- Sounds go through `record_poses.tone` (pw-play). Untested on the Frame: check the beat is audible and that the
+- Sounds go through `record_poses.tone` (pw-play). Untested on the Frame: check the chimes are audible and that the
   voice listener ("yes", "next", "stop") does not hear it. The Sounds setting switches all game sounds off.
-- Beat ticks are timed from the status file (about 0.1 s granularity). Fine for a slow beat, not for rhythm scoring.
-- No spoken lines for the modes yet (voice needs make_voice). German: UI strings are English only.
-- The ghost hand (PR 13) is not used yet. A later Beat version could move the ghosts on the beat.
+- No spoken lines for the modes yet (voice needs make_voice).
+- Ghost distance (Trolli, Dec 18): with arms stretched out the ghost hands sit too far away, so a distance check
+  would never give full marks. Any future distance or position scoring needs the ghost targets recalibrated from
+  recorded tracking data first. Fingertips at the bottom edges point outwards in the ghost, which a person on a
+  chair with armrests cannot do (fingers should point towards the centre). Both are ghost-hand (PR 13) items.
+- The ghost hand (PR 13) is not used yet by the game.
 - "Pick the highest-need group automatically" (from the training side) is not part of this change: it belongs to
   the need-sorted group list. The coverage bonus above already points people at new rooms and lights.
 

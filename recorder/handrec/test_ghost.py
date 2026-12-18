@@ -330,7 +330,7 @@ class EveryStep(unittest.TestCase):
                             self.assertAlmostEqual(el, gh.MAP["el_mid"] - (y - 0.5) * gh.MAP["el_per_y"], places=4, msg=msg)
                             self.assertLessEqual(gh.norm(palm), 0.38 / (t[2] if len(t) > 2 else 1.0) + 1e-9, msg)
                         shoulder = (0.18 if side == "right" else -0.18, -0.22, 0.08)
-                        self.assertLessEqual(gh.dist(palm, shoulder), gh.REACH_M, msg)
+                        self.assertLessEqual(gh.dist(palm, shoulder), gh.REACH_M + 1e-9, msg)
 
     def test_the_palm_faces_what_the_words_say(self):
         """At each step the badge's words and the ghost agree: palm/back/down/up as spoken."""
@@ -614,6 +614,139 @@ class LowAndLapLines(unittest.TestCase):
             self.assertEqual(steps[2][1][side][0].frame, "v")       # eye level: in the view
 
 
+class HeadsetGroup2(unittest.TestCase):
+    """Trolli's first group with the ghost (Dec 18): stretched hands out of reach, fingertips outwards at the bottom."""
+
+    @staticmethod
+    def roll(side, target):
+        """Degrees the fingers lean from straight up in the picture (+ = to the right)."""
+        g = gh.goal_at(side, "open", "palm", target)
+        j = gh.world_joints(g, side)
+        a, b = j[0], j[15]                                              # palm and the middle fingertip
+        pa, pb = (a[0] / -a[2], a[1] / -a[2]), (b[0] / -b[2], b[1] / -b[2])
+        return math.degrees(math.atan2(pb[0] - pa[0], pb[1] - pa[1]))
+
+    def test_stretched_hands_are_within_a_usual_arm(self):
+        self.assertLessEqual(gh.REACH_M, 0.60)                         # women's 5th percentile shoulder-grip 0.60 m
+        for t in ([0.67, 0.5, 0.6], [0.67, 0.08, 0.6], [0.94, 0.08, 0.6], [0.67, 0.5, 0.75]):
+            for side in gh.SIDES:
+                tt = [1 - t[0]] + t[1:] if side == "left" else t
+                palm = gh.palm_place(side, tt)[1]
+                sh = gh.SHOULDER if side == "right" else gh.mirror_pos(gh.SHOULDER)
+                self.assertLessEqual(gh.dist(palm, sh), gh.REACH_M + 1e-9, (side, t))
+
+    def test_fingers_lean_to_the_middle_at_the_bottom(self):
+        self.assertLess(self.roll("right", [0.94, 0.92]), -20)          # bottom right: tips lean left, to the middle
+        self.assertGreater(self.roll("left", [0.06, 0.92]), 20)
+        self.assertAlmostEqual(self.roll("right", [0.94, 0.92]), -self.roll("left", [0.06, 0.92]), places=3)
+        self.assertLess(abs(self.roll("right", [0.67, 0.5])), 3)        # at the middle's height: straight up
+        self.assertLess(abs(self.roll("right", [0.94, 0.08])), 3)       # and above it
+
+
+# UmeFrame's own loader and KB4 model (src/common/frame_calibration.cpp, camera_model.h at 622600e) on
+# testdata/fake_frame_calib.json, printed by a 20-line C++ program (Dec 18): camera, head-frame point, pixel.
+UMEFRAME_PIXELS = (
+    ('slam_left', (0.000, -0.250, -0.400), 604.6459, 336.0040),
+    ('slam_left', (0.120, -0.300, -0.350), 693.0349, 269.8160),
+    ('slam_left', (-0.150, -0.200, -0.450), 519.2120, 429.9052),
+    ('slam_left', (0.200, -0.450, -0.300), 795.5118, 282.4447),
+    ('slam_left', (-0.250, -0.500, -0.250), 723.4550, 558.2473),
+    ('slam_left', (0.000, -0.050, -0.500), 435.1583, 291.5613),
+    ('slam_left', (0.150, 0.050, -0.450), 409.7333, 148.3270),
+    ('slam_left', (-0.100, 0.100, -0.600), 321.3271, 350.1118),
+    ('slam_right', (0.000, -0.250, -0.400), 674.7540, 336.0040),
+    ('slam_right', (0.120, -0.300, -0.350), 654.4357, 443.8166),
+    ('slam_right', (-0.150, -0.200, -0.450), 684.2417, 220.9999),
+    ('slam_right', (0.200, -0.450, -0.300), 581.8978, 517.5018),
+    ('slam_right', (-0.250, -0.500, -0.250), 436.2636, 280.0143),
+    ('slam_right', (0.000, -0.050, -0.500), 844.2417, 291.5613),
+    ('slam_right', (0.150, 0.050, -0.450), 952.1559, 410.0318),
+    ('slam_right', (-0.100, 0.100, -0.600), 919.0049, 215.8498),
+    ('upper_left', (0.000, -0.250, -0.400), 376.8156, 401.9628),
+    ('upper_left', (0.120, -0.300, -0.350), 443.4505, 434.2167),
+    ('upper_left', (-0.150, -0.200, -0.450), 298.7414, 362.1175),
+    ('upper_left', (0.200, -0.450, -0.300), 467.5202, 491.2311),
+    ('upper_left', (-0.250, -0.500, -0.250), 231.3030, 511.4599),
+    ('upper_left', (0.000, -0.050, -0.500), 378.6740, 285.1427),
+    ('upper_left', (0.150, 0.050, -0.450), 459.9984, 232.6884),
+    ('upper_left', (-0.100, 0.100, -0.600), 333.3252, 217.3093),
+    ('upper_right', (0.000, -0.250, -0.400), 262.5844, 401.9628),
+    ('upper_right', (0.120, -0.300, -0.350), 335.3273, 435.7551),
+    ('upper_right', (-0.150, -0.200, -0.450), 188.1943, 361.3336),
+    ('upper_right', (0.200, -0.450, -0.300), 379.4638, 490.7321),
+    ('upper_right', (-0.250, -0.500, -0.250), 151.5692, 513.5863),
+    ('upper_right', (0.000, -0.050, -0.500), 260.7260, 285.1427),
+    ('upper_right', (0.150, 0.050, -0.450), 341.0054, 232.5913),
+    ('upper_right', (-0.100, 0.100, -0.600), 225.1487, 217.3061),
+)
+TEST_CALIB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata", "fake_frame_calib.json")
+
+
+class Projection(unittest.TestCase):
+    """ghost.project(): a ghost hand into each camera's picture (live position check v1, Dec 18)."""
+
+    def setUp(self):
+        self.calib = gh.load_calibration(TEST_CALIB, device_config="/nonexistent")
+
+    def test_same_pixels_as_umeframe(self):
+        for cam, p, u, v in UMEFRAME_PIXELS:
+            uv = gh.project_point(p, self.calib, cam, inside=False)
+            self.assertAlmostEqual(uv[0], u, delta=0.01, msg=(cam, p))
+            self.assertAlmostEqual(uv[1], v, delta=0.01, msg=(cam, p))
+
+    def test_a_camera_looking_straight_ahead(self):
+        R = gh.mat_from_cols((1, 0, 0), (0, -1, 0), (0, 0, -1))     # x right, y down, z forward = head -z
+        calib = {"c": dict(width=1001, height=1001, kb=(600, 600, 500, 500, 0, 0, 0, 0),
+                           head_from_camera=(R, (0.0, 0.0, 0.0)))}
+        self.assertEqual(gh.project_point((0, 0, -0.5), calib, "c"), (500.0, 500.0))
+        u, v = gh.project_point((0.1, 0.0, -0.5), calib, "c")
+        self.assertGreater(u, 500)                                      # right is right
+        self.assertAlmostEqual(u, 500 + 600 * math.atan2(0.1, 0.5), places=6)   # equidistant fish-eye: f * theta
+        self.assertLess(gh.project_point((0, 0.1, -0.5), calib, "c")[1], 500)    # up is up
+        self.assertIsNone(gh.project_point((0, 0, 0.5), calib, "c"))            # behind
+        self.assertIsNone(gh.project_point((3.0, 0, -0.1), calib, "c"))         # off the picture
+        self.assertIsNone(gh.project_point((0, 0, -0.5), calib, "nope"))
+
+    def test_a_hand_straight_ahead_at_chest_height(self):
+        st = dict(shot="x", phase="recording", hands={"right": "cameras"}, instruction="Palm facing you.", cues=[],
+                  cue=None, targets={"right": [0.5, 0.72]})
+        for cam in ("slam_left", "slam_right", "upper_left", "upper_right"):
+            uv = gh.project("right", st, self.calib, cam)
+            self.assertIsNotNone(uv, cam)
+            if cam.startswith("upper"):
+                self.assertGreater(uv[1], self.calib[cam]["height"] / 2, cam)     # below the horizon
+        l, r = gh.project("right", st, self.calib, "upper_left"), gh.project("right", st, self.calib, "upper_right")
+        self.assertGreater(l[0], r[0])               # seen from the left camera it is further right
+        self.assertIsNone(gh.project("left", st, self.calib, "slam_left"))        # no goal for that hand
+
+    def test_the_hand_point_is_the_joint_mean(self):
+        g = gh.goal_at("right", "open", "palm", [0.6, 0.5])
+        j = gh.world_joints(g, "right")
+        mean = tuple(sum(p[i] for p in j) / 26 for i in range(3))
+        self.assertEqual(gh.project((g, "right"), {}, self.calib, "upper_right"),
+                         gh.project_point(mean, self.calib, "upper_right"))
+
+    def test_head_turned_or_pitched(self):
+        p = (0.0, -0.1, -0.4)
+        self.assertEqual(gh.head_point(p, "v"), p)
+        yaw = (math.cos(math.radians(10)), 0.0, math.sin(math.radians(10)), 0.0)      # head turned 20 deg left
+        q = gh.head_point(p, "v", dict(level_from_head=yaw))
+        self.assertGreater(q[0], 0.1)                                   # the hand is now to the right of the head
+        pitch = (math.cos(math.radians(-10)), math.sin(math.radians(-10)), 0.0, 0.0)   # anchor pitched 20 deg down
+        self.assertNotEqual(gh.head_point(p, "v", dict(level_from_v=pitch)), p)
+        self.assertEqual(gh.head_point(p, "b", dict(level_from_v=pitch)), p)            # the body frame is level
+
+    def test_the_device_config_wins_over_the_cad_block(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = os.path.join(td, "config.json")
+            with open(cfg, "w") as f:
+                json.dump({"cv": {"cad_from_cal": {"plus_x": [1, 0, 0], "plus_z": [0, 0, 1], "position": [0, 0.01, 0]}},
+                           "head": {"plus_x": [1, 0, 0], "plus_z": [0, 0, 1], "position": [0, 0, 0]}}, f)
+            c = gh.load_calibration(TEST_CALIB, device_config=cfg)
+            self.assertAlmostEqual(c["slam_left"]["head_from_camera"][1][1], 0.01, places=6)  # camera 0 at the config's place
+            self.assertNotEqual(c["slam_left"]["head_from_camera"], self.calib["slam_left"]["head_from_camera"])
+
+
 class Viewer(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.mkdtemp()
@@ -820,6 +953,27 @@ class FakeRun(unittest.TestCase):
             rc = handrec.cmd_ghost_demo(handrec.argparse.Namespace(seconds=1.0, position="sitting", force=True))
         self.assertEqual(rc, 1)
         self.assertIn("did not start", err.getvalue())                         # got past pgrep (review G5)
+
+    def test_ghost_demo_pauses_hand_tracking_and_restarts_it(self):
+        """Trolli, Dec 18: with the tracker on, his tracked right hand and the guide took turns (flicker)."""
+        calls, exe = [], os.path.join(self.td, "handrec-panel")
+        open(exe, "w").close()
+
+        def run(cmd, *a, **k):
+            if cmd[0] == "pgrep":
+                return subprocess.CompletedProcess(cmd, 1)
+            calls.append("panel")
+            return subprocess.CompletedProcess(cmd, 0)
+        with mock.patch.object(handrec.subprocess, "run", run), mock.patch.object(handrec, "panel_exe", lambda: exe), \
+                mock.patch.object(handrec, "tracker_active", lambda: True), \
+                mock.patch.object(handrec.rp, "systemctl", lambda act: calls.append(act)), \
+                mock.patch("sys.stderr", io.StringIO()):
+            rc = handrec.cmd_ghost_demo(handrec.argparse.Namespace(seconds=1.0, position="sitting", force=True))
+            self.assertEqual((rc, calls), (0, ["stop", "panel", "start"]))
+            calls.clear()
+            handrec.cmd_ghost_demo(handrec.argparse.Namespace(seconds=1.0, position="sitting", force=True,
+                                                              keep_tracker=True))
+            self.assertEqual(calls, ["panel"])
 
     def test_shapes_that_cannot_be_written_mean_no_ghost(self):
         with mock.patch.object(gh, "write_shapes", side_effect=OSError("disk full")), \

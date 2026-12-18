@@ -82,6 +82,9 @@ Wording is 28 characters at most, as "State · detail", with "·" as the separat
   - No dots on stopped, done or camera alerts.
   - Dot size is the distance: 54 px at half arm's length, 2x for "close to your face", 0.75x for "a bit further
     out", 0.6x for arms stretched out (third number in the step's target). Size glides with the position.
+- **Ghost hands (3D guide, fht_handview):** L is BLUE, R is ACCENT, see-through like the dots' colours. When the
+  app sees your hand in place, the outline, ring and palm dot turn GREEN (the body keeps BLUE/ACCENT, so the side stays
+  readable). GREEN means "done" here too.
 - **Bars:** the top bar shows group progress (ACCENT on LINE). The take bar is RED while recording and GREEN when kept.
   - There are no percentages on screen.
 
@@ -208,10 +211,13 @@ single-file installers; `TT_STYLE_VERSION` says which copy).
 
 ## Dec 18 additions (game modes, docs/GAME-MODES.md)
 - Game chip: one short word right-aligned on the card's meta row, `card_small` (28 px, TEXT), 14 characters at most, ASCII
-  only: "15 pts", "Streak 3", "Beat 2", "Freeze". The meta text gives way to it, never the other way round.
+  only: "15 pts", "Streak 3". The meta text gives way to it, never the other way round.
 - Saved bar in the points modes: "Saved ✓ · +20" or "Saved ✓ · streak 3" (28 characters at most, still GREEN / INK).
 - Score text after a take: short sentences, one per bullet: "+20 points." "Clean take." "New pose." "Combo x1.1."
-- Mode names are one word: Off, Stars, Beat, Score, Rotate. A mode never uses red, never shows a loss, and never
+- Mode names are one word: Off, Stars, Score, Rotate. A mode never uses red, never shows a loss, and never
   says "failed", "miss" or "late".
 - Rating screen: five equal number buttons (1-5), the chosen one ACCENT; favourites are three equal buttons below.
 - Tab: "Game mode" is a home tile next to Settings; Back goes home, the rating screen's Back goes to the done screen.
+- Game intro card (Dec 18): the "note" card without the view box (wide text): meta "Game mode", head "<Mode> mode", three
+  short sentences, bar "Best to beat · N" or "First run · set a score". Group-done card adds "Group bonus: 20 points."
+  and "N points in all."; its bar says "Group done · +20".
