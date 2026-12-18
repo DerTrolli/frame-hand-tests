@@ -131,7 +131,9 @@ class Listener:
     def inject(self, w, how="injected"):
         """A word as if heard: "stop"/"pause" call back at once, the others count while asking."""
         toks = (w or "").strip().lower().split()
-        w = pick(toks[0], self.words) if len(toks) == 1 else None    # one word, as before; "weiter" in German
+        w = None
+        if len(toks) == 1:      # one word, as before; "weiter" in German; the desk FIFO also takes the English word
+            w = pick(toks[0], self.words) or (toks[0] if toks[0] in self.words else None)
         if w is None:
             return
         print(f"heard: {w} ({how})", file=sys.stderr, flush=True)
