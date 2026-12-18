@@ -219,7 +219,9 @@ ahead) is open, so every test closes by itself with no restart. shadow only logs
 from its sure left/right and tries its own boxes as new hands (MediaPipe's landmark model still confirms them), but
 only a box the camera's previous search also had and that isn't a still spot (2 px for 5 s: a pale object, not a hand).
 The search log also lists every find tried and the landmark model's answer.
-Tools: `finder/finder.sh` (install, bench, step, report, rollback on the Frame), `fht_finder_bench` (timing).
+Tools: `finder/finder.sh` (install, bench, step, report, rollback on the Frame), `fht_finder_bench` (timing), `fht_findcheck`
+(pipe helper for the recording app's live position check: grey frames in on stdin, boxes + gate flags out; CI
+artifacts fht-findcheck-arm64 and fht-findcheck-x64; protocol in tools/fht_findcheck.cpp and docs/FINDER-LIVE.md).
 
 **Evidence (offline).** Picture squeeze identical to OpenCV INTER_AREA (0 of 147,456 pixels differ, 1056x1024 and
 640x480 to 384); the round-1 model gives the same output in the C++ and in Python ONNX Runtime (max difference 0);

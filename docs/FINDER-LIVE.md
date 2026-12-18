@@ -61,6 +61,21 @@ finder-live-searches-20261218.jsonl). One lamp, Trolli facing a different way th
   From this build the log also records every find the search tried (`tries`: source, presence, became a hand /
   refused / skipped because the spot was refused moments ago) so the assist test shows why a hand is refused.
 
+## fht_findcheck: the finder for the recording app (Dec 18 evening)
+
+The tracker is stopped while the recording app records, so the app's live position check (is each hand where the ghost
+hand is, 2x a second; design hand-tests/handrec/research-dec18/LIVE-POSITION-CHECK.md in project files) can't use it.
+`fht_findcheck` (patch 0007, tools/) runs the same finder code and ONNX Runtime as a pipe:
+- start: `ready <px> <threshold> <model>`; in: `frame <cam> <w> <h> [t]\n` + w*h grey bytes; out per frame:
+  `boxes <cam> <n>` + 7 values per box (x0 y0 x1 y1 score p_right gate) + ms. gate 1 = also in that camera's frame
+  before (<= 1.5 s), 2 = still spot; trust a box with gate exactly 1 (same Gate as assist).
+- One ORT thread (intra and inter op), nice 19, pinned to cpu0-1 (A520s) on arm64 by default.
+- Model/threshold: ~/.local/share/frame-hand-tracking/models/trolli/finder.{onnx,json} (as the tracker).
+- Lower cameras only: the finder has never seen upper-camera pictures (hands at their bottom, forearms boxed there).
+- Checked: umeframe/finder/test_findcheck.py (same boxes as Python ORT + reference.decode, max 0.34 px with r3_all on a
+  real frame; gate seen/gap/still; bad header, short frame, missing model), in CI on arm64 and x86-64.
+- Speed on an A520 not measured yet: `fht_finder_bench --cpus 0,1 --threads 1 --nice 19` on the Frame.
+
 ## Open
 
 - Before assist is used: the hand-finder thread asks that a box must persist over a few looks before it acts (r3_all at 0.4 had 10/321 false alarms on unseen empty guest pictures, all 10 one static pale object at the left rim of a single guest take, 0 on the other 311). DONE Dec 18 evening (finder_core.h `Gate`, settings `trolli_finder_need_seen` / `_still_px` / `_still_s`): an assist-only extra find needs our box in that camera's previous search too (centres within half a box, at most 1.5 s apart) and is skipped while it sits within 2 px of where it first showed for more than 5 s (hand-finder thread's still-object rule). Shadow logs the flags (7th value of each box) but changes nothing. On the Dec 18 shadow log the gate keeps 144 of 175 left-hand boxes and 34 of 52 right-hand boxes (the first box of each appearance waits one search) and drops the one false box of the "none" step. Fallback knob: threshold 0.5 in finder.json.
