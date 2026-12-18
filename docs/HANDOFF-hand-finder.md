@@ -120,3 +120,9 @@ resumes it after a crash (see OVERNIGHT.md in the project files).
 - Frames of a one-hand take in which the teacher found no lasting hand box are skipped (unknown), never trained as "no hand" (finder.py frame_labels, commit 1105119). Caches built before that commit may still contain such frames from non-sweep sessions (the Dec 14 data); the Dec 15-17 sweep sessions use sweep_labels, which already skipped them.
 - train now compares the pictures in the caches with free memory before loading (warning, abort only when they cannot fit).
 - owl_label exits 2 when takes failed; merge_boxes reads parts/*.json as well as summary.json (a run without --part overwrites summary.json).
+
+## Before round 4: the trainer holds every picture in RAM (Dec 18)
+
+- What the 25 GB were: decoded 384x384 grey training pictures (147 KB each, about 170,000 of them), not recordings. Neither the raw nor the compressed size of the recordings enters into it, only how many pictures are trained on. The caches are plain `np.savez`, so on disk they are about as big as in RAM.
+- Stopgap (755ca45): `finder.py train` keeps every n-th picture of each take when the pictures exceed `--mem-gb` (default 12), n chosen automatically and logged ("keeping every nth frame"). Neighbouring frames are near copies, so the loss is small, but note it next to any score.
+- Before round 4 (needed once there is ~100 GB of compressed recordings, which is many times more frames than today): (1) cap or subsample frames per take already in `prepare`, otherwise the cache itself grows to terabytes; (2) store each take as `.npy` and load by `np.load(mmap_mode="r")` (index of take, frame), so RAM holds only the working set and the SSD serves the rest, with a shuffled-chunk sampler to keep reads sequential; (3) keep the bounded-RAM guard and the per-job cgroup cap in `tonight.sh`. Decoding straight from AV1 during training is not planned: too slow for the CPU budget.
