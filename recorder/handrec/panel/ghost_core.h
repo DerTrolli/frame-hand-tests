@@ -488,10 +488,10 @@ inline bool parse_timed(const std::string& raw, Timed& out, bool& skip, std::str
 }
 
 // ---------------------------------------------------------------------------------------------------- scheduler
-// When to send: 60 Hz while anything glides, 10 Hz otherwise (the viewer drops a hand 300 ms after its last packet),
+// When to send: 60 Hz while anything glides, 15 Hz otherwise (the viewer drops a hand 300 ms after its last packet),
 // and at once after any change (`force`).
 struct Scheduler {
-    double fast_hz = 60, slow_hz = 10, last = -1e9;
+    double fast_hz = 60, slow_hz = 15, last = -1e9;   // 15: 4.5 packets of margin under 300 ms (review G4)
     bool due(double now, bool active, bool force) const {
         if (force) return true;
         return now - last >= 1.0 / (active ? fast_hz : slow_hz) - 0.0005;   // half a ms of slack for sleep jitter
@@ -536,10 +536,14 @@ struct Ghost {
     }
     // The head from the main loop (the sender thread's way in). Not a pose (non-finite, no direction) is no pose; while
     // the ghost is off nothing is kept, so the anchor is only ever placed from a pose given after "ghost on".
-    void set_head(const HeadPose& h) {
-        if (!on || !usable(h)) return;
+    // True when the sender should wake now: the first usable pose since "ghost on" (it places the anchor). Later poses
+    // are read at the next regular tick, so a still head no longer wakes the sender 33 times a second (review G3).
+    bool set_head(const HeadPose& h) {
+        if (!on || !usable(h)) return false;
+        const bool first = !have_head;
         head = h;
         have_head = true;
+        return first;
     }
 
     // The lines to print on stdout ("ghost <n> shapes", "error ghost ...").

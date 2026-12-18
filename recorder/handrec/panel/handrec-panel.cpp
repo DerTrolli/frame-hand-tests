@@ -278,11 +278,12 @@ public:
         return g_.on;
     }
     void set_head(const float m[3][4]) {
+        bool wake;
         {
             std::lock_guard<std::mutex> lk(m_);
-            g_.set_head(ghost::head_from_matrix(m));   // ignored while off, and when not a usable pose
+            wake = g_.set_head(ghost::head_from_matrix(m));   // ignored while off, and when not a usable pose
         }
-        cv_.notify_one();
+        if (wake) cv_.notify_one();                 // only the first pose; later ones are read at the next tick
     }
     // Both hands off (those that were showing), then the thread ends. Safe to call twice.
     void stop() {

@@ -637,6 +637,9 @@ class Viewer(unittest.TestCase):
         self.assertTrue(gh.viewer_ok())                                          # the patched viewer draws it whatever
         open(self.view, "wb").write(b"\x7fELF....nothing here")
         self.assertFalse(gh.viewer_ok())
+        open(self.view, "wb").write(b"\x7fELF....hand_guide_color_left....")
+        open(self.drv, "w").write("hand_model = off\n")
+        self.assertFalse(gh.viewer_ok())          # off: the driver doesn't run the viewer at all (review G6)
 
 
 class Storyboard(unittest.TestCase):
@@ -795,6 +798,28 @@ class FakeRun(unittest.TestCase):
         self.assertIsNone(a.ghost)                                              # no shapes: every line would fail
         self.assertEqual(self.ghost_lines()[-1], "ghost off")
         self.assertFalse(a.handle(["error", "panel", "died"]))                  # other errors still end the app
+
+    def test_a_broken_guide_never_breaks_the_card(self):
+        a = self.app
+        a.ghost.on()
+        with mock.patch.object(a.ghost, "update", side_effect=KeyError("walk")), mock.patch("sys.stderr", io.StringIO()):
+            a.show_card(dict(shot="quick_palms", phase="recording", hands={"right": "cameras"}, instruction="x",
+                             cues=[], cue=None, targets={"right": [0.5, 0.5]}))
+        self.assertIsNone(a.ghost)                                               # review G1, Dec 18
+        self.assertEqual(self.ghost_lines()[-1], "ghost off")
+
+    def test_ghost_demo_without_pgrep(self):
+        def no_pgrep(cmd, *a, **k):
+            if cmd[0] == "pgrep":
+                raise FileNotFoundError("pgrep")
+            raise OSError("no panel here")
+        exe = os.path.join(self.td, "handrec-panel")
+        open(exe, "w").close()
+        with mock.patch.object(handrec.subprocess, "run", no_pgrep), mock.patch.object(handrec, "panel_exe", lambda: exe), \
+                mock.patch.object(handrec, "tracker_active", lambda: False), mock.patch("sys.stderr", io.StringIO()) as err:
+            rc = handrec.cmd_ghost_demo(handrec.argparse.Namespace(seconds=1.0, position="sitting", force=True))
+        self.assertEqual(rc, 1)
+        self.assertIn("did not start", err.getvalue())                         # got past pgrep (review G5)
 
     def test_shapes_that_cannot_be_written_mean_no_ghost(self):
         with mock.patch.object(gh, "write_shapes", side_effect=OSError("disk full")), \
