@@ -16,15 +16,28 @@ import sys
 import threading
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lang  # noqa: E402
+
 WORDS = ("yes", "next", "again", "stop", "pause")
 ANYTIME = ("stop", "pause")     # heard at any moment, also during a take and while our voice plays
 RATE = 16000
 ECHO_S = 0.3        # after our own speech ends, ignore this long (B6: "yes" 1 s after the prompt was missed)
 
 
-def default_model():
-    return os.environ.get("HANDREC_VOSK_MODEL") or os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                                                "vosk-model")
+def default_model(code=None):
+    """vosk-model/ (English) or vosk-model-<lang>/ next to this file for the app's language (lang.py)."""
+    if os.environ.get("HANDREC_VOSK_MODEL"):
+        return os.environ["HANDREC_VOSK_MODEL"]
+    here = os.path.dirname(os.path.abspath(__file__))
+    code = code or lang.current()
+    return os.path.join(here, "vosk-model" if code == "en" else f"vosk-model-{code}")
+
+
+def spoken_words(words=WORDS, code=None):
+    """What a person says for these command words in the app's language ("yes" -> "ja")."""
+    table = lang.command_words(code)
+    return tuple(w for w, cmd in table.items() if cmd in words)
 
 
 def mic_command():
@@ -43,11 +56,14 @@ def _use_pylib():
         sys.path.insert(0, lib)
 
 
-def pick(text, words=WORDS):
-    """The command word in a recognised phrase, or None ("[unk]" and anything else is ignored)."""
+def pick(text, words=WORDS, code=None):
+    """The (English) command word in a recognised phrase, or None ("[unk]" and anything else is ignored). German
+    words count in German runs ("weiter" -> "next")."""
+    table = lang.command_words(code)
     for w in (text or "").lower().split():
-        if w in words:
-            return w
+        cmd = table.get(w, w if (code or lang.current()) == "en" else None)
+        if cmd in words:
+            return cmd
     return None
 
 
@@ -88,7 +104,8 @@ class Listener:
             if not os.path.isdir(self.model_dir):
                 return f"no speech model in {self.model_dir}"
             vosk.SetLogLevel(-1)
-            kr = vosk.KaldiRecognizer(vosk.Model(self.model_dir), RATE, json.dumps(list(self.words) + ["[unk]"]))
+            kr = vosk.KaldiRecognizer(vosk.Model(self.model_dir), RATE,
+                                      json.dumps(list(spoken_words(self.words)) + ["[unk]"]))
 
             def accept(data):
                 """(final text or None, partial text): "stop" also counts from a partial result, so it is heard
@@ -113,8 +130,11 @@ class Listener:
 
     def inject(self, w, how="injected"):
         """A word as if heard: "stop"/"pause" call back at once, the others count while asking."""
-        w = (w or "").strip().lower()
-        if w not in self.words:
+        toks = (w or "").strip().lower().split()
+        w = None
+        if len(toks) == 1:      # one word, as before; "weiter" in German; the desk FIFO also takes the English word
+            w = pick(toks[0], self.words) or (toks[0] if toks[0] in self.words else None)
+        if w is None:
             return
         print(f"heard: {w} ({how})", file=sys.stderr, flush=True)
         cb = self.callbacks().get(w)
@@ -154,7 +174,7 @@ class Listener:
             final, partial = out if isinstance(out, tuple) else (out, "")
             # "stop" and "pause" count at any time, even while our voice plays (B5: ignored for 10 s), except
             # while our own sentence names them (guard). Other words only from a finished phrase, while asking.
-            # Only a CLEAR word counts (Philip's run, Dec 16: false stops; the PC repro showed Vosk partials flash
+            # Only a CLEAR word counts (Alex's run, Dec 16: false stops; the PC repro showed Vosk partials flash
             # "stop" for "Hello there." and "[unk] stop" for "Ready? Say yes."): a finished phrase that is just the
             # word, or a partial that has been just the word for PARTIAL_RUN chunks in a row.
             hit = self.clear_word(final, partial)
@@ -184,8 +204,12 @@ class Listener:
 
     def clear_word(self, final, partial):
         """"stop"/"pause" when it was said on its own, else None (see _run)."""
+        table = lang.command_words()
+
+        def canon(t):        # "stopp" -> "stop" in a German run; other words stay as they are
+            return table.get(t, t) if lang.current() != "en" else t
         def alone(text):
-            toks = (text or "").lower().split()
+            toks = [canon(t) for t in (text or "").lower().split()]
             real = [t for t in toks if t != "[unk]"]
             if real and all(t == real[0] for t in real) and real[0] in self.anytime() and len(toks) - len(real) == 0:
                 return real[0]
@@ -238,7 +262,7 @@ def _vosk(model_dir, rate, words=WORDS):
     _use_pylib()
     import vosk
     vosk.SetLogLevel(-1)
-    return vosk.KaldiRecognizer(vosk.Model(model_dir), rate, json.dumps(list(words) + ["[unk]"]))
+    return vosk.KaldiRecognizer(vosk.Model(model_dir), rate, json.dumps(list(spoken_words(words)) + ["[unk]"]))
 
 
 def main(argv=None):
@@ -272,7 +296,7 @@ def main(argv=None):
         return 1
     lis.ask()
     end = time.time() + float(a.args[0] if a.args else 30)
-    print("say: " + ", ".join(WORDS))
+    print("say: " + ", ".join(spoken_words()))
     while time.time() < end:
         w = lis.wait(0.5)
         if w:

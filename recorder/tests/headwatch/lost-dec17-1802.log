@@ -1,0 +1,15 @@
+# XRService journal lines (-o short-unix), Steam Frame: 17:42 wake-up blip (benign) and 18:02 real loss under encode load.
+1797525757.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797525757.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797525760.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: DIPr
+1797525764.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797525764.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797525765.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797525766.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797525777.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797525777.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797525778.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797525778.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797526923.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: DIPr
+1797526940.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797526940.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF

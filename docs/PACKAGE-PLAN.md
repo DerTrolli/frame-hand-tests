@@ -41,7 +41,7 @@ the tab kit and own hand tracking are not downloadable yet.
 
 - **One product, three repositories.** This repository is the hub (installer, hand tools, style sheet, docs).
   `frame-cord` and `Babble-Frame-Runtime` stay separate because they are GPL-3.0. The installer downloads each.
-- **One name per thing**: [STYLE.md](STYLE.md) section 12. **One look**: STYLE.md for panels, section 13 for terminals,
+- **One name per thing**: [STYLE.md](STYLE.md) section 13. **One look**: STYLE.md for panels, section 14 for terminals,
   one helper `trolli-tools/lib/style.sh`.
 - **Each tool declares itself** in `components/<id>/component.conf`: name, status, description, needs. The menu, the
   README table and (later) the dashboard tab read the same file.

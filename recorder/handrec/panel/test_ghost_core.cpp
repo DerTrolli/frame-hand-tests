@@ -441,7 +441,7 @@ static void test_ghost() {
         CHECK(r.sent[0].second.side == 0 && r.sent[0].second.valid == 1 && r.sent[0].second.pad[0] == 1);
         CHECK(near(r.sent[0].second.joints[0][0], -0.1, 1e-5) && near(r.sent[0].second.joints[1][0], -0.1 - 0.01, 1e-5));   // the palm at the hand's pos; joint 1 mirrored (x -> -x) for the left hand
     }
-    {   // rates: 10 Hz when nothing glides, 60 Hz while a glide runs, one packet per visible hand each time
+    {   // rates: 15 Hz when nothing glides, 60 Hz while a glide runs, one packet per visible hand each time
         Rig r;
         r.cmd("ghost on");
         r.cmd("ghost L 1.2 open v -0.1 0 -0.4 1 0 0 0");
@@ -455,7 +455,7 @@ static void test_ghost() {
         CHECK(r.count(0, 1, 0.2, 1.2) == fast);                  // L is sent at the same rate: the viewer wants both
         r.run(2.0);
         const int slow = r.count(1, 1, 1.4, 3.2);                // after the glide
-        CHECK(slow >= 17 && slow <= 19);
+        CHECK(slow >= 26 && slow <= 29);                         // 15 Hz over 1.8 s
         double maxgap = 0;
         double last = -1;
         for (auto& s : r.sent)
@@ -463,7 +463,7 @@ static void test_ghost() {
                 if (last > 0) maxgap = std::max(maxgap, s.first - last);
                 last = s.first;
             }
-        CHECK(maxgap < 0.12);                                    // under the viewer's 300 ms, with room
+        CHECK(maxgap < 0.075);                                   // under the viewer's 300 ms, with room (4 packets)
     }
     {   // a command is sent at once; the last step of a glide too (not up to 100 ms late)
         Rig r;
@@ -711,10 +711,11 @@ static void test_review() {
         CHECK(wakeups(r.g, 10, nullptr) == 1 && !r.g.dirty && r.g.wait() == inf);
         r.cmd("ghost L 0 open v 0 0 -0.4 1 0 0 0");     // a hand, still no head: the Set must not leave dirty set
         CHECK(wakeups(r.g, 10, nullptr) == 1 && r.g.wait() == inf);
-        r.g.set_head(r.head);                           // the head arrives: the anchor is placed, the hand goes out, 10 Hz after
+        CHECK(r.g.set_head(r.head));                    // the head arrives: wake the sender (the anchor is placed), 15 Hz after
+        CHECK(!r.g.set_head(r.head));                   // later poses: read at the next tick, no wake-up (review G3)
         const int n = wakeups(r.g, 10, nullptr);
         std::printf("  %d wake-ups in 10 s with a still hand\n", n);
-        CHECK(n >= 95 && n <= 105);
+        CHECK(n >= 145 && n <= 155);                    // 15 Hz
         r.cmd("ghost off");
         CHECK(wakeups(r.g, 10, nullptr) <= 2 && r.g.wait() == inf);
     }

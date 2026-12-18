@@ -47,6 +47,8 @@ def markdown(lines, groups, posture):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) < 2 or sys.argv[1].startswith("-"):   # never an output folder named after a flag
+        sys.exit(__doc__)
     out = sys.argv[1]
     groups = (sys.argv[2] if len(sys.argv) > 2 else "1,2,3").split(",")
     posture = sys.argv[3] if len(sys.argv) > 3 else "sitting"

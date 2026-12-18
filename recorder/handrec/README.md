@@ -56,6 +56,16 @@ worn (proximity sensor), so press *Move* and take the headset off.
   menu (checks over SSH). `--keep-all` is the dry run with nobody in the headset: every take is kept, no retakes.
   The panel helper logs `card <shown> <degrees from the gaze>` once a second into the journal.
 
+## Languages
+English and German. The home screen's top-right button switches (it names the other language: "Deutsch" /
+"English"); the choice is saved as `lang` in the settings and passed to the recorder as `HANDREC_LANG`. Cards and
+menus are translated when drawn (`recorder/lang.py`, table `recorder/lang_de.json`), the voice plays
+`voice/de/<same file name>.wav` (falls back to the English recording if a German one is missing), and voice commands
+are „ja“, „weiter“, „nochmal“, „stopp“, „Pause“ with the small German Vosk model in `vosk-model-de/`. Render the
+German voice with Piper: `PIPER_PY=<python with piper-tts> PIPER_DE=<path>/de_DE-thorsten-high.onnx ./finish-on-pc.sh ...`
+(or `make_voice.py --lang de --piper MODEL`). `test_lang.py` checks every spoken and drawn line has German, fits,
+and never says a command word the English doesn't.
+
 ## Data
 
 Every group is one session, in the layout training reads (`record_shots.py`, see
@@ -93,14 +103,36 @@ rsync -a /tmp/out/hand-rec-kit-<ver>/ frame:hand-rec-kit/
 ssh frame hand-rec-kit/trolli-tab try 15                       # first trial: closes itself after 15 minutes
 ```
 
+### Head-tracking watchdog (Dec 17)
+
+Every recorder run watches SteamVR's tracking service through `../headwatch.py`. If XRService's vision accelerator (CVP)
+stops answering, or head tracking stays on IMU only for more than 4 s, the run stops at once and keeps the finished
+takes. The card shows "Head tracking stopped" and the voice asks for a SteamVR restart. A broken XRService gets no new
+run until SteamVR restarts. The evidence and the rules are in `docs/TRACKING-CRASH.md`.
+
 `trolli-tab run` (start.sh) runs the app as the user unit `handrec`, which starts the hand tracker again however the app ends.
 `handrec.py stop` (over SSH) stops a recording after its current shot and keeps what was recorded.
+
+## What is still missing here (Dec 18)
+After person, place and light, the group screen offers "Still missing here": the groups this person has not recorded
+in this room and light yet, ranked by (1) not done here, (2) not done by this person anywhere, (3) focus groups,
+(4) fewest recordings by anyone here. coverage.py reads finished sessions' manifest.json files; the app merges the
+headset's own sessions with `~/.local/share/trolli-tools/handrec-private/coverage.json`, made on the PC from all
+recordings:
+
+    python3 coverage.py scan ~/hand-shots "/mnt/nas/Trolli/Handtracking Data/recordings" --out coverage.json
+    scp coverage.json frame:.local/share/trolli-tools/handrec-private/coverage.json
+
+The file holds only person numbers, room slugs, light codes, positions, group numbers and dates. If the quick set is
+already done here, its picks are replaced by the missing groups; picks a person already changed are kept.
 
 ## Tests
 
 `python3 -m pytest recorder/handrec/test_handrec.py` draws every screen, checks the guest frame filter against the
 measured camera timing, clicks through the menus, records two groups against the fake camera feed, stops a run, deletes
 a visit, and moves sessions to a fake SD card. `panel/build.sh` runs the helper's own checks (card placement, mouse y).
+`python3 -m unittest recorder/test_headwatch.py` replays the Frame's real XRService logs through the watchdog and
+runs the recorder with a fake journal.
 `python3 handrec.py render OUT` writes every screen and card as PNGs for a look on a PC.
 
 ### Real pose pictures (owner's headset only)
@@ -108,3 +140,6 @@ a visit, and moves sessions to a fake SD card. `panel/build.sh` runs the helper'
 The kit ships stand-in pose pictures. If `~/.local/share/trolli-tools/handrec-private/poses/` exists (or `HANDREC_PRIVATE`
 points elsewhere), pictures found there are shown first, so reinstalls and updates of the kit keep them. Recordings
 are written to `~/hand-shots` (`HANDREC_ROOT`), never inside the installed kit, which uninstall removes.
+
+## Game modes (offline build, default Off)
+Home, "Game mode": Stars, Beat, Score or Rotate. Design, points and privacy: docs/GAME-MODES.md.

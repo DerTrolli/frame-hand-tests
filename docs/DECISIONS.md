@@ -7,7 +7,7 @@ Package-level decisions. Each piece keeps its own detailed list: [gaze and touch
 
 | Date | Decision | Why |
 |---|---|---|
-| 2026-12-18 | One product name, **Trolli Tools**; tools keep short plain names (Frame Cord, Touch, Gaze select, 3D hands fix, Hand Recording). Names are fixed in [STYLE.md](STYLE.md) section 12. | The audit found four names for the UmeFrame stack and three for the recorder. |
+| 2026-12-18 | One product name, **Trolli Tools**; tools keep short plain names (Frame Cord, Touch, Gaze select, 3D hands fix, Hand Recording). Names are fixed in [STYLE.md](STYLE.md) section 13. | The audit found four names for the UmeFrame stack and three for the recorder. |
 | 2026-12-18 | Three repositories stay separate; this one is the hub. Frame Cord and the Babble fork are GPL-3.0 and must not be merged into an MIT repository. | Licence audit, [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md). "All bases are MIT" was checked and is not true. |
 | 2026-12-18 | The installer aggregates: it downloads and runs each tool's own installer; it never links or copies code across licences. | Keeps GPL and MIT parts legally separate programs. |
 | 2026-12-18 | Credits: a "Credits and licences" section in every README naming upstream, authors and licence, plus `THIRD-PARTY-NOTICES.md` and full texts in `LICENSES/`. Layout modelled on UmeFrame's own README. | Rebranding must not hide whose work this is. Licence texts must travel with the binaries in `payloads/`. |

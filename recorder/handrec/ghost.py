@@ -639,13 +639,8 @@ def driver_path():
 
 def viewer_ok():
     """The patched viewer (patch 0006) draws guide hands whatever the look is; the stock one only when the user's look
-    is ghost, solid or capsules (or unset): with `glove` it would draw the guide wrong (zero bones)."""
-    try:
-        with open(viewer_path(), "rb") as f:
-            if b"hand_guide_color" in f.read():
-                return True
-    except OSError:
-        pass
+    is ghost, solid or capsules (or unset): with `glove` it would draw the guide wrong (zero bones). With `off` the
+    driver doesn't run the viewer at all, patched or not (review G6, Dec 18)."""
     model = None
     try:
         with open(driver_path(), encoding="utf-8", errors="replace") as f:     # an odd byte must not stop the app
@@ -653,6 +648,14 @@ def viewer_ok():
                 m = re.match(r"\s*hand_model\s*=\s*([A-Za-z_]+)", line)
                 if m:
                     model = m.group(1).lower()
+    except OSError:
+        pass
+    if model == "off":
+        return False
+    try:
+        with open(viewer_path(), "rb") as f:
+            if b"hand_guide_color" in f.read():
+                return True
     except OSError:
         pass
     return model in (None, "ghost", "solid", "capsules")

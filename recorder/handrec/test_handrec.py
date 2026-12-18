@@ -216,6 +216,77 @@ class Flow(unittest.TestCase):
         click_id(a, "set:intro:on")
         self.assertIn("--brief", a.recorder_cmd("1", "/x", "/c"))
 
+    def test_group_screen_offers_what_is_still_missing_here(self):
+        """Trolli, Dec 18: pick who, where and which light; the app picks the groups still missing for that."""
+        os.environ["HANDREC_PRIVATE"] = os.path.join(self.td, "private")       # no PC list: the headset's own runs
+        try:
+            for g in ("1", "2", "3"):           # p2 already did the quick session in the living room in daylight
+                d = os.path.join(self.root, f"20261217_18000{g}_A_p2_livingroom_g{g}")
+                os.makedirs(d)
+                json.dump(dict(person="p2", place="livingroom", light="A", position="sitting", group=g,
+                               finished="x", poses=[dict(id="ref"), dict(id=rs.group_ids(g, "p2")[1])]),
+                          open(os.path.join(d, "manifest.json"), "w"))
+            a = self.app
+            a.go("home")
+            click_id(a, "start")
+            click_id(a, "person:p2")
+            click_id(a, "room:livingroom")
+            click_id(a, "sun:yes")
+            click_id(a, "lamps:no")
+            click_id(a, "consent")
+            click_id(a, "agree")
+            self.assertEqual(a.screen, "groups")
+            miss = set(a.suggestion()[0])
+            self.assertTrue(miss)
+            self.assertFalse(miss & {"1", "2", "3"})
+            self.assertEqual(a.selected, miss)                   # picked already, not the quick session again
+            a.draw_screen()
+            self.assertIn("sel:missing", [b.id for b in a.buttons])
+            click_id(a, "sel:short")
+            self.assertEqual(a.selected, {"1", "2", "3"})
+            click_id(a, "sel:missing")
+            self.assertEqual(a.selected, miss)
+            a.go("place")                                         # another room: nothing done there yet
+            click_id(a, "room:bedroom")
+            click_id(a, "consent")
+            self.assertEqual(a.selected, {"1", "2", "3"})         # first time there: the quick session
+        finally:
+            os.environ.pop("HANDREC_PRIVATE", None)
+
+    def test_an_error_in_the_run_setup_never_leaves_a_dead_menu(self):
+        """Overnight review, Dec 18: an exception before the old try (consent file, settings, pre_listen) left the
+        screen on "running" until a restart."""
+        a = self.app
+        a.person, a.place, a.consent = "p1", "bedroom", dict(person="p1")
+        a.screen = "running"
+
+        def boom():
+            raise OSError("disk full")
+        a.pre_listen = boom
+        a.run_groups(["2"])
+        self.assertEqual(a.screen, "done")
+        self.assertEqual(a.last_outcome, "error")
+        self.assertIn("card-hide", self.panel.sent)
+
+    def test_a_recorder_left_running_by_an_error_is_stopped(self):
+        """Review H2: run_one raised while its recorder still ran; the tracker came back on top of it."""
+        a = self.app
+        a.person, a.place, a.consent = "p1", "bedroom", dict(person="p1")
+        a.screen = "running"
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+
+        def boom(*_a, **_k):
+            a.proc = child
+            raise RuntimeError("card failed")
+        a.run_one = boom
+        try:
+            a.run_groups(["2"])
+            self.assertIsNotNone(child.poll())
+            self.assertEqual(a.screen, "done")
+        finally:
+            if child.poll() is None:
+                child.kill()
+
     def test_menu_path_needs_place_and_consent(self):
         a = self.app
         a.go("home")
@@ -433,6 +504,51 @@ class Flow(unittest.TestCase):
         self.assertEqual(man["outcome"], "finished")
         self.assertEqual([p["id"] for p in man["poses"]][1:], rs.group_ids("3", "p1")[1:])
 
+    def test_game_mode_run_scores_kept_takes_and_plays_tones(self):
+        """`record --game stars`: the same run path, the game counts the kept takes, asks for chimes, saves the run
+        into the local scores file, and the recording itself is the same as without a game."""
+        sock = os.path.join(self.td, "camtap.sock")
+        games = os.path.join(self.td, "games.json")
+        os.environ.update(FHT_CAMTAP_SOCK=sock, FHT_NO_SYSTEMCTL="1", FHT_IR_LED=os.path.join(self.td, "none"),
+                          FHT_TEST_SECONDS="0.15", HANDREC_CONFIG=os.path.join(self.td, "cfg.json"),
+                          HANDREC_GAMES=games)
+        done, fakes = threading.Event(), []
+
+        def feed():
+            while not done.is_set():
+                if os.path.exists(sock) and (not fakes or not fakes[-1].is_alive()):
+                    f = FakeXR(sock)
+                    f.start()
+                    fakes.append(f)
+                time.sleep(0.2)
+        threading.Thread(target=feed, daemon=True).start()
+        tones, old, old_t = [], handrec.rp.systemctl, handrec.rp.tone
+        handrec.rp.systemctl = lambda *a: None
+        handrec.rp.tone = lambda f, ms=150: tones.append((f, ms))
+        try:
+            rc = handrec.main(["record", "--fake", "--group", "3", "--keep-all", "--no-voice", "--person", "p2",
+                               "--game", "stars", "--root", self.root])
+        finally:
+            handrec.rp.systemctl, handrec.rp.tone = old, old_t
+            done.set()
+            for f in fakes:
+                f.stop = True
+            for k in ("HANDREC_CONFIG", "HANDREC_GAMES"):
+                os.environ.pop(k, None)
+        self.assertEqual(rc, 0)
+        (d,) = os.listdir(self.root)
+        man = json.load(open(os.path.join(self.root, d, "manifest.json")))
+        self.assertEqual(man["outcome"], "finished")
+        self.assertEqual([p["id"] for p in man["poses"]][1:], rs.group_ids("3", "p2")[1:])   # same takes, same order
+        saved = json.load(open(games))
+        (run,) = saved["people"]["p2"]["runs"]
+        self.assertEqual(run["mode"], "stars")
+        self.assertGreaterEqual(run["takes"], len(man["poses"]) - 1)
+        self.assertGreater(run["points"], 0)
+        self.assertTrue(tones, "no chime was asked for")
+        self.assertNotIn("p2", json.dumps(man).replace('"p2"', "").replace("person", ""))  # no game data in the recording
+        self.assertFalse([f for f in os.listdir(os.path.join(self.root, d)) if "game" in f or "score" in f])
+
     def test_stop_keeps_what_was_recorded(self):
         a = self.app
         a.briefed = True        # no brief or practice: the stop lands after the first takes
@@ -527,7 +643,7 @@ class Mode(unittest.TestCase):
             os.makedirs(kit)
             shutil.copy(os.path.join(HERE, "trolli-tab"), kit)
             os.symlink(HERE, os.path.join(kit, "handrec"))
-            for f in ("record_poses.py", "record_shots.py"):
+            for f in ("record_poses.py", "record_shots.py", "headwatch.py", "lang.py", "lang_de.json"):    # as package.sh packs them
                 os.symlink(os.path.join(REC, f), os.path.join(kit, f))
             env = dict(os.environ, TROLLI_MODE_FILE=os.path.join(td, "mode"), TROLLI_CONFIG=os.path.join(td, "cfg"))
             for name, want in (("gaze+touch", 3), ("hand", 0), ("touch", 2)):
@@ -678,6 +794,21 @@ class Storage(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(os.path.join(sd, "hand-shots"))), ["s1", "s2"])
             self.assertEqual(sorted(os.listdir(root)), ["s3"])            # unfinished session stays
 
+    def test_move_skips_busy_paths_and_this_visit(self):
+        """The compressor's queue holds paths and this visit's sessions must stay for "Delete my recording" (M1)."""
+        with tempfile.TemporaryDirectory() as td:
+            root, sd = os.path.join(td, "hs"), os.path.join(td, "sd")
+            os.makedirs(sd)
+            for name in ("s1", "s2", "s3"):
+                os.makedirs(os.path.join(root, name, "ref"))
+                open(os.path.join(root, name, "ref", "cam0.raw"), "wb").write(b"x" * 100)
+                json.dump(dict(finished="t"), open(os.path.join(root, name, "manifest.json"), "w"))
+            m = handrec.Mover(root, sd, skip=[os.path.join(root, "s2"), os.path.join(root, "s3") + "/", None])
+            m.start()
+            m.join(timeout=30)
+            self.assertEqual(os.listdir(os.path.join(sd, "hand-shots")), ["s1"])
+            self.assertEqual(sorted(os.listdir(root)), ["s2", "s3"])
+
 
 class Voice(unittest.TestCase):
     def test_kokoro_and_every_sentence_listed(self):
@@ -737,6 +868,10 @@ class Names(unittest.TestCase):
             a.place = "room1"
             self.assertIn("p1", a.recorder_cmd("1", td, "c.json"))
             self.assertNotIn("Trolli", " ".join(a.recorder_cmd("1", td, "c.json")))
+            # the consent text says a given name goes with the recording: Delete clears it (review S1, Dec 18)
+            a.visit_sessions = []
+            a.act("delete_yes")
+            self.assertEqual(handrec.Settings(os.path.join(td, "s.json"))["names"], {})
 
 
 BOTH_HANDS = {"left": "cameras", "right": "cameras"}
@@ -842,6 +977,39 @@ class Card(unittest.TestCase):
             a.draw_card = lambda st, pos, now=None: seen.append(st) or handrec.App.draw_card(a, st, pos, now)
             a.show_card(a.card_state, (1, 1))
             self.assertFalse(seen[-1].get("alert"))
+
+    def test_head_tracking_card_and_ending(self):
+        """Dec 17 (headwatch.py): head tracking broke mid-run. The card says so, the done screen says what to do,
+        and the closing voice asks for a SteamVR restart."""
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            seen = []
+            a.draw_card = lambda st, pos, now=None: seen.append(st) or handrec.App.draw_card(a, st, pos, now)
+            st = dict(self.state("quick_palms_1", "recording", 2), phase="head_lost")
+            a.show_card(st, (1, 1))
+            self.assertTrue(self.gap_is_empty(handrec.App.draw_card(a, st, (1, 1), now=time.time())))
+            a.person, a.place, a.results = "p1", "bedroom", {"1": (2, 4, "head tracking")}
+            a.last_outcome = "head tracking"
+            a.screen = "done"
+            a.draw_screen()
+            import inspect
+            self.assertIn('"head tracking": "Stopped: SteamVR', inspect.getsource(handrec.App.screen_done))
+            self.assertIn(texts.HEAD_RESTART, texts.ALL)
+            self.assertIn(rs.HEAD_LOST, rs.PHRASES)
+
+    def test_head_tracking_refusal_is_named(self):
+        """The recorder refuses to start on a broken SteamVR (exit 4, no manifest): the app names it."""
+        with tempfile.TemporaryDirectory() as td:
+            a = self.app(td)
+            a.person, a.place, a.position, a.light = "p1", "bedroom", "sitting", "C"
+            open(os.path.join(td, "recorder.log"), "w").write(
+                "x ERROR: head tracking: SteamVR's head tracking stopped working. Nothing recorded.\n")
+            fake = os.path.join(td, "fake_rec.py")
+            open(fake, "w").write("import sys\nprint('ERROR: head tracking: broken. Nothing recorded.', "
+                                  "file=sys.stderr)\nsys.exit(4)\n")
+            a.recorder_cmd = lambda g, out, cf: [sys.executable, fake]
+            self.assertEqual(a.run_one("1", os.path.join(td, "out"), os.path.join(td, "c.json"), (1, 1)),
+                             "head tracking")
 
     def test_dashboard_copy_only_while_open(self):
         with tempfile.TemporaryDirectory() as td:

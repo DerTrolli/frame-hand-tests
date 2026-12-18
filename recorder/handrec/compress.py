@@ -151,9 +151,15 @@ class Compressor(threading.Thread):
         return f"Compressing{part}" + (f" · {n} sessions" if n > 1 else "")
 
     # ---- the worker
+    PUBLISH_S = 10.0    # state.json counts as fresh for 30 s (outbox_list): rewrite it this often, or on a change
+
     def publish(self):
-        write_json(os.path.join(self.outbox, "state.json"), dict(mode=self.mode(), t=time.time(),
-                                                                 busy=self.busy))
+        """Write state.json on a change, else every PUBLISH_S (it was rewritten every second, all day: review P1)."""
+        now, st = time.time(), (self.mode(), self.busy)
+        if st == getattr(self, "_published", None) and now - getattr(self, "_published_t", 0.0) < self.PUBLISH_S:
+            return
+        write_json(os.path.join(self.outbox, "state.json"), dict(mode=st[0], t=now, busy=st[1]))
+        self._published, self._published_t = st, now
 
     def run(self):
         while not self.stop:

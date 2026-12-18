@@ -6,6 +6,9 @@ on the headset. File names are a hash of the text, so a changed sentence needs a
     python3 make_voice.py [--out DIR]                                   espeak-ng, slow, clear voice
     python3 make_voice.py --kokoro http://HOST:8880 [--voice bm_fable]  a Kokoro TTS server (POST /tts -> WAV)
     python3 make_voice.py --list                                        print the sentences only
+    python3 make_voice.py --lang de --piper de_DE-thorsten-high.onnx    German (lang_de.json) with Piper, into
+                                                                        voice/de/ (needs piper-tts importable)
+Every language uses the same file names (a hash of the ENGLISH line), so the app finds voice/<lang>/<hash>.wav.
 """
 import argparse
 import hashlib
@@ -23,6 +26,7 @@ sys.path.insert(0, os.path.join(HERE, "handrec"))
 import record_poses as rp  # noqa: E402
 import record_shots as rs  # noqa: E402
 import texts as app_texts  # noqa: E402
+import lang  # noqa: E402
 
 
 def all_texts():
@@ -41,6 +45,24 @@ def kokoro(url, text, path, voice, speed, timeout=120):
     tmp = path + ".tmp"
     with open(tmp, "wb") as f:
         f.write(data)
+    os.replace(tmp, path)
+
+
+_PIPER = {}
+
+
+def piper(model, text, path, length_scale=1.0):
+    """A WAV from a Piper voice (local, offline, CPU). The phonemes are left as Piper makes them: joining espeak's
+    "c" + cedilla into "ç" silenced the German ich-sound (Dec 17, Thorsten-high was trained on the split form)."""
+    import wave
+    if model not in _PIPER:
+        from piper import PiperVoice
+        _PIPER[model] = PiperVoice.load(model)
+    voice = _PIPER[model]
+    from piper import SynthesisConfig
+    tmp = path + ".tmp"
+    with wave.open(tmp, "wb") as w:
+        voice.synthesize_wav(text, w, syn_config=SynthesisConfig(length_scale=length_scale))
     os.replace(tmp, path)
 
 
@@ -77,9 +99,13 @@ def prune(cache, texts):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default=os.path.join(HERE, "voice"))
-    ap.add_argument("--kokoro", help="base URL of a Kokoro TTS server, e.g. http://192.168.178.125:8880")
+    ap.add_argument("--kokoro", help="base URL of a Kokoro TTS server, e.g. http://<tts-host>:8880")
     ap.add_argument("--voice", default="bm_fable")
     ap.add_argument("--speed", type=float, default=0.85, help="Kokoro: slower than normal is clearer (user: 0.95 was too fast)")
+    ap.add_argument("--lang", default="en", choices=[c for c, _ in lang.LANGS],
+                    help="render the lines in this language (lang_<code>.json), into OUT/<code>/")
+    ap.add_argument("--piper", help="a Piper voice (.onnx with its .onnx.json), e.g. de_DE-thorsten-high.onnx")
+    ap.add_argument("--length-scale", type=float, default=1.0, help="Piper: above 1 is slower")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--cache", default=os.environ.get("HANDREC_VOICE_CACHE") or os.path.expanduser("~/.cache/handrec-voice"),
                     help="WAVs already made, keyed by voice + speed + text; only new lines go to the TTS server "
@@ -92,39 +118,54 @@ def main():
         shots = [s for i in rs.group_ids(a.group) for s in rs.SHOTS if s["id"] == i]
         texts = sorted(t for t in {s["text"] for s in shots} | {c["text"] for s in shots for c in s.get("cues", [])}
                        | set(rs.PHRASES) if t and t.strip())
+    said = {t: lang.tr(t, a.lang) for t in texts}       # what is spoken: English, or its translation
+    if a.lang != "en":
+        missing = sorted(lang.MISSES)
+        if missing:
+            print(f"{len(missing)} lines have no {a.lang} text in lang_{a.lang}.json:", *missing, sep="\n  ")
+            return 1
+        if a.out == os.path.join(HERE, "voice"):
+            a.out = os.path.join(a.out, a.lang)
     if a.list:
-        print("\n".join(texts))
+        print("\n".join(said[t] for t in texts))
         return 0
     if a.prune:
         return prune(a.cache, texts)
     os.makedirs(a.out, exist_ok=True)
-    if not a.kokoro:
+    if a.lang != "en" and not a.piper:
+        sys.exit(f"--lang {a.lang} needs --piper MODEL (Kokoro has no {a.lang} voice)")
+    if not a.kokoro and not a.piper:
         tts = shutil.which("espeak-ng") or sys.exit("espeak-ng is needed (or pass --kokoro URL)")
-    engine = f"kokoro|{a.voice}|{a.speed}" if a.kokoro else "espeak-ng|en-us+f3|130"
+    engine = (f"piper|{os.path.basename(a.piper)}|{a.length_scale}" if a.piper else
+              f"kokoro|{a.voice}|{a.speed}" if a.kokoro else "espeak-ng|en-us+f3|130")
     index = load_index(a.cache) if a.cache else {}
     if a.cache:
         os.makedirs(a.cache, exist_ok=True)
     reused = 0
     for i, t in enumerate(texts, 1):
         path = os.path.join(a.out, os.path.basename(rp.voice_file(t)))
-        cached = os.path.join(a.cache, hashlib.sha256(f"{engine}|{t}".encode()).hexdigest() + ".wav") if a.cache else None
+        cached = (os.path.join(a.cache, hashlib.sha256(f"{engine}|{said[t]}".encode()).hexdigest() + ".wav")
+                  if a.cache else None)
         if cached and os.path.exists(cached):
             shutil.copyfile(cached, path)
             reused += 1
         else:
-            if a.kokoro:
+            if a.piper:
+                piper(a.piper, said[t], path, a.length_scale)
+            elif a.kokoro:
                 kokoro(a.kokoro, t, path, a.voice, a.speed)
             else:
                 subprocess.run([tts, "-v", "en-us+f3", "-s", "130", "-a", "200", "-g", "4", "-w", path, t], check=True)
             if cached:
                 shutil.copyfile(path, cached + ".tmp")
                 os.replace(cached + ".tmp", cached)
-                index[os.path.basename(cached)] = dict(text=t, engine=engine,
+                index[os.path.basename(cached)] = dict(text=said[t], engine=engine,
                                                        made=time.strftime("%Y-%m-%d %H:%M:%S"))
                 save_index(a.cache, index)
-            print(f"[{i}/{len(texts)}] {t[:70]}", flush=True)
+            print(f"[{i}/{len(texts)}] {said[t][:70]}", flush=True)
     print(f"{len(texts)} prompts in {a.out}, {reused} from the cache"
-          + (f" (Kokoro, voice {a.voice})" if a.kokoro else " (espeak-ng)"))
+          + (f" (Piper, {os.path.basename(a.piper)}, {a.lang})" if a.piper else
+             f" (Kokoro, voice {a.voice})" if a.kokoro else " (espeak-ng)"))
     return 0
 
 

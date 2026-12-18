@@ -1,19 +1,21 @@
 """Every sentence the app speaks (make_voice.py renders them all to WAV, so the headset needs no speech engine)."""
 
-CONSENT_VERSION = 2     # 2 (Dec 16): all four cameras, review before sending, stop deletes the take
+CONSENT_VERSION = 3     # 2 (Dec 16): all four cameras, review before sending, stop deletes the take
+                        # 3 (Dec 18): a given name stays on the headset only, never in the clips (review S1)
 CONSENT = ("This records short infrared video clips from the headset's four cameras, to see your hands. "
            "They also see parts of the room. No sound is recorded. "
            "Saying stop during a take deletes that take. Before anything is sent, you can look through every take "
            "and delete any of it. Nothing is sent by itself. "
            "The clips go to Trolli's computer and home server and are used only to train the headset's hand "
-           "tracking. They are never published. You get a number, no name is stored, and you can have your "
-           "recording deleted at any time.")
+           "tracking. They are never published. The clips carry only a number, never your name. "
+           "A name you give stays on this headset, and deleting your recording deletes it too.")
 WELCOME = "Hand recording. Pick your number, then the room and the light."
 CONSENT_ASK = "Please listen to how your recording is used. If you agree, press I agree."
 GROUPS_ASK = ("The quick session is already picked. Press start, or tap a family to add more groups.")
+GROUPS_ASK_MISSING = "The groups still missing here are picked. Press start, or tap a family to change them."
 # no minutes in the voice: the Start button shows the time for what is picked (Dec 17: a fixed number went stale)
 START = ("Starting. Hand tracking switches off while we record. Tuck long hair behind your ears. "
-         "It can cover the top cameras.")     # Philip, Dec 16: hair covered both upper cameras in every take
+         "It can cover the top cameras.")     # Alex, Dec 16: hair covered both upper cameras in every take
 STOPPED_EARLY = "Okay, stopped. Nothing was recorded."      # "stop" before the first take (Trolli, Dec 16)
 FIRST_REF = "First, look straight ahead and put both hands down, out of view."
 BREAK = "Short break. Hand tracking is back on."
@@ -59,10 +61,12 @@ NOTHING = "Nothing was recorded this time. Hand tracking is back on."
 STILL_THERE = ("The headset thinks nobody is wearing it. If you are still here, move your head a little, or open "
                "the menu for a moment.")
 TAKEN_OFF = "The headset was taken off, so the recording stops here. What was recorded is kept."
+# Dec 17 (headwatch.py): SteamVR's head tracking broke mid-run; only a SteamVR restart brings it back.
+HEAD_RESTART = "Head tracking is not working right now. Please restart SteamVR before you record again."
 NEEDS_SIT = "This group needs you to sit down."
 NEEDS_STAND = "This group needs you to stand up."
-ALL = (NEEDS_SIT, NEEDS_STAND, STOPPED_EARLY, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, START, FIRST_REF, BREAK, STOPPED_DONE, PAUSED, ALL_DONE, DELETED, NOTHING,
-       STILL_THERE, TAKEN_OFF)
+ALL = (NEEDS_SIT, NEEDS_STAND, STOPPED_EARLY, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, GROUPS_ASK_MISSING, START, FIRST_REF, BREAK, STOPPED_DONE, PAUSED, ALL_DONE, DELETED, NOTHING,
+       STILL_THERE, TAKEN_OFF, HEAD_RESTART)
 
 
 def all_sentences():
