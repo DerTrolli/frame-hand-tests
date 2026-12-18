@@ -134,20 +134,21 @@ say "round 3 chain starts (pid $$)"
 step tests "$P" -m unittest test_finder test_owl_label test_autolabel test_codec_test test_merge_boxes || exit 2
 gate
 step prepare prep_all || exit 3
-for s in $SEEDS; do
-    for h in $HOLDOUTS; do
-        n=${h%%:*}; t=${h#*:}
-        train "r3_raw_${n}_s$s" $BASE "$C4A" "$C4N" $(hold "$t") --seed "$s"
-    done
-done
+# Order (Dec 18, runs take ~85 min each): seed 1 raw for every holdout, the headset model r3_all,
+# then seed 1 of the compressed arm, and only then the extra seeds for the spread.
+FIRST=${FIRST_SEED:-1}
+arm() { local arm=$1 cache=$2 s=$3 h n t
+    for h in $HOLDOUTS; do n=${h%%:*}; t=${h#*:}
+        train "r3_${arm}_${n}_s$s" $BASE "$C4A" "$cache" $(hold "$t") --seed "$s"
+    done; }
+arm raw "$C4N" $FIRST
 train r3_all $BASE "$C4A" "$C4N" --seed 1
 AV1_OK=1; step prepare_av1 prep_av1 || AV1_OK=0
-[ "$AV1_OK" = 1 ] || { say "AV1 arm skipped: prepare_av1 failed"; exit 4; }
+if [ "$AV1_OK" = 1 ]; then arm av1 "$C4Z" $FIRST; else say "AV1 arm skipped: prepare_av1 failed"; fi
 for s in $SEEDS; do
-    for h in $HOLDOUTS; do
-        n=${h%%:*}; t=${h#*:}
-        train "r3_av1_${n}_s$s" $BASE "$C4A" "$C4Z" $(hold "$t") --seed "$s"
-    done
+    [ "$s" = "$FIRST" ] && continue
+    arm raw "$C4N" $s
+    [ "$AV1_OK" = 1 ] && arm av1 "$C4Z" $s
 done
 compare
 say "round 3 chain finished"
