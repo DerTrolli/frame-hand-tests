@@ -104,7 +104,7 @@ bool restore_awake() {
 
 // Raises the standby timeout; returns {before, now} (before < 0: could not read, nothing changed). The old value is
 // saved first; if it cannot be saved, nothing is changed (the restore must always be possible).
-std::pair<float, float> keep_awake() {
+std::pair<float, float> keep_awake(float seconds = kAwakeS) {
     const float before = screens_timeout();
     if (before < 0) return {-1.f, -1.f};
     if (access(orig_path().c_str(), F_OK) != 0) {          // never overwrite a saved original
@@ -117,7 +117,7 @@ std::pair<float, float> keep_awake() {
         std::fclose(f);
     }
     vr::EVRSettingsError e = vr::VRSettingsError_None;
-    vr::VRSettings()->SetFloat(vr::k_pch_Power_Section, vr::k_pch_Power_TurnOffScreensTimeout_Float, kAwakeS, &e);
+    vr::VRSettings()->SetFloat(vr::k_pch_Power_Section, vr::k_pch_Power_TurnOffScreensTimeout_Float, seconds, &e);
     return {before, screens_timeout()};
 }
 
@@ -134,6 +134,27 @@ int restore_only() {
                 screens_timeout());
     vr::VR_Shutdown();
     return 0;
+}
+
+// --keep-awake SECONDS: raise the screen-off timeout outside a run (installs on the desk, Dec 18), saved like a run's
+// raise, so --restore-awake (or the panel's next start) puts it back. 60..3600 s.
+int raise_only(const char* arg) {
+    const float s = std::strtof(arg, nullptr);
+    if (!(s >= 60.f && s <= 3600.f)) {
+        std::printf("keepawake raise: give 60 to 3600 seconds\n");
+        return 2;
+    }
+    vr::EVRInitError err = vr::VRInitError_None;
+    vr::VR_Init(&err, vr::VRApplication_Utility);
+    if (err != vr::VRInitError_None) {
+        std::printf("keepawake raise: SteamVR not reachable (%s)\n", vr::VR_GetVRInitErrorAsEnglishDescription(err));
+        return 1;
+    }
+    const auto r = keep_awake(s);
+    std::printf("keepawake raise: screen-off timeout %g s -> %g s%s\n", r.first, r.second,
+                r.second < 0 ? " (NOT changed: the original could not be saved)" : "");
+    vr::VR_Shutdown();
+    return r.second < 0 ? 1 : 0;
 }
 
 constexpr const char* kKey = "trolli.tools";
@@ -463,6 +484,7 @@ int main(int argc, char** argv) {
     if (argc >= 3 && !std::strcmp(argv[1], "--install")) return install(argv[2]);
     if (argc >= 2 && !std::strcmp(argv[1], "--uninstall")) return install(nullptr);
     if (argc >= 2 && !std::strcmp(argv[1], "--restore-awake")) return restore_only();
+    if (argc >= 3 && !std::strcmp(argv[1], "--keep-awake")) return raise_only(argv[2]);
     struct sigaction sa {};
     sa.sa_handler = on_signal;
     sigaction(SIGTERM, &sa, nullptr);

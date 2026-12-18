@@ -2829,13 +2829,16 @@ def cmd_ghost_demo(args):
 
 
 def cmd_keepawake(args):
-    """Puts SteamVR's screen-off timeout back after a run (for ExecStopPost: a hard stop of the app can skip it).
-    Safe to call any time: it changes nothing unless a run of ours left it raised."""
+    """--restore: puts SteamVR's screen-off timeout back after a run (for ExecStopPost: a hard stop of the app can skip
+    it). Safe to call any time: it changes nothing unless a run of ours left it raised.
+    --raise N: raises it to N seconds (60-3600) outside a run, e.g. so the cameras stay on during an install on the
+    desk. Always follow with --restore; a recording run ending or the app restarting also restores it."""
     exe = panel_exe()
     if not os.path.exists(exe):
         print(f"no panel helper at {exe}", file=sys.stderr)
         return 1
-    return subprocess.run([exe, "--restore-awake"], timeout=60).returncode
+    cmd = [exe, "--keep-awake", str(int(args.raise_s))] if args.raise_s is not None else [exe, "--restore-awake"]
+    return subprocess.run(cmd, timeout=60).returncode
 
 
 def cmd_selftest(args):
@@ -3054,8 +3057,10 @@ def main(argv=None):
     gd.add_argument("--position", choices=POSITIONS, default="sitting")
     gd.add_argument("--force", action="store_true", help="show it even if the viewer cannot draw the guide look")
     gd.add_argument("--keep-tracker", action="store_true", help="leave hand tracking on (hands must stay out of view)")
-    ka = sub.add_parser("keepawake", help="put SteamVR's screen-off timeout back (after a hard stop)")
-    ka.add_argument("--restore", action="store_true", required=True)
+    ka = sub.add_parser("keepawake", help="SteamVR's screen-off timeout: --restore puts it back, --raise N raises it")
+    kg = ka.add_mutually_exclusive_group(required=True)
+    kg.add_argument("--restore", action="store_true")
+    kg.add_argument("--raise", dest="raise_s", type=int, metavar="SECONDS", help="60 to 3600; undo with --restore")
     mv = sub.add_parser("move-to-sd")
     mv.add_argument("--sd")
     mv.add_argument("--yes", action="store_true")

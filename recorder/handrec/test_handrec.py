@@ -975,6 +975,26 @@ class MovingPose(unittest.TestCase):
             pics = {bytes(app.draw_card(st, None, now=t * handrec.App.FRAME_S).px) for t in range(3)}
             self.assertEqual(len(pics), 1)
 
+
+class KeepAwakeCommand(unittest.TestCase):
+    """handrec.py keepawake --raise N / --restore hand the panel helper the right flag (finder installs, Dec 18)."""
+
+    def test_raise_and_restore(self):
+        with tempfile.TemporaryDirectory() as td:
+            exe, out = os.path.join(td, "panel"), os.path.join(td, "args")
+            with open(exe, "w") as f:
+                f.write(f"#!/bin/sh\necho \"$@\" >> {out}\n")
+            os.chmod(exe, 0o755)
+            env = dict(os.environ, HANDREC_PANEL=exe)
+            for argv in (["--raise", "900"], ["--restore"]):
+                r = subprocess.run([sys.executable, os.path.join(HERE, "handrec.py"), "keepawake", *argv], env=env,
+                                   capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(open(out).read().split("\n")[:2], ["--keep-awake 900", "--restore-awake"])
+            r = subprocess.run([sys.executable, os.path.join(HERE, "handrec.py"), "keepawake"], env=env,
+                               capture_output=True, text=True, timeout=60)
+            self.assertNotEqual(r.returncode, 0)            # one of the two is required
+
 if __name__ == "__main__":
     unittest.main()
 
