@@ -35,7 +35,7 @@ probe() {
   local a=()
   [ -n "$token" ] && a=(-H "Authorization: Bearer $token")
   curl -sS --retry 3 -o "$tmp/sha" -w '%{http_code}' "${a[@]+"${a[@]}"}" -H "Accept: application/vnd.github.sha" \
-    -H "Cache-Control: no-cache" "$API/repos/$REPO/commits/$REF?t=$(date +%s)" || echo 000
+    -H "Cache-Control: no-cache" "$API/repos/$REPO/commits/$REF?t=$(date +%s)" || true   # on no connection curl itself prints 000
 }
 check_token() {
   token="$(printf '%s' "$token" | tr -d '[:space:]')"
@@ -88,4 +88,5 @@ ln -sfn "$TT_HOME/hub/trolli-tools" "$BIN/trolli-tools"
 say "Installed. Next time just type: trolli-tools"
 case ":$PATH:" in *":$BIN:"*) ;; *) say "($BIN is not on PATH in this shell; use $BIN/trolli-tools)" ;; esac
 
+rm -rf "$tmp"; trap - EXIT    # exec skips the EXIT trap
 TT_NO_SELF_UPDATE=1 exec "$TT_HOME/hub/trolli-tools" "$@"

@@ -290,13 +290,20 @@ self_update() {
   sha="$(head -c 40 "$tmp/c.json")"; case "$sha" in *[!0-9a-f]*) sha= ;; esac
   old="$(cat "$TT_HOME/hub-commit" 2>/dev/null)"
   if [ -z "$sha" ] || [ "$sha" = "$old" ]; then rm -rf "$tmp"; return 1; fi
-  if ! download_hub "$tmp/hub" "$sha"; then rm -rf "$tmp"; return 1; fi
-  printf '%s\n' "$sha" >"$TT_HOME/hub-commit"
-  if diff -rq "$tmp/hub" "$TT_HOME/hub" >/dev/null 2>&1; then rm -rf "$tmp"; return 1; fi
-  new="$(cat "$tmp/hub/VERSION" 2>/dev/null)"
-  rm -rf "$TT_HOME/hub.old" && mv "$TT_HOME/hub" "$TT_HOME/hub.old" && mv "$tmp/hub" "$TT_HOME/hub"
-  chmod +x "$TT_HOME/hub/trolli-tools"
   rm -rf "$tmp"
+  # Staged next to the hub (/tmp is another filesystem on SteamOS, so a move from there is a copy that an
+  # interrupt can leave half done); the swap below is two renames, and the commit is noted only after it.
+  local stage="$TT_HOME/hub.new"
+  if ! download_hub "$stage" "$sha"; then rm -rf "$stage"; return 1; fi
+  if diff -rq "$stage" "$TT_HOME/hub" >/dev/null 2>&1; then
+    rm -rf "$stage"; printf '%s\n' "$sha" >"$TT_HOME/hub-commit"; return 1
+  fi
+  new="$(cat "$stage/VERSION" 2>/dev/null)"
+  chmod +x "$stage/trolli-tools"
+  rm -rf "$TT_HOME/hub.old"
+  mv "$TT_HOME/hub" "$TT_HOME/hub.old" || { rm -rf "$stage"; return 1; }
+  if ! mv "$stage" "$TT_HOME/hub"; then mv "$TT_HOME/hub.old" "$TT_HOME/hub"; rm -rf "$stage"; return 1; fi
+  printf '%s\n' "$sha" >"$TT_HOME/hub-commit"
   log "self-update to ${new:-?} ($sha)"
   info "Trolli Tools updated${new:+ to $new}."
   return 0
