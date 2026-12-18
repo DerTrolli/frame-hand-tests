@@ -1,0 +1,32 @@
+# Trolli Tools: decisions
+
+Package-level decisions. Each piece keeps its own detailed list: [gaze and touch](../gaze/STATUS.md),
+[UmeFrame patches](../umeframe/README.md), [recording app](../recorder/handrec/README.md),
+[Frame Cord](https://github.com/DerTrolli/frame-cord/blob/main/docs/DECISIONS.md),
+[Babble fork](https://github.com/DerTrolli/Babble-Frame-Runtime). Newest first.
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-18 | One product name, **Trolli Tools**; tools keep short plain names (Frame Cord, Touch, Gaze select, 3D hands fix, Hand Recording). Names are fixed in [STYLE.md](STYLE.md) section 12. | The audit found four names for the UmeFrame stack and three for the recorder. |
+| 2026-12-18 | Three repositories stay separate; this one is the hub. Frame Cord and the Babble fork are GPL-3.0 and must not be merged into an MIT repository. | Licence audit, [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md). "All bases are MIT" was checked and is not true. |
+| 2026-12-18 | The installer aggregates: it downloads and runs each tool's own installer; it never links or copies code across licences. | Keeps GPL and MIT parts legally separate programs. |
+| 2026-12-18 | Credits: a "Credits and licences" section in every README naming upstream, authors and licence, plus `THIRD-PARTY-NOTICES.md` and full texts in `LICENSES/`. Layout modelled on UmeFrame's own README. | Rebranding must not hide whose work this is. Licence texts must travel with the binaries in `payloads/`. |
+| 2026-12-18 | Every installer and script prints through `trolli-tools/lib/style.sh` (ACCENT for problems, GREEN for done, never red, every state has a word). | One style rule from the style sheet, extended to the terminal. |
+| 2026-12-18 | Tools that need UmeFrame check for it first and stop with a link before changing anything. The hand driver is only swapped when the installed one is a known version (`known-drivers.txt`). | A friend's headset may have no UmeFrame or a newer one; a blind swap can break SteamVR hands. |
+| 2026-12-18 | A backup is recorded as "original" only if its hash is a known UmeFrame original. | Review finding U6-1: a stale beta backup could be saved as the original. |
+| 2026-12-18 | Each tool has `status=stable/beta/soon` in its `component.conf`; the menu shows it. | Friends must see what is finished. |
+| 2026-12-18 | Old top-level README (the tracking test kit) moved to `docs/TEST-KIT.md`; the top-level README is the product page. | README order used by WayVR, OpenVR Advanced Settings and UmeFrame: pitch, install, parts, troubleshooting, credits. |
+| 2026-12-15 | The UmeFrame fork is presented as "Trolli Tools hand tracking"; only visible strings change, internal ids (`fht`, `frame-hand-tracking`) stay. | Keeps bindings, settings and upstream merges working (Trolli's OK, Dec 15). |
+| 2026-12-14 | Installs never switch a feature on. `try` runs are time-boxed and switch themselves off. | Device testing rule after the touch beta broke the laser. |
+| 2026-12-14 | Payloads are checked by sha256 and an inner `SHA256SUMS` before anything is touched. | No half or wrong installs. |
+
+## Open, for Trolli
+
+1. **Rename this repository to `trolli-tools`.** GitHub redirects old links. Recommended, after the merge to main.
+2. **Release channel.** Today the menu follows `main` on every start. Recommended: a `stable` branch that only moves
+   after the checks pass and a headset smoke test, with `main` as the pre-release channel (Decky does the same with
+   Release and Pre-Release).
+3. **Public tab kit.** The Trolli Tools tab and Hand Recording kit is built on the PC and is not downloadable. A public
+   kit with stand-in pictures needs one build on the PC and a place to host about 50 MB (a GitHub release).
+4. **UmeFrame for a friend.** UmeFrame's installer builds its models on a PC. We link to it; we cannot ship the
+   models (CC BY-NC, and not ours).
