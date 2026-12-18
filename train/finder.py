@@ -424,6 +424,8 @@ def cache_bytes(cache):
         return sum(cache_bytes(c) for c in cache)
     with open(os.path.join(cache, "index.json")) as f:
         index = json.load(f)
+    if index.get("npy"):
+        return 0                                              # memory-mapped: not held in RAM
     return sum(t.get("frames", 0) for t in index["takes"]) * index["size"] ** 2
 
 
@@ -435,6 +437,31 @@ def mem_available_bytes():
                     return int(ln.split()[1]) * 1024
     except OSError:
         pass
+    return 0
+
+
+def shardify(a):
+    """Rewrites npz caches as one .npy per take (+ labels .json) so training can memory-map them: RAM no longer limits
+    how many pictures a run sees. One take in memory at a time."""
+    os.makedirs(a.out, exist_ok=True)
+    takes, size, total = [], None, 0
+    for cache in a.cache:
+        with open(os.path.join(cache, "index.json")) as f:
+            index = json.load(f)
+        if size not in (None, index["size"]):
+            raise SystemExit(f"{cache}: picture size differs")
+        size = index["size"]
+        for t in index["takes"]:
+            base = f"{os.path.basename(os.path.normpath(cache))}__{os.path.splitext(t['file'])[0]}"
+            z = np.load(os.path.join(cache, t["file"]))
+            np.save(os.path.join(a.out, base + ".npy"), z["imgs"])
+            with open(os.path.join(a.out, base + ".json"), "w") as f:
+                f.write(str(z["labels"]))
+            takes.append(dict(t, file=base + ".npy", labels_file=base + ".json"))
+            total += t.get("frames", 0)
+    with open(os.path.join(a.out, "index.json"), "w") as f:
+        json.dump(dict(size=size, npy=True, takes=takes), f)
+    print(f"done: {total} pictures, {len(takes)} takes, {total * size * size / 1e9:.1f} GB in {a.out}")
     return 0
 
 
@@ -454,10 +481,17 @@ def load_cache(cache, only=None, holdout=None, every=1):
     for t in index["takes"]:
         if only and not any(s in t["session"] for s in only):
             continue
-        z = np.load(os.path.join(cache, t["file"]))
-        labels = json.loads(str(z["labels"]))
-        imgs = z["imgs"]
-        if every > 1:                                         # neighbouring frames are near copies: keep every n-th, free the rest
+        if index.get("npy"):                                  # shardify output: pictures stay on the SSD, read through the page cache
+            imgs = np.load(os.path.join(cache, t["file"]), mmap_mode="r")
+            with open(os.path.join(cache, t["labels_file"])) as f:
+                labels = json.load(f)
+            if every > 1:
+                imgs, labels = imgs[::every], labels[::every]
+        else:
+            z = np.load(os.path.join(cache, t["file"]))
+            labels = json.loads(str(z["labels"]))
+            imgs = z["imgs"]
+        if every > 1 and not index.get("npy"):                                         # neighbouring frames are near copies: keep every n-th, free the rest
             imgs = np.ascontiguousarray(imgs[::every])
             labels = labels[::every]
         for k, lab in enumerate(labels):
@@ -983,6 +1017,10 @@ def main(argv=None):
     p.add_argument("--keep-empty", nargs="*", default=None,
                    help="take-id starts of no-hands takes that are never skipped for teacher boxes (default none_look)")
     p.set_defaults(fn=prepare)
+    sh = sub.add_parser("shardify", help="npz caches -> memory-mappable .npy takes (no RAM limit when training)")
+    sh.add_argument("cache", nargs="+")
+    sh.add_argument("--out", required=True)
+    sh.set_defaults(fn=shardify)
     t = sub.add_parser("train")
     t.add_argument("cache", nargs="+", help="one or more prepare folders")
     t.add_argument("--out", required=True)

@@ -144,6 +144,14 @@ arm() { local arm=$1 cache=$2 s=$3 h n t
 [ "$ONLY_ALL" = 1 ] || arm raw "$C4N" $FIRST     # ONLY_ALL=1: just the headset model, then stop (PC stays free)
 train r3_all $BASE "$C4A" "$C4N" --seed 1
 [ "$ONLY_ALL" = 1 ] && { say "ONLY_ALL: headset model done, chain stops here"; exit 0; }
+# A/B against the every-3rd-frame runs: all frames through memory-mapped shards, same number of steps
+# (20 epochs of 3x the pictures = 60 epochs of 1/3), same holdout and seed as r3_raw_darkbed_s1.
+SHARDS=${SHARDS:-/var/home/trolli/hand-shards-r3}
+if [ "${SHARD_AB:-1}" = 1 ]; then
+    step shardify low "$P" finder.py shardify $BASE "$C4A" "$C4N" --out "$SHARDS" && \
+        for h in $HOLDOUTS; do n=${h%%:*}; t=${h#*:}; [ "$n" = darkbed ] && \
+            train "r3_shard_${n}_s1" "$SHARDS" $(hold "$t") --seed 1 --epochs 20; done
+fi
 AV1_OK=1; step prepare_av1 prep_av1 || AV1_OK=0
 if [ "$AV1_OK" = 1 ]; then arm av1 "$C4Z" $FIRST; else say "AV1 arm skipped: prepare_av1 failed"; fi
 for s in $SEEDS; do

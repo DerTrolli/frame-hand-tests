@@ -300,5 +300,25 @@ class LoadEvery(unittest.TestCase):
         self.assertEqual([x["frame"] for x in fd.load_cache(d, None, None, 3)[1]], [0, 3, 6, 9])
 
 
+class Shardify(unittest.TestCase):
+    def test_roundtrip_and_mmap(self):
+        d, o = tempfile.mkdtemp(), os.path.join(tempfile.mkdtemp(), "sh")
+        imgs = (np.arange(6 * 8 * 8) % 251).astype(np.uint8).reshape(6, 8, 8)
+        labs = [dict(pos=[[0.1, 0.1, 0.2, 0.2, 0]], ign=[], role="r", frame=i) for i in range(6)]
+        np.savez(os.path.join(d, "a.npz"), imgs=imgs, labels=json.dumps(labs))
+        with open(os.path.join(d, "index.json"), "w") as f:
+            json.dump(dict(size=8, takes=[dict(file="a.npz", session="s", take="t", hands=1, frames=6)]), f)
+        class A: pass
+        a = A(); a.cache, a.out = [d], o
+        self.assertEqual(fd.shardify(a), 0)
+        size, items = fd.load_cache(o)
+        self.assertEqual(size, 8)
+        self.assertEqual(len(items), 6)
+        self.assertTrue((np.asarray(items[3]["img"]) == imgs[3]).all())
+        self.assertEqual(items[2]["frame"], 2)
+        self.assertEqual(fd.cache_bytes(o), 0)
+        self.assertEqual([x["frame"] for x in fd.load_cache(o, None, None, 2)[1]], [0, 2, 4])
+
+
 if __name__ == "__main__":
     unittest.main()
