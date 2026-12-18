@@ -41,6 +41,7 @@ sys.path.insert(0, REC)
 import compress  # noqa: E402
 import gamemodes  # noqa: E402
 import ghost  # noqa: E402
+import handcheck  # noqa: E402
 import lang  # noqa: E402
 import review  # noqa: E402
 import coverage  # noqa: E402
@@ -75,7 +76,7 @@ BYTES_PER_S = 15 * 2 * rp.EST_BYTES_PER_FRAME               # guest capture at l
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
     DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, consented={}, test_rooms=[], bench_people={}, upper=True, intro=True,
-                    compress=True, delete_raw=False, ghost=False, lang="en", game="off", sounds=True)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
+                    compress=True, delete_raw=False, ghost=False, lang="en", game="off", sounds=True, check=False)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
         self.path = path or os.environ.get("HANDREC_CONFIG") or os.path.expanduser("~/.config/trolli-tools/handrec.json")
@@ -1302,11 +1303,18 @@ class App:
                 pts["right"] = [bx + ux * push, by + uy * push]
         below = [h for h, t in targets.items() if t[1] > 1.0]       # lap, thighs, arms hanging: under the view
         above = [h for h, t in targets.items() if t[1] < 0.0]       # above the head: over the view
+        hc = getattr(self, "hc", None)
+        ok = (hc.ok if hc is not None else None) or st.get("in_place") or {}    # in_place: renders and tests
+        pic = getattr(self, "live_pic", None) if above else None
+        if pic:         # the top camera's picture with where the hands go (Trolli, Dec 18: no looking up)
+            self.draw_inset(cv, pic, x + size // 2, fy + 84, ok)
         for hand in sorted(pts):
             px, py, d = int(pts[hand][0]), int(pts[hand][1]), dd[hand]
             col, style = (theme.BLUE, "dot_l") if hand == "left" else (theme.ACCENT, "dot_r")
             if hand in below or hand in above:      # outside the view: the dot is dimmed (review: lap looked like edge)
                 col = tuple((c * 2 + p) // 3 for c, p in zip(col, theme.PANEL))
+            if ok.get(hand):        # the hand is there: a thick green ring (never red when not yet: first-timers)
+                cv.rect(px - d // 2 - 8, py - d // 2 - 8, d + 16, d + 16, theme.GREEN, radius=d // 2 + 8)
             cv.rect(px - d // 2 - 3, py - d // 2 - 3, d + 6, d + 6, theme.PANEL, radius=d // 2 + 3)   # ring
             cv.rect(px - d // 2, py - d // 2, d, d, col, radius=d // 2)
             f = self.a.font(style if d >= 46 else style + "_s")    # the letter's box always fits inside the dot
@@ -1327,6 +1335,27 @@ class App:
                "No hands in view" if st.get("shot") == "ref" or not st.get("hands") else None)
         if cap:         # in the top margin: the bottom edge is where the lap dots sit (review: caption hid a dot)
             cv.text(pf, x + size // 2, y + (m - pf.h) // 2 - 2 if not above else y + size - 26, cap, anchor="c")
+
+    INSET_W = 210
+
+    def draw_inset(self, cv, pic, cx, top, ok):
+        """The upper camera's small picture (turned like the review pictures) centred at cx, with a dot where each
+        raised hand goes: its colour, a green ring once it is there."""
+        cam, (w, h, g), pts = pic
+        tw = self.INSET_W
+        th = tw * h // w
+        x0 = int(cx - tw // 2)
+        cv.rect(x0 - 4, top - 4, tw + 8, th + 8, theme.FRAME, radius=6)
+        cv.image(Image.from_gray(w, h, g, tw, th, flip=True), x0, top)
+        for hand, (u, v) in pts.items():
+            px, py = x0 + int((w - 1 - u) * tw / w), top + int((h - 1 - v) * th / h)
+            if not (x0 <= px < x0 + tw and top <= py < top + th):
+                continue
+            col = theme.BLUE if hand == "left" else theme.ACCENT
+            if ok.get(hand):
+                cv.rect(px - 15, py - 15, 30, 30, theme.GREEN, radius=15)
+            cv.rect(px - 10, py - 10, 20, 20, theme.PANEL, radius=10)
+            cv.rect(px - 8, py - 8, 16, 16, col, radius=8)
 
     def take_pos(self, g, shot):
         """(k, n): the shot's take is the k-th of the group's n takes for this person and posture; (0, n) if none."""
@@ -1676,6 +1705,47 @@ class App:
         return f"Recording · {st.get('seconds')} s"
 
 
+
+    INSET_S = 0.3
+
+    def live_tick(self, now=None):
+        """The live hand check (handcheck.py): True when the card must be drawn again (a dot turned green or back, a
+        new top-camera picture). Errors switch the check off for the run, never the run itself."""
+        hc = getattr(self, "hc", None)
+        if hc is None:
+            return False
+        now = time.time() if now is None else now
+        try:
+            gs = self.guide_state(self.card_state or {}, now)
+            eff = dict(gs, targets=self.view_targets(gs))
+            said = self.said(gs)
+            changed = hc.feed(eff, hc.read_seen(), said, now)
+            self.ghost_ok(hc.ok)
+            if now - getattr(self, "live_pic_t", 0.0) >= self.INSET_S:
+                self.live_pic_t = now
+                pic = hc.inset(eff, said)
+                old = getattr(self, "live_pic", None)
+                if (pic and pic[1][2]) != (old and old[1][2]) or (pic and old and pic[2] != old[2]):
+                    self.live_pic = pic
+                    changed = True
+            return changed
+        except Exception as e:      # noqa: BLE001 (a check is never worth the recording)
+            log(f"hand check: off ({type(e).__name__}: {e})")
+            self.hc, self.live_pic = None, None
+            return True
+
+    def ghost_ok(self, ok):
+        """The ghost hand turns green too ("ghost L ok 1|0", patch 0006): sent only on a change, while it shows."""
+        gst = self.ghost
+        sent = self.__dict__.setdefault("ghost_ok_sent", {})
+        if not gst or not gst.active:
+            sent.clear()
+            return
+        for side, k in (("left", "L"), ("right", "R")):
+            v = bool(ok.get(side))
+            if v != sent.get(side, False):
+                self.panel.send(f"ghost {k} ok {int(v)}")
+                sent[side] = v
 
     def show_card(self, st, group_pos=None):
         with self.lock:
@@ -2054,6 +2124,7 @@ class App:
                 "--connect-timeout", "30", "--start", self.settings["start"],
                 "--pause", str(self.settings["pause"]), "--frames", APP_FRAMES] \
             + ([] if self.settings["upper"] else ["--lower-only"]) \
+            + (["--live-check"] if self.settings["check"] else []) \
             + (["--quiet"] + ([] if "--keep-all" in self.recorder_args else ["--read-pace"])
                  if not self.settings["voice"] else []) + (["--brief"] if self.wants_brief(g) else []) \
             + self.test_args() + self.recorder_args
@@ -2299,6 +2370,7 @@ class App:
             self.briefed = True
         seq, stop_sent, shown, take = None, False, 0.0, None
         self.card_pos = pos
+        self.hc = handcheck.HandCheck(out, self.position, log=log) if self.settings["check"] else None
         self.card_state = dict(group=g, phase="starting", shot="ref", total=len(rs.group_ids(g, self.person, self.position)),
                                index=1, since=time.time())
         self.show_card(self.card_state, pos)
@@ -2334,11 +2406,16 @@ class App:
                   (getattr(self, "gl", False) and self.previewing(self.card_state) and
                    time.time() - shown >= 0.3) or                                  # the preview walks the route
                   (getattr(self, "gl", False) and len(self.a.pose_frames(self.card_state.get("shot") or "ref")) > 1
-                   and time.time() - shown >= self.FRAME_S)):          # a moving pose plays (GL only: no flicker)
+                   and time.time() - shown >= self.FRAME_S) or         # a moving pose plays (GL only: no flicker)
+                  self.live_tick()):                                   # the live hand check changed (green / inset)
                 self.show_card(self.card_state, pos)
                 shown = time.time()
             time.sleep(0.1)
         logger.join(timeout=3)
+        if self.hc is not None:
+            self.hc.summary()
+            self.ghost_ok({})
+            self.hc, self.live_pic = None, None
         try:
             man = json.load(open(os.path.join(out, "manifest.json")))
         except (OSError, ValueError):
@@ -2884,12 +2961,18 @@ def cmd_render(args):
                      ("take_asking", dict(staged_state("both_cross_right_first_1", "asking"))),
                      ("take_uncross", staged_state("both_cross_right_first_1", "recording", 4)),
                      ("take_kept", staged_state("quick_palms_2", "kept", 5)),
+                     ("take_in_place", staged_state("quick_palms_1", "recording", 1,         # live hand check (Dec 18)
+                                                    in_place={"left": True, "right": False})),
+                     ("take_hands_up_inset", staged_state("both_hands_up_1", "recording", 2,
+                                                          in_place={"right": True})),
                      ("camera_lost", staged_state("quick_backs_1", "camera_lost")),
                      ("starting", dict(group="1", phase="starting", shot="ref", total=len(ids1), index=1,
                                        since=now - 3)),
                      ("brief", dict(group="1", phase="brief", shot="ref", total=len(ids1), index=1, text=rs.BRIEF,
                                     since=now - 20))):
         app._dots = {}          # each preview shows the dots where they end up
+        app.live_pic = (("upper_left", (213, 160, bytes((x + y) % 200 for y in range(160) for x in range(213))),
+                         {"left": (150.0, 110.0), "right": (60.0, 100.0)}) if name == "take_hands_up_inset" else None)
         app.draw_card(st, (1, 1), now=now).png(os.path.join(args.out, f"card_{name}.png"), level=6,
                                                radius=App.CARD_RADIUS)
     ids = rs.group_ids("2")

@@ -23,6 +23,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import record_poses as rp  # noqa: E402
 import headwatch  # noqa: E402
+import findcheck  # noqa: E402
 import lang  # noqa: E402
 
 VERSION = "0.12"
@@ -1268,7 +1269,21 @@ class Session:
         with open(tmp, "w") as f:
             json.dump(st, f, indent=1)
         os.replace(tmp, os.path.join(self.sdir, "status.json"))
+        self.live_update(st)
         print(text, flush=True)
+
+    LIVE_PHASES = ("practice", "asking", "ready", "waiting", "countdown", "recording")
+
+    def live_update(self, st):
+        """The live hand check (findcheck.py, Trolli Dec 18): the lower cameras while dots are shown, the upper ones'
+        small pictures while a dot is above the view. Info only; it never changes what is recorded."""
+        live = getattr(self, "live", None)
+        if live is None:
+            return
+        tg = st.get("targets") or {}
+        on = st.get("phase") in self.LIVE_PHASES and bool(tg) and not getattr(self, "resting", False)
+        above = on and any(len(t) > 1 and t[1] < 0.0 for t in tg.values())
+        live.set(check=on, inset=list(live.upper) if above else ())
 
     def practice(self, pause_s=2.5):
         """The practice after the brief: voice + card dots, nothing recorded; "stop" ends it at once."""
@@ -1923,6 +1938,20 @@ def guest_nodes(roles):
     return nodes if len(nodes) == 2 else list(GUEST_NODES)
 
 
+def start_live_check(sdir, recv, roles):
+    """findcheck.Watcher for this run, or None. Without the helper there is no check, but the upper-camera pictures
+    still work. Camera names come from the tracker's roles (slam_left ... upper_right), the names xrservice.json uses."""
+    lower = {r: n for n, r in roles.items() if r in GUEST_ROLES} or dict(zip(GUEST_ROLES, GUEST_NODES))
+    upper = {r: n for n, r in roles.items() if r.startswith("upper")}
+    path = findcheck.helper_path()
+    helper = findcheck.Helper(path) if path else None
+    if not path:
+        print("findcheck: helper not installed (live check off; top-camera pictures only)", file=sys.stderr, flush=True)
+    w = findcheck.Watcher(recv.snapshot, lower, upper, sdir, helper=helper if helper and helper.ok else None)
+    w.start()
+    return w
+
+
 def clean_tag(v):
     return re.sub(r"[^A-Za-z0-9._-]+", "_", v) if v else ""
 
@@ -2125,6 +2154,8 @@ def run(args):
         sess.lower_nodes = [int(n) for n in guest_nodes(roles)] if args.guest else None
         sess.min_fps = {"lit15": 12, "lit30": 24}.get(frames, 20)
         sess.start_mode, sess.ready_timeout, sess.watch = args.start, args.ready_timeout, nodes
+        if args.live_check:
+            sess.live = start_live_check(sdir, recv, roles)
         if args.start == "voice":
             import voicecmd
             lis = voicecmd.Listener()
@@ -2212,6 +2243,9 @@ def run(args):
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         if sess is not None and getattr(sess, "listener", None):
             sess.listener.stop()                 # the microphone program ends with the run
+        if sess is not None and getattr(sess, "live", None):
+            sess.live.close()                    # before the cameras close: it reads their buffers
+            sess.live = None
         stop.set()
         if recv is not None:
             try:
@@ -2319,6 +2353,8 @@ def main(argv=None):
     r.add_argument("--no-headwatch", action="store_true",
                    help="do not watch SteamVR's head tracking (headwatch.py); by default a failure ends the run")
     r.add_argument("--leave-tracker-stopped", action="store_true", help="do not start the tracker at the end")
+    r.add_argument("--live-check", action="store_true", help="check twice a second where the hands are (fht_findcheck,"
+                   " lower cameras) and keep small upper-camera pictures for hands-above-the-head steps (findcheck.py)")
     s = sub.add_parser("send")
     s.add_argument("cmd")
     s.add_argument("--session")
