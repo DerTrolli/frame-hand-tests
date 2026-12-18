@@ -44,9 +44,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$O/state" "$O/log"
 cd "$HERE" || exit 2
 say() { echo "$(date '+%m-%d %H:%M') $*" | tee -a "$O/progress.txt"; }
-# MEMMAX (default 24G): hard cgroup cap per job, so a runaway job is killed instead of freezing the PC.
+# MEMMAX (default 20G): hard cgroup cap per job, so a runaway job is killed instead of freezing the PC.
 # Falls back to no cap when systemd-run --user is not usable (then the NEED_GB check is the only guard).
-MEMMAX=${MEMMAX:-24G}
+MEMMAX=${MEMMAX:-20G}
 if systemd-run --user --scope -q -p MemoryMax=$MEMMAX true >/dev/null 2>&1; then
     low() { nice -n 19 ionice -c3 systemd-run --user --scope -q -p MemoryMax=$MEMMAX -p MemorySwapMax=0 "$@"; }
 else

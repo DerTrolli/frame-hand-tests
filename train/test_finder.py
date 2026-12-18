@@ -288,5 +288,17 @@ class CacheBytes(unittest.TestCase):
             self.assertEqual(fd.cache_bytes([t, t]), 1000)
 
 
+class LoadEvery(unittest.TestCase):
+    def test_every_nth_frame(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        labs = [dict(pos=[], ign=[], role="r", frame=i) for i in range(10)]
+        np.savez(os.path.join(d, "a.npz"), imgs=np.zeros((10, 8, 8), np.uint8), labels=json.dumps(labs))
+        with open(os.path.join(d, "index.json"), "w") as f:
+            json.dump(dict(size=8, takes=[dict(file="a.npz", session="s", take="t", frames=10)]), f)
+        self.assertEqual(len(fd.load_cache(d)[1]), 10)
+        self.assertEqual([x["frame"] for x in fd.load_cache(d, None, None, 3)[1]], [0, 3, 6, 9])
+
+
 if __name__ == "__main__":
     unittest.main()

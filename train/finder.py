@@ -438,12 +438,12 @@ def mem_available_bytes():
     return 0
 
 
-def load_cache(cache, only=None, holdout=None):
+def load_cache(cache, only=None, holdout=None, every=1):
     """One cache folder or a list of them (same picture size), e.g. the first recordings plus a later set."""
     if not isinstance(cache, str):
         size, items = None, []
         for c in cache:
-            s, it = load_cache(c, only, holdout)
+            s, it = load_cache(c, only, holdout, every)
             if size not in (None, s):
                 raise SystemExit(f"{c}: picture size {s} differs from {size}")
             size, items = s, items + it
@@ -457,6 +457,9 @@ def load_cache(cache, only=None, holdout=None):
         z = np.load(os.path.join(cache, t["file"]))
         labels = json.loads(str(z["labels"]))
         imgs = z["imgs"]
+        if every > 1:                                         # neighbouring frames are near copies: keep every n-th, free the rest
+            imgs = np.ascontiguousarray(imgs[::every])
+            labels = labels[::every]
         for k, lab in enumerate(labels):
             items.append(dict(img=imgs[k], pos=lab["pos"], ign=lab["ign"], session=t["session"], take=t["take"],
                               role=lab["role"], frame=lab["frame"],
@@ -787,6 +790,11 @@ def train(a):
     np.random.seed(a.seed)
     os.makedirs(a.out, exist_ok=True)
     need = cache_bytes(a.cache)
+    every = max(1, a.every)
+    if not a.every and need > a.mem_gb * 1e9:
+        every = int(-(-need // (a.mem_gb * 1e9)))
+        print(f"pictures would take {need / 1e9:.1f} GB (limit {a.mem_gb} GB): keeping every {every}th frame of each take", flush=True)
+    need //= every
     have = mem_available_bytes()
     if have and need > have:
         print(f"not enough free memory for the caches: about {need / 1e9:.1f} GB of pictures against {have / 1e9:.1f} GB "
@@ -795,7 +803,7 @@ def train(a):
     if have and need > have - 3e9:
         print(f"WARNING: the caches need about {need / 1e9:.1f} GB of {have / 1e9:.1f} GB available; the loader workers "
               f"and the graphics driver need more. Watch for swapping.", flush=True)
-    size, items = load_cache(a.cache, a.sessions, a.holdout)
+    size, items = load_cache(a.cache, a.sessions, a.holdout, every)
     tr = [it for it in items if not it["val"]]
     va = [it for it in items if it["val"]]
     if not tr or not va:
@@ -987,6 +995,8 @@ def main(argv=None):
     t.add_argument("--shift", type=float, default=0.08, help="largest picture shift in training, share of the picture")
     t.add_argument("--turn", type=float, default=15.0, help="largest picture turn in training, degrees")
     t.add_argument("--workers", type=int, default=8)
+    t.add_argument("--every", type=int, default=0, help="keep every n-th picture of each take (0 = automatic, only when the pictures exceed --mem-gb)")
+    t.add_argument("--mem-gb", type=float, default=12.0, help="most GB of pictures to hold in memory (loader workers and the driver need the rest)")
     t.add_argument("--eval-every", type=int, default=5)
     t.add_argument("--seed", type=int, default=1)
     t.add_argument("--device", default=None)
