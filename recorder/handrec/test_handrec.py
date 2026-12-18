@@ -433,6 +433,51 @@ class Flow(unittest.TestCase):
         self.assertEqual(man["outcome"], "finished")
         self.assertEqual([p["id"] for p in man["poses"]][1:], rs.group_ids("3", "p1")[1:])
 
+    def test_game_mode_run_scores_kept_takes_and_plays_tones(self):
+        """`record --game stars`: the same run path, the game counts the kept takes, asks for chimes, saves the run
+        into the local scores file, and the recording itself is the same as without a game."""
+        sock = os.path.join(self.td, "camtap.sock")
+        games = os.path.join(self.td, "games.json")
+        os.environ.update(FHT_CAMTAP_SOCK=sock, FHT_NO_SYSTEMCTL="1", FHT_IR_LED=os.path.join(self.td, "none"),
+                          FHT_TEST_SECONDS="0.15", HANDREC_CONFIG=os.path.join(self.td, "cfg.json"),
+                          HANDREC_GAMES=games)
+        done, fakes = threading.Event(), []
+
+        def feed():
+            while not done.is_set():
+                if os.path.exists(sock) and (not fakes or not fakes[-1].is_alive()):
+                    f = FakeXR(sock)
+                    f.start()
+                    fakes.append(f)
+                time.sleep(0.2)
+        threading.Thread(target=feed, daemon=True).start()
+        tones, old, old_t = [], handrec.rp.systemctl, handrec.rp.tone
+        handrec.rp.systemctl = lambda *a: None
+        handrec.rp.tone = lambda f, ms=150: tones.append((f, ms))
+        try:
+            rc = handrec.main(["record", "--fake", "--group", "3", "--keep-all", "--no-voice", "--person", "p2",
+                               "--game", "stars", "--root", self.root])
+        finally:
+            handrec.rp.systemctl, handrec.rp.tone = old, old_t
+            done.set()
+            for f in fakes:
+                f.stop = True
+            for k in ("HANDREC_CONFIG", "HANDREC_GAMES"):
+                os.environ.pop(k, None)
+        self.assertEqual(rc, 0)
+        (d,) = os.listdir(self.root)
+        man = json.load(open(os.path.join(self.root, d, "manifest.json")))
+        self.assertEqual(man["outcome"], "finished")
+        self.assertEqual([p["id"] for p in man["poses"]][1:], rs.group_ids("3", "p2")[1:])   # same takes, same order
+        saved = json.load(open(games))
+        (run,) = saved["people"]["p2"]["runs"]
+        self.assertEqual(run["mode"], "stars")
+        self.assertGreaterEqual(run["takes"], len(man["poses"]) - 1)
+        self.assertGreater(run["points"], 0)
+        self.assertTrue(tones, "no chime was asked for")
+        self.assertNotIn("p2", json.dumps(man).replace('"p2"', "").replace("person", ""))  # no game data in the recording
+        self.assertFalse([f for f in os.listdir(os.path.join(self.root, d)) if "game" in f or "score" in f])
+
     def test_stop_keeps_what_was_recorded(self):
         a = self.app
         a.briefed = True        # no brief or practice: the stop lands after the first takes
