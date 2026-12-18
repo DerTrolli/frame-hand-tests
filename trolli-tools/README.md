@@ -24,6 +24,8 @@ After the first run, type `trolli-tools` to open the menu again.
 | Trolli Tools tab | beta | A tab in the SteamVR dashboard with switches for hand tracking, touch and gaze, and "Record training data". | Adds files only; not downloadable yet, coming with the first public kit (until then only from a kit file: `--from FILE.tar.gz`). |
 | Hand tracking | soon | Trolli's own improved hand tracking. | Not available yet. |
 
+**Replaced (Dec 18):** Hand driver, 3D hands fix, Gaze select and Touch are now part of the integrated hand tracking build (UmeFrame fork [DerTrolli/trolli-hand-tracking](https://github.com/DerTrolli/trolli-hand-tracking), branch `trolli/integrated`). Trolli Tools still lists them and `trolli-tools stop gaze` / `stop touch` still work, but it no longer installs, updates, removes or tries them, so it can never put the old driver or viewer back. Gaze select and Touch return once they are ported to the new build.
+
 **UmeFrame** is the open-source hand tracking for the Frame by Minty and Lumince: <https://github.com/Minty245/UmeFrame>. Install it first; Trolli Tools tells you when it is missing and changes nothing until it is there.
 
 New features never switch themselves on at install. `trolli-tools try gaze` turns Gaze select on for 10 minutes, `trolli-tools try touch` turns touch on for 30 seconds; then everything goes back to the hand laser by itself.
