@@ -47,10 +47,11 @@ say() { echo "$(date '+%m-%d %H:%M') $*" | tee -a "$O/progress.txt"; }
 # MEMMAX (default 20G): hard cgroup cap per job, so a runaway job is killed instead of freezing the PC.
 # Falls back to no cap when systemd-run --user is not usable (then the NEED_GB check is the only guard).
 MEMMAX=${MEMMAX:-20G}
+JOB_LIMIT=${JOB_LIMIT:-21600}     # seconds: no single job may hang the night (a runs ends with FAILED and the chain goes on)
 if systemd-run --user --scope -q -p MemoryMax=$MEMMAX true >/dev/null 2>&1; then
-    low() { nice -n 19 ionice -c3 systemd-run --user --scope -q -p MemoryMax=$MEMMAX -p MemorySwapMax=0 "$@"; }
+    low() { timeout -k 120 "$JOB_LIMIT" nice -n 19 ionice -c3 systemd-run --user --scope -q -p MemoryMax=$MEMMAX -p MemorySwapMax=0 "$@"; }
 else
-    low() { nice -n 19 ionice -c3 "$@"; }
+    low() { timeout -k 120 "$JOB_LIMIT" nice -n 19 ionice -c3 "$@"; }
 fi
 hold() { [ -n "$1" ] && echo "--holdout ${1//,/ }"; }   # name:text1,text2 = several session texts   # empty text = no holdout (dry run)
 

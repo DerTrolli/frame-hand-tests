@@ -861,6 +861,12 @@ def train(a):
         return 1
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
     model = build_model(a.width).to(device)
+    if getattr(a, "init", None):                              # fine-tune from a finished run (use a small --lr)
+        ck = torch.load(os.path.join(a.init, "best.pt"), map_location=device)
+        if ck["width"] != a.width:
+            print(f"--init run has width {ck['width']}, this run {a.width}", file=sys.stderr)
+            return 1
+        model.load_state_dict(ck["model"])
     params = sum(p.numel() for p in model.parameters())
     print(f"{len(tr)} training pictures, {len(va)} check pictures (takes never trained on), picture {size} px, "
           f"{params / 1e3:.0f}k weights, {device}", flush=True)
@@ -1051,6 +1057,7 @@ def main(argv=None):
     t.add_argument("--workers", type=int, default=8)
     t.add_argument("--every", type=int, default=0, help="keep every n-th picture of each take (0 = automatic, only when the pictures exceed --mem-gb)")
     t.add_argument("--mem-gb", type=float, default=12.0, help="most GB of pictures to hold in memory (loader workers and the driver need the rest)")
+    t.add_argument("--init", help="start from this finished run folder (best.pt) instead of from scratch; use with a small --lr")
     t.add_argument("--eval-every", type=int, default=5)
     t.add_argument("--seed", type=int, default=1)
     t.add_argument("--device", default=None)
