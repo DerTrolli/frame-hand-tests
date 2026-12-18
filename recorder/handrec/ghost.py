@@ -584,6 +584,133 @@ def world_joints(goal, side, shapes=None):
 
 
 # --------------------------------------------------------------------------------------------------------------
+# camera projection (live position check, Dec 18): where a ghost hand shows in a camera picture
+# --------------------------------------------------------------------------------------------------------------
+# The same math as UmeFrame's src/common/frame_calibration.cpp + camera_model.h (KB4 fisheye), checked against it in
+# test_ghost.Projection. Head frame = OpenXR (x right, y up, -z forward) = the ghost's anchor frame when the head is
+# where the anchor was placed. Camera frame: x right, y down, z forward (OpenCV); pixel centres are integers.
+def _mat_mul(a, b):
+    return tuple(tuple(sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)) for i in range(3))
+
+
+def _mat_vec(m, p):
+    return tuple(m[i][0] * p[0] + m[i][1] * p[1] + m[i][2] * p[2] for i in range(3))
+
+
+def _mat_t(m):
+    return tuple(tuple(m[j][i] for j in range(3)) for i in range(3))
+
+
+def _pose_from_axes(e, scale):
+    """(R, t) of a child frame in its parent from Valve's plus_x / plus_z / position (frame_calibration.cpp)."""
+    x = unit(tuple(float(v) for v in e["plus_x"]), (1.0, 0.0, 0.0))
+    pz = tuple(float(v) for v in e["plus_z"])
+    z = unit(sub(pz, mul(x, dot(x, pz))), (0.0, 0.0, 1.0))
+    y = cross(z, x)
+    return mat_from_cols(x, y, z), mul(tuple(float(v) for v in e["position"]), scale)
+
+
+def _compose(a, b):
+    """a * b for (R, t) poses."""
+    return _mat_mul(a[0], b[0]), add(_mat_vec(a[0], b[1]), a[1])
+
+
+def _inverse(a):
+    rt = _mat_t(a[0])
+    return rt, mul(_mat_vec(rt, a[1]), -1.0)
+
+
+def load_calibration(xrservice_json, device_config=None):
+    """{camera name: dict(width, height, kb=(fx, fy, cx, cy, k1..k4), head_from_camera=(R, t))} from a session's
+    xrservice.json copy. Head placement as the tracker does it: the headset's cv config.json (cv.cad_from_cal and head,
+    meters) when given or found under ~/.config/openvr/config/cv/<serial>/, else the file's own CAD block (mm)."""
+    with open(xrservice_json) as f:
+        root = json.load(f)
+    cams = root.get("cameras") or []
+    if not cams:
+        raise ValueError(xrservice_json + ": no cameras")
+    cad_from_cal = cad_from_head = None
+    serial = ((root.get("metadata") or {}).get("device_serial") or "")
+    if device_config is None and serial:
+        device_config = os.path.expanduser(f"~/.config/openvr/config/cv/{serial.lower()}/config.json")
+    try:
+        with open(device_config) as f:
+            cfg = json.load(f)
+        cad_from_cal = _pose_from_axes(cfg["cv"]["cad_from_cal"], 1.0)
+        cad_from_head = _pose_from_axes(cfg["head"], 1.0)
+    except (OSError, TypeError, KeyError, ValueError):
+        cad_from_cal = cad_from_head = None
+    if cad_from_cal is None:
+        cad = root["cad"]
+        cad_from_cal = _pose_from_axes(cad["cameras"][0], 0.001)
+        cad_from_head = _pose_from_axes(cad["__head"], 0.001)
+    head_from_cal = _compose(_inverse(cad_from_head), cad_from_cal)
+    out = {}
+    for i, c in enumerate(cams):
+        kb = next((k for k in c.get("intrinsics") or () if k.get("cameraModel") == "kb"), None)
+        if not kb:
+            raise ValueError(f"{xrservice_json}: camera {c.get('sourceCamera')} has no kb intrinsics")
+        out[c.get("sourceCamera") or f"cam{i}"] = dict(
+            width=int(c["width"]), height=int(c["height"]),
+            kb=tuple(float(kb[k]) for k in ("fx", "fy", "cx", "cy", "k1", "k2", "k3", "k4")),
+            head_from_camera=_compose(head_from_cal, _pose_from_axes(c["extrinsics"], 0.001)))
+    return out
+
+
+def kb4_project(kb, p):
+    """(u, v) of a camera-frame point, or None (more than ~100 deg off the axis), as camera_model.h KB4::project."""
+    fx, fy, cx, cy, k1, k2, k3, k4 = kb
+    x, y, z = p
+    r = math.sqrt(x * x + y * y)
+    th = math.atan2(r, z)
+    if th > 1.75:
+        return None
+    t2 = th * th
+    d = th * (1 + t2 * (k1 + t2 * (k2 + t2 * (k3 + t2 * k4))))
+    s = d / r if r > 1e-12 else 1.0 / (z if z > 0 else 1e-12)
+    return fx * x * s + cx, fy * y * s + cy
+
+
+def project_point(p_head, calib, cam, inside=True):
+    """Pixel (u, v) of a head-frame point in camera `cam`, or None: behind the lens or (inside=True) off the picture."""
+    c = calib.get(cam)
+    if not c:
+        return None
+    rt, t = _inverse(c["head_from_camera"])
+    uv = kb4_project(c["kb"], add(_mat_vec(rt, p_head), t))
+    if uv is None or (inside and not (-0.5 <= uv[0] < c["width"] - 0.5 and -0.5 <= uv[1] < c["height"] - 0.5)):
+        return None
+    return uv
+
+
+def head_point(p, frame, head=None):
+    """A point of the ghost's anchor frame `frame` ('v' = yaw + pitch, 'b' = yaw only) in the head frame now.
+    `head`: dict(level_from_head=quat, level_from_v=quat, head_pos=(x, y, z) in the level frame); all identity by
+    default = the head is where the anchor was placed and looks level. The panel holds the real ones."""
+    head = head or {}
+    p_level = rotate(head["level_from_v"], p) if frame == "v" and head.get("level_from_v") else p
+    p_level = sub(p_level, head.get("head_pos") or (0.0, 0.0, 0.0))
+    q = head.get("level_from_head")
+    return rotate((q[0], -q[1], -q[2], -q[3]), p_level) if q else p_level
+
+
+def project(goal_or_side, st, calib, cam, posture="sitting", head=None, said=None):
+    """Where a ghost hand shows in camera `cam` (a name in the session's xrservice.json, e.g. slam_left, upper_right):
+    (u, v) in pixels or None (no ghost for that hand now, behind the camera or off its picture). The hand's point is
+    the mean of its 26 joints (a finder box's centre is the whole hand, not the palm). `goal_or_side`: a Goal with
+    side=... given as (goal, side), or "left" / "right" to take the goal the card state `st` gives."""
+    if isinstance(goal_or_side, str):
+        side, goal = goal_or_side, goal_for(st, goal_or_side, posture, said)
+    else:
+        goal, side = goal_or_side
+    if goal is None:
+        return None
+    j = world_joints(goal, side)
+    mean = tuple(sum(p[i] for p in j) / len(j) for i in range(3))
+    return project_point(head_point(mean, goal.frame, head), calib, cam)
+
+
+# --------------------------------------------------------------------------------------------------------------
 # the sender's side in the app
 # --------------------------------------------------------------------------------------------------------------
 class Ghost:

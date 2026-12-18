@@ -229,3 +229,18 @@ Anchor frame at the identity head. `ghost_storyboard` writes `<id>_<NN>.png`; `s
    would flicker with the guide): both palms at the centre, edges, lap, fist,
    pinch. Trolli says whether the hands are where the words say and look like hands.
 3. Then a short group (group 2, Backs) with the ghost on.
+
+## Camera projection (live position check v1, Dec 18)
+
+`ghost.project(side_or_(goal, side), st, calib, cam, posture, head)` gives the pixel where a ghost hand shows in a
+camera picture, or None (no goal for that hand, behind the lens or off the picture). `calib =
+ghost.load_calibration(<session>/xrservice.json)` reads the cameras exactly as UmeFrame's tracker does
+(`src/common/frame_calibration.cpp`: the headset's cv `config.json` when found, else the file's CAD block; KB4
+fish-eye from `camera_model.h`). `test_ghost.Projection` compares 32 pixels with UmeFrame's own C++ on
+`recorder/handrec/testdata/xrservice_test.json` (made-up, Frame-shaped; max difference 7e-5 px). The hand's point is
+the mean of its 26 joints, since a finder box's centre covers the whole hand, not just the palm.
+
+Limits of v1: the goal lives in the panel's anchor frame, so `head` defaults to "the head is where the anchor was placed
+and looks level". That is right while the person looks straight ahead, as the cards ask. The panel holds the real
+anchor-to-head pose. For full accuracy it can print it (`ghost-anchor ...`) and the app passes it as `head`. Judge a
+hand only after its glide has ended. Review notes: /mnt/project-files/hand-tests/handrec/research-dec18/LIVE-POSITION-CHECK-review-ghost.md.

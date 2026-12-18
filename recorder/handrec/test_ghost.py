@@ -643,6 +643,110 @@ class HeadsetGroup2(unittest.TestCase):
         self.assertLess(abs(self.roll("right", [0.94, 0.08])), 3)       # and above it
 
 
+# UmeFrame's own loader and KB4 model (src/common/frame_calibration.cpp, camera_model.h at 622600e) on
+# testdata/xrservice_test.json, printed by a 20-line C++ program (Dec 18): camera, head-frame point, pixel.
+UMEFRAME_PIXELS = (
+    ('slam_left', (0.000, -0.250, -0.400), 604.6459, 336.0040),
+    ('slam_left', (0.120, -0.300, -0.350), 693.0349, 269.8160),
+    ('slam_left', (-0.150, -0.200, -0.450), 519.2120, 429.9052),
+    ('slam_left', (0.200, -0.450, -0.300), 795.5118, 282.4447),
+    ('slam_left', (-0.250, -0.500, -0.250), 723.4550, 558.2473),
+    ('slam_left', (0.000, -0.050, -0.500), 435.1583, 291.5613),
+    ('slam_left', (0.150, 0.050, -0.450), 409.7333, 148.3270),
+    ('slam_left', (-0.100, 0.100, -0.600), 321.3271, 350.1118),
+    ('slam_right', (0.000, -0.250, -0.400), 674.7540, 336.0040),
+    ('slam_right', (0.120, -0.300, -0.350), 654.4357, 443.8166),
+    ('slam_right', (-0.150, -0.200, -0.450), 684.2417, 220.9999),
+    ('slam_right', (0.200, -0.450, -0.300), 581.8978, 517.5018),
+    ('slam_right', (-0.250, -0.500, -0.250), 436.2636, 280.0143),
+    ('slam_right', (0.000, -0.050, -0.500), 844.2417, 291.5613),
+    ('slam_right', (0.150, 0.050, -0.450), 952.1559, 410.0318),
+    ('slam_right', (-0.100, 0.100, -0.600), 919.0049, 215.8498),
+    ('upper_left', (0.000, -0.250, -0.400), 376.8156, 401.9628),
+    ('upper_left', (0.120, -0.300, -0.350), 443.4505, 434.2167),
+    ('upper_left', (-0.150, -0.200, -0.450), 298.7414, 362.1175),
+    ('upper_left', (0.200, -0.450, -0.300), 467.5202, 491.2311),
+    ('upper_left', (-0.250, -0.500, -0.250), 231.3030, 511.4599),
+    ('upper_left', (0.000, -0.050, -0.500), 378.6740, 285.1427),
+    ('upper_left', (0.150, 0.050, -0.450), 459.9984, 232.6884),
+    ('upper_left', (-0.100, 0.100, -0.600), 333.3252, 217.3093),
+    ('upper_right', (0.000, -0.250, -0.400), 262.5844, 401.9628),
+    ('upper_right', (0.120, -0.300, -0.350), 335.3273, 435.7551),
+    ('upper_right', (-0.150, -0.200, -0.450), 188.1943, 361.3336),
+    ('upper_right', (0.200, -0.450, -0.300), 379.4638, 490.7321),
+    ('upper_right', (-0.250, -0.500, -0.250), 151.5692, 513.5863),
+    ('upper_right', (0.000, -0.050, -0.500), 260.7260, 285.1427),
+    ('upper_right', (0.150, 0.050, -0.450), 341.0054, 232.5913),
+    ('upper_right', (-0.100, 0.100, -0.600), 225.1487, 217.3061),
+)
+TEST_CALIB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata", "xrservice_test.json")
+
+
+class Projection(unittest.TestCase):
+    """ghost.project(): a ghost hand into each camera's picture (live position check v1, Dec 18)."""
+
+    def setUp(self):
+        self.calib = gh.load_calibration(TEST_CALIB, device_config="/nonexistent")
+
+    def test_same_pixels_as_umeframe(self):
+        for cam, p, u, v in UMEFRAME_PIXELS:
+            uv = gh.project_point(p, self.calib, cam, inside=False)
+            self.assertAlmostEqual(uv[0], u, delta=0.01, msg=(cam, p))
+            self.assertAlmostEqual(uv[1], v, delta=0.01, msg=(cam, p))
+
+    def test_a_camera_looking_straight_ahead(self):
+        R = gh.mat_from_cols((1, 0, 0), (0, -1, 0), (0, 0, -1))     # x right, y down, z forward = head -z
+        calib = {"c": dict(width=1001, height=1001, kb=(600, 600, 500, 500, 0, 0, 0, 0),
+                           head_from_camera=(R, (0.0, 0.0, 0.0)))}
+        self.assertEqual(gh.project_point((0, 0, -0.5), calib, "c"), (500.0, 500.0))
+        u, v = gh.project_point((0.1, 0.0, -0.5), calib, "c")
+        self.assertGreater(u, 500)                                      # right is right
+        self.assertAlmostEqual(u, 500 + 600 * math.atan2(0.1, 0.5), places=6)   # equidistant fish-eye: f * theta
+        self.assertLess(gh.project_point((0, 0.1, -0.5), calib, "c")[1], 500)    # up is up
+        self.assertIsNone(gh.project_point((0, 0, 0.5), calib, "c"))            # behind
+        self.assertIsNone(gh.project_point((3.0, 0, -0.1), calib, "c"))         # off the picture
+        self.assertIsNone(gh.project_point((0, 0, -0.5), calib, "nope"))
+
+    def test_a_hand_straight_ahead_at_chest_height(self):
+        st = dict(shot="x", phase="recording", hands={"right": "cameras"}, instruction="Palm facing you.", cues=[],
+                  cue=None, targets={"right": [0.5, 0.72]})
+        for cam in ("slam_left", "slam_right", "upper_left", "upper_right"):
+            uv = gh.project("right", st, self.calib, cam)
+            self.assertIsNotNone(uv, cam)
+            if cam.startswith("upper"):
+                self.assertGreater(uv[1], self.calib[cam]["height"] / 2, cam)     # below the horizon
+        l, r = gh.project("right", st, self.calib, "upper_left"), gh.project("right", st, self.calib, "upper_right")
+        self.assertGreater(l[0], r[0])               # seen from the left camera it is further right
+        self.assertIsNone(gh.project("left", st, self.calib, "slam_left"))        # no goal for that hand
+
+    def test_the_hand_point_is_the_joint_mean(self):
+        g = gh.goal_at("right", "open", "palm", [0.6, 0.5])
+        j = gh.world_joints(g, "right")
+        mean = tuple(sum(p[i] for p in j) / 26 for i in range(3))
+        self.assertEqual(gh.project((g, "right"), {}, self.calib, "upper_right"),
+                         gh.project_point(mean, self.calib, "upper_right"))
+
+    def test_head_turned_or_pitched(self):
+        p = (0.0, -0.1, -0.4)
+        self.assertEqual(gh.head_point(p, "v"), p)
+        yaw = (math.cos(math.radians(10)), 0.0, math.sin(math.radians(10)), 0.0)      # head turned 20 deg left
+        q = gh.head_point(p, "v", dict(level_from_head=yaw))
+        self.assertGreater(q[0], 0.1)                                   # the hand is now to the right of the head
+        pitch = (math.cos(math.radians(-10)), math.sin(math.radians(-10)), 0.0, 0.0)   # anchor pitched 20 deg down
+        self.assertNotEqual(gh.head_point(p, "v", dict(level_from_v=pitch)), p)
+        self.assertEqual(gh.head_point(p, "b", dict(level_from_v=pitch)), p)            # the body frame is level
+
+    def test_the_device_config_wins_over_the_cad_block(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = os.path.join(td, "config.json")
+            with open(cfg, "w") as f:
+                json.dump({"cv": {"cad_from_cal": {"plus_x": [1, 0, 0], "plus_z": [0, 0, 1], "position": [0, 0.01, 0]}},
+                           "head": {"plus_x": [1, 0, 0], "plus_z": [0, 0, 1], "position": [0, 0, 0]}}, f)
+            c = gh.load_calibration(TEST_CALIB, device_config=cfg)
+            self.assertAlmostEqual(c["slam_left"]["head_from_camera"][1][1], 0.01, places=6)  # camera 0 at the config's place
+            self.assertNotEqual(c["slam_left"]["head_from_camera"], self.calib["slam_left"]["head_from_camera"])
+
+
 class Viewer(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.mkdtemp()
