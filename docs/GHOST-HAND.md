@@ -237,7 +237,7 @@ camera picture, or None (no goal for that hand, behind the lens or off the pictu
 ghost.load_calibration(<session>/xrservice.json)` reads the cameras exactly as UmeFrame's tracker does
 (`src/common/frame_calibration.cpp`: the headset's cv `config.json` when found, else the file's CAD block; KB4
 fish-eye from `camera_model.h`). `test_ghost.Projection` compares 32 pixels with UmeFrame's own C++ on
-`recorder/handrec/testdata/xrservice_test.json` (made-up, Frame-shaped; max difference 7e-5 px). The hand's point is
+`recorder/handrec/testdata/fake_frame_calib.json` (made-up, Frame-shaped; max difference 7e-5 px). The hand's point is
 the mean of its 26 joints, since a finder box's centre covers the whole hand, not just the palm.
 
 Limits of v1: the goal lives in the panel's anchor frame, so `head` defaults to "the head is where the anchor was placed

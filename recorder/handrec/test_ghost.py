@@ -644,7 +644,7 @@ class HeadsetGroup2(unittest.TestCase):
 
 
 # UmeFrame's own loader and KB4 model (src/common/frame_calibration.cpp, camera_model.h at 622600e) on
-# testdata/xrservice_test.json, printed by a 20-line C++ program (Dec 18): camera, head-frame point, pixel.
+# testdata/fake_frame_calib.json, printed by a 20-line C++ program (Dec 18): camera, head-frame point, pixel.
 UMEFRAME_PIXELS = (
     ('slam_left', (0.000, -0.250, -0.400), 604.6459, 336.0040),
     ('slam_left', (0.120, -0.300, -0.350), 693.0349, 269.8160),
@@ -679,7 +679,7 @@ UMEFRAME_PIXELS = (
     ('upper_right', (0.150, 0.050, -0.450), 341.0054, 232.5913),
     ('upper_right', (-0.100, 0.100, -0.600), 225.1487, 217.3061),
 )
-TEST_CALIB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata", "xrservice_test.json")
+TEST_CALIB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata", "fake_frame_calib.json")
 
 
 class Projection(unittest.TestCase):

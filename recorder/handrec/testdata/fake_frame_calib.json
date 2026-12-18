@@ -1,0 +1,245 @@
+{
+ "__note": "Made-up test data shaped like the Frame's /persist/xrservice.json (two fish-eye lower cameras looking down and out, two upper cameras ahead). Not a real device.",
+ "cad": {
+  "__head": {
+   "plus_x": [
+    1,
+    0,
+    0
+   ],
+   "plus_z": [
+    0,
+    0,
+    1
+   ],
+   "position": [
+    0,
+    0,
+    0
+   ]
+  },
+  "cameras": [
+   {
+    "plus_x": [
+     0.348343,
+     -0.713069,
+     0.608433
+    ],
+    "plus_z": [
+     -0.350544,
+     -0.701088,
+     -0.620963
+    ],
+    "position": [
+     -45,
+     -25,
+     -40
+    ]
+   },
+   {
+    "plus_x": [
+     0.348343,
+     0.713069,
+     -0.608433
+    ],
+    "plus_z": [
+     0.350544,
+     -0.701088,
+     -0.620963
+    ],
+    "position": [
+     45,
+     -25,
+     -40
+    ]
+   },
+   {
+    "plus_x": [
+     0.988963,
+     0.007399,
+     -0.147975
+    ],
+    "plus_z": [
+     -0.148159,
+     0.049386,
+     -0.98773
+    ],
+    "position": [
+     -50,
+     15,
+     -45
+    ]
+   },
+   {
+    "plus_x": [
+     0.988963,
+     -0.007399,
+     0.147975
+    ],
+    "plus_z": [
+     0.148159,
+     0.049386,
+     -0.98773
+    ],
+    "position": [
+     50,
+     15,
+     -45
+    ]
+   }
+  ]
+ },
+ "cameras": [
+  {
+   "sourceCamera": "slam_left",
+   "serial": "TEST0",
+   "width": 1280,
+   "height": 1024,
+   "intrinsics": [
+    {
+     "cameraModel": "kb",
+     "fx": 330,
+     "fy": 330,
+     "cx": 639.7,
+     "cy": 512.7,
+     "k1": 0.02,
+     "k2": -0.006,
+     "k3": 0.002,
+     "k4": -0.0003
+    }
+   ],
+   "extrinsics": {
+    "plus_x": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "plus_z": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "__units": "mm"
+   }
+  },
+  {
+   "sourceCamera": "slam_right",
+   "serial": "TEST1",
+   "width": 1280,
+   "height": 1024,
+   "intrinsics": [
+    {
+     "cameraModel": "kb",
+     "fx": 330,
+     "fy": 330,
+     "cx": 639.7,
+     "cy": 512.7,
+     "k1": 0.02,
+     "k2": -0.006,
+     "k3": 0.002,
+     "k4": -0.0003
+    }
+   ],
+   "extrinsics": {
+    "plus_x": [
+     -0.757314542,
+     -0.605666396,
+     -0.244218962
+    ],
+    "plus_z": [
+     0.244218962,
+     -0.609493537,
+     0.754237845
+    ],
+    "position": [
+     31.350855,
+     -78.24185,
+     -31.548958
+    ],
+    "__units": "mm"
+   }
+  },
+  {
+   "sourceCamera": "upper_left",
+   "serial": "TEST2",
+   "width": 640,
+   "height": 480,
+   "intrinsics": [
+    {
+     "cameraModel": "kb",
+     "fx": 230,
+     "fy": 230,
+     "cx": 319.7,
+     "cy": 240.7,
+     "k1": 0.02,
+     "k2": -0.006,
+     "k3": 0.002,
+     "k4": -0.0003
+    }
+   ],
+   "extrinsics": {
+    "plus_x": [
+     0.249189453,
+     -0.932908015,
+     -0.259975484
+    ],
+    "plus_z": [
+     -0.687793006,
+     -0.359462979,
+     0.630656125
+    ],
+    "position": [
+     -33.306624,
+     1.754843,
+     -23.185973
+    ],
+    "__units": "mm"
+   }
+  },
+  {
+   "sourceCamera": "upper_right",
+   "serial": "TEST3",
+   "width": 640,
+   "height": 480,
+   "intrinsics": [
+    {
+     "cameraModel": "kb",
+     "fx": 230,
+     "fy": 230,
+     "cx": 319.7,
+     "cy": 240.7,
+     "k1": 0.02,
+     "k2": -0.006,
+     "k3": 0.002,
+     "k4": -0.0003
+    }
+   ],
+   "extrinsics": {
+    "plus_x": [
+     0.439807182,
+     -0.786610377,
+     -0.433374847
+    ],
+    "plus_z": [
+     -0.584572108,
+     -0.617069799,
+     0.526782986
+    ],
+    "position": [
+     1.527659,
+     -85.180547,
+     -58.24037
+    ],
+    "__units": "mm"
+   }
+  }
+ ],
+ "metadata": {
+  "device_serial": ""
+ }
+}
