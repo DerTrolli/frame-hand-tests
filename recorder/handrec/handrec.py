@@ -625,8 +625,15 @@ class App:
         if self.game and self.game.key == key and self.game_choice == self.settings["game"]:
             self.game.sounds = bool(self.settings["sounds"])    # more groups in the same visit: same game, same score
             return
+        if self.is_test():              # the frozen test set never plays a game
+            self.game, self.game_choice = None, self.settings["game"]
+            return
         mode = gamemodes.resolve(self.settings["game"], self.games, key)
         name = (self.settings["names"] or {}).get(self.person) or f"Person {key[1:]}"
+        try:                            # what is already recorded (the PC's list too) is not "new" again
+            self.games.import_records(key, self.coverage_records())
+        except Exception as e:          # a broken list must never stop a run
+            log(f"game: history not read ({type(e).__name__}: {e})")
         self.game = gamemodes.Game(mode, self.games, key, name, sounds=bool(self.settings["sounds"]),
                                    ctx=f"{self.place}+{self.light}") if mode else None
         self.game_choice = self.settings["game"]
@@ -644,6 +651,20 @@ class App:
         self.show_card(st, (1, 1))
         if not os.environ.get("FHT_TEST_SECONDS"):
             time.sleep(min_read_s(g.intro_text()) + 1.5)
+
+    def game_tip(self):
+        """Where the next run earns the most points: the room and light this person has recorded least (a room or
+        light never recorded first). Rooms marked test-only never count. None when there is no room yet."""
+        try:
+            places = [room_slug(r) for r in self.rooms() if not coverage.is_bench(room_slug(r))]
+            best = gamemodes.best_setting(self.coverage_records(), self.person or "", places, [c for c, _ in LIGHTS],
+                                          self.position or "sitting")
+        except Exception as e:
+            log(f"game: tip not made ({type(e).__name__}: {e})")
+            return None
+        if not best:
+            return None
+        return f"Most points next time · {self.room_name(best[0])} · {dict(LIGHTS)[best[1]]}"
 
     def game_chip(self, st):
         return self.game.chip(st) if self.game and self.screen == "running" else None
@@ -1099,7 +1120,7 @@ class App:
             line += f". {ct}. You can take the headset off."
         y = cv.paragraph(self.a.font("dim"), 60, y, line, theme.MENU_W - 120)
         if self.game and self.game.takes:        # the game's lines, and a way to rate it (Trolli, Dec 18)
-            for ln in self.game.summary()[:4]:
+            for ln in self.game.summary(tip=self.game_tip())[:4]:
                 y = cv.paragraph(self.a.font("body"), 60, y + 4, ln, theme.MENU_W - 120)
             bid = [("groups", 60, 440, 560, 110, "Record more groups", "same person and room"),
                    ("finish", 660, 440, 560, 110, "Save and finish", "sent once the headset is set down", "on")]
@@ -2316,8 +2337,6 @@ class App:
                    and time.time() - shown >= self.FRAME_S)):          # a moving pose plays (GL only: no flicker)
                 self.show_card(self.card_state, pos)
                 shown = time.time()
-            if self.game and self.card_state:
-                self.play_events(self.game.tick(self.card_state))
             time.sleep(0.1)
         logger.join(timeout=3)
         try:
@@ -2801,9 +2820,9 @@ def cmd_render(args):
     app.results = {"1": (4, 4, "finished")}
     app.visit_sessions = ["x"]
     app.games = gamemodes.Store(os.path.join(args.out, "games.json"))
-    for k, (nm, pts, md) in enumerate((("Alex", 142, "beat"), ("Trolli", 118, "score"))):
+    for k, (nm, pts, md) in enumerate((("Alex", 142, "stars"), ("Trolli", 118, "score"))):
         app.games.add_run(f"p{k + 2}", nm, dict(ts=f"t{k}", mode=md, points=pts, takes=9, groups=2, week="x"))
-    app.games.add_rating("p2", "beat", 5)
+    app.games.add_rating("p2", "stars", 5)
     app.games.add_rating("p2", "score", 3)
     app.settings.set("game", "rotate")
     app.game = gamemodes.Game("score", app.games, "p2", "Alex", ctx="living+A")

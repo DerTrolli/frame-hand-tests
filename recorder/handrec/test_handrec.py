@@ -611,7 +611,7 @@ class Flow(unittest.TestCase):
         """Trolli, Dec 18: nothing said what the game was. A card at the start names it, once."""
         a = self.app
         a.person, a.place, a.light = "p1", "bedroom", "C"
-        a.settings.set("game", "beat")
+        a.settings.set("game", "stars")
         a.start_game()
         before = len(a.panel.sent)
         a.game_intro()

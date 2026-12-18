@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Game modes: points, combo, rotation, the beat, the store. No headset, no sound, no pictures."""
+"""Game modes: points, combo, rotation, the store, history and the tip where the most points are. No headset, no sound, no pictures."""
 import json
 import os
 import sys
@@ -20,7 +20,12 @@ class Base(unittest.TestCase):
         self.td = tempfile.mkdtemp()
         self.store = gm.Store(os.path.join(self.td, "games.json"))
 
-    def game(self, mode="score", key="p1", name="Alex", now=1000.0, sounds=True, ctx=""):
+    clock = [1000.0]
+
+    def game(self, mode="score", key="p1", name="Alex", now=None, sounds=True, ctx=""):
+        if now is None:                 # every game is its own visit: its own timestamp
+            Base.clock[0] += 100.0
+            now = Base.clock[0]
         return gm.Game(mode, self.store, key, name, now=now, sounds=sounds, ctx=ctx)
 
 
@@ -178,6 +183,46 @@ class Understandable(Base):
             self.assertTrue(set(text) <= set(theme.CHARS), text)
 
 
+class Coverage(Base):
+    REC = [dict(person="p1", place="bedroom", light="C", position="sitting", group="1", takes=["a", "b"]),
+           dict(person="p1", place="bedroom", light="C", position="sitting", group="2", takes=["c"]),
+           dict(person="p1", place="living", light="C", position="sitting", group="1", takes=["a"]),
+           dict(person="p2", place="bedroom", light="A", position="sitting", group="1", takes=["a"])]
+
+    def test_recorded_before_is_not_new_again(self):
+        self.store.import_records("p1", self.REC)
+        g = self.game(key="p1", ctx="bedroom+C")
+        g.observe(kept("a"))                                   # group 1, take a: recorded in this room and light
+        self.assertEqual(g.points, gm.BASE + gm.CLEAN)
+        h = self.game(key="p1", ctx="bedroom+A")
+        h.observe(kept("a", group="1"))                        # same take, new light: new again
+        self.assertEqual(h.points, gm.BASE + gm.CLEAN + gm.NEW_POSE)
+        self.assertIn("New room or light.", h.breakdown())
+
+    def test_import_ignores_other_people_and_repeats(self):
+        self.store.import_records("p1", self.REC)
+        n = len(self.store.person("p1")["seen"])
+        self.store.import_records("p1", self.REC)
+        self.assertEqual(len(self.store.person("p1")["seen"]), n)
+        self.assertFalse(any("A" == e.split("+")[-1] for e in self.store.person("p1")["seen"]))
+
+    def test_best_setting_is_the_least_recorded_room_and_light(self):
+        places, lights = ["bedroom", "living"], ["C", "A"]
+        self.assertEqual(gm.best_setting(self.REC, "p1", places, lights), ("bedroom", "A", 0))
+        self.assertEqual(gm.best_setting([], "p1", places, lights), ("bedroom", "C", 0))
+        full = [dict(person="p1", place=p, light=l, position="sitting", group="1") for p in places for l in lights]
+        self.assertEqual(gm.best_setting(full + full[:1], "p1", places, lights), ("bedroom", "A", 1))
+        self.assertEqual(gm.best_setting(self.REC, "p1", places, lights, "standing"), ("bedroom", "C", 0))
+        self.assertIsNone(gm.best_setting(self.REC, "p1", [], lights))
+
+    def test_tip_replaces_the_mode_line_but_not_a_badge(self):
+        g = self.game("stars", key="p9")
+        g.observe(kept("a"))
+        tip = "Most points next time · Living room · Natural light only"
+        self.assertIn(tip, g.summary(tip=tip)[:4])
+        self.assertNotIn(tip, g.summary())
+
+
 class Sounds(Base):
     def test_stars_chimes_clean_and_plain(self):
         g = self.game("stars")
@@ -189,59 +234,6 @@ class Sounds(Base):
         g = self.game("stars", sounds=False)
         self.assertEqual(g.observe(kept("a")), [])
         self.assertEqual(g.group_done("finished", 2), [])
-
-    def test_beat_mode_is_silent_on_kept(self):
-        self.assertEqual(self.game("beat").observe(kept("a")), [])
-
-
-class Beat(Base):
-    def rec(self, g, now, cue=0, shot="a"):
-        return g.observe(dict(phase="recording", shot=shot, group="1", cue=cue, step=None), now)
-
-    def test_ticks_every_beat_with_an_accent_every_fourth(self):
-        g = self.game("beat")
-        self.rec(g, 100.0, cue=0)
-        st = dict(phase="recording")
-        ticks = []
-        for k in range(1, 13):                           # keep the cue changing so it never counts as a hold
-            self.rec(g, 100.0 + k - 0.05, cue=k)
-            ticks += g.tick(st, 100.0 + k + 0.01)
-        self.assertGreaterEqual(len(ticks), 10)
-        self.assertIn(("tone", (gm.TICK_ACCENT,)), ticks)
-        self.assertEqual(ticks[3], ("tone", (gm.TICK_ACCENT,)))
-
-    def test_hold_means_freeze_and_silence(self):
-        g = self.game("beat")
-        self.rec(g, 100.0, cue=0)
-        st = dict(phase="recording")
-        out = g.tick(st, 100.0 + gm.HOLD_AFTER_S + 0.1)
-        self.assertEqual(out, [("tone", gm.FREEZE)])
-        self.assertTrue(g.frozen)
-        self.assertEqual(g.chip(st), "Freeze")
-        self.assertEqual(g.tick(st, 100.0 + gm.HOLD_AFTER_S + 5), [])       # silence while frozen
-        self.rec(g, 110.0, cue=1)                                            # the next cue ends the hold
-        self.assertFalse(g.tick(st, 110.1) == [("tone", gm.FREEZE)])
-        self.assertFalse(g.frozen)
-
-    def test_no_beat_in_the_count_or_outside_a_take(self):
-        g = self.game("beat")
-        g.observe(dict(phase="recording", shot="a", cue=0, step="count"), 100.0)
-        self.assertEqual(g.tick(dict(phase="recording", step="count"), 105.0), [])
-        g.observe(dict(phase="saving", shot="a"), 106.0)
-        self.assertEqual(g.tick(dict(phase="saving"), 107.0), [])
-
-    def test_other_modes_have_no_beat(self):
-        g = self.game("score")
-        self.rec(g, 100.0)
-        self.assertEqual(g.tick(dict(phase="recording"), 105.0), [])
-
-    def test_chip_length_is_short_ascii(self):
-        g = self.game("beat")
-        self.rec(g, 100.0)
-        g.tick(dict(phase="recording"), 100.2)
-        for c in (g.chip(dict(phase="recording")), g.chip(dict(phase="kept"))):
-            self.assertLessEqual(len(c), 14)
-            self.assertTrue(all(32 <= ord(ch) < 127 for ch in c), c)
 
 
 class Rotation(Base):
@@ -256,15 +248,16 @@ class Rotation(Base):
             m = gm.resolve("rotate", self.store, "p2")
             seen.append(m)
             self.play(m)
-        self.assertEqual(seen, ["stars", "beat", "score", "stars"])
+        self.assertEqual(seen, ["stars", "score", "stars", "score"])
 
     def test_people_rotate_separately(self):
         self.play("stars", "p2")
         self.assertEqual(gm.resolve("rotate", self.store, "p3"), "stars")
-        self.assertEqual(gm.resolve("rotate", self.store, "p2"), "beat")
+        self.assertEqual(gm.resolve("rotate", self.store, "p2"), "score")
 
     def test_fixed_and_off(self):
-        self.assertEqual(gm.resolve("beat", self.store, "p1"), "beat")
+        self.assertEqual(gm.resolve("score", self.store, "p1"), "score")
+        self.assertIsNone(gm.resolve("beat", self.store, "p1"))          # dropped: an old setting means no game
         self.assertIsNone(gm.resolve("off", self.store, "p1"))
         self.assertIsNone(gm.resolve("nonsense", self.store, "p1"))
 
@@ -291,25 +284,25 @@ class Stored(Base):
 
     def test_board_is_best_run_per_person_sorted(self):
         for key, name, pts in (("p1", "Trolli", 90), ("p2", "Alex", 140)):
-            self.store.add_run(key, name, dict(mode="score", points=pts, takes=5, groups=1, week="x"))
-        self.store.add_run("p1", "Trolli", dict(mode="beat", points=60, takes=5, groups=1, week="x"))
+            self.store.add_run(key, name, dict(ts="t1", mode="score", points=pts, takes=5, groups=1, week="x"))
+        self.store.add_run("p1", "Trolli", dict(ts="t2", mode="score", points=60, takes=5, groups=1, week="x"))
         self.assertEqual([r[:2] for r in self.store.board()], [("Alex", 140), ("Trolli", 90)])
         self.assertEqual(self.store.board(limit=1)[0][0], "Alex")
 
     def test_ratings_and_favourite(self):
-        self.store.add_rating("p2", "beat", 5)
-        self.store.add_rating("p2", "beat", 3)
+        self.store.add_rating("p2", "stars", 5)
+        self.store.add_rating("p2", "stars", 3)
         self.store.add_rating("p2", "score", 4)
         self.store.add_rating("p2", "score", 9)           # out of range: ignored
         self.store.add_rating("p2", "off", 5)             # not a mode: ignored
-        self.store.set_favourite("p2", "beat")
+        self.store.set_favourite("p2", "stars")
         self.store.set_favourite("p2", "nonsense")
         again = gm.Store(self.store.path)
         av = again.averages("p2")
-        self.assertEqual(av["beat"], (4.0, 2))
+        self.assertEqual(av["stars"], (4.0, 2))
         self.assertEqual(av["score"], (4.0, 1))
-        self.assertEqual(av["stars"], (None, 0))
-        self.assertEqual(again.d["favourite"], {"p2": "beat"})
+        self.assertEqual(av["score"], (4.0, 1))
+        self.assertEqual(again.d["favourite"], {"p2": "stars"})
 
     def test_same_visit_saved_twice_counts_once(self):
         g = self.game("score", key="p2")
