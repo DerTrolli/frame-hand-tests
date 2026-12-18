@@ -136,13 +136,14 @@ gate
 step prepare prep_all || exit 3
 # Order (Dec 18, runs take ~85 min each): seed 1 raw for every holdout, the headset model r3_all,
 # then seed 1 of the compressed arm, and only then the extra seeds for the spread.
-FIRST=${FIRST_SEED:-1}
+FIRST=${FIRST_SEED:-1}; ONLY_ALL=${ONLY_ALL:-0}
 arm() { local arm=$1 cache=$2 s=$3 h n t
     for h in $HOLDOUTS; do n=${h%%:*}; t=${h#*:}
         train "r3_${arm}_${n}_s$s" $BASE "$C4A" "$cache" $(hold "$t") --seed "$s"
     done; }
-arm raw "$C4N" $FIRST
+[ "$ONLY_ALL" = 1 ] || arm raw "$C4N" $FIRST     # ONLY_ALL=1: just the headset model, then stop (PC stays free)
 train r3_all $BASE "$C4A" "$C4N" --seed 1
+[ "$ONLY_ALL" = 1 ] && { say "ONLY_ALL: headset model done, chain stops here"; exit 0; }
 AV1_OK=1; step prepare_av1 prep_av1 || AV1_OK=0
 if [ "$AV1_OK" = 1 ]; then arm av1 "$C4Z" $FIRST; else say "AV1 arm skipped: prepare_av1 failed"; fi
 for s in $SEEDS; do
