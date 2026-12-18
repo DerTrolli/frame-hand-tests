@@ -29,3 +29,16 @@ set_key() {  # set_key KEY VALUE: edit "KEY = VALUE" in driver.txt (the driver r
     printf '%s = %s\n' "$1" "$2" >"$f"
   fi
 }
+# known_driver SHA: prints "original" (an UmeFrame build in known-drivers.txt), "ours" (one of our builds) or nothing.
+known_driver() {
+  local h label f
+  f="$(dirname "${BASH_SOURCE[0]}")/known-drivers.txt"
+  [ -f "$f" ] || return 0
+  while read -r h label; do
+    case "$h" in ''|'#'*) continue ;; esac
+    [ "${#h}" -ge 8 ] || continue
+    case "$1" in "$h"*) ;; *) continue ;; esac
+    case "$label" in *"(original)"*) echo original ;; *) echo ours ;; esac
+    return 0
+  done <"$f"
+}

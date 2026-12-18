@@ -5,11 +5,17 @@
 set -euo pipefail
 # shellcheck source=components/hand-driver/lib.sh
 . "$(dirname "$0")/../hand-driver/lib.sh"
+# shellcheck source=components/gaze/check.sh
+. "$(dirname "$0")/check.sh"
 min="${1:-10}"
 case "$min" in ''|*[!0-9]*) echo "minutes must be a number" >&2; exit 1 ;; esac
 [ "$min" -ge 1 ] && [ "$min" -le 60 ] || { echo "pick 1 to 60 minutes" >&2; exit 1; }
 DEST="$HOME/.local/share/trolli-tools/gaze"
 [ -x "$DEST/tab/trolli-tools" ] || { echo "Gaze select is not installed" >&2; exit 1; }
+if ! miss="$(gaze_missing)"; then
+  { echo "Gaze select cannot start a trial yet: it has nothing to aim with. Still missing:"; printf '%s\n' "$miss"; echo "Then run: trolli-tools try gaze"; } >&2
+  exit 1
+fi
 R=${SYSTEMD_RUN:-systemd-run}
 sec=$((min * 60))
 for u in tt-try-gazed tt-try-gazehit tt-try-tab tt-try-reset; do "${SYSTEMCTL:-systemctl}" --user stop "$u.service" "$u.timer" >/dev/null 2>&1 || true; done

@@ -28,6 +28,13 @@ setup() {
   DRV_DIR="$HOME/.local/share/Steam/steamapps/common/SteamVR/drivers/fht/bin/linuxarm64"
   mkdir -p "$DRV_DIR"; echo "umeframe original" >"$DRV_DIR/driver_fht.so"
   export FHT_SEARCH_DIRS="$HOME/.local/share/Steam"
+  # Known drivers for the version guard: the fake UmeFrame builds are originals, the fake betas are ours.
+  KD="$TT_ROOT/components/hand-driver/known-drivers.txt"
+  for d in "umeframe original" "umeframe 1.2"; do printf '%s  fake %s (original)\n' "$(printf '%s\n' "$d" | sha256sum | cut -d' ' -f1)" "$d" >>"$KD"; done
+  for d in "gaze beta build" "touch beta1" "touch beta2"; do printf '%s  fake %s (our build)\n' "$(printf '%s\n' "$d" | sha256sum | cut -d' ' -f1)" "$d" >>"$KD"; done
+  # Gaze select's eye tracking data and calibration are present unless a test removes them.
+  export GAZEPINCH_EYE_FILE="$T/eye-server.mmap" GAZEPINCH_CONFIG="$T/gcfg"
+  mkdir -p "$GAZEPINCH_CONFIG"; : >"$GAZEPINCH_EYE_FILE"; echo '{}' >"$GAZEPINCH_CONFIG/calibration.json"
   mkdir -p "$T/p/hd" "$T/p/touch"
   echo "combined driver v1" >"$T/p/hd/driver_fht.so"
   cp "$T/p/hd/driver_fht.so" "$T/p/touch/"
@@ -108,7 +115,7 @@ teardown
 setup
 rm -rf "$HOME/.local/share/Steam"
 tt install hand-driver
-check "no UmeFrame: clear error" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "UmeFrame hand tracking not found"'
+check "no UmeFrame: clear error" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "UmeFrame is not installed yet" && echo "$OUT" | grep -q "github.com/Minty245/UmeFrame" && echo "$OUT" | grep -q "run trolli-tools again"'
 teardown
 setup
 mkdir -p "$HOME/gazepinch"; echo "umeframe original" >"$HOME/gazepinch/driver_fht.so.orig"
@@ -150,14 +157,15 @@ echo goodtoken123 >"$FAKE_NET/token"
 mkhub "$(printf 'a%.0s' {1..40})"
 unset TT_ROOT
 OUT="$(TT_TOKEN=wrongtoken bash "$T/root/get.sh" list 2>&1)"; RC=$?
-check "get.sh: wrong token gives a clear error" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "did not accept the token" && [ ! -e "$TT_HOME/token" ]'
+check "get.sh: wrong token gives a clear error" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "did not accept TT_TOKEN" && [ ! -e "$TT_HOME/token" ]'
 OUT="$(TT_TOKEN='bad token;' bash "$T/root/get.sh" list 2>&1)"; RC=$?
 check "get.sh: junk token refused before any request" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "does not look like"'
 OUT="$(setsid bash "$T/root/get.sh" list </dev/null 2>&1)"; RC=$?
-check "get.sh: private repo without token and no terminal asks for TT_TOKEN" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "set TT_TOKEN"'
+check "get.sh: not found never talks about a private repo or asks for a token" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "could not find" && ! echo "$OUT" | grep -qiE "private|token"'
 OUT="$(TT_TOKEN=goodtoken123 bash "$T/root/get.sh" list 2>&1)"; RC=$?
 check "get.sh installs hub, links command, runs it" '[ "$RC" = 0 ] && [ -L "$HOME/.local/bin/trolli-tools" ] && echo "$OUT" | grep -q "^frame-cord "'
-check "token saved with mode 600" '[ "$(cat "$TT_HOME/token")" = goodtoken123 ] && [ "$(stat -c %a "$TT_HOME/token")" = 600 ]'
+check "no token file is written" '[ ! -e "$TT_HOME/token" ]'
+export TT_TOKEN=goodtoken123
 unset TT_NO_SELF_UPDATE
 OUT="$(bash "$HOME/.local/bin/trolli-tools" --version 2>&1)"
 check "installed command works" '[ "$OUT" = "$(cat "$REPO/VERSION")" ]'
@@ -174,7 +182,7 @@ check "the same run already uses the updated hub (re-exec before acting)" 'echo 
 echo 'broken(' >"$T/root/trolli-tools"; mkhub "$(printf 'c%.0s' {1..40})"
 tt_inst list
 check "broken upstream hub is not installed" '[ "$RC" = 0 ] && [ "$(cat "$TT_HOME/hub/VERSION")" = 9.9.9 ] && bash -n "$TT_HOME/hub/trolli-tools"'
-echo other >"$FAKE_NET/token"; echo 8.8.8 >"$T/root/VERSION"; cp "$REPO/trolli-tools" "$T/root/"; mkhub "$(printf 'd%.0s' {1..40})"
+echo other >"$FAKE_NET/token"; unset TT_TOKEN; echo 8.8.8 >"$T/root/VERSION"; cp "$REPO/trolli-tools" "$T/root/"; mkhub "$(printf 'd%.0s' {1..40})"
 tt_inst list
 check "revoked token: keeps working offline-style" '[ "$RC" = 0 ] && [ "$(cat "$TT_HOME/hub/VERSION")" = 9.9.9 ]'
 teardown
@@ -254,7 +262,7 @@ teardown
 setup
 tt install touch
 tt try touch 30
-check "try touch without Gaze select explains" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "needs the mode switch from Gaze select"'
+check "try touch without any tab explains in one sentence" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "needs the mode switch that comes with the Trolli Tools tab or Gaze select" && [ "$(echo "$OUT" | wc -l)" = 1 ]'
 TABF="$HOME/.local/share/trolli-tools/gaze/tab/trolli-tools"
 mkdir -p "$(dirname "$TABF")"
 printf '#!/bin/sh\necho "tab $*" >>"$FAKE_NET/tab.log"; mkdir -p "$HOME/.config/trolli-tools"; echo "$2" >"$HOME/.config/trolli-tools/mode"\n' >"$TABF"; chmod +x "$TABF"
@@ -433,6 +441,135 @@ echo junk >"$TT_ROOT/payloads/gaze-0.6.0.tar.gz"
 tt install gaze
 check "damaged bundled payload refused" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "checksum mismatch" && [ ! -e "$G" ]'
 teardown
+
+# 8. v0.2.0: shared style, one-file get.sh, component metadata
+setup
+blk() { sed -n '/^# >>> trolli-tools style v1$/,/^# <<<$/p' "$1" | sed '1d;$d'; }
+check "get.sh: inlined style block equals lib/style.sh" 'diff <(blk "$REPO/get.sh") <(sed -n "/^TT_STYLE_VERSION=/,\$p" "$REPO/lib/style.sh") >/dev/null && [ -n "$(blk "$REPO/get.sh")" ]'
+check "get.sh: everything runs from main, last line calls it" '[ "$(grep -v "^[[:space:]]*$" "$REPO/get.sh" | tail -n1)" = "main \"\$@\"" ]'
+mkdir -p "$T/trunc"; n="$(grep -n '^  curl -fsSL --retry 3' "$REPO/get.sh" | head -1 | cut -d: -f1)"; head -n "$((n - 1))" "$REPO/get.sh" >"$T/trunc/get.sh"
+unset TT_ROOT
+OUT="$(bash "$T/trunc/get.sh" list 2>&1)"; RC=$?
+check "get.sh: a truncated download runs nothing" '[ "$RC" != 0 ] && [ ! -e "$TT_HOME" ] && [ ! -e "$HOME/.local/bin/trolli-tools" ] && [ ! -s "$FAKE_NET/requests.log" ]'
+export TT_ROOT="$T/root"
+check "no red anywhere in the scripts" '! grep -qE "\[(1;)?31m|033\[31" "$REPO/trolli-tools" "$REPO/get.sh" "$REPO/lib/style.sh"'
+check "no private-repo wording in user-facing files" '! grep -qi "private" "$REPO/README.md" "$REPO/get.sh" "$REPO/trolli-tools" "$REPO"/components/*/*'
+tt install nope
+check "problems say Problem:" 'echo "$OUT" | grep -q "^\[trolli-tools\] Problem: unknown tool"'
+tt install frame-cord
+check "done says Done:" 'echo "$OUT" | grep -q "^\[trolli-tools\] Done: Frame Cord installed (1.0.0)\."'
+tt list
+check "list: (beta) after the name from status=, none on stable" 'echo "$OUT" | grep -q "^gaze  *Gaze select (beta)  " && echo "$OUT" | grep -q "^touch  *Touch (beta)  " && echo "$OUT" | grep -q "^hand-view  *3D hands fix (beta)  " && echo "$OUT" | grep -q "^frame-cord  *Frame Cord  *installed" && ! echo "$OUT" | grep -q "^hand-tracking.*(beta)"'
+check "component.conf: status values and no (beta) inside names" '[ "$(for c in frame-cord hand-driver hand-view gaze touch trolli-tab hand-tracking; do sed -n "s/^status=//p" "$REPO/components/$c/component.conf"; done | tr "\n" " ")" = "stable beta beta beta beta beta soon " ] && ! grep -q "^name=.*(beta)" "$REPO"/components/*/component.conf'
+check "component.conf: friendly descriptions (no jargon)" '! grep -qiE "patch 0005|touchd|mode bit" "$REPO"/components/*/component.conf'
+check "component.conf: UmeFrame-dependent tools are marked" '[ "$(grep -l "^needs_umeframe=yes" "$REPO"/components/*/component.conf | xargs -n1 dirname | xargs -n1 basename | sort | tr "\n" " ")" = "gaze hand-driver hand-view touch " ]'
+OUT="$(printf '3\nb\nq\n' | bash "$TT_ROOT/trolli-tools" 2>&1)"
+check "menu: tool page shows (beta) and a Needs: line" 'echo "$OUT" | grep -q "^Gaze select (beta)" && echo "$OUT" | grep -q "^  Needs: UmeFrame, Babble eye tracking" && echo "$OUT" | grep -q "^  3  Gaze select (beta)"'
+check "VERSION is 0.2.0" '[ "$(cat "$REPO/VERSION")" = 0.2.0 ]'
+teardown
+
+# 9. UmeFrame preflight: stop before changing anything, tell where to get it
+setup
+rm -rf "$HOME/.local/share/Steam"
+for c in hand-driver hand-view gaze touch; do
+  tt install $c
+  check "preflight $c: stops with the UmeFrame explanation" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "Problem: .* needs UmeFrame" && echo "$OUT" | grep -q "open-source hand tracking for the Steam Frame, made by Minty and Lumince" && echo "$OUT" | grep -q "https://github.com/Minty245/UmeFrame" && echo "$OUT" | grep -q "Then run trolli-tools again"'
+  check "preflight $c: nothing was changed" '[ ! -e "$TT_HOME/state" ] && [ ! -e "$HOME/.local/share/trolli-tools/gaze" ] && [ ! -e "$HOME/.local/bin/touchd" ] && [ ! -e "$HOME/.config/systemd" ] && ! grep -q "tarball\|payload" "$FAKE_NET/requests.log" 2>/dev/null'
+done
+tt install frame-cord
+check "preflight: tools that do not need UmeFrame are not blocked" '[ "$RC" = 0 ]'
+teardown
+
+# 10. driver version guard
+setup
+echo "some other umeframe" >"$DRV_DIR/driver_fht.so"
+tt install hand-driver
+check "unknown driver: refused, nothing changed, how to report" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "your UmeFrame is a version this build was not made for\|Your UmeFrame is a version this build was not made for" && echo "$OUT" | grep -q "report" && [ "$(cat "$DRV_DIR/driver_fht.so")" = "some other umeframe" ] && [ ! -e "$TT_HOME/state/hand-driver/backup/driver_fht.so" ]'
+OUT="$(TT_FORCE_DRIVER=1 bash "$TT_ROOT/trolli-tools" install hand-driver 2>&1)"; RC=$?
+check "TT_FORCE_DRIVER=1 installs, but the backup is not recorded as original" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/driver_fht.so")" = "combined driver v1" ] && [ ! -e "$TT_HOME/state/hand-driver/backup/original.sha256" ] && [ -s "$TT_HOME/state/hand-driver/backup/unverified.sha256" ]'
+tt uninstall hand-driver
+check "forced install can still be undone" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/driver_fht.so")" = "some other umeframe" ]'
+echo "gaze beta build" >"$DRV_DIR/driver_fht.so"
+tt install hand-driver
+check "earlier build of ours and no original found: installs, records no original" '[ "$RC" = 0 ] && [ ! -e "$TT_HOME/state/hand-driver/backup/original.sha256" ] && echo "$OUT" | grep -q "could not find your original"'
+teardown
+setup
+h="$(sha256sum "$HERE/../components/hand-driver/known-drivers.txt" | cut -d" " -f1)"
+check "known-drivers.txt: UmeFrame 1.1.4 prefix, and our own builds, from the payloads" 'grep -q "^f54b49e5 .*(original)" "$REPO/components/hand-driver/known-drivers.txt" && [ "$(. "$REPO/components/hand-driver/lib.sh"; known_driver f54b49e5aaaaaaaa)" = original ] && for t in hand-driver touch; do d="$T/x-$t"; mkdir -p "$d"; tar -xzf "$REPO"/payloads/$t-*.tar.gz -C "$d" --strip-components=1; [ "$(. "$REPO/components/hand-driver/lib.sh"; known_driver "$(sha256sum "$d/driver_fht.so" | cut -d" " -f1)")" = ours ] || exit 1; done && [ -z "$(. "$REPO/components/hand-driver/lib.sh"; known_driver 0123456789abcdef)" ]'
+teardown
+
+# 11. gaze preflight: eye tracking data and calibration
+setup
+rm -f "$GAZEPINCH_EYE_FILE" "$GAZEPINCH_CONFIG/calibration.json"
+tt install gaze
+check "gaze install without eye data: succeeds (files only) and says what is missing" '[ "$RC" = 0 ] && [ -x "$HOME/.local/share/trolli-tools/gaze/tab/trolli-tools" ] && echo "$OUT" | grep -q "Eye tracking data ($GAZEPINCH_EYE_FILE) is missing" && echo "$OUT" | grep -q "Eye calibration ($GAZEPINCH_CONFIG/calibration.json) is missing" && echo "$OUT" | grep -q "gazecal.py"'
+tt try gaze 5
+check "try gaze refuses with the same explanation, starts nothing" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "Eye tracking data" && echo "$OUT" | grep -q "Eye calibration" && [ ! -s "$FAKE_NET/systemd-run.log" ] && ! grep -qs gaze_aim "$HOME/.config/frame-hand-tracking/driver.txt"'
+: >"$GAZEPINCH_EYE_FILE"
+tt try gaze 5
+check "try gaze: only the calibration missing is named" '[ "$RC" != 0 ] && ! echo "$OUT" | grep -q "Eye tracking data" && echo "$OUT" | grep -q "Eye calibration"'
+echo '{}' >"$GAZEPINCH_CONFIG/calibration.json"
+tt try gaze 5
+check "try gaze: starts when both are there" '[ "$RC" = 0 ] && grep -q RuntimeMaxSec "$FAKE_NET/systemd-run.log"'
+rm -rf "$HOME/.local/share/trolli-tools/gaze"
+tt install gaze
+check "gaze install with everything present prints no missing list" '! echo "$OUT" | grep -q "is missing"'
+check "fresh headset: no owner-only migration notes or pkill" '! echo "$OUT" | grep -q gazepinch && [ ! -s "$FAKE_NET/pkill.log" ]'
+mkdir -p "$HOME/gazepinch"; echo "# old" >"$HOME/gazepinch/gazed.py"
+rm -rf "$HOME/.local/share/trolli-tools/gaze"
+tt install gaze
+check "migration notes appear when ~/gazepinch exists" 'echo "$OUT" | grep -q "old beta files in ~/gazepinch"'
+teardown
+
+# 12. touch: either tab will do
+setup
+tt install touch
+NT="$HOME/.local/share/trolli-tools/handrec/trolli-tab"; mkdir -p "$(dirname "$NT")"
+printf '#!/bin/sh\necho "newtab $*" >>"$FAKE_NET/tab.log"; mkdir -p "$HOME/.config/trolli-tools"; echo "$2" >"$HOME/.config/trolli-tools/mode"\n' >"$NT"; chmod +x "$NT"
+tt try touch 30
+check "try touch works with only the Trolli Tools tab" '[ "$RC" = 0 ] && grep -q "try-run.sh 30 live" "$FAKE_NET/systemd-run.log"'
+bash "$TT_ROOT/components/touch/try-run.sh" 10 live >/dev/null 2>&1
+check "touch test switches the mode through the new tab and restores it" 'grep -q "^newtab mode touch$" "$FAKE_NET/tab.log" && grep -q "^newtab mode hand$" "$FAKE_NET/tab.log"'
+check "touch after_install is a friendly sentence" '[ "$(sed -n "s/^after_install=//p" "$REPO/components/touch/component.conf")" = "Installed, switched off. Try it for 30 seconds: trolli-tools try touch" ]'
+teardown
+
+# 13. removing the last tool that needs the hand driver
+setup
+tt install touch
+tt uninstall touch --yes
+check "uninstall --yes: the unneeded hand driver goes too, original back" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/driver_fht.so")" = "umeframe original" ] && [ ! -d "$TT_HOME/state/hand-driver" ]'
+tt install touch gaze
+tt uninstall touch --yes
+check "uninstall --yes: the driver stays while another tool needs it" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/driver_fht.so")" = "combined driver v1" ]'
+tt uninstall gaze
+check "uninstall without --yes: a hint, nothing removed" '[ "$RC" = 0 ] && echo "$OUT" | grep -q "trolli-tools uninstall hand-driver" && [ "$(cat "$DRV_DIR/driver_fht.so")" = "combined driver v1" ]'
+tt install touch
+OUT="$(printf '4\nr\ny\ny\n\nb\nq\n' | bash "$TT_ROOT/trolli-tools" 2>&1)"
+check "menu: offers to remove the driver after the last tool, y does it" 'echo "$OUT" | grep -q "Remove it and put your original UmeFrame driver back" && [ "$(cat "$DRV_DIR/driver_fht.so")" = "umeframe original" ]'
+tt install touch
+OUT="$(printf '4\nr\ny\nn\n\nb\nq\n' | bash "$TT_ROOT/trolli-tools" 2>&1)"
+check "menu: n keeps the driver" '[ "$(cat "$DRV_DIR/driver_fht.so")" = "combined driver v1" ]'
+teardown
+
+# 14. offline line, short versions
+setup
+tt list
+check "online: no offline line" '! echo "$OUT" | grep -q "offline:"'
+rm -f "$FAKE_NET/frame-cord-latest.json"
+tt list
+check "offline: one dim line instead of silent blanks" '[ "$(echo "$OUT" | grep -c "^offline: showing installed versions only$")" = 1 ]'
+OUT="$(printf 'q\n' | bash "$TT_ROOT/trolli-tools" 2>&1)"
+check "offline: the menu says it too" 'echo "$OUT" | grep -q "^offline: showing installed versions only$"'
+mkpayload hand-driver hd 1.1.4-gazeabc-touchdef
+tt install hand-driver
+tt list
+check "short version in list and menu" 'echo "$OUT" | grep -q "^hand-driver .*installed 1.1.4$"'
+tt list --long
+check "list --long shows the full build" 'echo "$OUT" | grep -q "^hand-driver .*installed 1.1.4-gazeabc-touchdef$"'
+teardown
+
+# 15. README
+check "README: sections in the promised order" '[ "$(grep "^## " "$REPO/README.md" | head -6 | tr "\n" "|")" = "## Install|## Components|## What it changes on your headset and how to undo it|## Troubleshooting and logs|## Safety: curl | bash|## Credits|" ]'
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

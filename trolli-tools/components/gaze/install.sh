@@ -2,6 +2,8 @@
 # Installs Gaze select files and its user services. Nothing is switched on:
 # the services stay disabled until you try it (trolli-tools try gaze).
 set -euo pipefail
+# shellcheck source=components/gaze/check.sh
+. "$(dirname "$0")/check.sh"
 S=${SYSTEMCTL:-systemctl}
 DEST="$HOME/.local/share/trolli-tools/gaze"
 UNITS="$HOME/.config/systemd/user"
@@ -24,6 +26,13 @@ cp "$DEST/systemd/gazed.service" "$DEST/systemd/gazehit.service" "$UNITS/"
 "$S" --user daemon-reload || echo "warning: systemctl --user daemon-reload failed" >&2
 [ ${#running[@]} -eq 0 ] || "$S" --user start "${running[@]}" || true
 # A hand-started gazed from the ~/gazepinch beta would fight this one over the gaze ray.
-if pkill -f "$HOME/gazepinch/gazed.py" 2>/dev/null; then echo "stopped the old gazed from ~/gazepinch"; fi
-[ ! -f "$HOME/gazepinch/gazed.py" ] || echo "the old beta files in ~/gazepinch are left in place (they hold driver backups); they are no longer used"
+# (Only on the owner's headset; silent when ~/gazepinch does not exist.)
+if [ -f "$HOME/gazepinch/gazed.py" ]; then
+  if pkill -f "$HOME/gazepinch/gazed.py" 2>/dev/null; then echo "stopped the old gazed from ~/gazepinch"; fi
+  echo "the old beta files in ~/gazepinch are left in place (they hold driver backups); they are no longer used"
+fi
 echo "gaze $(cat "$DEST/VERSION") installed in $DEST"
+if ! miss="$(gaze_missing)"; then
+  echo "Note: Gaze select is installed (files only), but it cannot aim yet. Still missing:" >&2
+  printf '%s\n' "$miss" >&2
+fi
