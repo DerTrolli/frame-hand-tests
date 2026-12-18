@@ -36,10 +36,11 @@ def specs_problems(app, screen):
         if b.x < 0 or b.y < 0 or b.x + b.w > theme.MENU_W or b.y + b.h > theme.MENU_H:
             out.append(f"{screen}: {b.id} leaves the tab")
         f, fs = (app.a.font(k) for k in H.Button.KINDS[b.kind][:2])
-        if f.width(b.label) > b.w - 16:
-            out.append(f"{screen}: {b.id} label cut {b.label!r}")
-        if b.sub and fs.width(b.sub) > b.w - 16:
-            out.append(f"{screen}: {b.id} small text cut {b.sub!r}")
+        label, sub = H.lang.tr(b.label), H.lang.tr(b.sub) if b.sub else b.sub     # as drawn (German is longer)
+        if f.width(label) > b.w - 16:
+            out.append(f"{screen}: {b.id} label cut {label!r}")
+        if sub and fs.width(sub) > b.w - 16:
+            out.append(f"{screen}: {b.id} small text cut {sub!r}")
     labels = [b.label for b in bs]
     for lb in sorted({x for x in labels if labels.count(x) > 1 and x in ("Back", "Close", "Next", "Finish")}):
         out.append(f"{screen}: two buttons say {lb!r}")
@@ -106,10 +107,14 @@ def every_screen(app, out, save=True):
     screens = ("home", "tracker_off", "settings", "person", "place", "consent", "groups",
                *(f"groups:{f}" for f, _ in H.rs.FAMILIES), "groups/standing", "groups:general/standing",
                "groups:focus/standing", "running", "done", "confirm_delete", "storage",
-               "place+test", "about+test", "groups+test", "groups:general+test")
+               "place+test", "about+test", "groups+test", "groups:general+test",
+               "games@off", "games@stars", "games@beat", "games@score", "games@rotate", "rate")
 
     def open_screen(s):     # "groups:focus/standing" = the Focus tick list, standing; "+test" = a test-set room
         s, test = s.replace("+test", ""), "+test" in s
+        s, _, game = s.partition("@")
+        if game:
+            app.settings.set("game", game)
         app.place = app.place or "livingroom"
         app.settings.set("test_rooms", [app.place] if test else [])
         name, _, pos = s.partition("/")
@@ -122,7 +127,7 @@ def every_screen(app, out, save=True):
         cv = app.draw_screen()
         problems += specs_problems(app, s)
         if save:
-            p = os.path.join(out, "screen_" + s.replace(":", "_").replace("/", "_").replace("+", "_") + ".png")
+            p = os.path.join(out, "screen_" + s.replace(":", "_").replace("/", "_").replace("+", "_").replace("@", "_") + ".png")
             cv.png(p, level=6)
             frames.append((f"screen {s}", p))
         for b in list(app.buttons):

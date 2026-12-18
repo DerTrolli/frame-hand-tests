@@ -932,7 +932,7 @@
  "groups {}": "Gruppen {}",
  "hands stop working": "Hände funktionieren nicht mehr",
  "how shots start, voice": "wie Posen starten, Stimme",
- "least played": "am wenigsten gespielt",
+ "least played": "wechselt ab",
  "like the eye calibration": "wie bei der Augenkalibrierung",
  "look and pinch": "schauen und zwicken",
  "look through them": "durchsehen",
@@ -1054,5 +1054,9 @@
  "It can get dark for a moment.": "Es kann kurz dunkel werden.",
  "That is normal.": "Das ist normal.",
  "Faster moves": "Schneller",
- "Light off and on": "Licht aus und an"
+ "Light off and on": "Licht aus und an",
+ "A slow beat while you move.": "Ein langsamer Takt, während du dich bewegst.",
+ "Silence means freeze.": "Ist es still, halt die Hände still.",
+ "Chimes, a streak, a weekly goal and badges.": "Klänge, eine Serie, ein Wochenziel und Abzeichen.",
+ "Points after every take, with the reasons.": "Punkte nach jeder Aufnahme, mit Begründung."
 }
