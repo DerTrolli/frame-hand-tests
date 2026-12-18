@@ -1,4 +1,4 @@
-From b516c0115eabd905e244474c19e3f09dcee44037 Mon Sep 17 00:00:00 2001
+From 5e8e1d18849a9b6585cee382fd583b4ef3fe126c Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 20:21:08 +0000
 Subject: [PATCH] 0007: Trolli hand finder next to the palm detector
@@ -7,15 +7,15 @@ Subject: [PATCH] 0007: Trolli hand finder next to the palm detector
 ---
  CMakeLists.txt                               |  16 +-
  config/handtracking.example.conf             |  20 ++
- src/backends/finder/finder_core.h            | 176 ++++++++++++
- src/backends/finder/trolli_finder.cpp        | 273 +++++++++++++++++++
- src/backends/finder/trolli_finder.h          | 111 ++++++++
- src/backends/mediapipe/mediapipe_backend.cpp | 110 +++++++-
+ src/backends/finder/finder_core.h            | 184 ++++++++++++
+ src/backends/finder/trolli_finder.cpp        | 293 +++++++++++++++++++
+ src/backends/finder/trolli_finder.h          | 115 ++++++++
+ src/backends/mediapipe/mediapipe_backend.cpp | 114 +++++++-
  src/backends/umetrack/umetrack_backend.cpp   |   2 +
- tests/test_finder.cpp                        | 169 ++++++++++++
- tests/test_finder_model.cpp                  | 134 +++++++++
+ tests/test_finder.cpp                        | 169 +++++++++++
+ tests/test_finder_model.cpp                  | 160 ++++++++++
  tools/fht_finder_bench.cpp                   | 149 ++++++++++
- 10 files changed, 1157 insertions(+), 3 deletions(-)
+ 10 files changed, 1219 insertions(+), 3 deletions(-)
  create mode 100644 src/backends/finder/finder_core.h
  create mode 100644 src/backends/finder/trolli_finder.cpp
  create mode 100644 src/backends/finder/trolli_finder.h
@@ -97,10 +97,10 @@ index 13ecfa6..d233d54 100644
  # model as in Meta's runtime; umetrack: MediaPipe's palm detector, checked by MediaPipe's landmark model). palm =
 diff --git a/src/backends/finder/finder_core.h b/src/backends/finder/finder_core.h
 new file mode 100644
-index 0000000..a90d8d3
+index 0000000..2340a3a
 --- /dev/null
 +++ b/src/backends/finder/finder_core.h
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,184 @@
 +// Trolli hand finder, the parts without ONNX Runtime (so they build and are tested everywhere): the picture going in
 +// and the boxes coming out. The network is frame-hand-tests train/finder.py: a small CenterNet-style net trained on the
 +// Frame's own lower cameras (grey, the whole picture squeezed to S x S, S = 384 so far). Output: 6 x S/8 x S/8 =
@@ -196,12 +196,20 @@ index 0000000..a90d8d3
 +// (rounded to whole grey levels, as finder.py's cache was) and / 255. `rows` is scratch space (kept between calls).
 +inline void resize_area(const uint8_t* src, int /*w: in xt*/, int h, int stride, int size, float* dst, std::vector<float>& rows,
 +                        const AreaTab& xt, const AreaTab& yt) {
-+    // Horizontal pass: every source row -> size columns.
-+    rows.assign(static_cast<size_t>(h) * size, 0.0f);
++    // Horizontal pass: every source row -> size columns. The table is ordered by output column, so each column is
++    // summed in a register and written once (no zero-fill; same summation order as before, so the same floats).
++    rows.resize(static_cast<size_t>(h) * size);
++    const size_t nk = xt.src.size();
 +    for (int y = 0; y < h; ++y) {
 +        const uint8_t* s = src + static_cast<size_t>(y) * stride;
 +        float* r = rows.data() + static_cast<size_t>(y) * size;
-+        for (size_t k = 0; k < xt.src.size(); ++k) r[xt.dst[k]] += xt.w[k] * s[xt.src[k]];
++        size_t k = 0;
++        while (k < nk) {
++            const int d = xt.dst[k];
++            float acc = 0.0f;
++            for (; k < nk && xt.dst[k] == d; ++k) acc += xt.w[k] * s[xt.src[k]];
++            r[d] = acc;
++        }
 +    }
 +    // Vertical pass, then round like OpenCV's saturate_cast<uchar> (round half to even).
 +    std::vector<float> acc(static_cast<size_t>(size));
@@ -279,10 +287,10 @@ index 0000000..a90d8d3
 +}  // namespace fht::finder
 diff --git a/src/backends/finder/trolli_finder.cpp b/src/backends/finder/trolli_finder.cpp
 new file mode 100644
-index 0000000..08cbb94
+index 0000000..035586b
 --- /dev/null
 +++ b/src/backends/finder/trolli_finder.cpp
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,293 @@
 +#include "backends/finder/trolli_finder.h"
 +
 +#include <sys/stat.h>
@@ -495,11 +503,16 @@ index 0000000..08cbb94
 +            ours_alone_r_ += n.ours[i].p_right >= 0.5f;
 +        }
 +    if (log_dir_.empty()) return;
++    // One file per day (reopened when the day changes: the tracker runs for days), at most kLogCap bytes each.
++    char day[16];
++    std::time_t now_t = std::time(nullptr);
++    std::strftime(day, sizeof(day), "%Y%m%d", std::localtime(&now_t));
++    if (log_ && log_day_ != day) {
++        std::fclose(log_);
++        log_ = nullptr;
++    }
 +    if (!log_) {
-+        mkdir(log_dir_.c_str(), 0755);
-+        char day[16];
-+        std::time_t t = std::time(nullptr);
-+        std::strftime(day, sizeof(day), "%Y%m%d", std::localtime(&t));
++        mkdir(log_dir_.c_str(), 0700);
 +        std::string path = log_dir_ + "/searches-" + day + ".jsonl";
 +        log_ = std::fopen(path.c_str(), "a");
 +        if (!log_) {
@@ -507,6 +520,19 @@ index 0000000..08cbb94
 +            log_dir_.clear();
 +            return;
 +        }
++        chmod(path.c_str(), 0600);
++        log_day_ = day;
++        std::fseek(log_, 0, SEEK_END);
++        long at = std::ftell(log_);
++        log_bytes_ = at > 0 ? at : 0;
++        log_full_said_ = false;
++    }
++    if (log_bytes_ >= kLogCap) {
++        if (!log_full_said_)
++            std::fprintf(stderr, "fht-trackerd: trolli finder: search log for %s is full (%ld MB); not logging more today\n",
++                         day, kLogCap >> 20);
++        log_full_said_ = true;
++        return;
 +    }
 +    struct timespec ts;
 +    clock_gettime(CLOCK_REALTIME, &ts);
@@ -526,11 +552,13 @@ index 0000000..08cbb94
 +                     i ? "," : "", hd.cx, hd.cy, hd.right_score, hd.presence, hd.fresh, hd.ours, hd.assisted, hd.from_ours);
 +    }
 +    std::fprintf(log_, "]}\n");
-+    std::fflush(log_);
++    long at = std::ftell(log_);  // buffered: flushed with the 2-s summary, not per line
++    if (at > 0) log_bytes_ = at;
 +}
 +
 +std::string TrolliFinder::summary() {
 +    std::lock_guard<std::mutex> lk(stat_m_);
++    if (log_) std::fflush(log_);
 +    if (!runs_) return "";
 +    std::string ratio = "-";
 +    if (!size_ratio_.empty()) {
@@ -558,10 +586,10 @@ index 0000000..08cbb94
 +}  // namespace fht::finder
 diff --git a/src/backends/finder/trolli_finder.h b/src/backends/finder/trolli_finder.h
 new file mode 100644
-index 0000000..31debfa
+index 0000000..3854580
 --- /dev/null
 +++ b/src/backends/finder/trolli_finder.h
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,115 @@
 +// Trolli hand finder in the tracker: a second hand detector next to MediaPipe's palm detector in the hand search
 +// (frame-hand-tests umeframe/patches/0007). Settings (handtracking.conf, read when the tracker starts):
 +//   trolli_finder = off | shadow | assist   the most it may do (default off: the model isn't even loaded)
@@ -663,6 +691,10 @@ index 0000000..31debfa
 +    AreaTab xt_, yt_;
 +    int tab_w_ = 0, tab_h_ = 0;
 +    std::FILE* log_ = nullptr;
++    std::string log_day_;
++    long log_bytes_ = 0;
++    bool log_full_said_ = false;
++    static constexpr long kLogCap = 50L << 20;  // bytes per day's search log
 +    // counts since the last summary
 +    int runs_ = 0, palms_ = 0, hands_ = 0, hands_found_ = 0, side_same_ = 0, side_judged_ = 0, ours_alone_ = 0,
 +        ours_alone_r_ = 0, assisted_ = 0, from_ours_ = 0, ours_total_ = 0;
@@ -674,7 +706,7 @@ index 0000000..31debfa
 +
 +}  // namespace fht::finder
 diff --git a/src/backends/mediapipe/mediapipe_backend.cpp b/src/backends/mediapipe/mediapipe_backend.cpp
-index 63704ff..c1c1882 100644
+index 63704ff..5603ad5 100644
 --- a/src/backends/mediapipe/mediapipe_backend.cpp
 +++ b/src/backends/mediapipe/mediapipe_backend.cpp
 @@ -13,6 +13,7 @@
@@ -714,7 +746,7 @@ index 63704ff..c1c1882 100644
          if (!debug_dir_.empty()) mkdir(debug_dir_.c_str(), 0755);
          // Set by the UmeTrack backend when it runs Meta's tracking model: Meta's finds go straight to it as guessed
          // hands (no landmark check here), as in Meta's own runtime; its hand-existence score is the check.
-@@ -413,9 +422,76 @@ private:
+@@ -413,9 +422,80 @@ private:
                  }
                  if (!cam.batched) cam.detect_ms += cam.meta.last_ms;
              }
@@ -754,15 +786,16 @@ index 63704ff..c1c1882 100644
 +                        float x, y;
 +                        centre(g, x, y);
 +                        int k = finder::TrolliFinder::match(note.ours, x, y);
-+                        if (k < 0) continue;
-+                        covered[static_cast<size_t>(k)] = true;
-+                        const finder::Box& b = note.ours[static_cast<size_t>(k)];
 +                        finder::SearchNote::Hand hn{x, y, g.right_score, g.presence, true, k, false, false};
-+                        if (sure(b)) {
-+                            g.right_score = b.p_right;  // the guess's side, for Meta's tracking model
-+                            hn.assisted = true;
++                        if (k >= 0) {
++                            covered[static_cast<size_t>(k)] = true;
++                            const finder::Box& b = note.ours[static_cast<size_t>(k)];
++                            if (sure(b)) {
++                                g.right_score = b.p_right;  // the guess's side, for Meta's tracking model
++                                hn.assisted = true;
++                            }
 +                        }
-+                        note.hands.push_back(hn);
++                        note.hands.push_back(hn);  // every guess, as in shadow, so the counts compare
 +                    }
 +                    // A box over a hand this camera already follows isn't a new hand.
 +                    for (const Track& t : cam.tracks)
@@ -772,8 +805,11 @@ index 63704ff..c1c1882 100644
 +                        }
 +                    const auto& turns = cam.feed.turns_deg;
 +                    float deg = turns.empty() ? 0 : turns[cam.turn % turns.size()];
-+                    for (size_t k = 0; k < note.ours.size(); ++k) {
++                    // At most one box of ours per search becomes a find (best first: decode sorts by score), so a
++                    // steady false box costs one landmark run per search, not up to four.
++                    for (size_t k = 0, added = 0; k < note.ours.size() && added < 1; ++k) {
 +                        if (covered[k]) continue;
++                        ++added;
 +                        const finder::Box& b = note.ours[k];
 +                        float crop = std::clamp(trolli_->size_scale() * b.long_side(), 16.0f,
 +                                                static_cast<float>(std::max(img.width, img.height)));
@@ -792,7 +828,7 @@ index 63704ff..c1c1882 100644
                  Track* slot = !cam.tracks[0].active ? &cam.tracks[0] : (!cam.tracks[1].active ? &cam.tracks[1] : nullptr);
                  if (!slot) break;
                  bool known = false;  // already followed?
-@@ -427,7 +503,7 @@ private:
+@@ -427,7 +507,7 @@ private:
                  HandLandmarks lm = cam.models.landmarks(img, r);
                  cam.landmark_ms += cam.models.last_landmark_ms;
                  ++cam.landmark_runs;
@@ -801,7 +837,7 @@ index 63704ff..c1c1882 100644
                      // Near miss on a guessed direction: crop again from what the landmark model saw, once.
                      lm = cam.models.landmarks(img, rect_from_landmarks(lm));
                      cam.landmark_ms += cam.models.last_landmark_ms;
-@@ -439,8 +515,33 @@ private:
+@@ -439,8 +519,33 @@ private:
                  }
                  slot->active = true;
                  slot->lm = lm;
@@ -835,7 +871,7 @@ index 63704ff..c1c1882 100644
          }
          // To 3D views.
          std::vector<const HandLandmarks*> seen;
-@@ -504,6 +605,10 @@ private:
+@@ -504,6 +609,10 @@ private:
              }
              std::printf("fht-trackerd: mediapipe:%s |%s\n", line.c_str(), hands.empty() ? " no hands" : hands.c_str());
              std::fflush(stdout);
@@ -846,7 +882,7 @@ index 63704ff..c1c1882 100644
              last_log_ = now;
          }
          if (!debug_dir_.empty() && std::chrono::duration<double>(now - last_debug_).count() > debug_every_s_) {
-@@ -547,6 +652,7 @@ private:
+@@ -547,6 +656,7 @@ private:
      }
  
      std::vector<std::unique_ptr<Cam>> cams_;
@@ -1051,12 +1087,13 @@ index 0000000..a76b0a2
 +}
 diff --git a/tests/test_finder_model.cpp b/tests/test_finder_model.cpp
 new file mode 100644
-index 0000000..c29727a
+index 0000000..f922bce
 --- /dev/null
 +++ b/tests/test_finder_model.cpp
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,160 @@
 +// Trolli hand finder (patch 0007) through ONNX Runtime: a tiny made-up model with the finder's ops gives the boxes
 +// Python's ONNX Runtime + finder.decode give (umeframe/finder/gen_testdata.py), and bad models leave it off.
++#include <sys/stat.h>
 +#include <unistd.h>
 +
 +#include <cmath>
@@ -1171,6 +1208,31 @@ index 0000000..c29727a
 +    CHECK(s.find("1 with no MediaPipe hand (0 right, 1 left)") != std::string::npos);
 +    CHECK(s.find("crop/box 1.25") != std::string::npos);
 +    CHECK(f.summary().empty());  // reset
++
++    // The search log: one JSON line per note, private file, written out by the 2-s summary.
++    {
++        std::string dir = "/tmp/fht-finder-test-log-" + std::to_string(getpid());
++        Config lc = base(kData + "/tiny_finder.onnx", window);
++        lc.set("trolli_finder_log", dir);
++        finder::TrolliFinder lf;
++        lf.init(lc);
++        lf.note(n);
++        lf.note(n);
++        CHECK(!lf.summary().empty());
++        char day[16];
++        std::time_t t = std::time(nullptr);
++        std::strftime(day, sizeof(day), "%Y%m%d", std::localtime(&t));
++        std::string path = dir + "/searches-" + day + ".jsonl";
++        std::ifstream lg(path);
++        std::string l1, l2, l3;
++        CHECK(std::getline(lg, l1) && std::getline(lg, l2) && !std::getline(lg, l3));
++        CHECK(l1.find("\"step\":\"right\",\"cam\":\"slam_left\"") != std::string::npos);
++        struct stat st {};
++        CHECK(stat(path.c_str(), &st) == 0 && (st.st_mode & 077) == 0);
++        CHECK(stat(dir.c_str(), &st) == 0 && (st.st_mode & 077) == 0);
++        std::remove(path.c_str());
++        rmdir(dir.c_str());
++    }
 +
 +    // Models that aren't finders leave it off (the tracker still starts).
 +    finder::TrolliFinder missing;

@@ -42,6 +42,23 @@ set_conf_keys() {  # set_conf_keys "key = value" ...: drop every trolli_finder* 
     mv -f "$tmp" "$CONF"
 }
 
+is_arm64() {  # ELF e_machine (bytes 18-19) = 0xB7 0x00: aarch64. No need for `file`.
+    [ "$(od -An -tx1 -j18 -N2 "$1" 2>/dev/null | tr -d ' \n')" = "b700" ]
+}
+
+finder_loaded_now() {  # did the running tracker load the finder at its start?
+    local started
+    started=$(systemctl --user show -p ActiveEnterTimestamp --value fht-trackerd 2>/dev/null || true)
+    [ -n "$started" ] || return 1
+    grep -q -E 'trolli finder:.*loaded' <<<"$(journalctl --user -u fht-trackerd --since "$started" --no-pager -o cat 2>/dev/null || true)"
+}
+
+latest_log() {  # today's search log, else the newest one (a tracker running since yesterday writes today's file anyway)
+    local f="$LOGDIR/searches-$(date +%Y%m%d).jsonl"
+    [ -f "$f" ] || f=$(ls -1t "$LOGDIR"/searches-*.jsonl 2>/dev/null | head -1 || true)
+    printf '%s' "$f"
+}
+
 restart_and_check() {  # restart the tracker; healthy = still running after the restart AND camera frames coming in
     local since log
     sleep 1  # journal --since has 1 s steps: keep the old instance's last lines out
@@ -55,8 +72,8 @@ restart_and_check() {  # restart the tracker; healthy = still running after the 
     sleep 3
     systemctl --user is-active --quiet fht-trackerd || { say "tracker not running after the restart"; return 1; }
     log=$(journal_since "$since")
-    printf '%s\n' "$log" | grep -E 'trolli finder' | head -3 || true
-    if printf '%s\n' "$log" | grep -q -E 'trolli finder:.*(didn.t load|isn.t a finder)'; then say "the model didn't load"; return 1; fi
+    grep -E 'trolli finder' <<<"$log" | head -3 || true
+    if grep -q -E 'trolli finder:.*(didn.t load|isn.t a finder)' <<<"$log"; then say "the model didn't load"; return 1; fi
     if [ "$frames" != 1 ]; then say "no camera frames in 25 s (is the headset asleep? press power once)"; return 1; fi
     return 0
 }
@@ -69,7 +86,7 @@ cmd_install() {
     case "$allow" in off|shadow|assist) ;; *) fail "--allow wants off, shadow or assist";; esac
     for f in fht-trackerd fht_finder_bench SHA256SUMS finder.onnx; do [ -f "$dir/$f" ] || fail "$dir/$f is missing"; done
     (cd "$dir" && sha256sum -c --quiet SHA256SUMS) || fail "checksums don't match SHA256SUMS"
-    file "$dir/fht-trackerd" | grep -q aarch64 || fail "fht-trackerd is not an aarch64 program"
+    is_arm64 "$dir/fht-trackerd" || fail "fht-trackerd is not an aarch64 program"
     [ -f "$ROOT/onnxruntime/lib/libonnxruntime.so.1" ] || fail "no ONNX Runtime in $ROOT/onnxruntime/lib"
     [ -f "$BIN/fht-trackerd" ] || fail "no tracker installed at $BIN/fht-trackerd"
     # The model must load and run here before anything is swapped.
@@ -144,6 +161,10 @@ cmd_step() {
     case "$allowed" in shadow|assist) ;; *) fail "trolli_finder is not shadow/assist in $CONF (finder.sh allow shadow)";; esac
     if [ "$mode" = assist ] && [ "$allowed" = shadow ]; then say "the tracker allows shadow only: this step runs as shadow"; mode=shadow; fi
     systemctl --user is-active --quiet fht-trackerd || fail "the tracker isn't running"
+    finder_loaded_now || fail "the running tracker didn't load the finder at its start (settings changed since? finder.sh allow $allowed)"
+    local max_s
+    max_s=$(grep -E '^[[:space:]]*trolli_finder_window_max_s[[:space:]]*=' "$CONF" | tail -1 | sed -E 's/.*=[[:space:]]*//; s/[^0-9.].*//' || true)
+    if [ -n "$max_s" ] && [ "${max_s%.*}" -lt "$secs" ] 2>/dev/null; then fail "trolli_finder_window_max_s = $max_s in $CONF is shorter than $secs s: the tracker would ignore the window"; fi
     [ -f "$WINDOW" ] && fail "a window is already open ($(cat "$WINDOW")): wait for it or finder.sh close"
     local since until t0
     sleep 1
@@ -160,15 +181,16 @@ cmd_step() {
     local lines
     lines=$(journal_since "$since" | grep -E 'trolli finder' || true)
     printf '%s\n' "$lines"
-    if ! printf '%s\n' "$lines" | grep -q 'runs'; then
+    if ! grep -q 'runs' <<<"$lines"; then
         if systemctl --user is-active --quiet fht-trackerd; then
             say "no searches ran in this window (both hands followed the whole time, or no frames: headset asleep?)"
         else
             say "the tracker stopped during the step: check 'journalctl --user -u fht-trackerd'"
         fi
     fi
-    local today="$LOGDIR/searches-$(date +%Y%m%d).jsonl"
-    [ -f "$today" ] && python3 "$HERE/shadow_report.py" "$today" --since "$t0" || true
+    local lf
+    lf=$(latest_log)
+    if [ -n "$lf" ]; then python3 "$HERE/shadow_report.py" "$lf" --since "$t0" || true; else say "no search log yet in $LOGDIR"; fi
     say "step $name done, window closed"
 }
 
@@ -181,7 +203,8 @@ cmd_status() {
 }
 
 cmd_report() {  # report [FILE] [--since UNIX_SECONDS]
-    local f="$LOGDIR/searches-$(date +%Y%m%d).jsonl"
+    local f
+    f=$(latest_log)
     if [ -n "${1:-}" ] && [ "${1:-}" != "--since" ]; then f="$1"; shift; fi
     [ -f "$f" ] || fail "no search log $f"
     python3 "$HERE/shadow_report.py" "$f" "$@"

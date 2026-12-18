@@ -97,9 +97,10 @@ class Script(unittest.TestCase):
             f.write("enabled = 1\nbackend = umetrack\ntrolli_finder_threshold = 0.5\n# trolli_finder = assist (a comment stays)\n")
         self.journal = f"{h}/journal.txt"
         with open(self.journal, "w") as f:
-            f.write("fht-trackerd: 267 frames/s in (133 scene, 133 dark)\nfht-trackerd: trolli finder (shadow, step right): 3 runs, 30.0 ms avg\n")
+            f.write("fht-trackerd: trolli finder: /x/finder.onnx loaded (384 px)\nfht-trackerd: 267 frames/s in (133 scene, 133 dark)\n"
+                    "fht-trackerd: trolli finder (shadow, step right): 3 runs, 30.0 ms avg\n")
         with open(f"{h}/fakebin/systemctl", "w") as f:
-            f.write("#!/bin/sh\nexit 0\n")
+            f.write('#!/bin/sh\n[ "$2" = show ] && echo "Thu 2026-12-17 20:00:00 CET"\nexit 0\n')
         with open(f"{h}/fakebin/journalctl", "w") as f:
             f.write(f"#!/bin/sh\ncat {self.journal}\n")
         for n in ("systemctl", "journalctl"):
@@ -209,6 +210,21 @@ class Script(unittest.TestCase):
             f.write("fht-trackerd: 0 frames/s in (0 scene, 0 dark)\n")
         p = self.sh("allow", "shadow", ok=False)
         self.assertIn("no camera frames", p.stdout)
+
+    def test_step_refuses_when_running_tracker_has_no_finder(self):
+        self.sh("allow", "shadow")
+        with open(self.journal, "w") as f:
+            f.write("fht-trackerd: 267 frames/s in (133 scene, 133 dark)\n")
+        p = self.sh("step", "right", "3", ok=False)
+        self.assertIn("didn't load the finder", p.stderr)
+
+    def test_step_refuses_window_longer_than_tracker_allows(self):
+        self.sh("allow", "shadow")
+        with open(self.conf, "a") as f:
+            f.write("trolli_finder_window_max_s = 10\n")
+        # allow rewrote trolli_finder* keys before; this one was added after: the step must see it
+        p = self.sh("step", "right", "20", ok=False)
+        self.assertIn("shorter than 20 s", p.stderr)
 
     def test_rollback_without_backup_fails_cleanly(self):
         p = self.sh("rollback", ok=False)

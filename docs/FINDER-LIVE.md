@@ -32,6 +32,19 @@ the shadow log's "crop/box" number). In Meta's direct mode (not used on this Fra
 | Off by default, and shadow before assist | Shadow can't change tracking (replay: identical output); assist only after shadow shows our side is right on the Frame. |
 | Model from round 3 loads as is | The tracker reads S from the model's input, the threshold from `finder.json` (the run's metrics.json) beside it; `trolli_finder_threshold` overrides. |
 
+## Overnight review (Dec 18, u1c) and what changed
+
+- Search log: reopened when the day changes, capped at 50 MB a day, written buffered and flushed with the 2-s summary,
+  folder 0700 and file 0600. finder.sh falls back to the newest log.
+- Assist: at most one of our boxes per search becomes a find (a steady false box costs one landmark run per search).
+  In Meta's direct mode every guess is logged, as in shadow, so the counts compare.
+- finder.sh: a step refuses when the running tracker didn't load the finder at its start, or when
+  trolli_finder_window_max_s is shorter than the step; ELF check without `file`; here-strings instead of pipes into grep -q.
+- Picture squeeze: each output column summed in a register, no zero-fill (same floats; still identical to OpenCV).
+- Side convention (review F4): the training label 1 = right hand, and MediaPipe's `right_score >= 0.5` = right hand on
+  the Frame's unmirrored cameras (mp_hands.h). In the UmeTrack backend the side is fixed when the track starts, so an
+  assist side holds. The shadow "same side" figure must confirm this before assist is used.
+
 ## Open
 
 - Speed on the Frame (`finder.sh bench` times cpu0, cpu4, cpu7; cpu0-1 are the slow Cortex-A520s per UmeFrame's cpu_place.h, which of 2-7 are A720 or X4 is not checked: `lscpu -e` in the runbook). PC core: ~4-5 ms.
