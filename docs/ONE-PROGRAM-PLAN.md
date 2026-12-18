@@ -103,3 +103,35 @@ commits.
 2. May we offer general fixes to UmeFrame as pull requests under your GitHub name?
 3. UmeFrame now also puts its settings into SteamVR's own Settings window. Keep that page (renamed) next to our tab,
    or have only the Trolli Tools tab? Recommended: keep it, it costs nothing and follows upstream.
+
+## Addendum, Dec 18 evening: name, contents and what goes upstream (proposal)
+
+Trolli's direction: support the community by offering general fixes to UmeFrame; one menu for everything
+hand-based; Frame Cord separate; name "Trolli Hand Tools".
+
+**Names.** "Trolli Hand Tools" = the UmeFrame fork with everything hand-based. "Frame Cord" = Discord, separate.
+"Trolli Tools" stays only as the name of the small installer link that offers both.
+
+**Trolli Hand Tools contains:** hand tracking (UmeFrame base with our fixes), our hand finder, the finger position
+fixer (planned), Gaze select, Touch, Hand Recording. Gaze select also needs eye tracking (the Babble runtime, GPL-3.0,
+stays a separate install that the menu checks for).
+
+**Our UmeFrame changes.** None has been tried on today's UmeFrame yet; each must be ported first, and upstream's own
+Dec 12-18 work may already cover some.
+
+| Change | What it fixes | Proposal |
+|---|---|---|
+| 0005 3D hands | Folded or touching hands were drawn as two flat pictures | Offer upstream. Works on the headset since Dec 15. |
+| 0002 second hand | A second hand close to the first was skipped as a duplicate | Offer upstream, after checking against upstream's new per-hand recovery. |
+| 0004 Steam menu gesture | The menu gesture fired by accident | Check first: upstream reworked this gesture on Dec 15-17. Offer what is still missing. |
+| 0001 + 0003 left/right test | Wrong hand side for a new hand; off by default | Keep in our fork. Not proven enough to offer. |
+| 0006 guide hands | See-through hands that show a pose | Keep. Only our recording app uses it. |
+| 0007 hand finder | Our own model finds hands next to MediaPipe's | Keep until its headset test and scores are in. Offer later as an option if it clearly helps. |
+| Gaze aim | The laser follows the eyes | Keep. A feature of ours. |
+| Touch | Finger taps and scrolls panels | Keep. A feature of ours. |
+
+**Where things live.** Do not delete `frame-hand-tests`: its `main` is empty but all work is on its branches and in
+PR 21.
+- Into the fork: `umeframe/` patches (as commits), `gaze/`, `touch/`, `recorder/`, the installer, the style sheet.
+- Stays here, as the workshop: `train/`, `bench/`, research and data docs. Rename it later (for example
+  `trolli-hand-lab`); GitHub redirects old links.
