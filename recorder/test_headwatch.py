@@ -145,6 +145,30 @@ class Rules(unittest.TestCase):
         h.feed("kf_full", 503)
         self.assertIsNone(h.fault(504))
 
+    def test_loss_starting_in_the_wake_window_still_counts(self):
+        """XRService logs "Enabled" once: a loss that begins 3 s after waking and never ends must still trip
+        (review, Dec 18: it was dropped for good)."""
+        h = hw.Health()
+        h.feed("wake", 50)
+        h.feed("fallback_on", 53)
+        self.assertIsNone(h.fault(50 + hw.Health.WAKE_S + hw.Health.GRACE_S))
+        self.assertEqual(h.fault(50 + hw.Health.WAKE_S + hw.Health.GRACE_S + 0.1), "lost")
+
+    def test_same_after_a_new_xrservice(self):
+        h = hw.Health()
+        h.feed("xr_start", 10)
+        h.feed("fallback_on", 11)
+        self.assertEqual(h.fault(10 + hw.Health.WAKE_S + hw.Health.GRACE_S + 1), "lost")
+
+    def test_wake_up_moment_is_not_a_blip(self):
+        h = hw.Health()
+        for w in (100, 300, 500):
+            h.feed("wake", w)
+            h.feed("fallback_on", w + 2)
+            h.feed("fallback_off", w + 3)
+        self.assertEqual(len(h.blips), 0)
+        self.assertIsNone(h.fault(600))
+
     def test_three_blips_are_unstable(self):
         h = hw.Health()
         for t in (100, 140, 180):

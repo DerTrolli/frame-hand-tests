@@ -78,7 +78,7 @@ start. If `-g` isn't supported it reads unfiltered, and only the last 30 minutes
 | --- | --- | --- |
 | `cvp` | any `[CVP] Timed out` | only when a new XRService starts (`[CVP] System initialization done`) |
 | `backlog` | 3 `Keyframe processing queue is full` within 10 s | new XRService |
-| `lost` | IMU only (`SLAMConsole: [IMUFallback] Enabled`) for more than 4 s, not within 20 s of waking from standby, not in standby | when tracking is back |
+| `lost` | IMU only (`SLAMConsole: [IMUFallback] Enabled`) for more than 4 s; one that starts within 20 s of waking (or of a new XRService) is timed from the end of that window; never in standby | when tracking is back |
 | `unstable` | 3 IMU-only drops shorter than 4 s within 2 minutes | new XRService |
 
 `record_shots.py run` handles faults like this:

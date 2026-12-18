@@ -102,12 +102,17 @@ class Health:
         elif kind == "wake":
             self.asleep, self.wake_t, self.fallback_since = False, t, None
         elif kind == "fallback_on":
-            if self.asleep or (self.wake_t is not None and t - self.wake_t < self.WAKE_S):
+            if self.asleep:
                 return
             if self.fallback_since is None:
-                self.fallback_since = t
+                # XRService logs "Enabled" once: one that starts in the wake-up window is timed from the window's end,
+                # so the normal wake-up moment is no fault but a loss that lasts past it still is (review, Dec 18)
+                start = t if self.wake_t is None else max(t, self.wake_t + self.WAKE_S)
+                self.fallback_since = start
         elif kind == "fallback_off":
-            if self.fallback_since is not None and t - self.fallback_since <= self.GRACE_S:
+            if self.fallback_since is not None and t < self.fallback_since:
+                pass                    # the wake-up moment ended inside its window: neither a fault nor a blip
+            elif self.fallback_since is not None and t - self.fallback_since <= self.GRACE_S:
                 self.blips.append(t)
                 while self.blips and t - self.blips[0] > self.BLIP_WIN:
                     self.blips.popleft()
