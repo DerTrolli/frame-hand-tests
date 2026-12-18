@@ -1062,12 +1062,17 @@ def read_ir():
 # --------------------------------------------------------------------------
 def spoken_commands(text):
     """The any-time words a sentence of ours says itself (the microphone hears our speaker). In another language the
-    words of what is actually played count ("Sag „stopp“" guards "stop"), named by their English command word."""
+    words of what is actually played count ("Sag „stopp“" guards "stop"), named by their English command word, and so
+    do the English ones (English fallback audio)."""
     if lang.current() == "en":
         return tuple(w for w in ("stop", "pause", "next") if re.search(r"\b" + w + r"\b", (text or "").lower()))
+    # Both texts count: the English WAV plays when voice/<lang> lacks the line (record_poses.voice_file), and a
+    # guard word too many only ignores that word while we speak (review B2, Dec 18).
+    english = (text or "").lower()
     said = lang.tr(text or "").lower()
     return tuple(w for w in ("stop", "pause", "next")
-                 if any(c == w and re.search(r"\b" + re.escape(k) + r"\b", said) for k, c in lang.command_words().items()))
+                 if re.search(r"\b" + w + r"\b", english)
+                 or any(c == w and re.search(r"\b" + re.escape(k) + r"\b", said) for k, c in lang.command_words().items()))
 
 
 class Session:

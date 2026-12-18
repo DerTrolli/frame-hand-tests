@@ -89,8 +89,8 @@ class Spoken(unittest.TestCase):
         try:
             lang.set_current("de")
             for t in self.texts:
-                said = command_words(lang.tr(t, "de"), "de") & {"stop", "pause", "next"}
-                self.assertEqual(set(rs.spoken_commands(t)), said, t)
+                said = (command_words(lang.tr(t, "de"), "de") | command_words(t, "en")) & {"stop", "pause", "next"}
+                self.assertEqual(set(rs.spoken_commands(t)), said, t)   # English too: fallback audio (review B2)
             self.assertIn("stop", rs.spoken_commands("Say stop again to end, or yes to go on."))
         finally:
             lang.set_current(old or "en")
@@ -167,6 +167,14 @@ class Voice(unittest.TestCase):
         lis.open = True
         lis.inject("stop now")          # one word only, as before the change
         self.assertTrue(lis.heard.empty())
+        old = os.environ.get("HANDREC_LANG")
+        try:
+            lang.set_current("de")
+            lis.inject("yes")           # the desk FIFO speaks English in German runs too (review B3)
+            lis.inject("ja")
+            self.assertEqual([lis.heard.get_nowait(), lis.heard.get_nowait()], ["yes", "yes"])
+        finally:
+            lang.set_current(old or "en")
         self.assertEqual(set(vc.spoken_words(code="de")), {"ja", "weiter", "nochmal", "stopp", "stop", "pause"})
         self.assertTrue(vc.default_model("de").endswith("vosk-model-de"))
         self.assertTrue(vc.default_model("en").endswith("vosk-model"))
