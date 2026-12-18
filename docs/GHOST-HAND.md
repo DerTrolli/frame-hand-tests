@@ -172,6 +172,15 @@ Tracked hands win (Dec 18): the viewer keeps guide packets in their own slot per
 while it is live, else the guide (no flicker when tracking is on, e.g. the demo). `ghost-demo` also stops the tracker
 for its 30 s (app thread).
 
+Headset group 2 (Trolli, Dec 18): (1) stretched-out hands were out of reach. A palm may now be at most 0.57 m from
+the shoulder (`REACH_M`): about 88 % ("almost straight") of a 0.65 m shoulder-grip length, the ANSUR II women's median
+(men's median 0.71 m, women's 5th percentile 0.60 m; NCSU Ergonomics Center summary tables of Gordon et al. 2014,
+https://www.ergocenter.ncsu.edu/wp-content/uploads/sites/18/2017/09/Anthropometric-Summary-Data-Tables.pdf). Next step
+if it still feels far: measure each person's reach from tracked hands while the tracker is on (practice). (2) At the
+bottom corners the fingertips pointed outwards (straight up in 3D), which a seated arm with armrests can't do: "fingers
+up" for palm/back hands now leans towards the view's middle below its height (`fingers_up_at`, about 27 deg at the
+bottom corners, 0 at and above the middle, not for lap/hips/hanging).
+
 ## Storyboard file (ghost.py storyboard -> ghost_storyboard)
 
 ```

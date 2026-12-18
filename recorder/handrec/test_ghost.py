@@ -330,7 +330,7 @@ class EveryStep(unittest.TestCase):
                             self.assertAlmostEqual(el, gh.MAP["el_mid"] - (y - 0.5) * gh.MAP["el_per_y"], places=4, msg=msg)
                             self.assertLessEqual(gh.norm(palm), 0.38 / (t[2] if len(t) > 2 else 1.0) + 1e-9, msg)
                         shoulder = (0.18 if side == "right" else -0.18, -0.22, 0.08)
-                        self.assertLessEqual(gh.dist(palm, shoulder), gh.REACH_M, msg)
+                        self.assertLessEqual(gh.dist(palm, shoulder), gh.REACH_M + 1e-9, msg)
 
     def test_the_palm_faces_what_the_words_say(self):
         """At each step the badge's words and the ghost agree: palm/back/down/up as spoken."""
@@ -612,6 +612,35 @@ class LowAndLapLines(unittest.TestCase):
             self.assertIn("thigh", steps[3][0])
             self.assertEqual(steps[3][1][side][0].pos, steps[0][1][side][0].pos, tid)
             self.assertEqual(steps[2][1][side][0].frame, "v")       # eye level: in the view
+
+
+class HeadsetGroup2(unittest.TestCase):
+    """Trolli's first group with the ghost (Dec 18): stretched hands out of reach, fingertips outwards at the bottom."""
+
+    @staticmethod
+    def roll(side, target):
+        """Degrees the fingers lean from straight up in the picture (+ = to the right)."""
+        g = gh.goal_at(side, "open", "palm", target)
+        j = gh.world_joints(g, side)
+        a, b = j[0], j[15]                                              # palm and the middle fingertip
+        pa, pb = (a[0] / -a[2], a[1] / -a[2]), (b[0] / -b[2], b[1] / -b[2])
+        return math.degrees(math.atan2(pb[0] - pa[0], pb[1] - pa[1]))
+
+    def test_stretched_hands_are_within_a_usual_arm(self):
+        self.assertLessEqual(gh.REACH_M, 0.60)                         # women's 5th percentile shoulder-grip 0.60 m
+        for t in ([0.67, 0.5, 0.6], [0.67, 0.08, 0.6], [0.94, 0.08, 0.6], [0.67, 0.5, 0.75]):
+            for side in gh.SIDES:
+                tt = [1 - t[0]] + t[1:] if side == "left" else t
+                palm = gh.palm_place(side, tt)[1]
+                sh = gh.SHOULDER if side == "right" else gh.mirror_pos(gh.SHOULDER)
+                self.assertLessEqual(gh.dist(palm, sh), gh.REACH_M + 1e-9, (side, t))
+
+    def test_fingers_lean_to_the_middle_at_the_bottom(self):
+        self.assertLess(self.roll("right", [0.94, 0.92]), -20)          # bottom right: tips lean left, to the middle
+        self.assertGreater(self.roll("left", [0.06, 0.92]), 20)
+        self.assertAlmostEqual(self.roll("right", [0.94, 0.92]), -self.roll("left", [0.06, 0.92]), places=3)
+        self.assertLess(abs(self.roll("right", [0.67, 0.5])), 3)        # at the middle's height: straight up
+        self.assertLess(abs(self.roll("right", [0.94, 0.08])), 3)       # and above it
 
 
 class Viewer(unittest.TestCase):
