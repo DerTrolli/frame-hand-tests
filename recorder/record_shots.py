@@ -2021,7 +2021,7 @@ def run(args):
         comp.start()
     q, stop, recv, rc, stopped, sess = queue.Queue(), threading.Event(), None, 0, False, None
     outcome = "quit"
-    head = None
+    head, head_t0 = None, time.time()      # faults count from here, before the tracker stops (review, Dec 18)
     if not args.no_headwatch and not os.environ.get("FHT_NO_HEADWATCH"):
         since = os.environ.get("FHT_HEADWATCH_SINCE")     # tests: where the fake journal starts
         head = headwatch.HeadWatch(journalctl=os.environ.get("FHT_HEADWATCH_JOURNALCTL"),
@@ -2064,7 +2064,7 @@ def run(args):
         sess = Session(sdir, args.light, shots, recv, comp, roles, quiet=args.quiet, tags=tags,
                        expect_cameras=len(nodes) if nodes else None, group=args.group)
         sess.read_pace = getattr(args, "read_pace", False)
-        sess.head, sess.head_t0 = head, time.time()
+        sess.head, sess.head_t0 = head, head_t0
         sess.base_nodes = [int(n) for n in nodes] if nodes else None
         sess.lower_nodes = [int(n) for n in guest_nodes(roles)] if args.guest else None
         sess.min_fps = {"lit15": 12, "lit30": 24}.get(frames, 20)
