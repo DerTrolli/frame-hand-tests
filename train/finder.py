@@ -280,6 +280,8 @@ def frame_labels(line, plan, must, want, medians):
             return None
     elif must is not None and must not in have:
         return None
+    elif must is None and want >= 1:
+        return None       # the teacher found no lasting hand box in this camera: unknown, never a no-hands negative
     pos, ign = [], []
     for k, s in plan.items():
         if k in have and s is not None:
@@ -414,6 +416,26 @@ def prepare(a):
 def is_val(session, take):
     """Every fifth take, chosen by name so that the split never changes between runs."""
     return zlib.crc32(f"{session}/{take}".encode()) % 5 == 0
+
+
+def cache_bytes(cache):
+    """Picture bytes the caches hold once loaded (frames x size x size), read from their index.json files."""
+    if not isinstance(cache, str):
+        return sum(cache_bytes(c) for c in cache)
+    with open(os.path.join(cache, "index.json")) as f:
+        index = json.load(f)
+    return sum(t.get("frames", 0) for t in index["takes"]) * index["size"] ** 2
+
+
+def mem_available_bytes():
+    try:
+        with open("/proc/meminfo") as f:
+            for ln in f:
+                if ln.startswith("MemAvailable:"):
+                    return int(ln.split()[1]) * 1024
+    except OSError:
+        pass
+    return 0
 
 
 def load_cache(cache, only=None, holdout=None):
@@ -764,6 +786,15 @@ def train(a):
     torch.manual_seed(a.seed)
     np.random.seed(a.seed)
     os.makedirs(a.out, exist_ok=True)
+    need = cache_bytes(a.cache)
+    have = mem_available_bytes()
+    if have and need > have:
+        print(f"not enough free memory for the caches: about {need / 1e9:.1f} GB of pictures against {have / 1e9:.1f} GB "
+              f"available. Use fewer caches (or --sessions) or free memory.", file=sys.stderr)
+        return 1
+    if have and need > have - 3e9:
+        print(f"WARNING: the caches need about {need / 1e9:.1f} GB of {have / 1e9:.1f} GB available; the loader workers "
+              f"and the graphics driver need more. Watch for swapping.", flush=True)
     size, items = load_cache(a.cache, a.sessions, a.holdout)
     tr = [it for it in items if not it["val"]]
     va = [it for it in items if it["val"]]

@@ -249,7 +249,9 @@ def main(argv=None, det=None):
     lines = write_summary(a.out, all_rows(a.out, rows, part_file))
     print("\n".join(lines[-4:]))
     print(f"done: {len(rows)} takes labelled, {failed} failed. Summary: {os.path.join(a.out, 'summary.md')}")
-    return 0 if rows else 1
+    if failed:
+        print(f"{failed} take(s) FAILED: exit status 2, so a queue does not count this session as done", file=sys.stderr)
+    return 0 if rows and not failed else (2 if rows else 1)
 
 
 if __name__ == "__main__":
