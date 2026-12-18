@@ -38,8 +38,8 @@ def specs_problems(app, screen):
         f, fs = (app.a.font(k) for k in H.Button.KINDS[b.kind][:2])
         if f.width(b.label) > b.w - 16:
             out.append(f"{screen}: {b.id} label cut {b.label!r}")
-        if b.sub and fs.width(b.sub) > b.w - 16:
-            out.append(f"{screen}: {b.id} small text cut {b.sub!r}")
+        if b.sub and fs.width(b.sub) > b.w - 24:            # Button.draw gives the small line w - 24 (Trolli, Dec 18:
+            out.append(f"{screen}: {b.id} small line cut {b.sub!r}")    # "am wenigsten G..." in German)
     labels = [b.label for b in bs]
     for lb in sorted({x for x in labels if labels.count(x) > 1 and x in ("Back", "Close", "Next", "Finish")}):
         out.append(f"{screen}: two buttons say {lb!r}")
@@ -63,6 +63,7 @@ def make_app(out):
     app = H.App(H.Assets(H.assets_dir()), H.FakePanel(), os.path.join(out, ".root"), voice=False,
                 settings=H.Settings(os.path.join(out, ".rt", "s.json")), mode=H.FakeMode(), tracker_on=True,
                 is_installed=lambda t: t == "gaze")
+    app.games = H.gamemodes.Store(os.path.join(out, ".rt", "games.json"))     # never the headset's real scores
     app.start_run = lambda: app.go("running")          # no recorder here: the running screen only
     app.show = lambda *a, **k: None
     return app
@@ -105,10 +106,21 @@ def every_screen(app, out, save=True):
     frames, problems = [], []
     screens = ("home", "tracker_off", "settings", "person", "place", "consent", "groups",
                *(f"groups:{f}" for f, _ in H.rs.FAMILIES), "groups/standing", "groups:general/standing",
-               "groups:focus/standing", "running", "done", "confirm_delete", "storage")
+               "groups:focus/standing", "running", "done", "confirm_delete", "storage",
+               *(f"games/{c}" for c in H.gamemodes.CHOICES), "rate", "done:game")
 
-    def open_screen(s):     # "groups:focus/standing" = the Focus tick list, standing
+    def open_screen(s):     # "groups:focus/standing" = the Focus tick list, standing; "games/beat" = Beat chosen
         name, _, pos = s.partition("/")
+        if name == "games":
+            app.settings.set("game", pos)
+            pos = ""
+        with_game = name in ("rate", "done:game")       # as self_test sets them up: a game run just ended
+        app.game = H.gamemodes.Game("score", app.games, "p2", "Alex") if with_game else None
+        if app.game:
+            app.game.points, app.game.takes, app.game.clean = 40, 3, 2
+        app.results = {"1": (3, 3, "finished")} if with_game else {}
+        if with_game:
+            name = name.partition(":")[0]
         app.screen, _, fam = name.partition(":")
         app.family, app.position = fam or None, pos or "sitting"
         app.selected = {g for g in H.rs.SHORT_SET if H.rs.group_available(g, app.position)}

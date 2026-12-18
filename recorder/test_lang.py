@@ -243,6 +243,14 @@ class Screens(unittest.TestCase):
             os.environ.clear()
             os.environ.update(old)
 
+    def test_group_tiles_keep_their_number(self):
+        """The menu drops "14." when the tile label is too wide (Trolli saw "Hände nutzen" without it, Dec 18)."""
+        import handrec as H
+        import record_shots as rs
+        f = H.Assets(self.assets).font("btn")
+        for g, title, _ in rs.GROUPS:
+            self.assertLessEqual(f._width(f"{g}. " + lang.tr(title, "de")), 275 - 24, title)
+
     def test_language_button(self):
         import handrec as H
         import render_menu as R
