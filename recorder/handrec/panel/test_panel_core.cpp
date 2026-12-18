@@ -1,0 +1,83 @@
+#include "panel_core.h"
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+
+static bool near(float a, float b) { return std::fabs(a - b) < 1e-4f; }
+
+int main() {
+    using namespace handrec;
+    // Head at (1, 1.6, 2) looking along world -Z (identity rotation).
+    float head[3][4] = {{1, 0, 0, 1}, {0, 1, 0, 1.6f}, {0, 0, 1, 2}};
+    float m[3][4];
+    place_card(head, 1.3f, 0.1f, m);
+    assert(near(m[0][3], 1) && near(m[1][3], 1.7f) && near(m[2][3], 0.7f));
+    assert(near(m[0][0], 1) && near(m[2][2], 1));                 // faces +Z, back at the head
+    // Head turned 90 degrees left (looking along world -X): the card is at -X and its +Z points to +X.
+    float left[3][4] = {{0, 0, 1, 0}, {0, 1, 0, 1.5f}, {-1, 0, 0, 0}};
+    place_card(left, 1.0f, 0.f, m);
+    assert(near(m[0][3], -1) && near(m[2][3], 0));
+    assert(near(m[0][2], 1) && near(m[2][2], 0));                  // local +Z -> world +X
+    // Looking straight down still gives a level card in front.
+    float down[3][4] = {{1, 0, 0, 0}, {0, 0, 1, 1.5f}, {0, -1, 0, 0}};
+    place_card(down, 1.0f, 0.f, m);
+    assert(near(m[1][0], 0) && near(m[1][1], 1) && near(m[1][2], 0));
+    assert(top_y(790.f, 800) == 10 && top_y(0.f, 800) == 800);
+    // a click on the bottom-left button (picture row 700) must stay row 700 under both pictures paths
+    assert(click_y(100.f, 800, false) == 700);      // files: SteamVR y from the bottom
+    assert(click_y(700.f, 800, true) == 700);       // GL, flipped bounds: SteamVR y from the top
+    assert(click_y(200.f, 800, true) == 200 && click_y(600.f, 800, false) == 200);
+    Command c = parse("  card /dev/shm/a b.png \n");
+    assert(c.verb == "card" && c.arg == "/dev/shm/a b.png");
+    assert(parse("quit").verb == "quit" && parse("quit").arg.empty());
+    assert(parse("   ").verb.empty());
+    {   // a card placed in front is at 0-5 degrees; turned away 90; behind 180
+        float head[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 1.6f}, {0, 0, 1, 0}};
+        float card[3][4];
+        place_card(head, 1.3f, 0.08f, card);
+        const float p[3] = {card[0][3], card[1][3], card[2][3]};
+        assert(view_angle(head, p) < 5.f);
+        const float side[3] = {1.f, 1.6f, 0.f}, back[3] = {0.f, 1.6f, 1.f};
+        assert(std::fabs(view_angle(head, side) - 90.f) < 0.1f && view_angle(head, back) > 179.f);
+    }
+    {   // utf8_trim: a name cut inside a character loses only that character
+        using handrec::utf8_trim;
+        assert(utf8_trim("Trolli") == "Trolli");
+        assert(utf8_trim("J\xC3\xBCrgen") == "J\xC3\xBCrgen");             // whole umlaut kept
+        assert(utf8_trim("J\xC3") == "J");                                    // half an umlaut cut
+        assert(utf8_trim("a\xE2\x82") == "a");                               // 2 of 3 bytes
+        assert(utf8_trim("a\xE2\x82\xAC") == "a\xE2\x82\xAC");             // euro sign kept
+        assert(utf8_trim("a\xF0\x9F\x98") == "a");                           // 3 of 4 bytes
+        assert(utf8_trim("\x80\x80") == "");
+        assert(utf8_trim("") == "");
+    }
+    std::puts("panel_core: all checks passed");
+    {   // CardPlacer: placed once, still for small turns, glides (no jump) after a big turn, settles in front.
+        CardPlacer cp;
+        float h0[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 1.6f}, {0, 0, 1, 0}};
+        float o[3][4];
+        assert(cp.step(h0, o) && near(o[2][3], -1.3f));
+        assert(!cp.step(h0, o));                                       // nothing changed: no new transform
+        const float a = 0.35f;                                         // ~20 degrees left: stays put
+        float h1[3][4] = {{std::cos(a), 0, std::sin(a), 0}, {0, 1, 0, 1.6f}, {-std::sin(a), 0, std::cos(a), 0}};
+        assert(!cp.step(h1, o));
+        float h2[3][4] = {{0, 0, 1, 0}, {0, 1, 0, 1.6f}, {-1, 0, 0, 0}};   // 90 degrees left: glide
+        assert(cp.step(h2, o));
+        float prev = o[0][3];
+        assert(prev > -0.5f);                                          // first tick moves only a little
+        int n = 1;
+        while (cp.gliding && n < 200) {
+            cp.step(h2, o);
+            assert(o[0][3] <= prev + 1e-5f);                           // always toward the goal, no overshoot
+            prev = o[0][3];
+            ++n;
+        }
+        assert(!cp.gliding && n > 10 && n < 120 && near(o[0][3], -1.3f) && std::fabs(o[2][3]) < 1e-3f);
+        assert(!cp.step(h2, o));
+        cp.recenter(h2);                                               // already in front: no move
+        assert(!cp.gliding);
+        float h3[3][4] = {{1, 0, 0, 0.8f}, {0, 1, 0, 1.6f}, {0, 0, 1, 0}};  // walked 0.8 m: glide along
+        assert(cp.step(h3, o) && cp.gliding);
+    }
+    return 0;
+}

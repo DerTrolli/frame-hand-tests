@@ -1,0 +1,145 @@
+// Pure helpers of handrec-panel (no OpenVR), tested by test_panel_core.cpp on any machine.
+#pragma once
+#include <cmath>
+#include <cstdio>
+#include <string>
+
+namespace handrec {
+
+// A card placed `dist` metres ahead of the head, turned to face it, level (yaw only), `up` metres above eye height.
+// `head` is a row-major 3x4 head-to-world matrix (OpenVR HmdMatrix34_t layout). Writes a 3x4 matrix to `out`.
+inline void place_card(const float head[3][4], float dist, float up, float out[3][4]) {
+    float fx = -head[0][2], fz = -head[2][2];          // the head looks along its -Z
+    float n = std::sqrt(fx * fx + fz * fz);
+    if (n < 1e-4f) { fx = 0.f; fz = -1.f; n = 1.f; }   // looking straight up or down: fall back to world -Z
+    fx /= n;
+    fz /= n;
+    // The overlay is seen from its +Z side, so its +Z must point back at the head: (sin a, 0, cos a) = (-fx, 0, -fz).
+    const float s = -fx, c = -fz;
+    const float rot[3][3] = {{c, 0.f, s}, {0.f, 1.f, 0.f}, {-s, 0.f, c}};
+    for (int r = 0; r < 3; ++r)
+        for (int k = 0; k < 3; ++k) out[r][k] = rot[r][k];
+    out[0][3] = head[0][3] + fx * dist;
+    out[1][3] = head[1][3] + up;
+    out[2][3] = head[2][3] + fz * dist;
+}
+
+// Degrees between where the head looks (its -Z) and the direction to a point: the dry run checks with this that the
+// card is in front of the head (under ~35 degrees = in view).
+inline float view_angle(const float head[3][4], const float point[3]) {
+    const float fx = -head[0][2], fy = -head[1][2], fz = -head[2][2];
+    float dx = point[0] - head[0][3], dy = point[1] - head[1][3], dz = point[2] - head[2][3];
+    const float nf = std::sqrt(fx * fx + fy * fy + fz * fz), nd = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (nf < 1e-6f || nd < 1e-6f) return 180.f;
+    float c = (fx * dx + fy * dy + fz * dz) / (nf * nd);
+    c = c > 1.f ? 1.f : c < -1.f ? -1.f : c;
+    return std::acos(c) * 57.29578f;
+}
+
+// Where the floating card stands, kept steady (Dec 15 B2: re-placing it in front of the head every second looked like
+// flicker). It is placed once; it moves only when the head looks more than `turn_deg` away from it or walks more than
+// `walk_m` from where it was placed, and then glides there (a fraction of the way each tick) instead of jumping.
+struct CardPlacer {
+    float dist = 1.3f, up = 0.08f, turn_deg = 35.f, walk_m = 0.5f, ease = 0.12f;
+    bool placed = false, gliding = false;
+    float yaw = 0.f, pos[3] = {0.f, 0.f, 0.f}, anchor[3] = {0.f, 0.f, 0.f};
+
+    static float head_yaw(const float head[3][4]) {
+        const float fx = -head[0][2], fz = -head[2][2];
+        if (fx * fx + fz * fz < 1e-8f) return 0.f;
+        return std::atan2(-fx, -fz);          // the card's yaw: its +Z = (sin, 0, cos) points back at the head
+    }
+    void goal(const float head[3][4], float& gy, float g[3]) const {
+        float m[3][4];
+        place_card(head, dist, up, m);
+        gy = head_yaw(head);
+        for (int k = 0; k < 3; ++k) g[k] = m[k][3];
+    }
+    void matrix(float out[3][4]) const {
+        const float s = std::sin(yaw), c = std::cos(yaw);
+        const float rot[3][3] = {{c, 0.f, s}, {0.f, 1.f, 0.f}, {-s, 0.f, c}};
+        for (int r = 0; r < 3; ++r) {
+            for (int k = 0; k < 3; ++k) out[r][k] = rot[r][k];
+            out[r][3] = pos[r];
+        }
+    }
+    // Ask for a gentle re-centre (a new take): glides only if the card is off to the side by more than `deg`.
+    void recenter(const float head[3][4], float deg = 20.f) {
+        if (placed && view_angle(head, pos) > deg) gliding = true;
+    }
+    // One tick (~30 ms). Returns true when `out` holds a new transform to apply.
+    bool step(const float head[3][4], float out[3][4]) {
+        float gy, g[3];
+        goal(head, gy, g);
+        if (!placed) {
+            yaw = gy;
+            for (int k = 0; k < 3; ++k) pos[k] = g[k], anchor[k] = head[k][3];
+            placed = true;
+            gliding = false;
+            matrix(out);
+            return true;
+        }
+        if (!gliding) {
+            float dx = head[0][3] - anchor[0], dz = head[2][3] - anchor[2];
+            if (view_angle(head, pos) > turn_deg || std::sqrt(dx * dx + dz * dz) > walk_m) gliding = true;
+            else return false;
+        }
+        float dy = gy - yaw;                                   // the short way round
+        while (dy > 3.14159265f) dy -= 6.28318531f;
+        while (dy < -3.14159265f) dy += 6.28318531f;
+        yaw += dy * ease;
+        float left = 0.f;
+        for (int k = 0; k < 3; ++k) {
+            pos[k] += (g[k] - pos[k]) * ease;
+            left += (g[k] - pos[k]) * (g[k] - pos[k]);
+        }
+        if (std::sqrt(left) < 0.01f && std::fabs(dy) < 0.01f) {   // there: settle
+            yaw = gy;
+            for (int k = 0; k < 3; ++k) pos[k] = g[k], anchor[k] = head[k][3];
+            gliding = false;
+        }
+        matrix(out);
+        return true;
+    }
+};
+
+// OpenVR counts mouse y from the bottom of the overlay; the app's layouts count from the top.
+inline int top_y(float mouse_y, int height) { return int(std::lround(float(height) - mouse_y)); }
+
+// A click's row from the top of the app's picture. SteamVR reports mouse y through the overlay's texture bounds:
+// with files (bounds 0..1) y counts from the bottom; with GL textures shown through flipped bounds (v 1..0, so the
+// picture is the right way up) y already counts from the top (Dec 16: clicks landed mirrored, bottom <-> top).
+inline int click_y(float mouse_y, int height, bool bounds_flipped) {
+    return bounds_flipped ? int(std::lround(mouse_y)) : top_y(mouse_y, height);
+}
+
+// One command line from the app: "<verb> [argument]".
+struct Command {
+    std::string verb, arg;
+};
+inline Command parse(const std::string& line) {
+    Command c;
+    size_t b = line.find_first_not_of(" \t\r\n");
+    if (b == std::string::npos) return c;
+    size_t e = line.find_last_not_of(" \t\r\n");
+    std::string t = line.substr(b, e - b + 1);
+    size_t sp = t.find(' ');
+    c.verb = t.substr(0, sp);
+    if (sp != std::string::npos) c.arg = t.substr(t.find_first_not_of(' ', sp));
+    return c;
+}
+
+// SteamVR's keyboard text comes in a fixed buffer, so a long name can end in half a UTF-8 character. Drop an
+// unfinished last sequence so the app always gets valid text (overnight review H3).
+inline std::string utf8_trim(std::string s) {
+    size_t n = s.size(), k = 0;
+    while (k < n && k < 4 && (static_cast<unsigned char>(s[n - 1 - k]) & 0xC0) == 0x80) ++k;   // continuation bytes
+    if (k == n) return std::string();
+    const unsigned char lead = static_cast<unsigned char>(s[n - 1 - k]);
+    const size_t need = lead >= 0xF0 ? 3 : lead >= 0xE0 ? 2 : lead >= 0xC0 ? 1 : 0;
+    if (lead < 0x80 && k == 0) return s;
+    if (need != k) s.resize(n - 1 - k + (lead >= 0xC0 ? 0 : 1));    // unfinished or stray: cut it
+    return s;
+}
+
+}  // namespace handrec

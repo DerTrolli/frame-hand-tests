@@ -1,0 +1,309 @@
+"""Spoken commands between takes: "yes", "next", "again"; "stop" and "pause" at any time (Trolli, Dec 16).
+
+Offline: Vosk (Kaldi) with a small English model, limited to these few words, fed 16 kHz mono from PipeWire
+(`pw-record`) or PulseAudio (`parec`). Nothing leaves the headset and no audio is stored.
+
+The recorder listens only while it waits for an answer; during a clip and while its own voice plays, words are
+ignored (its own "Say yes" must not start the take). Without Vosk, a model or a recorder program, `Listener.start`
+returns why, and the recorder falls back to its other start modes.
+"""
+import json
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lang  # noqa: E402
+
+WORDS = ("yes", "next", "again", "stop", "pause")
+ANYTIME = ("stop", "pause")     # heard at any moment, also during a take and while our voice plays
+RATE = 16000
+ECHO_S = 0.3        # after our own speech ends, ignore this long (B6: "yes" 1 s after the prompt was missed)
+
+
+def default_model(code=None):
+    """vosk-model/ (English) or vosk-model-<lang>/ next to this file for the app's language (lang.py)."""
+    if os.environ.get("HANDREC_VOSK_MODEL"):
+        return os.environ["HANDREC_VOSK_MODEL"]
+    here = os.path.dirname(os.path.abspath(__file__))
+    code = code or lang.current()
+    return os.path.join(here, "vosk-model" if code == "en" else f"vosk-model-{code}")
+
+
+def spoken_words(words=WORDS, code=None):
+    """What a person says for these command words in the app's language ("yes" -> "ja")."""
+    table = lang.command_words(code)
+    return tuple(w for w, cmd in table.items() if cmd in words)
+
+
+def mic_command():
+    if shutil.which("pw-record"):
+        return ["pw-record", "--rate", str(RATE), "--channels", "1", "--format", "s16", "-"]
+    if shutil.which("parec"):
+        return ["parec", "--rate", str(RATE), "--channels", "1", "--format", "s16le", "--raw"]
+    return None
+
+
+def _use_pylib():
+    """The kit's own arm64 copy of Vosk, only on an arm64 machine (the Frame); on the PC a pip-installed one."""
+    import platform
+    lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pylib")
+    if platform.machine() in ("aarch64", "arm64") and os.path.isdir(lib) and lib not in sys.path:
+        sys.path.insert(0, lib)
+
+
+def pick(text, words=WORDS, code=None):
+    """The (English) command word in a recognised phrase, or None ("[unk]" and anything else is ignored). German
+    words count in German runs ("weiter" -> "next")."""
+    table = lang.command_words(code)
+    for w in (text or "").lower().split():
+        cmd = table.get(w, w if (code or lang.current()) == "en" else None)
+        if cmd in words:
+            return cmd
+    return None
+
+
+class Listener:
+    def __init__(self, model_dir=None, words=WORDS, recognizer=None, audio=None):
+        """`recognizer` (accept(bytes) -> final text or None) and `audio` (file-like with read(n)) are for tests."""
+        self.model_dir, self.words = model_dir or default_model(), tuple(words)
+        self.rec, self.audio, self.proc = recognizer, audio, None
+        self.heard = queue.Queue()
+        self.open = False           # listening for an answer right now
+        self.quiet_until = 0.0
+        self.stop_ev = threading.Event()
+        self.reset = None           # drops a half-heard phrase (our own prompt) from the recognizer
+        self.on_stop = None         # "stop" works at any time, also during a take (B4: it did nothing)
+        self.on_pause = None        # "pause": cut the take, rest, redo it after "yes" (Trolli, Dec 16)
+        self.on_next = None         # set during the brief/practice only: "next" skips them (Trolli, Dec 17)
+        self.guard_until = 0.0      # our own sentence says "stop"/"pause" (the brief): those don't count meanwhile
+        self.guard_words = set()
+        self.was_deaf = True
+        self.was_guarded = False
+
+    def start(self):
+        """None when listening, else the reason it can't. HANDREC_HEAR_FIFO=<path>: words written there count as
+        heard, one per line (desk checks: the Frame's own speaker can't be heard by its microphone)."""
+        fifo = os.environ.get("HANDREC_HEAR_FIFO")
+        if fifo:
+            if not os.path.exists(fifo):
+                os.mkfifo(fifo)
+            threading.Thread(target=self._fifo, args=(fifo,), daemon=True).start()
+            if self.rec is None and self.audio is None:
+                return None                 # words only from the FIFO
+        if self.rec is None:
+            _use_pylib()
+            try:
+                import vosk
+            except ImportError:
+                return "vosk is not installed"
+            if not os.path.isdir(self.model_dir):
+                return f"no speech model in {self.model_dir}"
+            vosk.SetLogLevel(-1)
+            kr = vosk.KaldiRecognizer(vosk.Model(self.model_dir), RATE,
+                                      json.dumps(list(spoken_words(self.words)) + ["[unk]"]))
+
+            def accept(data):
+                """(final text or None, partial text): "stop" also counts from a partial result, so it is heard
+                while our own voice keeps the phrase from ending."""
+                if kr.AcceptWaveform(data):
+                    return json.loads(kr.Result()).get("text", ""), ""
+                return None, json.loads(kr.PartialResult()).get("partial", "")
+            self.rec = accept
+            self.reset = kr.Reset
+        if self.audio is None:
+            cmd = mic_command()
+            if cmd is None:
+                return "no pw-record or parec"
+            try:
+                self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            except OSError as e:
+                return f"microphone: {e}"
+            self.audio = self.proc.stdout
+        if self.audio is not None or self.rec is not None:
+            threading.Thread(target=self._run, daemon=True).start()
+        return None
+
+    def inject(self, w, how="injected"):
+        """A word as if heard: "stop"/"pause" call back at once, the others count while asking."""
+        toks = (w or "").strip().lower().split()
+        w = None
+        if len(toks) == 1:      # one word, as before; "weiter" in German; the desk FIFO also takes the English word
+            w = pick(toks[0], self.words) or (toks[0] if toks[0] in self.words else None)
+        if w is None:
+            return
+        print(f"heard: {w} ({how})", file=sys.stderr, flush=True)
+        cb = self.callbacks().get(w)
+        if cb:
+            cb()
+        elif self.open:
+            self.heard.put(w)
+
+    def _fifo(self, path):
+        while not self.stop_ev.is_set():
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+            except OSError:
+                return
+            with os.fdopen(fd) as f:
+                while not self.stop_ev.is_set():
+                    line = f.readline()
+                    if line:
+                        self.inject(line)
+                    else:
+                        time.sleep(0.1)
+
+    def _run(self):
+        while not self.stop_ev.is_set():
+            data = self.audio.read(4000)
+            if not data:
+                break
+            deaf = time.monotonic() < self.quiet_until
+            if not deaf and self.was_deaf and self.reset:   # "Ready? Say yes" was heard as "yes" (PC test)
+                self.reset()
+            self.was_deaf = deaf
+            guarded = time.monotonic() < self.guard_until
+            if not guarded and self.was_guarded and self.reset:  # our "say stop or pause" must not linger
+                self.reset()
+            self.was_guarded = guarded
+            out = self.rec(data)
+            final, partial = out if isinstance(out, tuple) else (out, "")
+            # "stop" and "pause" count at any time, even while our voice plays (B5: ignored for 10 s), except
+            # while our own sentence names them (guard). Other words only from a finished phrase, while asking.
+            # Only a CLEAR word counts (Alex's run, Dec 16: false stops; the PC repro showed Vosk partials flash
+            # "stop" for "Hello there." and "[unk] stop" for "Ready? Say yes."): a finished phrase that is just the
+            # word, or a partial that has been just the word for PARTIAL_RUN chunks in a row.
+            hit = self.clear_word(final, partial)
+            if guarded and hit in self.guard_words:
+                hit = None
+            cb = self.callbacks().get(hit)
+            if cb:
+                self.run_n = -10 ** 6   # the same word still in the partials is the same "stop": once
+                cb()
+                if self.reset:
+                    self.reset()
+                continue
+            w = pick(final, self.words) if final else None
+            if w and w not in self.anytime() and self.open and not deaf:
+                self.heard.put(w)
+
+    def callbacks(self):
+        cb = {"stop": self.on_stop, "pause": self.on_pause}
+        if self.on_next:
+            cb["next"] = self.on_next
+        return cb
+
+    def anytime(self):
+        return ANYTIME + (("next",) if self.on_next else ())
+
+    PARTIAL_RUN = 4     # chunks of 0.125 s: a partial that says only "stop" for half a second
+
+    def clear_word(self, final, partial):
+        """"stop"/"pause" when it was said on its own, else None (see _run)."""
+        table = lang.command_words()
+
+        def canon(t):        # "stopp" -> "stop" in a German run; other words stay as they are
+            return table.get(t, t) if lang.current() != "en" else t
+        def alone(text):
+            toks = [canon(t) for t in (text or "").lower().split()]
+            real = [t for t in toks if t != "[unk]"]
+            if real and all(t == real[0] for t in real) and real[0] in self.anytime() and len(toks) - len(real) == 0:
+                return real[0]
+            return None
+        if final is not None:
+            self.run_word, self.run_n = None, 0
+            return alone(final)
+        w = alone(partial)
+        if w and w == getattr(self, "run_word", None):
+            self.run_n += 1
+        else:
+            self.run_word, self.run_n = w, 1 if w else 0
+        return w if w and self.run_n >= self.PARTIAL_RUN else None
+
+    def speaking(self, on, guard=False):
+        """Our own voice plays (on) or just ended (off): no words count meanwhile. guard: the any-time words the
+        sentence itself says (True = all of them), which don't count until it has ended. Per word since Dec 17: the
+        brief said "beep means next", and the old all-words guard ignored the person's "next" for the whole brief."""
+        self.quiet_until = float("inf") if on else time.monotonic() + ECHO_S
+        if guard or self.guard_until == float("inf"):
+            if on:
+                self.guard_words = set(ANYTIME + ("next",)) if guard is True else set(guard)
+            self.guard_until = float("inf") if on else time.monotonic() + ECHO_S
+
+    def ask(self):
+        """Start listening for an answer; earlier words are dropped."""
+        while not self.heard.empty():
+            self.heard.get_nowait()
+        self.open = True
+
+    def wait(self, timeout):
+        """The next command word, or None after `timeout` seconds."""
+        try:
+            return self.heard.get(timeout=timeout)
+        except queue.Empty:
+            return None
+        finally:
+            pass
+
+    def close_ask(self):
+        self.open = False
+
+    def stop(self):
+        self.stop_ev.set()
+        if self.proc:
+            self.proc.terminate()
+
+
+def _vosk(model_dir, rate, words=WORDS):
+    _use_pylib()
+    import vosk
+    vosk.SetLogLevel(-1)
+    return vosk.KaldiRecognizer(vosk.Model(model_dir), rate, json.dumps(list(spoken_words(words)) + ["[unk]"]))
+
+
+def main(argv=None):
+    """check FILE.wav ...   : the command word heard in each WAV (16-bit mono, any rate), for the PC test
+       listen [SECONDS]      : print words heard from the microphone (headset check, default 30 s)"""
+    import argparse
+    import wave
+    ap = argparse.ArgumentParser(description=main.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("what", choices=("check", "listen"))
+    ap.add_argument("args", nargs="*")
+    ap.add_argument("--model", default=default_model())
+    a = ap.parse_args(argv)
+    if a.what == "check":
+        for path in a.args:
+            w = wave.open(path)
+            kr = _vosk(a.model, w.getframerate())
+            data = w.readframes(w.getnframes())
+            if w.getnchannels() != 1 or w.getsampwidth() != 2:
+                print(f"{path}: needs 16-bit mono")
+                continue
+            t0 = time.time()
+            for k in range(0, len(data), 8000):
+                kr.AcceptWaveform(data[k:k + 8000])
+            text = json.loads(kr.FinalResult()).get("text", "")
+            print(f"{os.path.basename(path)}\t{pick(text) or '-'}\t({text!r}, {time.time() - t0:.2f} s)")
+        return 0
+    lis = Listener(a.model)
+    why = lis.start()
+    if why:
+        print("can't listen:", why)
+        return 1
+    lis.ask()
+    end = time.time() + float(a.args[0] if a.args else 30)
+    print("say: " + ", ".join(spoken_words()))
+    while time.time() < end:
+        w = lis.wait(0.5)
+        if w:
+            print(time.strftime("%H:%M:%S"), w, flush=True)
+    lis.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

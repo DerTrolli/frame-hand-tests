@@ -1,0 +1,5 @@
+Passive fingertip recording, 14 Dec 2026 12:44-12:46 CET, after the user's headset reboot. touchd service off; driver.txt touch = right only during the recordings (always restored to off). One `touchd --list` (beta2) per recording, for the panel transforms; XRService logged 0 "Buffer is older" lines since 12:44.
+Format: right hand from /dev/shm/fht-touch-tips, struct '<dII3f3fff' at offset 8+48, every 200 ms; columns = seconds, flags, tip (raw space), dir. raw_to_standing in the header (y +1.090 / +1.083).
+tiprec1.txt: finger held on the Room View button (about 36 s; the user only moved after "switch", so all of it is Room View). tiprec2.txt: finger held on the Steam button (18 s).
+Both buttons are on valve.steam.gamepadui.bar (Absolute, Standing, m scale 0.369).
+Fingertip relative to that bar's plane and centre (own calc): Room View depth 0.0 cm, x +7.6 cm, y +0.8 cm. Steam button depth +3.3 cm, x -28.8 cm, y -1.4 cm (beyond the bar's +-18.5 cm half-width; the Steam button may be on another overlay, or the bar's real size differs). Tip jitter while held: about +-3 mm.

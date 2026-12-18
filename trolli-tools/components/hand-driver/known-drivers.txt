@@ -1,0 +1,6 @@
+# Known driver_fht.so builds: "sha256  label". A hash shorter than 64 characters (8 or more) matches by prefix.
+# A label ending in "(original)" is an UmeFrame build we may keep as the backup to restore; any other label is
+# one of our own builds. A driver that matches nothing here is refused (override: TT_FORCE_DRIVER=1).
+f54b49e5  UmeFrame 1.1.4 (original)  # TODO: replace the prefix with the full sha256 (run: sha256sum driver_fht.so on an untouched UmeFrame 1.1.4)
+a9e81c0ea3cd37cef4bc0933a3d32da8c252f9b54c576b6e493c834e6dcf9fda  Trolli hand driver 1.1.4-gaze76ba8ac-touch2082912 (our build)
+662488d752172d30dd2a914873d412d5c2170537ca552755061892ea526258bf  Trolli gaze-only driver, gaze 0.6.0 (our build)

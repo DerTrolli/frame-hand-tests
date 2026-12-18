@@ -1,0 +1,505 @@
+#!/usr/bin/env bash
+# Trolli Tools: one menu to install, update and remove the Steam Frame tools.
+#
+# Usage:
+#   trolli-tools                   open the menu
+#   trolli-tools list [--long]     show every tool and its status (--long: full build versions)
+#   trolli-tools install ID...     install (or update) tools
+#   trolli-tools install ID --from FILE.tar.gz   install one tool from a tarball built elsewhere
+#   trolli-tools update [ID...]    update tools (default: every installed tool)
+#   trolli-tools uninstall ID...   remove tools
+#   trolli-tools try ID [TIME]     switch a tool on for a while, then off by itself
+#                                  (gaze: minutes, default 10; touch: seconds, default 30)
+#   trolli-tools stop ID           end a trial early
+#   trolli-tools mode [MODE]       show or set the input mode: hand, gaze, touch, gaze+touch
+#                                  (same as --set MODE; needs the Trolli Tools tab or Gaze select)
+#   trolli-tools self-update       refresh Trolli Tools itself
+#   trolli-tools --version
+# Options: -y / --yes  do not ask before changing things (for scripts and SSH).
+#
+# Each tool lives in components/<id>/ with component.conf and its own install.sh,
+# uninstall.sh and optional status.sh / latest.sh. The hub only downloads, checks
+# and keeps track; each tool's own installer does the real work.
+#
+# component.conf keys: order, name, description, needs (one line shown as "Needs: ..."),
+# status (stable|beta|soon), available, requires (other tools), needs_umeframe (yes: stop
+# before changing anything when UmeFrame is missing), version, payload, sha256, after_install.
+#
+# Environment: TT_HOME (default ~/.local/share/trolli-tools), TT_REPO, TT_REF,
+#   TT_SUBDIR (folder in the repo, default trolli-tools), TT_TOKEN (optional GitHub token
+#   for rate limits), TT_API, TT_NO_SELF_UPDATE=1, TT_FORCE_DRIVER=1 (replace an UmeFrame
+#   driver this build does not know), TT_ROOT (where components/ lives; default: next to this script).
+
+set -u
+export LC_ALL=C
+
+TT_HOME="${TT_HOME:-$HOME/.local/share/trolli-tools}"
+TT_REPO="${TT_REPO:-DerTrolli/frame-hand-tests}"
+TT_REF="${TT_REF:-main}"
+TT_SUBDIR="${TT_SUBDIR:-trolli-tools}"
+TT_API="${TT_API:-https://api.github.com}"
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+TT_ROOT="${TT_ROOT:-$(dirname "$SELF")}"
+STATE="$TT_HOME/state"
+LOG="$TT_HOME/trolli-tools.log"
+YES=0
+LONG=0
+OFFLINE_FLAG="${TMPDIR:-/tmp}/.trolli-tools-offline.$$"
+
+# One terminal style for everything (lib/style.sh): ACCENT for problems and questions, GREEN for done, no red.
+TT_TAG=trolli-tools
+# shellcheck source=lib/style.sh
+. "$(dirname "$SELF")/lib/style.sh" 2>/dev/null || { echo "[trolli-tools] Problem: lib/style.sh is missing; reinstall Trolli Tools." >&2; exit 1; }
+B=$TT_B; D=$TT_D; G=$TT_G; Y=$TT_A; N=$TT_N
+
+say()  { tt_say "$@"; }
+info() { tt_info "$@"; }
+# warn: something went wrong, the action did not happen (prints "Problem:"); does not exit.
+warn() { printf '%s[%s]%s %s%sProblem:%s %s\n' "$TT_B" "$TT_TAG" "$TT_N" "$TT_B" "$TT_A" "$TT_N" "$*" >&2; }
+die()  { tt_die "$@"; }
+log()  { mkdir -p "$TT_HOME" && printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG"; }
+
+# Menu input comes from the terminal, so `curl ... | bash` works too.
+ask() {  # ask PROMPT -> REPLY
+  REPLY=""
+  tt_ask "$1"
+  if [ -z "${TT_STDIN:-}" ] && { : </dev/tty; } 2>/dev/null; then read -r REPLY </dev/tty || return 1
+  else read -r REPLY || return 1; fi
+}
+confirm() {
+  [ "$YES" = 1 ] && return 0
+  ask "$1 [y/N] " || return 1
+  case "$REPLY" in y|Y|yes|Yes) return 0 ;; *) return 1 ;; esac
+}
+
+# ---- component metadata ---------------------------------------------------
+conf_get() {  # conf_get ID KEY -> value (key=value lines, never sourced)
+  local f="$TT_ROOT/components/$1/component.conf"
+  [ -f "$f" ] || return 1
+  sed -n "s/^$2=//p" "$f" | head -n1
+}
+valid_id() { case "$1" in ''|*[!a-z0-9-]*) return 1 ;; esac; [ -f "$TT_ROOT/components/$1/component.conf" ]; }
+all_ids() {
+  local d id
+  for d in "$TT_ROOT"/components/*/; do
+    id="$(basename "$d")"
+    [ -f "$d/component.conf" ] || continue
+    printf '%s %s\n' "$(conf_get "$id" order || echo 99)" "$id"
+  done | sort -n | cut -d' ' -f2
+}
+available() { [ "$(conf_get "$1" available)" = yes ]; }
+# Name for menus: "Gaze select (beta)" when component.conf says status=beta.
+dname() { local n s; n="$(conf_get "$1" name)"; s="$(conf_get "$1" status)"; [ "$s" = beta ] && n="$n (beta)"; printf '%s' "$n"; }
+# Short version for display: "1.1.4" for "1.1.4-gaze76ba8ac-touch2082912" (full with list --long).
+shortver() { if [ "$LONG" = 1 ]; then printf '%s' "$1"; else printf '%s' "${1%%-*}"; fi; }
+# When the update check failed, the next menu or list says so once.
+offline_note() { [ -e "$OFFLINE_FLAG" ] || return 0; rm -f "$OFFLINE_FLAG"; tt_dim "offline: showing installed versions only"; }
+
+# Prints the installed version, or nothing. status.sh wins over the hub's record,
+# so tools installed before Trolli Tools (or removed by hand) show correctly.
+installed_version() {
+  local id="$1" s="$TT_ROOT/components/$1/status.sh" out
+  if [ -f "$s" ]; then
+    out="$(TT_STATE="$STATE/$id" bash "$s" 2>/dev/null </dev/null | head -n1)"
+    case "$out" in "installed "*) printf '%s' "${out#installed }"; return 0 ;; *) return 1 ;; esac
+  fi
+  [ -s "$STATE/$id/version" ] && head -n1 "$STATE/$id/version"
+}
+# An older install made by hand, which installing takes over ("found <note>" from status.sh).
+found_note() {
+  local s="$TT_ROOT/components/$1/status.sh" out
+  [ -f "$s" ] || return 1
+  out="$(TT_STATE="$STATE/$1" bash "$s" 2>/dev/null </dev/null | head -n1)"
+  case "$out" in "found "*) printf '%s' "${out#found }" ;; *) return 1 ;; esac
+}
+# Newest version: latest.sh if the tool has one (asks GitHub), else component.conf.
+latest_version() {
+  local id="$1" l="$TT_ROOT/components/$1/latest.sh" out
+  # A tool built elsewhere (install --from) has no newer version to offer once installed.
+  if [ "$(conf_get "$id" payload_from)" = local ] && installed_version "$id"; then return 0; fi
+  if [ -f "$l" ]; then
+    out="$(TT_TOKEN="${TT_TOKEN:-}" timeout 15 bash "$l" 2>/dev/null </dev/null | head -n1)"
+    [ -n "$out" ] || : >"$OFFLINE_FLAG"
+    printf '%s' "$out"
+  else conf_get "$id" version; fi
+}
+installed_ids() {
+  local id
+  for id in $(all_ids); do installed_version "$id" >/dev/null && printf '%s\n' "$id"; done
+}
+
+status_line() {  # status_line ID -> human status
+  local id="$1" cur new found cs ns
+  if ! available "$id"; then printf '%scoming soon%s' "$D" "$N"; return; fi
+  cur="$(installed_version "$id")" || cur=""
+  new="$(latest_version "$id")"
+  cs="$(shortver "$cur")"; ns="$(shortver "$new")"
+  [ "$cs" != "$ns" ] || [ "$cur" = "$new" ] || [ -z "$cur" ] || [ -z "$new" ] || { cs="$cur"; ns="$new"; }
+  if [ -z "$cur" ] && found="$(found_note "$id")"; then printf '%s%s, install %s to take it over%s' "$Y" "$found" "$ns" "$N"
+  elif [ -z "$cur" ]; then printf 'not installed%s' "${new:+ ${D}($ns available)$N}"
+  elif [ -n "$new" ] && [ "$new" != "$cur" ]; then printf '%sinstalled %s, update %s available%s' "$Y" "$cs" "$ns" "$N"
+  else printf '%sinstalled %s%s' "$G" "$cs" "$N"; fi
+}
+
+# ---- downloads ------------------------------------------------------------
+fetch() {  # fetch URL FILE
+  local h=()
+  case "$1" in "$TT_API"/*|https://github.com/*|https://api.github.com/*|https://raw.githubusercontent.com/*|https://codeload.github.com/*)
+    [ -n "${TT_TOKEN:-}" ] && h=(-H "Authorization: Bearer $TT_TOKEN") ;;
+  esac
+  case "$1" in
+    */contents/*) h+=(-H "Accept: application/vnd.github.raw") ;;
+    */commits/*) h+=(-H "Accept: application/vnd.github.sha" -H "Cache-Control: no-cache") ;;
+  esac
+  case "$1" in https://*|file://*) ;; *) warn "refusing non-https URL: $1"; return 1 ;; esac
+  curl -fsSL --retry 3 --connect-timeout 15 "${h[@]}" "$1" -o "$2"
+}
+
+# Downloads, checks and unpacks a tool's payload (if it has one) into $1.
+get_payload() {
+  local id="$2" dir="$1" url sum got
+  url="$(conf_get "$id" payload)"
+  sum="$(conf_get "$id" sha256)"
+  if [ -n "${TT_FROM:-}" ]; then
+    # A tarball built elsewhere (install ID --from FILE): checked against component.conf's
+    # sha256 when it names one, and always against the SHA256SUMS inside.
+    [ -f "$TT_FROM" ] || { warn "no such file: $TT_FROM"; return 1; }
+    cp "$TT_FROM" "$dir/payload.tar.gz"
+    if [ -n "$sum" ]; then url=local; else sum="$(sha256sum "$dir/payload.tar.gz" | cut -d' ' -f1)"; NEED_SUMS=1; info "using $TT_FROM (sha256 $sum)"; fi
+  elif [ "$(conf_get "$id" payload_from)" = local ]; then
+    warn "$(conf_get "$id" name) is built on the PC: trolli-tools install $id --from FILE.tar.gz"; return 1
+  fi
+  [ -n "$url" ] || [ -n "${TT_FROM:-}" ] || return 0
+  [ -n "$sum" ] || { warn "$id: component.conf has a payload but no sha256"; return 1; }
+  case "${TT_FROM:+from}$url" in
+    from*) ;;
+    https://*|file://*)
+      info "downloading $(conf_get "$id" name)..."
+      fetch "$url" "$dir/payload.tar.gz" || { warn "$id: download failed: $url"; return 1; } ;;
+    /*|*..*) warn "$id: bad payload path: $url"; return 1 ;;
+    *) cp "$TT_ROOT/$url" "$dir/payload.tar.gz" 2>/dev/null || { warn "$id: $url is missing from Trolli Tools"; return 1; } ;;
+  esac
+  got="$(sha256sum "$dir/payload.tar.gz" | cut -d' ' -f1)"
+  [ "$got" = "$sum" ] || { warn "$id: checksum mismatch (got $got): download damaged or tampered"; return 1; }
+  mkdir -p "$dir/payload"
+  tar -xzf "$dir/payload.tar.gz" -C "$dir/payload" --no-same-owner || { warn "$id: could not unpack"; return 1; }
+  # A tarball with one top folder (gaze-0.5.0/...) is used from inside it.
+  local top=("$dir"/payload/*)
+  if [ ${#top[@]} -eq 1 ] && [ -d "${top[0]}" ]; then mv "${top[0]}" "$dir/payload.d" && rmdir "$dir/payload" && mv "$dir/payload.d" "$dir/payload"; fi
+  if [ -f "$dir/payload/SHA256SUMS" ]; then
+    (cd "$dir/payload" && sha256sum --quiet -c SHA256SUMS) || { warn "$id: file checksums failed"; return 1; }
+  elif [ -n "${NEED_SUMS:-}" ]; then warn "$id: $TT_FROM has no SHA256SUMS inside"; return 1; fi
+}
+
+# ---- actions --------------------------------------------------------------
+run_adapter() {  # run_adapter ID SCRIPT TMPDIR [args]
+  local id="$1" script="$TT_ROOT/components/$1/$2" tmp="$3"; shift 3
+  [ -f "$script" ] || { warn "$id has no $2"; return 1; }
+  mkdir -p "$STATE/$id"
+  TT_STATE="$STATE/$id" TT_PAYLOAD="$tmp/payload" TT_VERSION="$(latest_version "$id")" \
+    TT_INSTALLED="$(installed_ids | tr '\n' ' ')" TT_TOKEN="${TT_TOKEN:-}" TT_YES="$YES" \
+    bash -c 'cd / && exec bash "$@"' bash "$script" "$@"
+}
+
+# up_to_date ID: installed and at the newest version.
+up_to_date() {
+  local cur new
+  cur="$(installed_version "$1")" || return 1
+  new="$(latest_version "$1")"
+  [ -z "$new" ] || [ "$new" = "$cur" ]
+}
+
+# UmeFrame preflight: tools with needs_umeframe=yes in component.conf stop here, before changing anything.
+# The lookup is the hand driver's own fast one (UmeFrame's known folder first); it never crawls Steam.
+umeframe_present() { ( . "$TT_ROOT/components/hand-driver/lib.sh" && find_driver ) >/dev/null 2>&1; }
+umeframe_preflight() {  # umeframe_preflight ID -> 0 when fine, else explains and returns 1
+  [ "$(conf_get "$1" needs_umeframe)" = yes ] || return 0
+  umeframe_present && return 0
+  warn "$(conf_get "$1" name) needs UmeFrame, and UmeFrame is not installed yet. Nothing was changed."
+  say "  UmeFrame is the open-source hand tracking for the Steam Frame, made by Minty and Lumince."
+  say "  Get it here: https://github.com/Minty245/UmeFrame"
+  say "  Then run trolli-tools again."
+  return 1
+}
+
+# do_install ID [force]: installs or updates ID. Without force, a tool that is
+# already up to date is left alone. What it needs is installed or updated first,
+# so a shared part (the hand driver) is never replaced by a tool's own installer.
+do_install() {
+  local id="$1" force="${2:-}" name req r tmp rc ver
+  valid_id "$id" || { warn "unknown tool: $id (try: trolli-tools list)"; return 1; }
+  name="$(conf_get "$id" name)"
+  available "$id" || { warn "$name is not ready yet."; return 1; }
+  umeframe_preflight "$id" || return 1
+  for r in $(conf_get "$id" requires | tr ',' ' '); do
+    if ! installed_version "$r" >/dev/null; then info "$name needs $(conf_get "$r" name) first."; TT_FROM='' do_install "$r" || return 1
+    elif ! up_to_date "$r"; then info "$name needs the newest $(conf_get "$r" name) first."; TT_FROM='' do_install "$r" || return 1; fi
+  done
+  if [ -z "$force" ] && up_to_date "$id"; then info "$name is up to date ($(installed_version "$id"))."; return 0; fi
+  tmp="$(mktemp -d)"
+  get_payload "$tmp" "$id" || { rm -rf "$tmp"; return 1; }
+  info "installing $name..."
+  log "install $id start"
+  run_adapter "$id" install.sh "$tmp"; rc=$?
+  # The version is what was installed: the payload's VERSION (first word), else component.conf.
+  ver=""
+  [ -f "$tmp/payload/VERSION" ] && ver="$(head -n1 "$tmp/payload/VERSION" | cut -d' ' -f1)"
+  rm -rf "$tmp"
+  if [ "$rc" -ne 0 ]; then log "install $id failed rc=$rc"; warn "$name: install failed (exit $rc). Details above; log: $LOG"; return 1; fi
+  [ -n "$ver" ] || ver="$(latest_version "$id")"
+  [ -n "$ver" ] && printf '%s\n' "$ver" >"$STATE/$id/version"
+  log "install $id ok ${ver:-}"
+  tt_ok "$name installed${ver:+ ($ver)}."
+  req="$(conf_get "$id" after_install)"
+  [ -n "$req" ] && say "  $req"
+  return 0
+}
+
+# After a tool that needed the hand driver is gone: when nothing installed needs the driver any
+# more, remove it too (puts UmeFrame's original back). $1 = removed tool, $2 = ask (menu) or empty.
+offer_driver_removal() {
+  local gone="$1" mode="${2:-}" other
+  case ",$(conf_get "$gone" requires)," in *",hand-driver,"*) ;; *) return 0 ;; esac
+  installed_version hand-driver >/dev/null || return 0
+  for other in $(installed_ids); do
+    case ",$(conf_get "$other" requires)," in *",hand-driver,"*) return 0 ;; esac
+  done
+  if [ "$YES" = 1 ] || { [ "$mode" = ask ] && confirm "Nothing needs the Hand driver any more. Remove it and put your original UmeFrame driver back?"; }; then
+    do_uninstall hand-driver
+  else
+    tt_dim "The Hand driver is no longer needed. To put your original UmeFrame driver back: trolli-tools uninstall hand-driver"
+  fi
+}
+
+do_uninstall() {
+  local id="$1" mode="${2:-}" name other tmp rc
+  valid_id "$id" || { warn "unknown tool: $id"; return 1; }
+  name="$(conf_get "$id" name)"
+  installed_version "$id" >/dev/null || { info "$name is not installed."; return 0; }
+  for other in $(installed_ids); do
+    case ",$(conf_get "$other" requires)," in *",$id,"*)
+      warn "$(dname "$other") needs $name. Remove that first."; return 1 ;;
+    esac
+  done
+  tmp="$(mktemp -d)"
+  info "removing $name..."
+  log "uninstall $id start"
+  run_adapter "$id" uninstall.sh "$tmp"; rc=$?
+  rm -rf "$tmp"
+  if [ "$rc" -ne 0 ]; then log "uninstall $id failed rc=$rc"; warn "$name: removal failed (exit $rc)."; return 1; fi
+  rm -rf "${STATE:?}/$id"
+  log "uninstall $id ok"
+  tt_ok "$name removed."
+  offer_driver_removal "$id" "$mode"
+}
+
+do_update() {
+  local ids=("$@") id rc=0 first=() rest=()
+  [ ${#ids[@]} -gt 0 ] || mapfile -t ids < <(installed_ids)
+  [ ${#ids[@]} -gt 0 ] || { info "Nothing installed yet."; return 0; }
+  # Parts other tools need (the hand driver) go first.
+  for id in "${ids[@]}"; do
+    if all_ids | { while read -r o; do case ",$(conf_get "$o" requires)," in *",$id,"*) exit 0 ;; esac; done; exit 1; }
+    then first+=("$id"); else rest+=("$id"); fi
+  done
+  for id in "${first[@]+"${first[@]}"}" "${rest[@]+"${rest[@]}"}"; do
+    valid_id "$id" || { warn "unknown tool: $id"; rc=1; continue; }
+    installed_version "$id" >/dev/null || { info "$(conf_get "$id" name) is not installed."; continue; }
+    do_install "$id" || rc=1
+  done
+  return $rc
+}
+
+# Downloads the hub folder of $TT_REPO at commit $2 into $1.
+download_hub() {
+  local dest="$1" ref="$2" tmp
+  tmp="$(mktemp -d)"
+  if ! fetch "$TT_API/repos/$TT_REPO/tarball/$ref" "$tmp/repo.tar.gz" 2>/dev/null; then rm -rf "$tmp"; return 1; fi
+  mkdir -p "$tmp/x"
+  if ! tar -xzf "$tmp/repo.tar.gz" -C "$tmp/x" --strip-components=1 --no-same-owner 2>/dev/null \
+     || [ ! -f "$tmp/x/$TT_SUBDIR/trolli-tools" ] || ! bash -n "$tmp/x/$TT_SUBDIR/trolli-tools" 2>/dev/null; then
+    rm -rf "$tmp"; return 1
+  fi
+  rm -rf "$dest" && mv "$tmp/x/$TT_SUBDIR" "$dest"
+  rm -rf "$tmp"
+}
+
+# Update check on start: one small request for the newest commit; the hub is
+# downloaded only when that changed. Returns 0 when the hub was replaced.
+self_update() {
+  local sha old tmp new
+  [ -f "$TT_HOME/hub/trolli-tools" ] && [ "$SELF" = "$(readlink -f "$TT_HOME/hub/trolli-tools")" ] || return 1
+  tmp="$(mktemp -d)"
+  # GitHub answers with max-age=60; the query string keeps a cached answer from hiding a new commit.
+  if ! fetch "$TT_API/repos/$TT_REPO/commits/$TT_REF?t=$(date +%s)" "$tmp/c.json" 2>/dev/null; then rm -rf "$tmp"; return 1; fi
+  sha="$(head -c 40 "$tmp/c.json")"; case "$sha" in *[!0-9a-f]*) sha= ;; esac
+  old="$(cat "$TT_HOME/hub-commit" 2>/dev/null)"
+  if [ -z "$sha" ] || [ "$sha" = "$old" ]; then rm -rf "$tmp"; return 1; fi
+  rm -rf "$tmp"
+  # Staged next to the hub (/tmp is another filesystem on SteamOS, so a move from there is a copy that an
+  # interrupt can leave half done); the swap below is two renames, and the commit is noted only after it.
+  local stage="$TT_HOME/hub.new"
+  if ! download_hub "$stage" "$sha"; then rm -rf "$stage"; return 1; fi
+  if diff -rq "$stage" "$TT_HOME/hub" >/dev/null 2>&1; then
+    rm -rf "$stage"; printf '%s\n' "$sha" >"$TT_HOME/hub-commit"; return 1
+  fi
+  new="$(cat "$stage/VERSION" 2>/dev/null)"
+  chmod +x "$stage/trolli-tools"
+  rm -rf "$TT_HOME/hub.old"
+  mv "$TT_HOME/hub" "$TT_HOME/hub.old" || { rm -rf "$stage"; return 1; }
+  if ! mv "$stage" "$TT_HOME/hub"; then mv "$TT_HOME/hub.old" "$TT_HOME/hub"; rm -rf "$stage"; return 1; fi
+  printf '%s\n' "$sha" >"$TT_HOME/hub-commit"
+  log "self-update to ${new:-?} ($sha)"
+  tt_ok "Trolli Tools updated${new:+ to $new}."
+  return 0
+}
+
+do_try() {  # do_try ID [MINUTES]
+  local id="$1"; shift
+  valid_id "$id" || { warn "unknown tool: $id"; return 1; }
+  [ -f "$TT_ROOT/components/$id/try.sh" ] || { warn "$(conf_get "$id" name) has no trial mode."; return 1; }
+  installed_version "$id" >/dev/null || { warn "$(conf_get "$id" name) is not installed."; return 1; }
+  log "try $id $*"
+  TT_STATE="$STATE/$id" bash "$TT_ROOT/components/$id/try.sh" "$@"
+}
+do_stop() {
+  valid_id "$1" && [ -f "$TT_ROOT/components/$1/stop.sh" ] || { warn "nothing to stop for $1"; return 1; }
+  log "stop $1"
+  TT_STATE="$STATE/$1" bash "$TT_ROOT/components/$1/stop.sh"
+}
+
+# The input mode lives in the Trolli Tools tab (part of Gaze select); this forwards to it.
+TAB="$HOME/.local/share/trolli-tools/gaze/tab/trolli-tools"
+NEWTAB="$HOME/.local/share/trolli-tools/handrec/trolli-tab"
+do_mode() {
+  local f="${TROLLI_CONFIG:-$HOME/.config/trolli-tools}/mode"
+  if [ $# -eq 0 ]; then
+    if [ -s "$f" ]; then say "mode: $(head -n1 "$f")"; else say "mode: hand (never switched)"; fi
+    return 0
+  fi
+  case "$1" in hand|gaze|touch|gaze+touch) ;; *) warn "mode must be hand, gaze, touch or gaze+touch"; return 1 ;; esac
+  log "mode $1"
+  # The Trolli Tools tab (trolli-tab) has the switch; older installs have it in Gaze select's tab.
+  if [ -x "$NEWTAB" ]; then "$NEWTAB" mode "$1"
+  elif [ -x "$TAB" ]; then "$TAB" --set "$1"
+  else warn "Mode switching comes with the Trolli Tools tab: trolli-tools install trolli-tab"; return 1; fi
+}
+
+# ---- menu -----------------------------------------------------------------
+header() {
+  say ""
+  printf '%s%sTrolli Tools %s%s  %sfor Steam Frame%s\n' "$TT_B" "$TT_A" "$(cat "$TT_ROOT/VERSION" 2>/dev/null)" "$TT_N" "$TT_D" "$TT_N"
+  say ""
+}
+
+tool_menu() {
+  local id="$1" name cur
+  while :; do
+    name="$(conf_get "$id" name)"
+    header
+    say "${B}$(dname "$id")${N}  $(status_line "$id")"
+    say "  $(conf_get "$id" description)"
+    [ -z "$(conf_get "$id" needs)" ] || tt_dim "  Needs: $(conf_get "$id" needs)"
+    offline_note
+    say ""
+    if ! available "$id"; then ask "Press Enter to go back. " || return; return; fi
+    cur="$(installed_version "$id")" || cur=""
+    if [ -z "$cur" ]; then say "  i  Install"; else
+      if [ -f "$TT_ROOT/components/$id/try.sh" ]; then say "  t  $(conf_get "$id" try_label || true)"; say "  s  Stop the trial"; fi
+      say "  u  Update or reinstall"; say "  r  Remove"; fi
+    say "  b  Back"
+    ask "> " || return
+    case "$REPLY" in
+      i|I) [ -z "$cur" ] && confirm "Install $name?" && do_install "$id" ;;
+      u|U) [ -n "$cur" ] && confirm "Update $name?" && do_install "$id" force ;;
+      r|R) [ -n "$cur" ] && confirm "Remove $name?" && do_uninstall "$id" ask ;;
+      t|T) [ -n "$cur" ] && do_try "$id" ;;
+      s|S) [ -n "$cur" ] && do_stop "$id" ;;
+      b|B|q|Q|"") return ;;
+    esac
+    [ "$REPLY" = "" ] || { ask "Press Enter to continue. " || return; }
+  done
+}
+
+menu() {
+  local ids id i
+  while :; do
+    mapfile -t ids < <(all_ids)
+    header
+    i=1
+    for id in "${ids[@]}"; do
+      printf '  %s%d%s  %-24s %s\n' "$B" "$i" "$N" "$(dname "$id")" "$(status_line "$id")"
+      i=$((i + 1))
+    done
+    offline_note
+    say ""
+    say "  ${B}a${N}  Update everything installed     ${B}q${N}  Quit"
+    ask "Pick a tool by number: " || { say ""; return 0; }
+    case "$REPLY" in
+      q|Q) return 0 ;;
+      a|A) do_update; ask "Press Enter to continue. " || return 0 ;;
+      ''|*[!0-9]*) ;;
+      *) [ "$REPLY" -ge 1 ] && [ "$REPLY" -le ${#ids[@]} ] && tool_menu "${ids[$((REPLY - 1))]}" ;;
+    esac
+  done
+}
+
+list() {
+  local id
+  for id in $(all_ids); do printf '%-14s %-24s %s\n' "$id" "$(dname "$id")" "$(status_line "$id")"; done
+  offline_note
+}
+
+# ---- main -----------------------------------------------------------------
+main() {
+  local args=() a cmd
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -y|--yes) YES=1 ;;
+      --long) LONG=1 ;;
+      --from) [ $# -ge 2 ] || die "--from needs a file"
+              case "$2" in /*) TT_FROM="$2" ;; *) pwd -P >/dev/null 2>&1 || die "This shell's folder no longer exists (it was replaced). Run: cd ~ and try again, or give --from a full path."
+                               TT_FROM="$(readlink -f "$2")" ;; esac; shift ;;
+      *) args+=("$1") ;;
+    esac
+    shift
+  done
+  set -- "${args[@]+"${args[@]}"}"
+  # Work from a folder that is never replaced: a shell sitting inside a tool's folder
+  # (e.g. ~/.local/share/trolli-tools/handrec) must not affect an install of that tool.
+  cd "$HOME" 2>/dev/null || cd /
+  [ "$(id -u)" -ne 0 ] || [ "${TT_ALLOW_ROOT:-}" = 1 ] || die "Run Trolli Tools as your normal user (steamos), not with sudo."
+  command -v curl >/dev/null || die "curl is missing."
+  trap 'rm -f "$OFFLINE_FLAG"' EXIT
+  cmd="${1:-menu}"; [ $# -gt 0 ] && shift
+  case "$cmd" in
+    -h|--help|help) sed -n '2,/^$/p' "$SELF" | sed 's/^# \{0,1\}//'; return 0 ;;
+    --version|version) cat "$TT_ROOT/VERSION"; return 0 ;;
+    self-update) self_update || info "Trolli Tools is up to date."; return 0 ;;
+  esac
+  # Update check on every start: if the hub changed, run the new copy.
+  if [ "${TT_NO_SELF_UPDATE:-0}" != 1 ] && [ -z "${TT_UPDATED:-}" ] && self_update; then
+    # the options too (--from already resolved to a full path, since we are in $HOME now)
+    [ -n "${TT_FROM:-}" ] && args+=(--from "$TT_FROM")
+    [ "$YES" = 1 ] && args+=(--yes)
+    rm -f "$OFFLINE_FLAG"
+    TT_UPDATED=1 exec "$TT_HOME/hub/trolli-tools" "${args[@]+"${args[@]}"}"
+  fi
+  case "$cmd" in
+    menu) menu ;;
+    list|status) list ;;
+    install) [ $# -gt 0 ] || die "install needs a tool id (see: trolli-tools list)"
+             [ -z "${TT_FROM:-}" ] || [ $# -eq 1 ] || die "--from goes with exactly one tool"
+             [ -z "${TT_FROM:-}" ] || { do_install "$1" force; return; }
+             rc=0; for a in "$@"; do do_install "$a" || rc=1; done; return $rc ;;
+    update) do_update "$@" ;;
+    uninstall|remove) [ $# -gt 0 ] || die "uninstall needs a tool id"
+             rc=0; for a in "$@"; do do_uninstall "$a" || rc=1; done; return $rc ;;
+    try) [ $# -ge 1 ] || die "try needs a tool id"; do_try "$@" ;;
+    mode|--set) do_mode "$@" ;;
+    stop) [ $# -eq 1 ] || die "stop needs a tool id"; do_stop "$1" ;;
+    *) die "unknown command: $cmd (try --help)" ;;
+  esac
+}
+
+main "$@"

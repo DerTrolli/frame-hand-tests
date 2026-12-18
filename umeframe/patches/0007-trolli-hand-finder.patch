@@ -1,0 +1,1732 @@
+From cf3c8931d28683ce39879a70fe9125a77b443f34 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 20:21:08 +0000
+Subject: [PATCH] 0007: Trolli hand finder next to the palm detector
+ (off/shadow/assist, time windows)
+
+---
+ CMakeLists.txt                               |  19 +-
+ config/handtracking.example.conf             |  25 ++
+ src/backends/finder/finder_core.h            | 242 +++++++++++++++
+ src/backends/finder/trolli_finder.cpp        | 303 +++++++++++++++++++
+ src/backends/finder/trolli_finder.h          | 132 ++++++++
+ src/backends/mediapipe/mediapipe_backend.cpp | 136 ++++++++-
+ src/backends/umetrack/umetrack_backend.cpp   |   2 +
+ tests/test_finder.cpp                        | 222 ++++++++++++++
+ tests/test_finder_model.cpp                  | 160 ++++++++++
+ tools/fht_findcheck.cpp                      | 139 +++++++++
+ tools/fht_finder_bench.cpp                   | 149 +++++++++
+ 11 files changed, 1524 insertions(+), 5 deletions(-)
+ create mode 100644 src/backends/finder/finder_core.h
+ create mode 100644 src/backends/finder/trolli_finder.cpp
+ create mode 100644 src/backends/finder/trolli_finder.h
+ create mode 100644 tests/test_finder.cpp
+ create mode 100644 tests/test_finder_model.cpp
+ create mode 100644 tools/fht_findcheck.cpp
+ create mode 100644 tools/fht_finder_bench.cpp
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a838e01..d0fd0b9 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -247,7 +247,8 @@ if(UNIX AND NOT APPLE)
+       src/backends/mediapipe/meta_det.cpp
+       src/backends/mediapipe/mediapipe_backend.cpp
+       src/backends/umetrack/microgestures.cpp
+-      src/backends/umetrack/umetrack_backend.cpp)
++      src/backends/umetrack/umetrack_backend.cpp
++      src/backends/finder/trolli_finder.cpp)
+     target_include_directories(fht_models PUBLIC "${ORT_INCLUDE}")
+     target_link_libraries(fht_models PUBLIC fht_core fht_daemon_core "${ORT_LIB}")
+     target_compile_options(fht_models PRIVATE -Wall -Wextra)
+@@ -273,6 +274,17 @@ if(UNIX AND NOT APPLE)
+       target_compile_definitions(fht_model_tests PRIVATE FHT_WITH_NCNN)
+     endif()
+     set_target_properties(fht_model_tests PROPERTIES BUILD_RPATH "${ORT_LIB_DIR}")
++    # Trolli hand finder (patch 0007): timing/check tool for the Frame, and the model test against Python's numbers.
++    add_executable(fht_finder_bench tools/fht_finder_bench.cpp)
++    target_link_libraries(fht_finder_bench PRIVATE fht_models)
++    set_target_properties(fht_finder_bench PROPERTIES BUILD_RPATH "${ORT_LIB_DIR}" INSTALL_RPATH "${ORT_LIB_DIR}")
++    add_executable(fht_findcheck tools/fht_findcheck.cpp)
++    target_link_libraries(fht_findcheck PRIVATE fht_models)
++    set_target_properties(fht_findcheck PROPERTIES BUILD_RPATH "${ORT_LIB_DIR}" INSTALL_RPATH "${ORT_LIB_DIR}")
++    add_executable(fht_finder_model_tests tests/test_finder_model.cpp)
++    target_link_libraries(fht_finder_model_tests PRIVATE fht_models)
++    target_compile_definitions(fht_finder_model_tests PRIVATE FHT_FINDER_DATA="${CMAKE_SOURCE_DIR}/tests/data/finder")
++    set_target_properties(fht_finder_model_tests PROPERTIES BUILD_RPATH "${ORT_LIB_DIR}")
+     # Developer tools (private repo only; the public UmeFrame repo leaves them out)
+     if(EXISTS "${CMAKE_SOURCE_DIR}/tools/fht_backend_offline.cpp")
+       add_executable(fht_backend_offline tools/fht_backend_offline.cpp src/backends/backend_factory.cpp)
+@@ -304,6 +316,11 @@ if(FHT_BUILD_TESTS)
+   target_link_libraries(fht_tests PRIVATE fht_core fht_daemon_core)
+   target_compile_definitions(fht_tests PRIVATE FHT_TEST_DATA="${CMAKE_SOURCE_DIR}/tests/data")
+   add_test(NAME fht_tests COMMAND fht_tests)
++  # Trolli hand finder (patch 0007): picture squeeze, decode and the time window, without ONNX Runtime.
++  add_executable(fht_finder_tests tests/test_finder.cpp)
++  target_include_directories(fht_finder_tests PRIVATE src)
++  target_compile_definitions(fht_finder_tests PRIVATE FHT_FINDER_DATA="${CMAKE_SOURCE_DIR}/tests/data/finder")
++  add_test(NAME fht_finder_tests COMMAND fht_finder_tests)
+   find_package(Python3 COMPONENTS Interpreter QUIET)
+   if(Python3_Interpreter_FOUND)
+     add_test(NAME conf_merge COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_conf_merge.py)
+diff --git a/config/handtracking.example.conf b/config/handtracking.example.conf
+index 13ecfa6..2e5c723 100644
+--- a/config/handtracking.example.conf
++++ b/config/handtracking.example.conf
+@@ -109,6 +109,31 @@ pc_driver_port = 27870
+ # head. Steadier over Steam Link on head turns.
+ send_room_space = true
+ 
++# --- Trolli hand finder (frame-hand-tests patch 0007; read at start) ------------------------------------------------
++# A second hand detector, trained on the Frame's own cameras, next to the palm detector in the hand search. off (the
++# default) = not loaded at all. shadow = runs beside the palm detector and only logs. assist = its sure left/right
++# sets the side of new hands, and hands only it sees are tried too (MediaPipe's landmark model still confirms them).
++# It only ever runs while trolli_finder_window holds an open window: "<shadow|assist> <until, unix seconds> [step]",
++# at most trolli_finder_window_max_s ahead; a request for more than trolli_finder allows runs as what it allows.
++#trolli_finder = off
++#trolli_finder_model = ~/.local/share/frame-hand-tracking/models/trolli/finder.onnx
++# Its threshold comes from finder.json beside the model (the training run's metrics.json); this overrides it.
++#trolli_finder_threshold = 0.3
++#trolli_finder_threads = 1
++#trolli_finder_cameras = slam_left,slam_right
++# assist: how sure (0.5-1) its left/right must be to be used; crop size for its own finds = this x the box's long side
++#trolli_finder_side_min = 0.8
++#trolli_finder_size_scale = 1.25
++#trolli_finder_window = /run/user/1000/fht-trolli-finder
++#trolli_finder_window_max_s = 120
++# One JSON line per search while a window is open ("" = none)
++#trolli_finder_log = ~/.local/share/frame-hand-tracking/trolli-finder
++# Assist only tries a box as a new hand if that camera's previous search had it too (1 = on) and it isn't a spot
++# that has stayed within still_px for more than still_s seconds (a still object, not a hand).
++#trolli_finder_need_seen = 1
++#trolli_finder_still_px = 2
++#trolli_finder_still_s = 5
++
+ # --- Finding hands (MediaPipe and Meta's hand detector) ------------------------------------------------------------
+ # How new hands are found: auto = the backend's own way (meta: Meta's detector, its finds going straight to Meta's
+ # model as in Meta's runtime; umetrack: MediaPipe's palm detector, checked by MediaPipe's landmark model). palm =
+diff --git a/src/backends/finder/finder_core.h b/src/backends/finder/finder_core.h
+new file mode 100644
+index 0000000..cb02b65
+--- /dev/null
++++ b/src/backends/finder/finder_core.h
+@@ -0,0 +1,242 @@
++// Trolli hand finder, the parts without ONNX Runtime (so they build and are tested everywhere): the picture going in
++// and the boxes coming out. The network is frame-hand-tests train/finder.py: a small CenterNet-style net trained on the
++// Frame's own lower cameras (grey, the whole picture squeezed to S x S, S = 384 so far). Output: 6 x S/8 x S/8 =
++// hand heat (logit), side (logit, 1 = right hand), log box width, log box height, centre dx, dy (grid cells).
++// Both functions mirror finder.py exactly (cv2.resize INTER_AREA to uint8, then /255; finder.decode), so a model
++// trained there means the same thing here. tests/test_finder.cpp checks them against numbers from Python.
++#pragma once
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <sstream>
++#include <string>
++#include <vector>
++
++namespace fht::finder {
++
++enum class Mode { Off = 0, Shadow = 1, Assist = 2 };
++inline const char* mode_name(Mode m) { return m == Mode::Assist ? "assist" : m == Mode::Shadow ? "shadow" : "off"; }
++inline Mode parse_mode(const std::string& s) {  // unknown -> Off
++    if (s == "shadow") return Mode::Shadow;
++    if (s == "assist") return Mode::Assist;
++    return Mode::Off;
++}
++
++// The window file: what it asks for, until when (unix seconds), and the step name (letters, digits, - and _ only).
++struct Window {
++    Mode mode = Mode::Off;
++    double until = 0;
++    std::string step;
++};
++inline bool parse_window(const std::string& text, Window& w) {
++    std::istringstream in(text);
++    std::string mode;
++    double until = 0;
++    w = Window{};
++    if (!(in >> mode >> until)) return false;
++    w.mode = parse_mode(mode);
++    w.until = until;
++    std::string step;
++    in >> step;
++    for (char c : step)
++        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') w.step += c;
++    w.step = w.step.substr(0, 32);
++    return w.mode != Mode::Off;
++}
++// What actually runs: off unless the window is open now (until in (now, now + max_s]); capped by the setting.
++inline Mode effective_mode(Mode allowed, const Window& w, bool have_window, double now, double max_s) {
++    if (allowed == Mode::Off || !have_window || w.mode == Mode::Off) return Mode::Off;
++    if (!(w.until > now) || w.until - now > max_s) return Mode::Off;
++    return std::min(allowed, w.mode);
++}
++
++struct Box {
++    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;  // source image pixels
++    float score = 0;                       // hand heat 0-1
++    float p_right = 0.5f;                  // 0 = left hand, 1 = right hand
++    float cx() const { return 0.5f * (x0 + x1); }
++    float cy() const { return 0.5f * (y0 + y1); }
++    float long_side() const { return std::max(x1 - x0, y1 - y0); }
++    bool contains(float x, float y, float grow = 0) const {
++        float gx = grow * (x1 - x0), gy = grow * (y1 - y0);
++        return x >= x0 - gx && x <= x1 + gx && y >= y0 - gy && y <= y1 + gy;
++    }
++};
++
++// One axis of OpenCV's INTER_AREA (computeResizeAreaTab): for each output cell, the source cells it covers and how
++// much of each (weights sum to scale = src / dst). Only for shrinking (src >= dst), which is all we need.
++struct AreaTab {
++    std::vector<int> src, dst;
++    std::vector<float> w;
++};
++inline AreaTab area_tab(int ssize, int dsize) {
++    AreaTab t;
++    double scale = static_cast<double>(ssize) / dsize;
++    for (int dx = 0; dx < dsize; ++dx) {
++        double fsx1 = dx * scale, fsx2 = fsx1 + scale;
++        double cellw = std::min(scale, ssize - fsx1);
++        int sx1 = static_cast<int>(std::ceil(fsx1)), sx2 = static_cast<int>(std::floor(fsx2));
++        sx2 = std::min(sx2, ssize - 1);
++        sx1 = std::min(sx1, sx2);
++        if (sx1 - fsx1 > 1e-3) {
++            t.dst.push_back(dx), t.src.push_back(sx1 - 1), t.w.push_back(static_cast<float>((sx1 - fsx1) / cellw));
++        }
++        for (int sx = sx1; sx < sx2; ++sx) t.dst.push_back(dx), t.src.push_back(sx), t.w.push_back(static_cast<float>(1.0 / cellw));
++        if (fsx2 - sx2 > 1e-3)
++            t.dst.push_back(dx), t.src.push_back(sx2),
++                t.w.push_back(static_cast<float>(std::min(std::min(fsx2 - sx2, 1.0), cellw) / cellw));
++    }
++    return t;
++}
++
++// Grey image (stride in bytes) -> size x size floats 0-1, like cv2.resize(img, (size, size), INTER_AREA) on uint8
++// (rounded to whole grey levels, as finder.py's cache was) and / 255. `rows` is scratch space (kept between calls).
++inline void resize_area(const uint8_t* src, int /*w: in xt*/, int h, int stride, int size, float* dst, std::vector<float>& rows,
++                        const AreaTab& xt, const AreaTab& yt) {
++    // Horizontal pass: every source row -> size columns. The table is ordered by output column, so each column is
++    // summed in a register and written once (no zero-fill; same summation order as before, so the same floats).
++    rows.resize(static_cast<size_t>(h) * size);
++    const size_t nk = xt.src.size();
++    for (int y = 0; y < h; ++y) {
++        const uint8_t* s = src + static_cast<size_t>(y) * stride;
++        float* r = rows.data() + static_cast<size_t>(y) * size;
++        size_t k = 0;
++        while (k < nk) {
++            const int d = xt.dst[k];
++            float acc = 0.0f;
++            for (; k < nk && xt.dst[k] == d; ++k) acc += xt.w[k] * s[xt.src[k]];
++            r[d] = acc;
++        }
++    }
++    // Vertical pass, then round like OpenCV's saturate_cast<uchar> (round half to even).
++    std::vector<float> acc(static_cast<size_t>(size));
++    int cur = -1;
++    auto flush = [&](int dy) {
++        for (int x = 0; x < size; ++x) {
++            float v = std::nearbyint(acc[x]);
++            dst[static_cast<size_t>(dy) * size + x] = std::clamp(v, 0.0f, 255.0f) / 255.0f;
++        }
++    };
++    for (size_t k = 0; k < yt.src.size(); ++k) {
++        if (yt.dst[k] != cur) {
++            if (cur >= 0) flush(cur);
++            cur = yt.dst[k];
++            std::fill(acc.begin(), acc.end(), 0.0f);
++        }
++        const float* r = rows.data() + static_cast<size_t>(yt.src[k]) * size;
++        float wk = yt.w[k];
++        for (int x = 0; x < size; ++x) acc[x] += wk * r[x];
++    }
++    if (cur >= 0) flush(cur);
++}
++
++inline float sigmoid(float v) { return 1.0f / (1.0f + std::exp(-v)); }
++
++// Network output (6 x g x g, one picture) -> boxes in source pixels, best first: local maxima of the heat (3x3) at or
++// above `thr`, at most `top` (finder.decode). img_w/img_h: the source picture the S x S input was squeezed from.
++inline std::vector<Box> decode(const float* out, int g, float thr, int top, float img_w, float img_h) {
++    const size_t n = static_cast<size_t>(g) * g;
++    std::vector<float> p(n);
++    for (size_t i = 0; i < n; ++i) p[i] = sigmoid(out[i]);
++    struct Peak {
++        float s;
++        int x, y;
++    };
++    std::vector<Peak> peaks;
++    for (int y = 0; y < g; ++y)
++        for (int x = 0; x < g; ++x) {
++            float v = p[static_cast<size_t>(y) * g + x];
++            if (!(v >= thr) || !std::isfinite(out[static_cast<size_t>(y) * g + x])) continue;  // NaN never counts
++            bool peak = true;
++            for (int dy = -1; dy <= 1 && peak; ++dy)
++                for (int dx = -1; dx <= 1; ++dx) {
++                    int yy = y + dy, xx = x + dx;
++                    if (yy < 0 || yy >= g || xx < 0 || xx >= g) continue;
++                    if (p[static_cast<size_t>(yy) * g + xx] > v) {
++                        peak = false;
++                        break;
++                    }
++                }
++            if (peak) peaks.push_back({v, x, y});
++        }
++    std::stable_sort(peaks.begin(), peaks.end(), [](const Peak& a, const Peak& b) { return a.s > b.s; });
++    if (static_cast<int>(peaks.size()) > top) peaks.resize(static_cast<size_t>(top));
++    std::vector<Box> res;
++    for (const Peak& k : peaks) {
++        size_t i = static_cast<size_t>(k.y) * g + k.x;
++        float lw = out[2 * n + i], lh = out[3 * n + i], dx = out[4 * n + i], dy = out[5 * n + i];
++        if (!std::isfinite(lw) || !std::isfinite(lh) || !std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(out[n + i]))
++            continue;
++        float cx = k.x + 0.5f + dx, cy = k.y + 0.5f + dy;
++        float bw = std::exp(std::min(lw, 6.0f)), bh = std::exp(std::min(lh, 6.0f));
++        Box b;
++        b.x0 = (cx - bw / 2) / g * img_w;
++        b.y0 = (cy - bh / 2) / g * img_h;
++        b.x1 = (cx + bw / 2) / g * img_w;
++        b.y1 = (cy + bh / 2) / g * img_h;
++        b.score = k.s;
++        b.p_right = sigmoid(out[n + i]);
++        res.push_back(b);
++    }
++    return res;
++}
++
++// Assist safety for boxes that would become new hands (per camera, one call per search of that camera):
++//   seen: the box also showed in this camera's previous search (centres closer than half the box's long side, that
++//         search at most max_gap_s ago), so one-off flashes never start a hand;
++//   still: the box has stayed within still_px of where it first showed for more than still_s, which a real hand
++//         almost never does (a pale object at the rim did, Dec 18 false-alarm check).
++enum GateFlag : uint8_t { kSeen = 1, kStill = 2 };
++struct Gate {
++    double max_gap_s = 1.5, still_px = 2, still_s = 5;
++    struct Spot {
++        float x, y;
++        double since, last;
++    };
++    std::vector<Box> prev;
++    double prev_t = -1e9;
++    std::vector<Spot> spots;
++    std::vector<uint8_t> check(const std::vector<Box>& boxes, double t) {
++        std::vector<uint8_t> flags(boxes.size(), 0);
++        bool recent = t - prev_t <= max_gap_s && t >= prev_t;
++        // a spot not seen within max_gap_s is gone; past 16 spots the longest unseen go first
++        spots.erase(std::remove_if(spots.begin(), spots.end(), [&](const Spot& sp) { return t - sp.last > max_gap_s || t < sp.last; }),
++                    spots.end());
++        for (size_t i = 0; i < boxes.size(); ++i) {
++            const Box& b = boxes[i];
++            if (recent)
++                for (const Box& p : prev)
++                    if (std::hypot(p.cx() - b.cx(), p.cy() - b.cy()) < 0.5f * std::max(b.long_side(), p.long_side())) {
++                        flags[i] |= kSeen;
++                        break;
++                    }
++            Spot* hit = nullptr;
++            for (Spot& sp : spots)
++                if (std::hypot(sp.x - b.cx(), sp.y - b.cy()) <= still_px) {
++                    hit = &sp;
++                    break;
++                }
++            if (hit) {
++                hit->last = t;
++                if (t - hit->since > still_s) flags[i] |= kStill;
++            } else {
++                spots.push_back({b.cx(), b.cy(), t, t});
++            }
++        }
++        while (spots.size() > 16)
++            spots.erase(std::min_element(spots.begin(), spots.end(),
++                                         [](const Spot& a, const Spot& b) { return a.last < b.last; }));
++        prev = boxes;
++        prev_t = t;
++        return flags;
++    }
++    // A box over a hand being followed is a hand, whatever it did: its still spot (if any) is dropped, so a hand held
++    // very still and then lost can be found again at once.
++    void forget(const Box& b) {
++        spots.erase(std::remove_if(spots.begin(), spots.end(),
++                                   [&](const Spot& sp) { return std::hypot(sp.x - b.cx(), sp.y - b.cy()) <= still_px; }),
++                    spots.end());
++    }
++};
++
++}  // namespace fht::finder
+diff --git a/src/backends/finder/trolli_finder.cpp b/src/backends/finder/trolli_finder.cpp
+new file mode 100644
+index 0000000..f9aac5d
+--- /dev/null
++++ b/src/backends/finder/trolli_finder.cpp
+@@ -0,0 +1,303 @@
++#include "backends/finder/trolli_finder.h"
++
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <cerrno>
++#include <cstring>
++#include <ctime>
++#include <fstream>
++#include <sstream>
++
++#include "backends/ort_session.h"
++#include "common/config.h"
++#include "common/json.h"
++
++namespace fht::finder {
++
++void touch_settings(const Config& cfg) {
++    for (const char* k : {"trolli_finder", "trolli_finder_model", "trolli_finder_threshold", "trolli_finder_threads",
++                          "trolli_finder_cameras", "trolli_finder_side_min", "trolli_finder_size_scale",
++                          "trolli_finder_window", "trolli_finder_window_max_s", "trolli_finder_log",
++                          "trolli_finder_need_seen", "trolli_finder_still_px", "trolli_finder_still_s"})
++        (void)cfg.get_string(k, "");
++}
++
++struct TrolliFinder::Impl {
++    OrtSession net;
++    Tensor in{"image", {}, {}}, out{"out", {}, {}};
++    bool loaded = false;
++};
++
++TrolliFinder::TrolliFinder() : impl_(std::make_unique<Impl>()) {}
++TrolliFinder::~TrolliFinder() {
++    if (log_) std::fclose(log_);
++}
++
++void TrolliFinder::init(const Config& cfg) {
++    allowed_ = parse_mode(cfg.get_string("trolli_finder", "off"));
++    std::string root = cfg.get_path("models_dir", "~/.local/share/frame-hand-tracking/models");
++    model_path_ = cfg.get_path("trolli_finder_model", root + "/trolli/finder.onnx");
++    threads_ = std::clamp(cfg.get_int("trolli_finder_threads", 1), 1, 4);
++    cameras_ = cfg.get_string("trolli_finder_cameras", "slam_left,slam_right");
++    side_min_ = static_cast<float>(std::clamp(cfg.get_double("trolli_finder_side_min", 0.8), 0.5, 1.0));
++    size_scale_ = static_cast<float>(std::clamp(cfg.get_double("trolli_finder_size_scale", 1.25), 0.5, 3.0));
++    window_max_s_ = std::clamp(cfg.get_double("trolli_finder_window_max_s", 120), 1.0, 3600.0);
++    need_seen_ = cfg.get_int("trolli_finder_need_seen", 1) != 0;
++    still_px_ = std::clamp(cfg.get_double("trolli_finder_still_px", 2), 0.0, 50.0);
++    still_s_ = std::clamp(cfg.get_double("trolli_finder_still_s", 5), 0.5, 600.0);
++    window_path_ = cfg.get_path("trolli_finder_window", "/run/user/" + std::to_string(getuid()) + "/fht-trolli-finder");
++    log_dir_ = cfg.get_path("trolli_finder_log", "~/.local/share/frame-hand-tracking/trolli-finder");
++    bool thr_set = cfg.has("trolli_finder_threshold");
++    double thr_cfg = cfg.get_double("trolli_finder_threshold", 0.3);
++    if (allowed_ == Mode::Off) return;
++
++    std::string error;
++    if (!impl_->net.load(model_path_, threads_, error)) {
++        std::fprintf(stderr, "fht-trackerd: trolli finder: the model didn't load (%s); the finder stays off\n", error.c_str());
++        allowed_ = Mode::Off;
++        return;
++    }
++    std::vector<int64_t> shape = impl_->net.input_shape("image");
++    if (shape.size() != 4 || shape[1] != 1 || shape[2] <= 0 || shape[2] != shape[3] || shape[2] % 8 != 0 ||
++        !impl_->net.has_output("out")) {
++        std::fprintf(stderr, "fht-trackerd: trolli finder: %s isn't a finder model (wants input \"image\" 1x1xSxS with S a "
++                             "multiple of 8 and output \"out\"); the finder stays off\n", model_path_.c_str());
++        allowed_ = Mode::Off;
++        return;
++    }
++    size_ = static_cast<int>(shape[2]);
++    // The threshold train/finder.py picked for this model is in its metrics.json, installed as finder.json next to it.
++    thr_ = 0.3f;
++    std::string side = model_path_.substr(0, model_path_.rfind('.')) + ".json";
++    json::Value m;
++    std::string jerr;
++    std::string thr_from = "default";
++    if (json::parse_file(side, m, jerr) && m["threshold"].is_number()) {
++        thr_ = static_cast<float>(m["threshold"].number());
++        thr_from = side;
++        if (m["picture"].is_number() && static_cast<int>(m["picture"].number()) != size_)
++            std::fprintf(stderr, "fht-trackerd: trolli finder: %s says %d px pictures, the model takes %d: using the model's\n",
++                         side.c_str(), static_cast<int>(m["picture"].number()), size_);
++    }
++    if (thr_set) {
++        thr_ = static_cast<float>(thr_cfg);
++        thr_from = "trolli_finder_threshold";
++    }
++    thr_ = std::clamp(thr_, 0.01f, 0.99f);
++    impl_->in.shape = {1, 1, size_, size_};
++    impl_->in.data.assign(static_cast<size_t>(size_) * size_, 0.0f);
++    impl_->loaded = true;
++    std::fprintf(stderr, "fht-trackerd: trolli finder: %s loaded (%d px, threshold %.2f from %s); allowed up to %s, "
++                         "works only while %s holds an open window\n",
++                 model_path_.c_str(), size_, thr_, thr_from.c_str(), mode_name(allowed_), window_path_.c_str());
++}
++
++std::string TrolliFinder::describe() const {
++    char b[300];
++    std::snprintf(b, sizeof(b), "%s: %d px input, threshold %.2f, %d thread(s)", model_path_.c_str(), size_, thr_, threads_);
++    return b;
++}
++
++std::string TrolliFinder::step() {
++    std::lock_guard<std::mutex> lk(win_m_);
++    return window_.step;
++}
++
++bool TrolliFinder::camera_wanted(const std::string& name) const {
++    if (cameras_ == "all") return true;
++    std::stringstream ss(cameras_);
++    std::string c;
++    while (std::getline(ss, c, ','))
++        if (c == name) return true;
++    return false;
++}
++
++Mode TrolliFinder::mode_now() {
++    if (allowed_ == Mode::Off || !impl_->loaded) return Mode::Off;
++    std::lock_guard<std::mutex> lk(win_m_);
++    auto now = std::chrono::steady_clock::now();
++    if (now - window_checked_ >= std::chrono::seconds(1)) {
++        window_checked_ = now;
++        std::ifstream f(window_path_);
++        std::string text;
++        Window w;
++        have_window_ = f && std::getline(f, text) && parse_window(text, w);
++        window_ = have_window_ ? w : Window{};
++    }
++    Mode m = effective_mode(allowed_, window_, have_window_, static_cast<double>(std::time(nullptr)), window_max_s_);
++    std::string step = m == Mode::Off ? "" : window_.step;
++    if (m != last_mode_ || step != last_step_) {
++        std::fprintf(stderr, "fht-trackerd: trolli finder: %s%s%s\n", m == Mode::Off ? "window closed, off" : mode_name(m),
++                     step.empty() ? "" : ", step ", step.c_str());
++        last_mode_ = m;
++        last_step_ = step;
++    }
++    return m;
++}
++
++std::vector<Box> TrolliFinder::find(const uint8_t* data, int w, int h, int stride, double* ms) {
++    std::vector<Box> res;
++    if (!impl_->loaded || !data || w < size_ || h < size_) return res;
++    std::lock_guard<std::mutex> lk(run_m_);
++    auto t0 = std::chrono::steady_clock::now();
++    if (w != tab_w_ || h != tab_h_) {
++        xt_ = area_tab(w, size_);
++        yt_ = area_tab(h, size_);
++        tab_w_ = w;
++        tab_h_ = h;
++    }
++    resize_area(data, w, h, stride, size_, impl_->in.data.data(), rows_, xt_, yt_);
++    std::vector<Tensor*> outs = {&impl_->out};
++    std::string error;
++    if (!impl_->net.run({&impl_->in}, outs, error)) {
++        static int said = 0;
++        if (said++ < 3) std::fprintf(stderr, "fht-trackerd: trolli finder: run failed: %s\n", error.c_str());
++        return res;
++    }
++    const auto& s = impl_->out.shape;
++    int g = size_ / 8;
++    if (s.size() != 4 || s[1] != 6 || s[2] != g || s[3] != g) return res;
++    res = decode(impl_->out.data.data(), g, thr_, 4, static_cast<float>(w), static_cast<float>(h));
++    if (ms) *ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
++    return res;
++}
++
++bool TrolliFinder::debug_run(const uint8_t* data, int w, int h, int stride, std::vector<float>& in, std::vector<float>& out) {
++    if (!impl_->loaded) return false;
++    find(data, w, h, stride);
++    std::lock_guard<std::mutex> lk(run_m_);
++    in = impl_->in.data;
++    out = impl_->out.data;
++    return !out.empty();
++}
++
++int TrolliFinder::match(const std::vector<Box>& ours, float x, float y) {
++    int best = -1;
++    for (size_t i = 0; i < ours.size(); ++i)
++        if (ours[i].contains(x, y, 0.15f) && (best < 0 || ours[i].score > ours[static_cast<size_t>(best)].score))
++            best = static_cast<int>(i);
++    return best;
++}
++
++void TrolliFinder::note(const SearchNote& n) {
++    std::lock_guard<std::mutex> lk(stat_m_);
++    ++runs_;
++    note_mode_ = n.mode;
++    note_step_ = n.step;
++    ms_ += n.ms;
++    ms_max_ = std::max(ms_max_, n.ms);
++    palms_ += static_cast<int>(n.palms.size());
++    ours_total_ += static_cast<int>(n.ours.size());
++    std::vector<bool> used(n.ours.size(), false);
++    for (const auto& hd : n.hands) {
++        ++hands_;
++        assisted_ += hd.assisted;
++        from_ours_ += hd.from_ours;
++        if (hd.ours < 0) continue;
++        used[static_cast<size_t>(hd.ours)] = true;
++        ++hands_found_;
++        const Box& b = n.ours[static_cast<size_t>(hd.ours)];
++        if (std::fabs(b.p_right - 0.5f) >= side_min_ - 0.5f) {
++            ++side_judged_;
++            side_same_ += (b.p_right >= 0.5f) == (hd.right_score >= 0.5f);
++        }
++    }
++    for (const auto& p : n.palms) {
++        int k = match(n.ours, p.cx, p.cy);
++        if (k >= 0 && n.ours[static_cast<size_t>(k)].long_side() > 1) size_ratio_.push_back(p.size / n.ours[static_cast<size_t>(k)].long_side());
++    }
++    for (size_t i = 0; i < n.ours.size(); ++i)
++        if (!used[i]) {
++            ++ours_alone_;
++            ours_alone_r_ += n.ours[i].p_right >= 0.5f;
++        }
++    if (log_dir_.empty()) return;
++    // One file per day (reopened when the day changes: the tracker runs for days), at most kLogCap bytes each.
++    char day[16];
++    std::time_t now_t = std::time(nullptr);
++    std::strftime(day, sizeof(day), "%Y%m%d", std::localtime(&now_t));
++    if (log_ && log_day_ != day) {
++        std::fclose(log_);
++        log_ = nullptr;
++    }
++    if (!log_) {
++        mkdir(log_dir_.c_str(), 0700);
++        std::string path = log_dir_ + "/searches-" + day + ".jsonl";
++        log_ = std::fopen(path.c_str(), "a");
++        if (!log_) {
++            std::fprintf(stderr, "fht-trackerd: trolli finder: can't write %s (%s); no search log\n", path.c_str(), std::strerror(errno));
++            log_dir_.clear();
++            return;
++        }
++        chmod(path.c_str(), 0600);
++        log_day_ = day;
++        std::fseek(log_, 0, SEEK_END);
++        long at = std::ftell(log_);
++        log_bytes_ = at > 0 ? at : 0;
++        log_full_said_ = false;
++    }
++    if (log_bytes_ >= kLogCap) {
++        if (!log_full_said_)
++            std::fprintf(stderr, "fht-trackerd: trolli finder: search log for %s is full (%ld MB); not logging more today\n",
++                         day, kLogCap >> 20);
++        log_full_said_ = true;
++        return;
++    }
++    struct timespec ts;
++    clock_gettime(CLOCK_REALTIME, &ts);
++    std::fprintf(log_, "{\"t\":%.3f,\"mode\":\"%s\",\"step\":\"%s\",\"cam\":\"%s\",\"ms\":%.1f,\"ours\":[", ts.tv_sec + ts.tv_nsec * 1e-9,
++                 mode_name(n.mode), n.step.c_str(), n.camera.c_str(), n.ms);
++    for (size_t i = 0; i < n.ours.size(); ++i) {
++        const Box& b = n.ours[i];
++        int gate = i < n.gate.size() ? n.gate[i] : 0;
++        std::fprintf(log_, "%s[%.0f,%.0f,%.0f,%.0f,%.3f,%.3f,%d]", i ? "," : "", b.x0, b.y0, b.x1, b.y1, b.score, b.p_right, gate);
++    }
++    std::fprintf(log_, "],\"palms\":[");
++    for (size_t i = 0; i < n.palms.size(); ++i)
++        std::fprintf(log_, "%s[%.0f,%.0f,%.0f]", i ? "," : "", n.palms[i].cx, n.palms[i].cy, n.palms[i].size);
++    std::fprintf(log_, "],\"hands\":[");
++    for (size_t i = 0; i < n.hands.size(); ++i) {
++        const auto& hd = n.hands[i];
++        std::fprintf(log_, "%s{\"c\":[%.0f,%.0f],\"right\":%.3f,\"presence\":%.2f,\"fresh\":%d,\"ours\":%d,\"assisted\":%d,\"from_ours\":%d}",
++                     i ? "," : "", hd.cx, hd.cy, hd.right_score, hd.presence, hd.fresh, hd.ours, hd.assisted, hd.from_ours);
++    }
++    std::fprintf(log_, "],\"tries\":[");
++    for (size_t i = 0; i < n.tries.size(); ++i) {
++        const auto& tr = n.tries[i];
++        std::fprintf(log_, "%s[%.0f,%.0f,%.0f,%d,%.2f,%d]", i ? "," : "", tr.cx, tr.cy, tr.size, tr.ours, tr.presence, tr.result);
++    }
++    std::fprintf(log_, "]}\n");
++    long at = std::ftell(log_);  // buffered: flushed with the 2-s summary, not per line
++    if (at > 0) log_bytes_ = at;
++}
++
++std::string TrolliFinder::summary() {
++    std::lock_guard<std::mutex> lk(stat_m_);
++    if (log_) std::fflush(log_);
++    if (!runs_) return "";
++    std::string ratio = "-";
++    if (!size_ratio_.empty()) {
++        std::nth_element(size_ratio_.begin(), size_ratio_.begin() + size_ratio_.size() / 2, size_ratio_.end());
++        char r[16];
++        std::snprintf(r, sizeof(r), "%.2f", size_ratio_[size_ratio_.size() / 2]);
++        ratio = r;
++    }
++    char b[600];
++    std::snprintf(b, sizeof(b),
++                  "trolli finder (%s%s%s): %d runs, %.1f ms avg / %.1f max; MediaPipe hands %d, ours on %d of them, same side "
++                  "%d of %d judged; our boxes %d, %d with no MediaPipe hand (%d right, %d left); palm finds %d (crop/box %s)%s",
++                  mode_name(note_mode_), note_step_.empty() ? "" : ", step ", note_step_.c_str(), runs_, ms_ / runs_, ms_max_,
++                  hands_, hands_found_, side_same_, side_judged_, ours_total_, ours_alone_, ours_alone_r_, ours_alone_ - ours_alone_r_,
++                  palms_, ratio.c_str(),
++                  note_mode_ == Mode::Assist ? ("; assist set the side " + std::to_string(assisted_) + "x, added " +
++                                                std::to_string(from_ours_) + " hand(s)").c_str() : "");
++    runs_ = palms_ = hands_ = hands_found_ = side_same_ = side_judged_ = ours_alone_ = ours_alone_r_ = assisted_ = from_ours_ =
++        ours_total_ = 0;
++    ms_ = ms_max_ = 0;
++    size_ratio_.clear();
++    return b;
++}
++
++}  // namespace fht::finder
+diff --git a/src/backends/finder/trolli_finder.h b/src/backends/finder/trolli_finder.h
+new file mode 100644
+index 0000000..3318204
+--- /dev/null
++++ b/src/backends/finder/trolli_finder.h
+@@ -0,0 +1,132 @@
++// Trolli hand finder in the tracker: a second hand detector next to MediaPipe's palm detector in the hand search
++// (frame-hand-tests umeframe/patches/0007). Settings (handtracking.conf, read when the tracker starts):
++//   trolli_finder = off | shadow | assist   the most it may do (default off: the model isn't even loaded)
++//   trolli_finder_model, trolli_finder_threshold, trolli_finder_threads, trolli_finder_cameras,
++//   trolli_finder_side_min, trolli_finder_size_scale, trolli_finder_window, trolli_finder_window_max_s,
++//   trolli_finder_log, trolli_finder_need_seen, trolli_finder_still_px, trolli_finder_still_s
++//   (see config/handtracking.example.conf)
++// It only works while a time window is open: a small file (trolli_finder_window, default
++// /run/user/<uid>/fht-trolli-finder) holding "<shadow|assist> <until, unix seconds> [step name]". Past "until", or
++// further ahead than trolli_finder_window_max_s, or without the file, it does nothing; a request for assist when the
++// setting says shadow runs as shadow. So every test switches itself off, and nothing needs a restart in between.
++//   shadow: runs on the same pictures as the palm detector and only logs (2 s summary + one JSON line per search);
++//           the hands found are exactly the old tracker's.
++//   assist: its confident left/right sets the side of each new hand it overlaps, and its boxes the palm detector
++//           missed are tried as new hands (MediaPipe's landmark model still has to confirm them), but only a box
++//           that also showed in that camera's previous search and isn't a still spot (finder_core.h Gate).
++#pragma once
++#include <chrono>
++#include <cstdio>
++#include <memory>
++#include <mutex>
++#include <string>
++#include <vector>
++
++#include "backends/finder/finder_core.h"
++
++namespace fht {
++class Config;
++}
++
++namespace fht::finder {
++
++// Marks every trolli_finder_* setting as read in `cfg` (the backends read them from copies), so the tracker doesn't
++// call them typos.
++void touch_settings(const Config& cfg);
++
++// One search's comparison, for the log (filled by the MediaPipe backend).
++struct SearchNote {
++    Mode mode = Mode::Shadow;
++    std::string step;
++    std::string camera;
++    double ms = 0;
++    std::vector<Box> ours;
++    std::vector<uint8_t> gate;  // per box: kSeen / kStill (finder_core.h Gate), the same in shadow and assist
++    struct Palm {
++        float cx, cy, size;
++    };
++    std::vector<Palm> palms;  // the palm detector's finds (landmark crops)
++    struct Hand {
++        float cx, cy, right_score, presence;
++        bool fresh;      // found in this search (not followed from before)
++        int ours = -1;   // index into ours, or -1
++        bool assisted = false;  // assist mode set its side
++        bool from_ours = false; // assist mode: found only because of our box
++    };
++    std::vector<Hand> hands;  // hands the landmark model confirmed in this camera after the search
++    struct Try {
++        float cx, cy, size;
++        bool ours;        // an extra find from our box (else the palm detector's)
++        float presence;   // the landmark model's answer (-1: not run)
++        int result;       // 1 became a hand, 0 refused, -1 skipped (a spot refused moments ago, head still)
++    };
++    std::vector<Try> tries;  // every find the search tried, so a refused hand shows why
++};
++
++class TrolliFinder {
++public:
++    TrolliFinder();
++    ~TrolliFinder();
++    // Reads the settings; with trolli_finder = off returns at once. A model that won't load is logged and the finder
++    // stays off: it never stops the tracker from starting.
++    void init(const Config& cfg);
++    Mode allowed() const { return allowed_; }
++    // What runs for a search now (checks the window file at most once a second).
++    Mode mode_now();
++    std::string step();  // the open window's step name
++    bool camera_wanted(const std::string& name) const;
++    // Runs the network on one camera picture (thread-safe; one at a time). Empty if not loaded.
++    std::vector<Box> find(const uint8_t* data, int w, int h, int stride, double* ms = nullptr);
++    float side_min() const { return side_min_; }
++    float size_scale() const { return size_scale_; }
++    // Settings for each camera's Gate.
++    void setup_gate(Gate& g) const {
++        g.still_px = still_px_;
++        g.still_s = still_s_;
++    }
++    bool need_seen() const { return need_seen_; }
++    // Matching rule shared by the backend and the log: a point (a palm find or a hand's landmark centre) belongs to
++    // our box if it lies inside it grown by 15% on each side.
++    static int match(const std::vector<Box>& ours, float x, float y);
++    void note(const SearchNote& n);   // count it and write the JSON line
++    std::string summary();            // "" if nothing ran since the last call; resets the counts
++    // Model facts for the start line and the bench.
++    int input_size() const { return size_; }
++    float threshold() const { return thr_; }
++    std::string describe() const;
++    // For checks: the network's input and raw output for one picture.
++    bool debug_run(const uint8_t* data, int w, int h, int stride, std::vector<float>& in, std::vector<float>& out);
++
++private:
++    struct Impl;
++    std::unique_ptr<Impl> impl_;
++    Mode allowed_ = Mode::Off;
++    std::string model_path_, window_path_, log_dir_, cameras_;
++    int size_ = 0, threads_ = 1;
++    float thr_ = 0.3f, side_min_ = 0.8f, size_scale_ = 1.25f;
++    double window_max_s_ = 120, still_px_ = 2, still_s_ = 5;
++    bool need_seen_ = true;
++    std::mutex run_m_, stat_m_, win_m_;
++    Window window_;
++    bool have_window_ = false;
++    std::chrono::steady_clock::time_point window_checked_{};
++    Mode last_mode_ = Mode::Off;
++    std::string last_step_;
++    std::vector<float> in_, rows_;
++    AreaTab xt_, yt_;
++    int tab_w_ = 0, tab_h_ = 0;
++    std::FILE* log_ = nullptr;
++    std::string log_day_;
++    long log_bytes_ = 0;
++    bool log_full_said_ = false;
++    static constexpr long kLogCap = 50L << 20;  // bytes per day's search log
++    // counts since the last summary
++    int runs_ = 0, palms_ = 0, hands_ = 0, hands_found_ = 0, side_same_ = 0, side_judged_ = 0, ours_alone_ = 0,
++        ours_alone_r_ = 0, assisted_ = 0, from_ours_ = 0, ours_total_ = 0;
++    double ms_ = 0, ms_max_ = 0;
++    std::vector<float> size_ratio_;
++    Mode note_mode_ = Mode::Off;
++    std::string note_step_;  // palm crop size / our box's long side, for matched finds
++};
++
++}  // namespace fht::finder
+diff --git a/src/backends/mediapipe/mediapipe_backend.cpp b/src/backends/mediapipe/mediapipe_backend.cpp
+index 63704ff..d19ff20 100644
+--- a/src/backends/mediapipe/mediapipe_backend.cpp
++++ b/src/backends/mediapipe/mediapipe_backend.cpp
+@@ -13,6 +13,7 @@
+ #include <memory>
+ 
+ #include "backends/backend.h"
++#include "backends/finder/trolli_finder.h"
+ #include "backends/mediapipe/hand_fusion.h"
+ #include "backends/mediapipe/meta_det.h"
+ #include "backends/mediapipe/mp_hands.h"
+@@ -31,6 +32,9 @@ struct Track {
+     bool seeded = false;  // placed from the 3D hand seen by other cameras; confirm with the landmark model
+     HandRect rect;
+     HandLandmarks lm;
++    // Trolli finder (patch 0007): found in the current search, and whether assist set its side / found it.
++    bool fresh = false, assisted = false, from_ours = false;
++    float mp_right = 0;  // MediaPipe's own right_score at the find (assist may replace lm.right_score)
+ };
+ 
+ struct Cam {
+@@ -48,6 +52,8 @@ struct Cam {
+     double detect_ms = 0, landmark_ms = 0;
+     int detect_runs = 0, landmark_runs = 0, seeds = 0;
+     bool search = true;  // runs the palm finder (else only follows hands found by other cameras)
++    bool trolli = false;  // the Trolli finder looks at this camera's searches (trolli_finder_cameras)
++    finder::Gate gate;    // its boxes over this camera's searches: seen twice / still spot
+     // This frame's finds from the shared detector pass (all searching cameras in one run of Meta's detector).
+     bool batched = false;
+     std::vector<MetaDetector::Found> batch_finds;
+@@ -146,6 +152,10 @@ public:
+             error = "no calibrated cameras";
+             return false;
+         }
++        // Trolli finder (patch 0007): off unless trolli_finder says otherwise, and then only inside a time window.
++        trolli_ = std::make_unique<finder::TrolliFinder>();
++        trolli_->init(cfg);
++        for (auto& c : cams_) c->trolli = trolli_->allowed() != finder::Mode::Off && c->search && trolli_->camera_wanted(c->name);
+         if (!debug_dir_.empty()) mkdir(debug_dir_.c_str(), 0755);
+         // Set by the UmeTrack backend when it runs Meta's tracking model: Meta's finds go straight to it as guessed
+         // hands (no landmark check here), as in Meta's own runtime; its hand-existence score is the check.
+@@ -413,9 +423,90 @@ private:
+                 }
+                 if (!cam.batched) cam.detect_ms += cam.meta.last_ms;
+             }
++            // Trolli finder (patch 0007), on the same picture. Shadow: only noted. Assist: its sure left/right goes to
++            // the hand a palm find becomes, and its boxes no palm find fell in are tried as new hands too.
++            finder::Mode fmode = cam.trolli ? trolli_->mode_now() : finder::Mode::Off;
++            finder::SearchNote note;
++            std::vector<float> hint(finds.size(), -1.0f);  // assist: p_right for the find's hand, -1 = MediaPipe's own
++            std::vector<bool> extra(finds.size(), false);   // a find that came from our box alone
++            if (fmode != finder::Mode::Off) {
++                note.mode = fmode;
++                note.step = trolli_->step();
++                note.camera = cam.name;
++                note.ours = trolli_->find(img.data, img.width, img.height, img.stride, &note.ms);
++                trolli_->setup_gate(cam.gate);
++                note.gate = cam.gate.check(note.ours, std::chrono::duration<double>(Clock::now().time_since_epoch()).count());
++                for (const Track& t : cam.tracks)
++                    if (t.active) {
++                        int k = finder::TrolliFinder::match(note.ours, t.rect.cx, t.rect.cy);
++                        if (k >= 0) cam.gate.forget(note.ours[static_cast<size_t>(k)]);
++                    }
++                for (const HandRect& r : finds) note.palms.push_back({r.cx, r.cy, r.size});
++                // Direct mode (Meta's detector straight to Meta's tracking model): its finds are guesses, not finds.
++                auto centre = [](const HandLandmarks& g, float& x, float& y) {
++                    x = y = 0;
++                    for (int j = 0; j < kLandmarks; ++j) x += g.px[2 * j], y += g.px[2 * j + 1];
++                    x /= kLandmarks, y /= kLandmarks;
++                };
++                for (const HandLandmarks& g : guesses) {
++                    float x, y;
++                    centre(g, x, y);
++                    note.palms.push_back({x, y, 0});
++                }
++                if (fmode == finder::Mode::Assist) {
++                    auto sure = [&](const finder::Box& b) { return std::fabs(b.p_right - 0.5f) >= trolli_->side_min() - 0.5f; };
++                    std::vector<bool> covered(note.ours.size(), false);
++                    for (size_t i = 0; i < finds.size(); ++i) {
++                        int k = finder::TrolliFinder::match(note.ours, finds[i].cx, finds[i].cy);
++                        if (k < 0) continue;
++                        covered[static_cast<size_t>(k)] = true;
++                        if (sure(note.ours[static_cast<size_t>(k)])) hint[i] = note.ours[static_cast<size_t>(k)].p_right;
++                    }
++                    for (HandLandmarks& g : guesses) {
++                        float x, y;
++                        centre(g, x, y);
++                        int k = finder::TrolliFinder::match(note.ours, x, y);
++                        finder::SearchNote::Hand hn{x, y, g.right_score, g.presence, true, k, false, false};
++                        if (k >= 0) {
++                            covered[static_cast<size_t>(k)] = true;
++                            const finder::Box& b = note.ours[static_cast<size_t>(k)];
++                            if (sure(b)) {
++                                g.right_score = b.p_right;  // the guess's side, for Meta's tracking model
++                                hn.assisted = true;
++                            }
++                        }
++                        note.hands.push_back(hn);  // every guess, as in shadow, so the counts compare
++                    }
++                    // A box over a hand this camera already follows isn't a new hand.
++                    for (const Track& t : cam.tracks)
++                        if (t.active) {
++                            int k = finder::TrolliFinder::match(note.ours, t.rect.cx, t.rect.cy);
++                            if (k >= 0) covered[static_cast<size_t>(k)] = true;
++                        }
++                    const auto& turns = cam.feed.turns_deg;
++                    float deg = turns.empty() ? 0 : turns[cam.turn % turns.size()];
++                    // At most one box of ours per search becomes a find (best first: decode sorts by score), so a
++                    // steady false box costs one landmark run per search, not up to four.
++                    // Only a box this camera's previous search also had, and not a still spot (Gate).
++                    for (size_t k = 0, added = 0; k < note.ours.size() && added < 1; ++k) {
++                        if (covered[k]) continue;
++                        if (trolli_->need_seen() && !(note.gate[k] & finder::kSeen)) continue;
++                        if (note.gate[k] & finder::kStill) continue;
++                        ++added;
++                        const finder::Box& b = note.ours[k];
++                        float crop = std::clamp(trolli_->size_scale() * b.long_side(), 16.0f,
++                                                static_cast<float>(std::max(img.width, img.height)));
++                        finds.push_back({b.cx(), b.cy(), crop, deg * 0.01745329f});
++                        hint.push_back(sure(b) ? b.p_right : -1.0f);
++                        extra.push_back(true);
++                    }
++                }
++            }
++            for (Track& t : cam.tracks) t.fresh = false;
+             cam.turn = (cam.turn + 1) % 4;
+             ++cam.detect_runs;
+-            for (const HandRect& r : finds) {
++            for (size_t fi = 0; fi < finds.size(); ++fi) {
++                const HandRect& r = finds[fi];
+                 Track* slot = !cam.tracks[0].active ? &cam.tracks[0] : (!cam.tracks[1].active ? &cam.tracks[1] : nullptr);
+                 if (!slot) break;
+                 bool known = false;  // already followed?
+@@ -423,24 +514,56 @@ private:
+                     if (t.active && std::hypot(t.rect.cx - r.cx, t.rect.cy - r.cy) < 0.5f * std::max(t.rect.size, r.size) * 0.5f)
+                         known = true;
+                 if (known) continue;
+-                if (remembered_false(cam, r)) continue;
++                if (remembered_false(cam, r)) {
++                    if (fmode != finder::Mode::Off) note.tries.push_back({r.cx, r.cy, r.size, extra[fi], -1.0f, -1});
++                    continue;
++                }
+                 HandLandmarks lm = cam.models.landmarks(img, r);
+                 cam.landmark_ms += cam.models.last_landmark_ms;
+                 ++cam.landmark_runs;
+-                if (cam.meta.loaded() && lm.valid && lm.presence >= 0.2f && lm.presence < min_presence_) {
++                if ((cam.meta.loaded() || extra[fi]) && lm.valid && lm.presence >= 0.2f && lm.presence < min_presence_) {
+                     // Near miss on a guessed direction: crop again from what the landmark model saw, once.
+                     lm = cam.models.landmarks(img, rect_from_landmarks(lm));
+                     cam.landmark_ms += cam.models.last_landmark_ms;
+                     ++cam.landmark_runs;
+                 }
+-                if (!lm.valid || lm.presence < min_presence_) {
++                bool ok = !(!lm.valid || lm.presence < min_presence_);  // the old test exactly (NaN included)
++                if (fmode != finder::Mode::Off)
++                    note.tries.push_back({r.cx, r.cy, r.size, extra[fi], lm.valid && std::isfinite(lm.presence) ? lm.presence : -1.0f,
++                                          ok ? 1 : 0});
++                if (!ok) {
+                     remember_false(cam, r);
+                     continue;
+                 }
+                 slot->active = true;
+                 slot->lm = lm;
++                slot->fresh = true;
++                slot->assisted = hint[fi] >= 0;
++                slot->from_ours = extra[fi];
++                slot->mp_right = lm.right_score;
++                if (hint[fi] >= 0) slot->lm.right_score = hint[fi];  // assist: our left/right instead of MediaPipe's
+                 slot->rect = rect_from_landmarks(lm);
+             }
++            if (fmode == finder::Mode::Shadow) {
++                for (const HandLandmarks& g : guesses) {
++                    float x = 0, y = 0;
++                    for (int j = 0; j < kLandmarks; ++j) x += g.px[2 * j], y += g.px[2 * j + 1];
++                    x /= kLandmarks, y /= kLandmarks;
++                    note.hands.push_back({x, y, g.right_score, g.presence, true,
++                                          finder::TrolliFinder::match(note.ours, x, y), false, false});
++                }
++            }
++            if (fmode != finder::Mode::Off) {
++                for (const Track& t : cam.tracks) {
++                    if (!t.active) continue;
++                    // MediaPipe's own side (before assist replaced it), so the log compares the two detectors.
++                    finder::SearchNote::Hand hn{t.rect.cx, t.rect.cy, t.fresh ? t.mp_right : t.lm.right_score, t.lm.presence, t.fresh, -1,
++                                                t.fresh && t.assisted, t.fresh && t.from_ours};
++                    hn.ours = finder::TrolliFinder::match(note.ours, t.rect.cx, t.rect.cy);
++                    note.hands.push_back(hn);
++                }
++                trolli_->note(note);
++            }
+         }
+         // To 3D views.
+         std::vector<const HandLandmarks*> seen;
+@@ -504,6 +627,10 @@ private:
+             }
+             std::printf("fht-trackerd: mediapipe:%s |%s\n", line.c_str(), hands.empty() ? " no hands" : hands.c_str());
+             std::fflush(stdout);
++            if (trolli_) {
++                std::string s = trolli_->summary();
++                if (!s.empty()) std::fprintf(stderr, "fht-trackerd: %s\n", s.c_str());
++            }
+             last_log_ = now;
+         }
+         if (!debug_dir_.empty() && std::chrono::duration<double>(now - last_debug_).count() > debug_every_s_) {
+@@ -547,6 +674,7 @@ private:
+     }
+ 
+     std::vector<std::unique_ptr<Cam>> cams_;
++    std::unique_ptr<finder::TrolliFinder> trolli_;
+     std::vector<Hand3D> last_hands_;
+     float min_palm_ = 0.25f, min_presence_ = 0.5f, keep_presence_ = 0.4f, min_meta_ = 0.6f;
+     bool meta_only_ = false, meta_direct_ = false;
+diff --git a/src/backends/umetrack/umetrack_backend.cpp b/src/backends/umetrack/umetrack_backend.cpp
+index 4b7e72c..64dfa8e 100644
+--- a/src/backends/umetrack/umetrack_backend.cpp
++++ b/src/backends/umetrack/umetrack_backend.cpp
+@@ -28,6 +28,7 @@
+ #include <vector>
+ 
+ #include "backends/backend.h"
++#include "backends/finder/trolli_finder.h"
+ #include "backends/mediapipe/hand_fusion.h"
+ #include "backends/mediapipe/mp_hands.h"
+ #include "backends/ort_session.h"
+@@ -382,6 +383,7 @@ public:
+             return false;
+         finder_ = make_mediapipe_backend();
+         Config fcfg = cfg;
++        finder::touch_settings(cfg);  // read by the hand search from fcfg (patch 0007)
+         // Pure Meta (the default when its models are installed): with Meta's tracking model (it scores whether a
+         // hand is there), Meta's detector hands its finds straight over, without MediaPipe's landmark check.
+         // mediapipe_hand_finder = palm turns it off; without det_v81 the palm detector is used as before.
+diff --git a/tests/test_finder.cpp b/tests/test_finder.cpp
+new file mode 100644
+index 0000000..f6c82c8
+--- /dev/null
++++ b/tests/test_finder.cpp
+@@ -0,0 +1,222 @@
++// Trolli hand finder (patch 0007), the parts without ONNX Runtime: picture squeeze vs OpenCV, decode vs
++// train/finder.py, the time window. Data: frame-hand-tests umeframe/finder/gen_testdata.py (copied to tests/data/finder).
++#include <cmath>
++#include <cstdio>
++#include <fstream>
++#include <sstream>
++#include <string>
++#include <vector>
++
++#include "backends/finder/finder_core.h"
++
++using namespace fht::finder;
++
++static int failures = 0;
++#define CHECK(c)                                                              \
++    do {                                                                      \
++        if (!(c)) {                                                           \
++            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c);          \
++            ++failures;                                                       \
++        }                                                                     \
++    } while (0)
++
++template <class T>
++static std::vector<T> read_file(const std::string& name) {
++    std::ifstream f(std::string(FHT_FINDER_DATA) + "/" + name, std::ios::binary | std::ios::ate);
++    if (!f) {
++        std::printf("FAIL: missing test data %s (run umeframe/finder/gen_testdata.py)\n", name.c_str());
++        ++failures;
++        return {};
++    }
++    std::vector<T> v(static_cast<size_t>(f.tellg()) / sizeof(T));
++    f.seekg(0);
++    f.read(reinterpret_cast<char*>(v.data()), static_cast<std::streamsize>(v.size() * sizeof(T)));
++    return v;
++}
++
++static std::vector<std::vector<double>> read_boxes(const std::string& name) {
++    std::ifstream f(std::string(FHT_FINDER_DATA) + "/" + name);
++    std::vector<std::vector<double>> r;
++    std::string line;
++    while (std::getline(f, line)) {
++        std::istringstream in(line);
++        std::vector<double> b;
++        double v;
++        while (in >> v) b.push_back(v);
++        if (b.size() == 6) r.push_back(b);
++    }
++    return r;
++}
++
++static void test_squeeze(int w, int h, int s, int stride_pad) {
++    std::vector<uint8_t> pic = read_file<uint8_t>("pic_" + std::to_string(w) + "x" + std::to_string(h) + ".raw");
++    std::vector<uint8_t> want = read_file<uint8_t>("squeeze_" + std::to_string(w) + "x" + std::to_string(h) + "_" + std::to_string(s) + ".u8");
++    if (pic.size() != static_cast<size_t>(w) * h || want.size() != static_cast<size_t>(s) * s) {
++        CHECK(false);
++        return;
++    }
++    // Same picture with padding at the end of every row (camera buffers have a stride).
++    int stride = w + stride_pad;
++    std::vector<uint8_t> padded(static_cast<size_t>(stride) * h, 77);
++    for (int y = 0; y < h; ++y) std::copy_n(pic.data() + static_cast<size_t>(y) * w, w, padded.data() + static_cast<size_t>(y) * stride);
++    std::vector<float> got(static_cast<size_t>(s) * s), rows;
++    resize_area(padded.data(), w, h, stride, s, got.data(), rows, area_tab(w, s), area_tab(h, s));
++    int worst = 0, off = 0;
++    for (size_t i = 0; i < got.size(); ++i) {
++        int d = std::abs(static_cast<int>(std::lround(got[i] * 255)) - want[i]);
++        worst = std::max(worst, d);
++        off += d > 0;
++    }
++    std::printf("squeeze %dx%d -> %d (stride +%d): %d of %zu pixels differ from OpenCV, by at most %d\n", w, h, s, stride_pad,
++                off, got.size(), worst);
++    CHECK(worst <= 1);
++    CHECK(off * 1000 <= static_cast<int>(got.size()));  // rounding ties only: under 0.1% of pixels
++}
++
++static void test_decode() {
++    std::vector<float> out = read_file<float>("decode_out.f32");
++    auto want = read_boxes("decode.txt");
++    if (out.size() != 6u * 48 * 48) {
++        CHECK(false);
++        return;
++    }
++    auto got = decode(out.data(), 48, 0.3f, 4, 1056, 1024);
++    CHECK(got.size() == want.size());
++    for (size_t i = 0; i < std::min(got.size(), want.size()); ++i) {
++        const Box& b = got[i];
++        double d[6] = {b.x0, b.y0, b.x1, b.y1, b.score, b.p_right};
++        for (int k = 0; k < 6; ++k) CHECK(std::fabs(d[k] - want[i][static_cast<size_t>(k)]) < (k < 4 ? 0.05 : 1e-4));
++    }
++    std::printf("decode: %zu boxes, Python %zu\n", got.size(), want.size());
++    // Nothing above the threshold: nothing found.
++    std::vector<float> quiet(6u * 48 * 48, -8.0f);
++    CHECK(decode(quiet.data(), 48, 0.3f, 4, 1056, 1024).empty());
++    // A plateau of two equal neighbours: both are maxima (as with torch's max_pool == p), best first stays stable.
++    quiet[5 * 48 + 5] = quiet[5 * 48 + 6] = 2.0f;
++    CHECK(decode(quiet.data(), 48, 0.3f, 4, 1056, 1024).size() == 2);
++    // top caps the count
++    for (int k = 0; k < 10; ++k) quiet[static_cast<size_t>(40 * 48 + 4 * k)] = 1.0f + k * 0.1f;
++    auto capped = decode(quiet.data(), 48, 0.3f, 4, 1056, 1024);
++    CHECK(capped.size() == 4);
++    CHECK(capped.size() == 4 && capped[0].score >= capped[3].score);
++    // Box maths: centre cell (10, 20), size e^1 cells, offset (0.25, -0.25), side logit 2 -> right
++    std::vector<float> one(6u * 48 * 48, -8.0f);
++    size_t n = 48 * 48, i = 20 * 48 + 10;
++    one[i] = 3.0f;
++    one[n + i] = 2.0f;
++    one[2 * n + i] = one[3 * n + i] = 1.0f;
++    one[4 * n + i] = 0.25f;
++    one[5 * n + i] = -0.25f;
++    auto b = decode(one.data(), 48, 0.3f, 4, 480, 480);
++    CHECK(b.size() == 1);
++    if (b.size() == 1) {
++        double cx = (10 + 0.5 + 0.25) * 10, cy = (20 + 0.5 - 0.25) * 10, half = std::exp(1.0) / 2 * 10;
++        CHECK(std::fabs(b[0].cx() - cx) < 1e-3 && std::fabs(b[0].cy() - cy) < 1e-3);
++        CHECK(std::fabs((b[0].x1 - b[0].x0) / 2 - half) < 1e-3);
++        CHECK(b[0].p_right > 0.85f);
++        CHECK(b[0].contains(b[0].x1 + 1, b[0].cy(), 0.15f) && !b[0].contains(b[0].x1 + 20, b[0].cy(), 0.15f));
++    }
++    // NaN in the output never becomes a box
++    std::vector<float> bad = one;
++    bad[i] = std::nanf("");
++    CHECK(decode(bad.data(), 48, 0.3f, 4, 480, 480).empty());
++    bad = one;
++    bad[2 * n + i] = std::nanf("");
++    CHECK(decode(bad.data(), 48, 0.3f, 4, 480, 480).empty());
++    // huge log sizes are capped at e^6 cells like finder.decode
++    one[2 * n + i] = 50.0f;
++    b = decode(one.data(), 48, 0.3f, 4, 480, 480);
++    CHECK(b.size() == 1 && std::fabs((b[0].x1 - b[0].x0) - std::exp(6.0) * 10) < 0.1);
++}
++
++static void test_window() {
++    Window w;
++    CHECK(parse_window("shadow 1000 right", w) && w.mode == Mode::Shadow && w.until == 1000 && w.step == "right");
++    CHECK(parse_window("assist 1000.5", w) && w.mode == Mode::Assist && w.step.empty());
++    CHECK(!parse_window("off 1000", w));
++    CHECK(!parse_window("", w));
++    CHECK(!parse_window("shadow soon", w));
++    CHECK(parse_window("shadow 5 ri\"ght;$(x)", w) && w.step == "rightx");
++    CHECK(parse_window("shadow 5 " + std::string(80, 'a'), w) && w.step.size() == 32);
++    Window open{Mode::Assist, 1030, "x"};
++    CHECK(effective_mode(Mode::Off, open, true, 1000, 120) == Mode::Off);         // setting off: never
++    CHECK(effective_mode(Mode::Shadow, open, true, 1000, 120) == Mode::Shadow);   // capped by the setting
++    CHECK(effective_mode(Mode::Assist, open, true, 1000, 120) == Mode::Assist);
++    CHECK(effective_mode(Mode::Assist, open, false, 1000, 120) == Mode::Off);     // no file
++    CHECK(effective_mode(Mode::Assist, open, true, 1030, 120) == Mode::Off);      // closed at "until"
++    CHECK(effective_mode(Mode::Assist, open, true, 1031, 120) == Mode::Off);
++    CHECK(effective_mode(Mode::Assist, open, true, 800, 120) == Mode::Off);       // too far ahead: refused
++    CHECK(effective_mode(Mode::Assist, open, true, 910, 120) == Mode::Assist);
++    Window shadow{Mode::Shadow, 1030, ""};
++    CHECK(effective_mode(Mode::Assist, shadow, true, 1000, 120) == Mode::Shadow);
++    CHECK(parse_mode("assist") == Mode::Assist && parse_mode("Shadow") == Mode::Off && parse_mode("") == Mode::Off);
++}
++
++static Box box_at(float cx, float cy, float side) {
++    Box b;
++    b.x0 = cx - side / 2, b.x1 = cx + side / 2, b.y0 = cy - side / 2, b.y1 = cy + side / 2, b.score = 0.9f;
++    return b;
++}
++
++static void test_gate() {
++    // A hand moving across the picture: seen from the 2nd search on, never still.
++    Gate g;
++    for (int i = 0; i < 30; ++i) {
++        auto f = g.check({box_at(200 + 6.0f * i, 300, 120)}, 0.25 * i);
++        CHECK((f[0] & kSeen) == (i > 0 ? kSeen : 0));
++        CHECK(!(f[0] & kStill));
++    }
++    // One-off flash after a gap: not seen.
++    CHECK(g.check({box_at(800, 600, 100)}, 20.0)[0] == 0);
++    // A box that jumps far between searches: not seen.
++    Gate j;
++    j.check({box_at(100, 100, 80)}, 0);
++    CHECK(!(j.check({box_at(400, 400, 80)}, 0.25)[0] & kSeen));
++    // A still object at the rim (1 px jitter): seen, and still once past 5 s.
++    Gate s;
++    uint8_t last = 0;
++    bool still_early = false;
++    for (int i = 0; i <= 28; ++i) {
++        double t = 0.25 * i;
++        last = s.check({box_at(1000 + (i % 2), 700 - (i % 3 == 0), 90)}, t)[0];
++        if (t <= 5.0 && (last & kStill)) still_early = true;
++    }
++    CHECK(!still_early);
++    CHECK((last & kStill) && (last & kSeen));
++    // ...and it stays ignored while a moving hand next to it isn't.
++    auto two = s.check({box_at(1000, 700, 90), box_at(500, 500, 120)}, 7.25);
++    CHECK((two[0] & kStill) && !(two[1] & kStill));
++    // A gap longer than max_gap_s forgets the still spot.
++    CHECK(!(s.check({box_at(1000, 700, 90)}, 10.0)[0] & kStill));
++    // A followed hand's spot is forgotten: the same place isn't still right after.
++    s.forget(box_at(1000, 700, 90));
++    s.check({box_at(1000, 700, 90)}, 10.25);
++    CHECK(!(s.check({box_at(1000, 700, 90)}, 10.5)[0] & kStill));
++    // Other settings: 10 px / 1 s.
++    Gate q;
++    q.still_px = 10, q.still_s = 1;
++    uint8_t lq = 0;
++    for (int i = 0; i <= 6; ++i) lq = q.check({box_at(300 + (i % 2) * 8, 300, 80)}, 0.25 * i)[0];
++    CHECK(lq & kStill);
++    // Hundreds of moving boxes never grow the list past 16.
++    Gate m;
++    for (int i = 0; i < 500; ++i) m.check({box_at(10.0f * (i % 90), 5.0f * (i % 7), 50)}, 0.01 * i);
++    CHECK(m.spots.size() <= 16);
++}
++
++int main() {
++    test_squeeze(1056, 1024, 384, 0);
++    test_squeeze(1056, 1024, 384, 64);
++    test_squeeze(640, 480, 384, 0);
++    test_squeeze(1056, 1024, 64, 32);
++    test_squeeze(640, 480, 64, 0);
++    test_decode();
++    test_window();
++    test_gate();
++    if (failures) {
++        std::printf("%d check(s) failed\n", failures);
++        return 1;
++    }
++    std::printf("all finder tests passed\n");
++    return 0;
++}
+diff --git a/tests/test_finder_model.cpp b/tests/test_finder_model.cpp
+new file mode 100644
+index 0000000..f922bce
+--- /dev/null
++++ b/tests/test_finder_model.cpp
+@@ -0,0 +1,160 @@
++// Trolli hand finder (patch 0007) through ONNX Runtime: a tiny made-up model with the finder's ops gives the boxes
++// Python's ONNX Runtime + finder.decode give (umeframe/finder/gen_testdata.py), and bad models leave it off.
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <cmath>
++#include <cstdio>
++#include <fstream>
++#include <sstream>
++#include <string>
++#include <vector>
++
++#include "backends/finder/trolli_finder.h"
++#include "common/config.h"
++
++using namespace fht;
++
++static int failures = 0;
++#define CHECK(c)                                                              \
++    do {                                                                      \
++        if (!(c)) {                                                           \
++            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c);          \
++            ++failures;                                                       \
++        }                                                                     \
++    } while (0)
++
++static const std::string kData = FHT_FINDER_DATA;
++
++static Config base(const std::string& model, const std::string& window) {
++    Config c;
++    c.set("trolli_finder", "assist");
++    c.set("trolli_finder_model", model);
++    c.set("trolli_finder_threshold", "0.2");
++    c.set("trolli_finder_window", window);
++    c.set("trolli_finder_log", "");
++    return c;
++}
++
++int main() {
++    std::vector<uint8_t> pic(1056u * 1024);
++    {
++        std::ifstream f(kData + "/pic_1056x1024.raw", std::ios::binary);
++        if (!f.read(reinterpret_cast<char*>(pic.data()), static_cast<std::streamsize>(pic.size()))) {
++            std::printf("FAIL: missing test data (run umeframe/finder/gen_testdata.py)\n");
++            return 1;
++        }
++    }
++    std::string window = "/tmp/fht-finder-test-window-" + std::to_string(getpid());
++    std::remove(window.c_str());
++    finder::TrolliFinder f;
++    f.init(base(kData + "/tiny_finder.onnx", window));
++    CHECK(f.allowed() == finder::Mode::Assist);
++    CHECK(f.input_size() == 64);
++    auto got = f.find(pic.data(), 1056, 1024, 1056);
++    std::vector<std::vector<double>> want;
++    {
++        std::ifstream t(kData + "/tiny_model.txt");
++        std::string line;
++        while (std::getline(t, line)) {
++            std::istringstream in(line);
++            std::vector<double> b;
++            double v;
++            while (in >> v) b.push_back(v);
++            if (b.size() == 6) want.push_back(b);
++        }
++    }
++    std::printf("tiny model: %zu boxes, Python %zu\n", got.size(), want.size());
++    CHECK(got.size() == want.size() && !want.empty());
++    for (size_t i = 0; i < std::min(got.size(), want.size()); ++i) {
++        double d[6] = {got[i].x0, got[i].y0, got[i].x1, got[i].y1, got[i].score, got[i].p_right};
++        for (int k = 0; k < 6; ++k) {
++            // Positions scale up by 1056/64 and sizes go through exp(): allow ~1% of a box, scores 1e-3.
++            double tol = k < 4 ? 0.01 * std::max(50.0, std::fabs(want[i][static_cast<size_t>(k)])) : 1e-3;
++            if (std::fabs(d[k] - want[i][static_cast<size_t>(k)]) > tol) {
++                std::printf("  box %zu value %d: %f vs Python %f\n", i, k, d[k], want[i][static_cast<size_t>(k)]);
++                CHECK(false);
++            }
++        }
++    }
++    // The window decides what runs.
++    CHECK(f.mode_now() == finder::Mode::Off);  // no file
++    {
++        std::ofstream w(window);
++        w << "shadow " << (std::time(nullptr) + 20) << " right\n";
++    }
++    sleep(1);  // the file is looked at at most once a second
++    CHECK(f.mode_now() == finder::Mode::Shadow);
++    CHECK(f.step() == "right");
++    {
++        std::ofstream w(window);
++        w << "assist " << (std::time(nullptr) - 1) << " late\n";
++    }
++    sleep(1);
++    CHECK(f.mode_now() == finder::Mode::Off);
++    std::remove(window.c_str());
++
++    // Summary counts: one hand both saw with the same side, one box alone.
++    finder::SearchNote n;
++    n.camera = "slam_left";
++    n.step = "right";
++    n.ms = 12;
++    finder::Box b1;
++    b1.x0 = 100, b1.y0 = 100, b1.x1 = 200, b1.y1 = 220, b1.score = 0.9f, b1.p_right = 0.95f;
++    finder::Box b2 = b1;
++    b2.x0 = 600, b2.x1 = 700, b2.p_right = 0.1f;
++    n.ours = {b1, b2};
++    n.palms = {{150, 160, 150}};
++    finder::SearchNote::Hand hd{150, 160, 0.9f, 0.8f, true, 0, false, false};
++    n.hands = {hd};
++    f.note(n);
++    std::string s = f.summary();
++    std::printf("summary: %s\n", s.c_str());
++    CHECK(s.find("1 runs") != std::string::npos);
++    CHECK(s.find("ours on 1 of them, same side 1 of 1") != std::string::npos);
++    CHECK(s.find("1 with no MediaPipe hand (0 right, 1 left)") != std::string::npos);
++    CHECK(s.find("crop/box 1.25") != std::string::npos);
++    CHECK(f.summary().empty());  // reset
++
++    // The search log: one JSON line per note, private file, written out by the 2-s summary.
++    {
++        std::string dir = "/tmp/fht-finder-test-log-" + std::to_string(getpid());
++        Config lc = base(kData + "/tiny_finder.onnx", window);
++        lc.set("trolli_finder_log", dir);
++        finder::TrolliFinder lf;
++        lf.init(lc);
++        lf.note(n);
++        lf.note(n);
++        CHECK(!lf.summary().empty());
++        char day[16];
++        std::time_t t = std::time(nullptr);
++        std::strftime(day, sizeof(day), "%Y%m%d", std::localtime(&t));
++        std::string path = dir + "/searches-" + day + ".jsonl";
++        std::ifstream lg(path);
++        std::string l1, l2, l3;
++        CHECK(std::getline(lg, l1) && std::getline(lg, l2) && !std::getline(lg, l3));
++        CHECK(l1.find("\"step\":\"right\",\"cam\":\"slam_left\"") != std::string::npos);
++        struct stat st {};
++        CHECK(stat(path.c_str(), &st) == 0 && (st.st_mode & 077) == 0);
++        CHECK(stat(dir.c_str(), &st) == 0 && (st.st_mode & 077) == 0);
++        std::remove(path.c_str());
++        rmdir(dir.c_str());
++    }
++
++    // Models that aren't finders leave it off (the tracker still starts).
++    finder::TrolliFinder missing;
++    missing.init(base(kData + "/no-such-model.onnx", window));
++    CHECK(missing.allowed() == finder::Mode::Off);
++    CHECK(missing.find(pic.data(), 1056, 1024, 1056).empty());
++    finder::TrolliFinder off;
++    Config c = base(kData + "/tiny_finder.onnx", window);
++    c.set("trolli_finder", "off");
++    off.init(c);
++    CHECK(off.allowed() == finder::Mode::Off && off.input_size() == 0);
++    if (failures) {
++        std::printf("%d check(s) failed\n", failures);
++        return 1;
++    }
++    std::printf("all finder model tests passed\n");
++    return 0;
++}
+diff --git a/tools/fht_findcheck.cpp b/tools/fht_findcheck.cpp
+new file mode 100644
+index 0000000..e3e6ed5
+--- /dev/null
++++ b/tools/fht_findcheck.cpp
+@@ -0,0 +1,139 @@
++// fht_findcheck: the Trolli hand finder (patch 0007) as a small pipe helper, for the recording app's live position
++// check (frame-hand-tests docs: hand-tests/handrec/research-dec18/LIVE-POSITION-CHECK.md). The tracker is stopped
++// during recordings, so this runs the same finder code and ONNX Runtime on frames the recorder sends.
++//
++//   fht_findcheck [--model finder.onnx] [--threshold T] [--nice 19] [--cpus 0,1|all]
++//
++// Defaults: model ~/.local/share/frame-hand-tracking/models/trolli/finder.onnx, threshold from finder.json beside it
++// (else 0.3), one ONNX Runtime thread, nice 19, pinned to cpu0-1 (the Frame's slow Cortex-A520s) on arm64; on other
++// machines not pinned unless --cpus says so.
++//
++// Protocol (stdin binary, stdout text, one line per frame, flushed):
++//   start:  stdout "ready <input px> <threshold> <model path>"  (or "error <why>" and exit 1)
++//   in:     "frame <cam> <w> <h> [t]\n" then w*h grey bytes (rows packed). cam: letters, digits, _ - (max 32).
++//           t: seconds (any clock, rising) for the gate; without it the time the frame arrived.
++//   out:    "boxes <cam> <n> x0 y0 x1 y1 score p_right gate ... <ms>"  n boxes of 7 values, source pixels, best first;
++//           p_right 0 = left hand, 1 = right; gate: 1 = also in this camera's previous frame (<= 1.5 s before),
++//           2 = still spot (within 2 px of where it first showed for > 5 s), so a box to trust has gate == 1 (or 3 is
++//           ignored). Last value: milliseconds the finder took.
++//   bad header or size: "error <why>" and exit 2. End of input: exit 0.
++#include <sched.h>
++#include <sys/resource.h>
++#include <unistd.h>
++
++#include <cctype>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <map>
++#include <sstream>
++#include <string>
++#include <vector>
++
++#include "backends/finder/finder_core.h"
++#include "backends/finder/trolli_finder.h"
++#include "common/config.h"
++
++using namespace fht;
++
++static bool pin_to(const std::string& cpus) {
++    if (cpus.empty() || cpus == "all") return true;
++    cpu_set_t set;
++    CPU_ZERO(&set);
++    std::stringstream ss(cpus);
++    std::string x;
++    int n = 0;
++    while (std::getline(ss, x, ','))
++        if (!x.empty()) {
++            int c = std::atoi(x.c_str());
++            if (c >= 0 && c < CPU_SETSIZE) CPU_SET(c, &set), ++n;
++        }
++    return n > 0 && sched_setaffinity(0, sizeof(set), &set) == 0;
++}
++
++static bool cam_ok(const std::string& c) {
++    if (c.empty() || c.size() > 32) return false;
++    for (char ch : c)
++        if (!(std::isalnum(static_cast<unsigned char>(ch)) || ch == '_' || ch == '-')) return false;
++    return true;
++}
++
++int main(int argc, char** argv) {
++    std::string home = std::getenv("HOME") ? std::getenv("HOME") : ".";
++    std::string model = home + "/.local/share/frame-hand-tracking/models/trolli/finder.onnx", thr;
++    int nice_level = 19;
++#if defined(__aarch64__)
++    std::string cpus = "0,1";
++#else
++    std::string cpus;
++#endif
++    for (int i = 1; i < argc; ++i) {
++        std::string a = argv[i];
++        if (i + 1 < argc && a == "--model") model = argv[++i];
++        else if (i + 1 < argc && a == "--threshold") thr = argv[++i];
++        else if (i + 1 < argc && a == "--nice") nice_level = std::atoi(argv[++i]);
++        else if (i + 1 < argc && a == "--cpus") cpus = argv[++i];
++        else {
++            std::fprintf(stderr, "usage: fht_findcheck [--model f.onnx] [--threshold T] [--nice 19] [--cpus 0,1|all]\n");
++            return 2;
++        }
++    }
++    if (nice_level > 0) setpriority(PRIO_PROCESS, 0, nice_level);
++    if (!pin_to(cpus)) std::fprintf(stderr, "fht_findcheck: can't pin to cpus %s, running unpinned\n", cpus.c_str());
++
++    Config cfg;
++    cfg.set("trolli_finder", "shadow");
++    cfg.set("trolli_finder_model", model);
++    cfg.set("trolli_finder_threads", "1");
++    cfg.set("trolli_finder_log", "");
++    if (!thr.empty()) cfg.set("trolli_finder_threshold", thr);
++    finder::TrolliFinder f;
++    f.init(cfg);
++    if (f.allowed() == finder::Mode::Off) {
++        std::printf("error the model didn't load: %s\n", model.c_str());
++        std::fflush(stdout);
++        return 1;
++    }
++    std::printf("ready %d %.3f %s\n", f.input_size(), f.threshold(), model.c_str());
++    std::fflush(stdout);
++
++    std::map<std::string, finder::Gate> gates;
++    std::vector<uint8_t> img;
++    char line[256];
++    auto t_start = std::chrono::steady_clock::now();
++    while (std::fgets(line, sizeof(line), stdin)) {
++        if (!std::strchr(line, '\n')) {
++            std::printf("error header line too long\n");
++            return 2;
++        }
++        if (line[0] == '\n') continue;
++        char cam_c[64] = {0};
++        int w = 0, h = 0;
++        double t = -1;
++        int got = std::sscanf(line, "frame %63s %d %d %lf", cam_c, &w, &h, &t);
++        std::string cam = cam_c;
++        if (got < 3 || !cam_ok(cam) || w < 16 || h < 16 || w > 4096 || h > 4096) {
++            std::printf("error bad header: %.80s", line);
++            if (!std::strchr(line, '\n')) std::printf("\n");
++            return 2;
++        }
++        img.resize(static_cast<size_t>(w) * h);
++        if (std::fread(img.data(), 1, img.size(), stdin) != img.size()) {
++            std::printf("error frame %s cut short\n", cam.c_str());
++            return 2;
++        }
++        if (got < 4) t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
++        double ms = 0;
++        std::vector<finder::Box> boxes = f.find(img.data(), w, h, w, &ms);
++        std::vector<uint8_t> gate = gates[cam].check(boxes, t);
++        std::printf("boxes %s %zu", cam.c_str(), boxes.size());
++        for (size_t i = 0; i < boxes.size(); ++i) {
++            const finder::Box& b = boxes[i];
++            std::printf(" %.0f %.0f %.0f %.0f %.3f %.3f %d", b.x0, b.y0, b.x1, b.y1, b.score, b.p_right, gate[i]);
++        }
++        std::printf(" %.1f\n", ms);
++        std::fflush(stdout);
++    }
++    return 0;
++}
+diff --git a/tools/fht_finder_bench.cpp b/tools/fht_finder_bench.cpp
+new file mode 100644
+index 0000000..f1898fe
+--- /dev/null
++++ b/tools/fht_finder_bench.cpp
+@@ -0,0 +1,149 @@
++// fht_finder_bench: times the Trolli hand finder (patch 0007) on this machine, the way the tracker runs it (picture
++// squeeze + network + decode, one thread, at the search's nice level), and prints what it finds in a picture.
++//   fht_finder_bench [--model finder.onnx] [--raw W H file] [--runs 200] [--threads 1,2] [--nice 10] [--cpus 0,7]
++// Without --raw it uses a made-up 1056x1024 picture (the lower cameras' size): fine for timing, finds nothing real.
++// --cpus: also time pinned to each listed core (on the Frame cpu0-1 are the slow Cortex-A520s, cpu7 the X4).
++// --dump out.bin: writes the network input (float32 S x S) and output (float32 6 x S/8 x S/8), and the picture as
++// out.bin.raw, for umeframe/finder/check_model.py to compare with Python.
++#include <sched.h>
++#include <sys/resource.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++
++#include <algorithm>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <fstream>
++#include <random>
++#include <sstream>
++#include <string>
++#include <vector>
++
++#include "backends/finder/trolli_finder.h"
++#include "common/config.h"
++
++using namespace fht;
++
++static std::vector<int> list_of(const std::string& s) {
++    std::vector<int> v;
++    std::stringstream ss(s);
++    std::string x;
++    while (std::getline(ss, x, ','))
++        if (!x.empty()) v.push_back(std::atoi(x.c_str()));
++    return v;
++}
++
++static bool pin(int cpu) {
++    cpu_set_t set;
++    CPU_ZERO(&set);
++    if (cpu < 0) {
++        for (int c = 0; c < CPU_SETSIZE && c < 64; ++c) CPU_SET(c, &set);
++    } else {
++        CPU_SET(cpu, &set);
++    }
++    return sched_setaffinity(0, sizeof(set), &set) == 0;
++}
++
++int main(int argc, char** argv) {
++    std::string home = std::getenv("HOME") ? std::getenv("HOME") : ".";
++    std::string model = home + "/.local/share/frame-hand-tracking/models/trolli/finder.onnx", raw, dump;
++    int w = 1056, h = 1024, runs = 200, nice_level = 10;
++    std::string threads = "1,2", cpus;
++    for (int i = 1; i < argc; ++i) {
++        std::string a = argv[i];
++        auto next = [&]() -> std::string {
++            if (i + 1 >= argc) {
++                std::fprintf(stderr, "%s needs a value\n", a.c_str());
++                std::exit(2);
++            }
++            return argv[++i];
++        };
++        if (a == "--model") model = next();
++        else if (a == "--raw") { w = std::atoi(next().c_str()); h = std::atoi(next().c_str()); raw = next(); }
++        else if (a == "--runs") runs = std::max(1, std::atoi(next().c_str()));
++        else if (a == "--threads") threads = next();
++        else if (a == "--nice") nice_level = std::atoi(next().c_str());
++        else if (a == "--cpus") cpus = next();
++        else if (a == "--dump") dump = next();
++        else {
++            std::fprintf(stderr, "usage: fht_finder_bench [--model f.onnx] [--raw W H file] [--runs N] [--threads 1,2] "
++                                 "[--nice 10] [--cpus 0,7] [--dump out.bin]\n");
++            return 2;
++        }
++    }
++    std::vector<uint8_t> img(static_cast<size_t>(w) * h);
++    if (!raw.empty()) {
++        std::ifstream f(raw, std::ios::binary);
++        if (!f.read(reinterpret_cast<char*>(img.data()), static_cast<std::streamsize>(img.size()))) {
++            std::fprintf(stderr, "can't read %d x %d bytes from %s\n", w, h, raw.c_str());
++            return 1;
++        }
++    } else {
++        std::mt19937 rng(7);
++        for (int y = 0; y < h; ++y)
++            for (int x = 0; x < w; ++x) img[static_cast<size_t>(y) * w + x] = static_cast<uint8_t>((x + y) / 8 + rng() % 24);
++    }
++    if (nice_level > 0) setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), nice_level);
++    std::printf("picture %d x %d (%s), nice %d, %d runs each\n", w, h, raw.empty() ? "made up" : raw.c_str(), nice_level, runs);
++    int worst = 0;
++    for (int th : list_of(threads)) {
++        Config cfg;
++        cfg.set("trolli_finder", "shadow");
++        cfg.set("trolli_finder_model", model);
++        cfg.set("trolli_finder_threads", std::to_string(th));
++        cfg.set("trolli_finder_log", "");
++        finder::TrolliFinder f;
++        f.init(cfg);
++        if (f.allowed() == finder::Mode::Off) {
++            std::printf("FAIL: the model didn't load (see above)\n");
++            return 1;
++        }
++        std::printf("model %s\n", f.describe().c_str());
++        std::vector<int> where = {-1};
++        for (int c : list_of(cpus)) where.push_back(c);
++        for (int cpu : where) {
++            if (!pin(cpu)) {
++                std::printf("  cpu%d: can't pin, skipped\n", cpu);
++                continue;
++            }
++            std::vector<double> ms;
++            std::vector<finder::Box> boxes;
++            for (int k = 0; k < 5; ++k) f.find(img.data(), w, h, w);  // warm up
++            for (int k = 0; k < runs; ++k) {
++                double m = 0;
++                boxes = f.find(img.data(), w, h, w, &m);
++                ms.push_back(m);
++            }
++            std::sort(ms.begin(), ms.end());
++            double med = ms[ms.size() / 2], p90 = ms[ms.size() * 9 / 10], mx = ms.back();
++            std::printf("  %d thread(s), %s: %.1f ms median, %.1f p90, %.1f max; %zu box(es)\n", th,
++                        cpu < 0 ? "any core" : ("cpu" + std::to_string(cpu)).c_str(), med, p90, mx, boxes.size());
++            for (const auto& b : boxes)
++                std::printf("    box %.0f,%.0f - %.0f,%.0f score %.2f %s (p_right %.2f)\n", b.x0, b.y0, b.x1, b.y1, b.score,
++                            b.p_right >= 0.5f ? "right" : "left", b.p_right);
++            worst = std::max(worst, static_cast<int>(med));
++        }
++        pin(-1);
++    }
++    if (!dump.empty()) {
++        Config cfg;
++        cfg.set("trolli_finder", "shadow");
++        cfg.set("trolli_finder_model", model);
++        cfg.set("trolli_finder_log", "");
++        finder::TrolliFinder f;
++        f.init(cfg);
++        std::vector<float> in, out;
++        if (!f.debug_run(img.data(), w, h, w, in, out)) return 1;
++        std::ofstream o(dump, std::ios::binary);
++        o.write(reinterpret_cast<const char*>(in.data()), static_cast<std::streamsize>(in.size() * sizeof(float)));
++        o.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size() * sizeof(float)));
++        std::ofstream pic(dump + ".raw", std::ios::binary);
++        pic.write(reinterpret_cast<const char*>(img.data()), static_cast<std::streamsize>(img.size()));
++        std::printf("wrote %s (input %zu + output %zu floats) and the picture as %s.raw (%d x %d)\n", dump.c_str(), in.size(),
++                    out.size(), dump.c_str(), w, h);
++    }
++    std::printf("OK\n");
++    return 0;
++}
+-- 
+2.43.0
+

@@ -1,0 +1,11 @@
+Passive gesture recording, 14 Dec 2026 12:47-12:48 CET. No touchd ran. touch = right only while recording, then touch = off. XRService logged 0 stale-buffer lines.
+Format: gest-taps.txt and gest-swipes.txt. Right tips from /dev/shm/fht-touch-tips ('<dII3f3fff' at offset 8+48), every 50 ms (dt avg 50, max 51 ms), raw space (raw_to_standing y +1.083). Columns: t, flags, tip x,y,z, dir. Every sample is tracked (flags 0x7).
+
+TAPS (21 s, Steam button, the user's normal tap-and-pull-back):
+21 taps at about 1 per second. Values are relative to valve.steam.gamepadui.bar (m scale 0.369, from the earlier list).
+At closest approach: depth from the bar plane is avg ~3.2 cm (range -0.3 to 5.9 cm). The finger stops a few cm in front of the plane, where the user feels "I'm touching it".
+Position on the plane is very repeatable: x -28.8 +-0.6 cm, y +0.2 +-0.9 cm. This matches the earlier 18 s hold on the Steam button (x -28.8, depth 3.3).
+Pull-back goes up to 33 cm from the plane. The tip moves mostly along raw y (29 cm range) and z (22 cm).
+=> The Steam button sits 28.8 cm from the bar centre, beyond the bar's +-18.5 cm half-width as computed from the scaled transform. Either the bar's real extent differs from width_m * matrix scale, or the button is on a different overlay. Because press depth stops at ~3 cm, a tap threshold at about 1.5-2 cm in front of the plane, plus a pull-back of >= 3 cm, would catch every tap here.
+
+SWIPES (22 s, chat window): the user moved from the Steam bar to a chat window, then swiped up and down. Total range x 47, y 55, z 55 cm; about 3 big cycles. No panel transform was captured for that window (no scan was run), so depth there is unknown.

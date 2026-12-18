@@ -1,0 +1,23 @@
+# Never commit recordings, headset calibration (holds the serial number) or model files (UmeTrack is CC BY-NC).
+sessions/
+hand-poses/
+*.raw
+*.raw.z
+xrservice*.json
+!bench/tests/**
+device/
+scores/
+.cache/
+bench/build/
+__pycache__/
+venv/
+recorder/voice/
+recorder/handrec/panel/build/
+recorder/handrec/assets/
+gaze/gazedot/build/
+touch/touchd/build/
+gaze/trolli-tools/build/
+gaze/gazehit/build/
+gaze/dist/
+touch/touchcal/build/
+/recorder/--help/

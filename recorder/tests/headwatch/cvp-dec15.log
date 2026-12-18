@@ -1,0 +1,13 @@
+# XRService journal lines (-o short-unix), Steam Frame: Dec 15 20:11 CVP hang, then SteamVR restart.
+1797361276.000000 frame XRService[2057]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797361276.000000 frame XRService[2057]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797361281.000000 frame XRService[2057]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797361281.000000 frame XRService[2057]: [CVP] System initialization done!
+1797361282.000000 frame XRService[2057]: SLAMConsole: [IMUFallback] Disabled
+1797361878.000000 frame XRService[2057]: [CVP] Timed out after waiting for a response to a packet for more than 500 ms (unit: 0, expectedResponsePacketType: 67244035, expectedConfigOperationId: 0, size: 392)
+1797361911.000000 frame XRService[2057]: SLAMConsole: [IMUFallback] Enabled, type: DIPr
+1797361934.000000 frame XRService[2057]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797361934.000000 frame XRService[2057]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797362257.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797362257.000000 frame XRService[2017]: [CVP] System initialization done!
+1797362258.000000 frame XRService[2017]: SLAMConsole: [IMUFallback] Disabled
