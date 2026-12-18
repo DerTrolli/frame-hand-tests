@@ -7,31 +7,30 @@ Rules that hold for every mode (Trolli, Dec 17/18, and the research page "Making
 - Points never go down and a stopped take costs nothing. A broken combo restarts quietly.
 - Own score and a local leaderboard on the headset only. The file lives in ~/.config/trolli-tools, never in the
   recordings folder, so pc_pull.sh never copies it. It holds names, numbers and ratings, never motion.
-- No timing pressure on holds: the beat is slow and every hold is quiet.
+- No timing pressure: nothing counts how fast anything is done.
 
-Modes: "stars" (chimes, streak, weekly goal, badges), "beat" (a slow metronome while the hands move, silence for
-holds: "statues"), "score" (the points of every take shown at once, with the reasons). "off" is the plain app.
-"rotate" is not a mode: the app picks the mode this person has played least (rotate_pick).
+Modes: "stars" (chimes, streak, weekly goal, badges, and a tip where the most points are) and "score" (the points of
+every take shown at once, with the reasons). "off" is the plain app. "rotate" is not a mode: the app picks the mode
+this person has played least (rotate_pick). A "beat" mode (a slow metronome with silence for holds) was built and
+dropped on Dec 18 after the first headset try: it only sounded like random beeping.
 """
 import json
 import os
 import time
 from datetime import datetime
 
-MODES = ("stars", "beat", "score")
+MODES = ("stars", "score")      # Beat was dropped after Trolli's first try (Dec 18: "random beeping")
 CHOICES = ("off",) + MODES + ("rotate",)
-LABEL = {"off": "Off", "stars": "Stars", "beat": "Beat", "score": "Score", "rotate": "Rotate"}
+LABEL = {"off": "Off", "stars": "Stars", "score": "Score", "rotate": "Rotate"}
 BLURB = {"off": "No game. The plain recording app.",
          "stars": "Chimes after each take, a streak of clean takes, a weekly goal and badges.",
-         "beat": "A slow beat while you move. When it stops, hold still.",
          "score": "Points after every take, with the reasons.",
          "rotate": "A different mode each run: the one this person played least."}
 
-SHORT = {"off": "plain app", "stars": "points, streak", "beat": "points, slow beat", "score": "points, reasons",
+SHORT = {"off": "plain app", "stars": "points, streak", "score": "points, reasons",
          "rotate": "rotating"}
 
 INTRO = {"stars": "Earn points for every kept take. Clean takes in a row earn more. A chime plays after each take.",
-         "beat": "A slow beat plays while you move. When it stops, hold still. Points come from kept takes.",
          "score": "Every kept take shows its points. Clean first tries earn more. New poses and rooms earn more."}
 HOWTO = "Kept take 10. Clean first try +5. New pose, room or light +5. Group done +20."
 
@@ -43,18 +42,11 @@ COMBO_STEP = 0.1     # each clean take in a row adds this to the multiplier ...
 COMBO_MAX = 0.5      # ... up to this
 WEEK_GOAL = 3        # groups a week (Supernatural also goes by weeks, not days)
 BADGES = (10, 25, 50, 100, 250, 500)    # total kept takes
-BPM = 60             # slow on purpose: motion blur and rushed poses are worse data
-BEAT_ACCENT = 4
-HOLD_AFTER_S = 3.0   # a cue that stays the same this long is a hold: the beat stops (statue)
 KEEP_RUNS = 200
 
 CHIME = ((988, 70), (1319, 110))        # kept
 CHIME_CLEAN = ((988, 70), (1319, 70), (1760, 130))
 CHIME_GROUP = ((784, 90), (988, 90), (1319, 90), (1568, 180))
-TICK = (660, 40)
-TICK_ACCENT = (880, 60)
-FREEZE = ((520, 140),)
-MOVE = ((740, 60),)
 
 
 def default_path():
@@ -89,6 +81,20 @@ class Store:
 
     def seen(self, key, take):
         return take in self.person(key)["seen"]
+
+    def import_records(self, key, records):
+        """Seed "already recorded" from the coverage records (the PC's list plus this headset's sessions), so a take
+        recorded before the game existed is not "new" again. Records: dict(person, place, light, group, takes)."""
+        p = self.person(key)
+        have = set(p["seen"])
+        for r in records:
+            if str(r.get("person")) != str(key.lstrip("p")) and str(r.get("person")) != key:
+                continue
+            for t in r.get("takes") or ():
+                e = f"{r.get('group')}:{t}@{r.get('place')}+{r.get('light')}"
+                if e not in have:
+                    p["seen"].append(e)
+                    have.add(e)
 
     def seen_anywhere(self, key, take_id):
         """Has this person recorded this take in any room and light? (entries are "group:shot@room+light")"""
@@ -172,8 +178,25 @@ class Store:
         return rows[:limit]
 
 
+def best_setting(records, person, places, lights, position="sitting"):
+    """Where the next run earns the most points: the (room, light) with the fewest group runs by this person, the
+    first of the lists on a tie, so a room or light never recorded comes first. Returns (place, light, runs)."""
+    runs = {}
+    for r in records:
+        if str(r.get("person")) in (str(person), str(person).lstrip("p")) and r.get("position", "sitting") == position:
+            k = (r.get("place"), r.get("light"))
+            runs[k] = runs.get(k, 0) + 1
+    best = None
+    for pl in places:
+        for li in lights:
+            n = runs.get((pl, li), 0)
+            if best is None or n < best[2]:
+                best = (pl, li, n)
+    return best
+
+
 def stamp(now=None):
-    return datetime.fromtimestamp(now or time.time()).strftime("%Y-%m-%d %H:%M")
+    return datetime.fromtimestamp(now or time.time()).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def iso_week(now=None):
@@ -229,10 +252,6 @@ class Game:
         self.new_badges = []
         self.total_before = store.total_takes(key)
         self.week_before = store.week_groups(key, self.t0)
-        self.beat_t0 = None
-        self.beat_n = 0
-        self.cue, self.cue_since = None, None
-        self.frozen = False
 
     # ---- events: lists of ("tone", ((freq, ms), ...)); the app plays them on its own thread
     def _tones(self, *seq):
@@ -243,16 +262,6 @@ class Game:
         now = now or time.time()
         ev = []
         phase = st.get("phase")
-        cue = (st.get("shot"), st.get("cue"))
-        if cue != self.cue:
-            self.cue, self.cue_since = cue, now
-            if self.mode == "beat" and phase == "recording" and st.get("step") != "count":
-                ev += self._tones(*MOVE)
-        if phase != "recording" or st.get("step") == "count":
-            self.beat_t0 = None
-            self.frozen = False
-        elif self.beat_t0 is None:
-            self.beat_t0, self.beat_n = now, 0
         if phase in ("finished", "ended") and st.get("kept"):
             ev += self.group_done("finished", st.get("kept"), st.get("group"))
         if phase == "kept" and st.get("shot") not in (None, "ref", "practice") and not st.get("more"):
@@ -303,34 +312,9 @@ class Game:
             return self._tones(*CHIME_GROUP)
         return []
 
-    def tick(self, st, now=None):
-        """About ten times a second while a run is on. The beat: a tick every beat while the hands move, nothing
-        while a cue has stayed the same for HOLD_AFTER_S (a hold: freeze)."""
-        if self.mode != "beat" or self.beat_t0 is None:
-            return []
-        now = now or time.time()
-        was = self.frozen
-        self.frozen = self.cue_since is not None and now - self.cue_since >= HOLD_AFTER_S
-        ev = []
-        if self.frozen:
-            if not was:
-                ev += self._tones(*FREEZE)
-            return ev
-        due = int((now - self.beat_t0) * BPM / 60.0)
-        if due > self.beat_n:
-            self.beat_n = due
-            ev += self._tones(TICK_ACCENT if due % BEAT_ACCENT == 0 else TICK)
-        return ev
-
     # ---- what the card and the done screen show
     def chip(self, st=None, now=None):
         """A short right-aligned text on the card's top line (ASCII, 14 characters at most)."""
-        if self.mode == "beat":
-            if st and st.get("phase") == "recording" and st.get("step") != "count":
-                if self.frozen:
-                    return "Freeze"
-                return f"Beat {self.beat_n % BEAT_ACCENT + 1}"
-            return f"{self.points} pts"
         if self.mode == "stars":
             return f"Streak {self.streak}" if self.streak > 1 else f"{self.points} pts"
         return f"{self.points} pts"
@@ -374,8 +358,9 @@ class Game:
     def seconds(self, now=None):
         return max(0.0, (now or time.time()) - self.t0)
 
-    def summary(self, now=None):
-        """Lines for the done screen: what you got, against your best and the board, then the mode's own line."""
+    def summary(self, now=None, tip=None):
+        """Lines for the done screen: what you got, against your best and the board, then a badge, the tip for the
+        next run ("Most points next time · Living room · Natural light only") or the mode's own line."""
         n = self.takes
         lines = [f"{LABEL[self.mode]} mode · {self.points} points · {n} take{'s' if n != 1 else ''}"]
         before = self.store.best(self.key, skip_ts=self.ts)
@@ -390,13 +375,13 @@ class Game:
             lines.append(f"Place {place} of {of} on the board.")
         for b in self.new_badges:
             lines.append(f"New badge · {b} takes")
+        if tip and not self.new_badges:
+            lines.append(tip)
         if self.mode == "stars":
             goal = self.week_before + self.groups
             lines.append(f"Weekly goal · {min(goal, WEEK_GOAL)} of {WEEK_GOAL} groups" + (" ✓" if goal >= WEEK_GOAL else ""))
             if self.best_streak > 1:
                 lines.append(f"Best streak · {self.best_streak} clean takes")
-        elif self.mode == "beat":
-            lines.append(f"Moved with the beat · {self.clean} clean take{'s' if self.clean != 1 else ''}")
         else:
             lines.append(f"{self.clean} of {n} clean on the first try" if n else "No takes kept")
         return lines
