@@ -4,18 +4,18 @@ Idea (Trolli, Dec 18): record a test set in a room that is never used for traini
 
 ## Verdict
 Good idea, with four corrections.
-1. **Person matters as much as room.** Guest C is in the training data, so their hands in a new room test only "unseen room". Only guest A (never trained on, never to be) tests "unseen person". Report both slices separately (`person_kind` unseen / seen).
+1. **Person matters as much as room.** A person who is in the training data tests only "unseen room" in the test room. Only test people who never appear in training (never to be) test "unseen person". Report both slices separately (`person_kind` unseen / seen).
 2. **Labels decide the value.** The teacher (OWLv2) is weakest exactly in the hard cases this set is for (dark, lap, fast motion, close hands). Wrong labels make the score meaningless, so every benchmark label is checked by eye (below). Without that, the set is not a benchmark.
 3. **Do not tune on it.** If models are chosen by their benchmark score, it becomes a training signal. Model choice stays on the ordinary holdouts; the benchmark is only reported. Keep a small second half "final exam" that is never looked at until a milestone.
 4. **Keep it small and frozen.** About 20-30 min of footage in total (a few hundred checked frames per slice), versioned: v1 is never edited; improvements make v2 and every model is scored on both.
 
-## People and slices (Trolli, Dec 18)
-Planned test people: guest A (unseen, nail polish, German speaker), guest B (unseen, no polish, heavy hands), guest C (seen in training, slim hands, no polish), the owner (seen, medium hands, polish). Hand types the training data barely has (slim, heavy) are the point of having them. Extra slices next to person_kind: `hand_build` (slim / medium / heavy, said by the wearer, not measured), `nails` (polish / none), `vr_experience` (none / some). These attributes live in the tags file next to the pictures, never in session names (names carry only the person number). Guests who never used VR get plain-language prompts (no game words, one instruction at a time, no scoring or timers), and the German build for German speakers; their first-contact behaviour (hesitation, odd poses) is part of why the set is hard.
+## People and slices
+Test people are referred to here only as unseen guests A, B (never trained on) and seen people (in the training data). Who they are, their language and hand details are kept in the private project notes, not in this repository. Slices next to `person_kind`: `hand_build` (slim / medium / heavy, said by the wearer, not measured), `nails` (polish / none), `vr_experience` (none / some). These attributes live in the private tags file next to the pictures, never in session names (names carry only a person number). Hand types the training data barely has (slim, heavy) are the point of including several people. People who never used VR get plain-language prompts (no game words, one instruction at a time, no scoring or timers), and a German build for German speakers; their first-contact behaviour (hesitation, odd poses) is part of why the set is hard.
 
 ## What is recorded (app side: thread "Build in-headset hand recording app")
 - Room: a named test-only room. The session name gets a part starting with `_bench` (room slug `benchroom` or suffix `_bench`). Manifest: `purpose="test"`, `benchmark_version="v1"`, `person_kind`, `lang`, per take `posture` (sitting/standing) and `motion` (known_pose / free / fast), and `light_switch=[{t_s, state}]` for lights switched mid-take. Compression stays off for these sessions (the set must be free of codec effects).
 - Known-pose takes keep the normal take ids so they compare with training takes; free takes are `free_*` (about 60 s, no targets).
-- Guest A: German prompts, ghost hand guide only after the ghost is verified. Consent as usual (once per person number; clips carry only a number).
+- German-speaking guests: German prompts; ghost hand guide only after the ghost is verified. Consent as usual (once per person number; clips carry only a number).
 
 ## Pipeline guards (implemented, tested)
 - `finder.is_benchmark(session)`: name part `_bench...`. `prepare` refuses a boxes folder that mixes benchmark and training sessions; the cache index is marked `benchmark: true`. `load_cache` (used by train) refuses any benchmark session (SystemExit); only `eval` and `baseline` pass `allow_benchmark=True`.
