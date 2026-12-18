@@ -74,7 +74,7 @@ BYTES_PER_S = 15 * 2 * rp.EST_BYTES_PER_FRAME               # guest capture at l
 
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
-    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, consented={}, upper=True, intro=True,
+    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, consented={}, test_rooms=[], bench_people={}, upper=True, intro=True,
                     compress=True, delete_raw=False, ghost=False, lang="en", game="off", sounds=True)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
@@ -522,6 +522,10 @@ class App:
                 shapes = ghost.write_shapes(os.path.join(self.rt, "ghost-shapes.txt"))
                 self.ghost = ghost.Ghost(self.panel.send, lambda: self.position)
                 self.panel.send("ghost-shapes " + shapes)
+                log("ghost: guide hands on for runs (viewer can draw them)")
+            elif self.settings["ghost"]:
+                log("ghost: setting on, but the hand viewer can't draw guide hands (driver.txt hand_model off, or "
+                    "an unpatched viewer): no guide")
         except Exception as e:      # e.g. a full runtime dir: the app runs on without the guide
             log(f"ghost: off ({type(e).__name__}: {e})")
             self.ghost = None
@@ -585,8 +589,38 @@ class App:
                     log(f"tone failed: {e}")
                     return
 
+    # ---- the frozen test set (Trolli, Dec 18): a room marked "Test set only" records benchmark sessions, never
+    # training data. Its sessions carry "bench" in the room slug and name (the trainer refuses them), purpose=test and
+    # the person's hand details in the manifest, stay raw, and have no game.
+    def is_test(self):
+        return bool(self.place) and self.place in (self.settings["test_rooms"] or [])
+
+    def avail(self, g, posture=None):
+        return rs.group_available(g, posture or self.position) and (g not in rs.TEST_ONLY_GROUPS or self.is_test())
+
+    def shown(self, g):
+        return g not in rs.TEST_ONLY_GROUPS or self.is_test()
+
+    def session_place(self):
+        p = self.place or ""
+        return rs.BENCH_TAG + p if self.is_test() and not p.startswith(rs.BENCH_TAG) else p
+
+    def bench_person(self):
+        return dict((self.settings["bench_people"] or {}).get(self.person) or {})
+
+    def person_kind(self):
+        """unseen = this person's hands are in no training session we know of (headset + the PC's list)."""
+        return "seen" if any(r.get("person") == self.person and not coverage.is_bench(r.get("place", ""))
+                             for r in self.coverage_records()) else "unseen"
+
+    def first_timer(self):
+        return self.is_test() and self.bench_person().get("vr_experience") == "none"
+
     def start_game(self):
         """At the start of a run: resolve the setting (a rotation picks the mode this person played least)."""
+        if self.is_test():          # no game in the test set (benchmark contract: nothing but the takes)
+            self.game, self.game_choice = None, None
+            return
         key = self.person or "p0"
         if self.game and self.game.key == key and self.game_choice == self.settings["game"]:
             self.game.sounds = bool(self.settings["sounds"])    # more groups in the same visit: same game, same score
@@ -693,7 +727,7 @@ class App:
     # Trolli (Dec 16): with clicks broken there was no way back or out. Every screen has Back (one step up) and
     # Close (closes the tab's app) in the top right; a running recording has Stop there instead.
     BACK = {"review": "done", "tracker_off": "home", "settings": "home", "person": "home", "place": "person", "consent": "place",
-            "groups": "place", "done": "home", "confirm_delete": "done", "storage": "home", "games": "home", "rate": "done"}
+            "about": "place", "groups": "place", "done": "home", "confirm_delete": "done", "storage": "home", "games": "home", "rate": "done"}
 
     def nav(self):
         if self.screen == "running":
@@ -858,7 +892,31 @@ class App:
         for bid, x, yy, w, h in row(["facing:usual", "facing:turned"], 640, y - 96, 580, 80):
             out.append((bid, x, yy, w, h, "Usual way" if bid.endswith("usual") else "Turned", "",
                         "on" if getattr(self, "turned", False) == bid.endswith("turned") else "normal"))
+        cv.text(self.a.font("dim"), 60, 646, "This room is for")
+        for bid, x, yy, w, h in row(["use:train", "use:test"], 60, 680, 800, 90):
+            out.append((bid, x, yy, w, h, "Training" if bid.endswith("train") else "Test set only",
+                        "" if bid.endswith("train") else "never used for training",
+                        "on" if self.place and self.is_test() == bid.endswith("test") else "normal"))
         out.append(("consent", 920, 680, 300, 90, "Next", "", "on" if self.place_ready() else "normal"))
+        return out
+
+    ABOUT = (("hand", "Your hands", (("slim", "Slim"), ("medium", "Medium"), ("heavy", "Broad")), "hand_build"),
+             ("nails", "Nail polish on?", (("polish", "Yes"), ("none", "No")), "nails"),
+             ("vr", "Used VR before?", (("none", "First time"), ("some", "Yes, before")), "vr_experience"))
+
+    def screen_about(self, cv):
+        """Test set only: three taps about the hands, kept with the test recordings (never in the session name)."""
+        y = self.header(cv, "About your hands", "Three quick taps. They help us compare. They are kept with the "
+                                                 "test recordings only.")
+        me, out = self.bench_person(), []
+        for key, q, opts, field in self.ABOUT:
+            cv.text(self.a.font("dim"), 60, y, q)
+            for (bid, x, yy, w, h), (val, label) in zip(row([f"{key}:{v}" for v, _ in opts], 60, y + 34, 1160, 80),
+                                                        opts):
+                out.append((bid, x, yy, w, h, label, "", "on" if me.get(field) == val else "normal"))
+            y += 140
+        ready = all(me.get(f) for _, _, _, f in self.ABOUT)
+        out.append(("about_next", 920, 680, 300, 90, "Next", "", "on" if ready else "normal"))
         return out
 
     def rooms(self):
@@ -895,23 +953,31 @@ class App:
         note = getattr(self, "group_note", None)
         out = []
         if fam is None:
-            quick = [g for g in rs.SHORT_SET if rs.group_available(g, self.position)]
-            first = ("Still missing here: what this person has not recorded in this room and light. "
+            quick = [g for g in rs.SHORT_SET if self.avail(g)]
+            first = ("Test set room: these recordings are only for testing, never for training. Every finished "
+                     "group is kept." if self.is_test() else
+                     "Still missing here: what this person has not recorded in this room and light. "
                      "Picks from all families add up. Every finished group is kept.")
             y = self.header(cv, "What to record?", note or first)
             th = min(150, (580 - y - 20) // 2)
             qm = visit_minutes(quick, self.position, not any(self.wants_brief(g) for g in quick))
             miss, _ = self.suggestion()     # Trolli, Dec 18: who, where, which light -> what is still missing
             mm = visit_minutes(miss, self.position, not any(self.wants_brief(g) for g in miss))
-            out.append(("sel:missing", 60, y + 10, 560, th, "Still missing here",
-                        (f"groups {', '.join(miss)} · {fmt_min(mm)}" if miss else "nothing to suggest"),
-                        "on" if miss and set(sel) == set(miss) else "normal"))
+            if self.is_test():
+                ts = self.test_set()
+                tm = visit_minutes(ts, self.position, not any(self.wants_brief(g) for g in ts))
+                out.append(("sel:test", 60, y + 10, 560, th, "Test set",
+                            f"known poses, free play · {fmt_min(tm)}", "on" if set(sel) == set(ts) else "normal"))
+            else:
+                out.append(("sel:missing", 60, y + 10, 560, th, "Still missing here",
+                            (f"groups {', '.join(miss)} · {fmt_min(mm)}" if miss else "nothing to suggest"),
+                            "on" if miss and set(sel) == set(miss) else "normal"))
             out.append(("sel:short", 660, y + 10, 560, th, "Quick session",
                         f"palms, backs, crossing · {fmt_min(qm)}", "on" if set(sel) == set(quick) else "normal"))
             tiles = [(60, y + 20 + th), (460, y + 20 + th), (860, y + 20 + th)]
             for (x, yy), (key, head) in zip(tiles, rs.FAMILIES):
-                gs = [g for g, _, _ in rs.GROUPS if rs.GROUP_FAMILY.get(g) == key]
-                ok = [g for g in gs if rs.group_available(g, self.position)]
+                gs = [g for g, _, _ in rs.GROUPS if rs.GROUP_FAMILY.get(g) == key and self.shown(g)]
+                ok = [g for g in gs if self.avail(g)]
                 picked = [g for g in gs if g in self.selected]
                 sub = f"{len(ok)} groups · {len(picked) or 'none'} picked"      # same form on every family
                 out.append((f"fam:{key}", x, yy, 360, th, head, sub))      # orange = picked groups only
@@ -919,7 +985,7 @@ class App:
                 out.append(("sel:none", 60, 600, 270, 70, "None"))
         else:
             head = dict(rs.FAMILIES).get(fam, "")
-            gs = [x for x in rs.GROUPS if rs.GROUP_FAMILY.get(x[0]) == fam]
+            gs = [x for x in rs.GROUPS if rs.GROUP_FAMILY.get(x[0]) == fam and self.shown(x[0])]
             y = self.header(cv, head, note or ("Tap the groups you want. Back keeps your picks." +
                                                (" Needed = the hand model needs these most."
                                                 if any(g in self.focus for g, _, _ in gs) else "")))
@@ -939,7 +1005,7 @@ class App:
                         sub = f"done here {here}× · {fmt_min(group_minutes(g, self.position))}"
                     if res:
                         sub = f"done · {res[0]} of {res[1]} kept"
-                    off = not rs.group_available(g, self.position)
+                    off = not self.avail(g)
                     if off and not res:                 # Trolli, Dec 16: no lap takes while standing
                         sub = "Sitting only" if rs.GROUP_POSTURE.get(g) == "sitting" else "Standing only"
                     kind = "on" if g in self.selected else "done" if res else "off" if off else "normal"
@@ -948,7 +1014,7 @@ class App:
                         label = title
                     out.append((f"group:{g}", x, yy, 275, th, label, sub, kind))
                 yy += th + 12
-            ok = {g for g, _, _ in gs if rs.group_available(g, self.position)}
+            ok = {g for g, _, _ in gs if self.avail(g)}
             if not ok <= self.selected:     # only what would change something
                 out.append(("sel:fam", 60, 600, 270, 70, "Pick all"))
             if ok & self.selected:
@@ -1753,9 +1819,29 @@ class App:
         elif kind == "pos":
             self.position, self.group_note = arg, None
             if not self.results:        # the quick session works both ways; drop what the posture can't do
-                self.selected = {g for g in rs.SHORT_SET if rs.group_available(g, arg)}
-            self.selected = {g for g in self.selected if rs.group_available(g, arg)}
+                self.selected = {g for g in rs.SHORT_SET if self.avail(g, arg)}
+            self.selected = {g for g in self.selected if self.avail(g, arg)}
             self.show()
+        elif kind == "use" and self.place:
+            rooms = [r for r in (self.settings["test_rooms"] or []) if r != self.place]
+            self.settings.set("test_rooms", rooms + ([self.place] if arg == "test" else []))
+            self._sugg_key = None
+            self.selected = {g for g in self.selected if self.avail(g)}
+            log(f"room {self.place}: {'test set only' if arg == 'test' else 'training'}")
+            self.show()
+        elif kind in ("hand", "nails", "vr") and self.person:
+            field = {k: f for k, _, _, f in self.ABOUT}[kind]
+            people = dict(self.settings["bench_people"] or {})
+            people[self.person] = dict(people.get(self.person) or {}, **{field: arg})
+            self.settings.set("bench_people", people)
+            self.show()
+        elif bid == "about_next":
+            if all(self.bench_person().get(f) for _, _, _, f in self.ABOUT):
+                self._about_for = (self.person, self.place)
+                self.act("consent")
+        elif bid == "consent" and self.place_ready() and self.is_test() and \
+                getattr(self, "_about_for", None) != (self.person, self.place):
+            self.go("about")
         elif bid == "consent":
             if self.place_ready():
                 had = (self.settings["consented"] or {}).get(self.person) or {}
@@ -1777,7 +1863,7 @@ class App:
             self.groups_entry()
         elif kind == "group":
             self.group_note = None
-            if rs.group_available(arg, self.position):
+            if self.avail(arg):
                 self.selected ^= {arg}
             else:       # visible too, not only said: "Group 3 needs you to sit down."
                 self.group_note = f"Group {arg} {(texts.NEEDS_SIT if rs.GROUP_POSTURE.get(arg) == 'sitting' else texts.NEEDS_STAND)[11:]}"
@@ -1791,10 +1877,11 @@ class App:
             self.group_note = None
             fam = {g for g, _, _ in rs.GROUPS if rs.GROUP_FAMILY.get(g) == getattr(self, "family", None)}
             self.selected = {"short": set(rs.SHORT_SET), "missing": set(self.suggestion()[0]),
+                             "test": set(self.test_set()),
                              "all": {g for g, _, _ in rs.GROUPS}, "none": set(),
                              "focus": set(self.focus), "fam": self.selected | fam,
                              "famnone": self.selected - fam}[arg]
-            self.selected = {g for g in self.selected if rs.group_available(g, self.position)}
+            self.selected = {g for g in self.selected if self.avail(g)}
             self.show()
         elif bid == "groups":
             self.selected = set()
@@ -1895,10 +1982,10 @@ class App:
 
     def suggestion(self):
         """(groups, counts) still missing for this person, room, light and posture; cached per visit choice."""
-        key = (self.person, self.place, getattr(self, "light", "C"), self.position, len(self.results))
+        key = (self.person, self.session_place(), getattr(self, "light", "C"), self.position, len(self.results))
         if getattr(self, "_sugg_key", None) != key:
             self._sugg_key = key
-            self._sugg = coverage.suggest(self.coverage_records(), self.person or "", self.place or "",
+            self._sugg = coverage.suggest(self.coverage_records(), self.person or "", self.session_place(),
                                           getattr(self, "light", "C") or "C", self.position or "sitting",
                                           focus=set(self.focus), minutes=lambda g: group_minutes(g, self.position))
         return self._sugg
@@ -1906,10 +1993,19 @@ class App:
     def done_here(self):
         return self.suggestion()[1]
 
+    def test_set(self):
+        """The test set: the quick session's known poses plus free play (what the posture allows)."""
+        return [g for g in (*rs.SHORT_SET, *rs.TEST_ONLY_GROUPS) if self.avail(g)]
+
     def groups_entry(self):
         """Into the group screen: the quick session the first time here, else what is still missing (Dec 18)."""
+        if self.is_test():
+            if not self.selected or self.selected == getattr(self, "_auto_pick", None):
+                self.selected = self._auto_pick = set(self.test_set())
+            self.go("groups", texts.GROUPS_ASK_TEST)
+            return
         miss, c = self.suggestion()
-        quick = [g for g in rs.SHORT_SET if rs.group_available(g, self.position)]
+        quick = [g for g in rs.SHORT_SET if self.avail(g)]
         untouched = not self.selected or self.selected == getattr(self, "_auto_pick", None)   # the person's own picks stay
         if miss and all(c.get(g, {}).get("here", 0) for g in quick):
             if untouched:
@@ -1930,14 +2026,24 @@ class App:
 
     def recorder_cmd(self, g, out, consent_file):
         return [sys.executable, os.path.join(REC, "record_shots.py"), "run", "--light", self.light, "--group", g,
-                "--auto", "--guest", "--person", self.person, "--place", self.place, "--position", self.position,
+                "--auto", "--guest", "--person", self.person, "--place", self.session_place(), "--position", self.position,
                 "--consent", consent_file, "--out", out, "--no-stdin", "--no-compress",
                 "--connect-timeout", "30", "--start", self.settings["start"],
                 "--pause", str(self.settings["pause"]), "--frames", APP_FRAMES] \
             + ([] if self.settings["upper"] else ["--lower-only"]) \
             + (["--quiet"] + ([] if "--keep-all" in self.recorder_args else ["--read-pace"])
                  if not self.settings["voice"] else []) + (["--brief"] if self.wants_brief(g) else []) \
-            + self.recorder_args
+            + self.test_args() + self.recorder_args
+
+    def test_args(self):
+        if not self.is_test():
+            return []
+        me = self.bench_person()
+        out = ["--purpose", "test", "--person-kind", self.person_kind(), "--lang", lang.current() or "en"]
+        for flag, field in (("--hand-build", "hand_build"), ("--nails", "nails"), ("--vr-experience", "vr_experience")):
+            if me.get(field):
+                out += [flag, me[field]]
+        return out
 
     def run_groups(self, groups):
         # Everything from here is inside try/finally (overnight review, Dec 18: an error in the setup left the screen
@@ -1956,7 +2062,7 @@ class App:
                 self.settings.set("rooms", [name] + [r for r in self.rooms() if room_slug(r) != room_slug(name)])
             self.panel.send("hide-dashboard")      # the card floats free (Trolli: the Steam menu stayed open on top)
             self.pre_listen()                       # "stop" counts from now on, also before the recorder runs
-            self.say(texts.START)
+            self.say(texts.FIRST_START if self.first_timer() else texts.START)
             self.voice_wait()
             self.game_intro()
             # The recorder stops the tracker itself, right before it opens the camera socket, and starts it again when
@@ -1971,6 +2077,7 @@ class App:
             gst = self.ghost
             if gst:               # the tracker is off during a run: nothing else draws hands (docs/GHOST-HAND.md)
                 gst.on()
+                log("ghost: on for this run")
             for k, g in enumerate(groups):
                 if self.stop_requested:
                     self.last_outcome = "stopped"
@@ -1992,8 +2099,9 @@ class App:
                     break
                 self.pre_unlisten()             # the recorder listens itself
                 sweep = any(rs.is_sweep(sh) for sh in rs.SHOTS if sh["id"] in ids)
-                name = "_".join((datetime.now().strftime("%Y%m%d_%H%M%S"), self.light, self.person, self.place,
-                                 f"g{g}") + (("sweep",) if sweep else ()) + (("turned",) if self.turned else ()))
+                name = "_".join((datetime.now().strftime("%Y%m%d_%H%M%S"), self.light, self.person,
+                                 self.session_place(), f"g{g}") + (("sweep",) if sweep else ()) +
+                                (("turned",) if self.turned else ()) + ((rs.BENCH_TAG,) if self.is_test() else ()))
                 out = os.path.join(self.root, name)
                 outcome = self.run_one(g, out, consent_file, (k + 1, len(groups)))
                 self.pre_listen()
@@ -2021,6 +2129,7 @@ class App:
             gst = self.ghost
             if gst:
                 gst.off()                     # also on stop and on errors
+                log(f"ghost: off ({gst.lines} hand lines sent this run)")
             if self.awake:
                 self.panel.send("keepawake off")
             self.awake, self.presence_alert = False, None
@@ -2398,7 +2507,7 @@ def self_test(app, dwell=0.0, say=print):
     checks: the click lands on that control, the app reacts, and the dashboard gets a NEW picture file each time.
     Controls that stop the tracker, record, delete or move data are only hit-checked. Returns the failures."""
     fails = []
-    screens = ["home", "tracker_off", "settings", "person", "place", "consent", "groups",
+    screens = ["home", "tracker_off", "settings", "person", "place", "about", "consent", "groups",
                *(f"groups:{f}" for f, _ in rs.FAMILIES), "done", "confirm_delete", "storage", "games", "rate", "done:game"]
 
     def setup(screen):
@@ -2699,7 +2808,7 @@ def cmd_render(args):
     for i in range(3):
         app.game.observe(dict(phase="kept", shot=f"t{i}", group="1", ok=True, failed=[], attempt=0))
     app.rating = 4
-    for s in ("home", "tracker_off", "settings", "person", "place", "consent", "groups", "running", "done",
+    for s in ("home", "tracker_off", "settings", "person", "place", "about", "consent", "groups", "running", "done",
               "confirm_delete", "storage", "games", "rate"):
         app.screen = s
         app.draw_screen().png(os.path.join(args.out, f"screen_{s}.png"), level=6)

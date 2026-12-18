@@ -580,6 +580,7 @@ class Ghost:
         self.send, self.posture = send, posture_fn
         self.active = False
         self.last = {}
+        self.lines = 0          # hand lines sent since on(): the app logs it (Dec 18: the journal said nothing)
         # on/off/recenter come from the run thread, update() from the card (run thread and dashboard events): one lock,
         # so no hand line can follow "ghost off" (review, Dec 17)
         self.lock = threading.Lock()
@@ -588,6 +589,7 @@ class Ghost:
         with self.lock:
             self.last = {}
             self.active = True
+            self.lines = 0
             self.send("ghost on")
 
     def off(self):
@@ -624,6 +626,7 @@ class Ghost:
                 self.send("ghost %s hide" % ("L" if side == "left" else "R"))
             else:
                 self.send(g.line(side, GLIDE_S if had else 0))
+                self.lines += 1
 
 
 # --------------------------------------------------------------------------------------------------------------

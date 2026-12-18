@@ -105,9 +105,13 @@ def every_screen(app, out, save=True):
     frames, problems = [], []
     screens = ("home", "tracker_off", "settings", "person", "place", "consent", "groups",
                *(f"groups:{f}" for f, _ in H.rs.FAMILIES), "groups/standing", "groups:general/standing",
-               "groups:focus/standing", "running", "done", "confirm_delete", "storage")
+               "groups:focus/standing", "running", "done", "confirm_delete", "storage",
+               "place+test", "about+test", "groups+test", "groups:general+test")
 
-    def open_screen(s):     # "groups:focus/standing" = the Focus tick list, standing
+    def open_screen(s):     # "groups:focus/standing" = the Focus tick list, standing; "+test" = a test-set room
+        s, test = s.replace("+test", ""), "+test" in s
+        app.place = app.place or "livingroom"
+        app.settings.set("test_rooms", [app.place] if test else [])
         name, _, pos = s.partition("/")
         app.screen, _, fam = name.partition(":")
         app.family, app.position = fam or None, pos or "sitting"
@@ -118,7 +122,7 @@ def every_screen(app, out, save=True):
         cv = app.draw_screen()
         problems += specs_problems(app, s)
         if save:
-            p = os.path.join(out, "screen_" + s.replace(":", "_").replace("/", "_") + ".png")
+            p = os.path.join(out, "screen_" + s.replace(":", "_").replace("/", "_").replace("+", "_") + ".png")
             cv.png(p, level=6)
             frames.append((f"screen {s}", p))
         for b in list(app.buttons):

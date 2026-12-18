@@ -355,6 +355,64 @@ class Flow(unittest.TestCase):
                 os.environ.pop(k, None)
         return sorted(os.path.join(self.root, d) for d in os.listdir(self.root))
 
+    def test_test_set_room_records_benchmark_sessions(self):
+        """Trolli, Dec 18: a room only for the frozen test set. Flow: room marked Test set only -> three taps about the
+        hands -> consent -> the test set picked (free play only there) -> raw benchmark sessions, never training."""
+        a = self.app
+        a.go("home")
+        click_id(a, "start")
+        click_id(a, "person:p4")
+        click_id(a, "sun:no")
+        click_id(a, "lamps:yes")
+        self.assertNotIn("16", {g for g, _, _ in handrec.rs.GROUPS if a.avail(g)})    # not in a training room
+        click_id(a, "use:test")
+        self.assertTrue(a.is_test())
+        click_id(a, "consent")
+        self.assertEqual(a.screen, "about")
+        click_id(a, "about_next")
+        self.assertEqual(a.screen, "about")                     # three answers first
+        for b in ("hand:heavy", "nails:none", "vr:none"):
+            click_id(a, b)
+        click_id(a, "about_next")
+        self.assertEqual(a.screen, "consent")
+        click_id(a, "agree")
+        self.assertEqual(a.screen, "groups")
+        self.assertEqual(a.selected, {"1", "2", "3", "16"})
+        cmd = a.recorder_cmd("16", "/x", "/c")
+        self.assertEqual(cmd[cmd.index("--place") + 1], "benchbedroom")
+        for flag, val in (("--purpose", "test"), ("--person-kind", "unseen"), ("--hand-build", "heavy"),
+                          ("--nails", "none"), ("--vr-experience", "none")):
+            self.assertEqual(cmd[cmd.index(flag) + 1], val)
+        self.assertTrue(a.first_timer())
+        a.start_game()
+        self.assertIsNone(a.game)                               # no game in the test set
+        click_id(a, "back")
+        a.go("place")
+        click_id(a, "use:train")                                # back to a training room: free play is gone
+        self.assertFalse(a.is_test())
+        self.assertNotIn("16", a.selected)
+        self.assertNotIn("--purpose", a.recorder_cmd("1", "/x", "/c"))
+
+    def test_free_play_in_a_test_room_end_to_end(self):
+        a = self.app
+        a.settings.set("test_rooms", ["livingroom"])
+        a.settings.set("bench_people", {"p2": dict(hand_build="slim", nails="polish", vr_experience="some")})
+        dirs = self.record(["16"], seconds="0.5")
+        self.assertEqual(len(dirs), 1)
+        self.assertIn("_benchlivingroom_", os.path.basename(dirs[0]))
+        self.assertTrue(os.path.basename(dirs[0]).endswith("_g16_bench"))
+        man = json.load(open(os.path.join(dirs[0], "manifest.json")))
+        self.assertEqual((man["purpose"], man["benchmark_version"], man["hand_build"], man["nails"],
+                          man["vr_experience"]), ("test", "v1", "slim", "polish", "some"))
+        poses = {p["id"]: p for p in man["poses"]}
+        self.assertEqual(poses["free_fast"]["motion"], "fast")
+        self.assertEqual(poses["free_play"]["motion"], "free")
+        self.assertEqual(poses["ref"]["motion"], "known_pose")
+        self.assertEqual([x["state"] for x in poses["free_lights"]["light_switch"]], ["dark", "bright"])
+        self.assertEqual(poses["free_play"]["posture"], "sitting")
+        rec = handrec.coverage.record_of(os.path.basename(dirs[0]), man)
+        self.assertEqual(handrec.coverage.suggest([rec], "p2", "livingroom", "C", "sitting")[1], {})  # not training
+
     def test_two_groups_hands_free(self):
         dirs = self.record(["6", "1"])
         a = self.app

@@ -310,6 +310,33 @@ LOOK_SHOTS = [(f"none_look_{k}", f"No hands ({k}/3)", 56, {}, None, LOOK_INTRO i
                                                  "take": "none_look", "part": k, "parts": 3})
               for k in (1, 2, 3)]
 
+# Benchmark free play (Trolli, Dec 18): natural, unscripted hand use for the frozen test set, never training. No dots,
+# no checks that could fail (the light may change on purpose). light_switch = when the helper is asked to switch: the
+# real switch follows a second or two later (the frames' brightness shows it). motion: free | fast (known_pose = all
+# other takes) for the benchmark split.
+FREE_PLAY_CUES = ((15.0, "Good. Now try both hands together."), (30.0, "Now one hand at a time."),
+                  (45.0, "Anything you like. Some slow, some quick."), (55.0, "Almost done."))
+FREE_FAST_CUES = ((15.0, "A bit faster, if it feels okay."), (30.0, "Both hands, in all directions in front of you."))
+LIGHTS_OFF_CUE = "Helper, please switch the light off now. Keep moving your hands."
+LIGHTS_ON_CUE = "Helper, please switch the light on again."
+FREE_LIGHT_CUES = ((5.0, "Keep moving your hands."), (20.0, LIGHTS_OFF_CUE), (40.0, LIGHTS_ON_CUE),
+                   (50.0, "Keep moving."))
+# Plain words for people new to VR (fresh-reader review, Dec 18): what to do, how long, nothing scary.
+FREE_SHOTS = [
+    ("free_play", "Free play", 60, {}, None,
+     "Move freely. For one minute, move your hands any way you like. For example wave, point, or count on your "
+     "fingers. I'll tell you when it is almost over.",
+     FREE_PLAY_CUES, {"motion": "free_play", "free": True, "test_motion": "free"}),
+    ("free_fast", "Faster moves", 45, {}, None,
+     "Faster moves. Move your hands a little faster, only as fast as feels comfortable. For example wave or swipe.",
+     FREE_FAST_CUES, {"motion": "free_fast", "free": True, "test_motion": "fast"}),
+    ("free_lights", "Light off and on", 60, {}, None,
+     "Now a test with the room light. Your helper switches it off, and later on again. You don't need to do "
+     "anything. Just keep moving your hands. It can get dark for a moment. That is normal.",
+     FREE_LIGHT_CUES, {"motion": "free_lights", "free": True, "test_motion": "free",
+                       "light_switch": [{"t_s": 20.0, "state": "dark"}, {"t_s": 40.0, "state": "bright"}]}),
+]
+
 
 def lap_lift_moves(hand):
     return (("Palm down. Lift your hand slowly to chest height, half an arm in front of you.",   # one part (Dec 16)
@@ -685,7 +712,12 @@ def standing_twins():
 
 SWEEPS += standing_twins()
 SWEEPS += LOOK_SHOTS
+SWEEPS += FREE_SHOTS
 SWEEP_MIN_SEEN = 0.30   # a sweep passes "hand seen" when one slam camera sees a hand in 30% of its sampled frames
+
+
+def is_test(args):
+    return getattr(args, "purpose", "training") == "test"
 
 
 def is_sweep(shot):
@@ -749,9 +781,13 @@ GROUPS = [       # small focused groups, 1-3 min each, picked by family (Trolli,
     ("13", "Fingers", ("both_sweep_pinch", "both_shapes")),
     ("14", "Using hands", ("both_sweep_use",)),
     ("15", "No hands", tuple(x[0] for x in LOOK_SHOTS)),       # general family, shown after group 4 (Trolli's list, Dec 17)
+    ("16", "Free play", tuple(x[0] for x in FREE_SHOTS)),      # benchmark rooms only (TEST_ONLY_GROUPS)
 ]
+TEST_ONLY_GROUPS = ("16",)      # free play: only for the frozen test set (test-only rooms), never training data
+BENCH_TAG = "bench"             # session name part / room slug prefix the trainer refuses (benchmark contract, Dec 18)
+BENCHMARK_VERSION = "v1"
 FAMILIES = (("general", "General"), ("focus", "Focus"), ("shapes", "Hand shapes"))   # menu headings, in this order
-GROUP_FAMILY = {**{g: "general" for g in ("1", "2", "3", "4", "15")}, **{g: "focus" for g in ("5", "6", "7", "8", "9", "10", "11")},
+GROUP_FAMILY = {**{g: "general" for g in ("1", "2", "3", "4", "15", "16")}, **{g: "focus" for g in ("5", "6", "7", "8", "9", "10", "11")},
                 **{g: "shapes" for g in ("12", "13", "14")}}
 SHORT_SET = ("1", "2", "3")     # the quick session: palms, backs, crossing (with the lap taps when sitting)
 GUEST_ROLES = ("slam_left", "slam_right")   # the two lower cameras; the upper ones see the room and people
@@ -944,7 +980,7 @@ def check_shot(shot, counts, grids, ref, templates, ir, light, expect_cameras=2,
         # room lights on). It is stored per take (measured.ir), so the trainer can sort by it; never a failed take.
         res.append(("infrared", None, f"headset infrared light {'on' if ir > 0 else 'off'} ({ir}); "
                     f"lighting {light} usually has it {'on' if want_on else 'off'}"))
-    if shot["id"] == "ref" or ref is None or shot.get("extra", {}).get("no_hands"):
+    if shot["id"] == "ref" or ref is None or shot.get("extra", {}).get("no_hands") or shot.get("extra", {}).get("free"):
         res.append(("light", None, f"brightness {bright:.0f} of 255"))   # looking around: the picture changes, fine
         return res
     ref_b = mean([mean(g) for g in ref.values()])
@@ -1107,6 +1143,14 @@ class Session:
         self.manifest = dict(tool="record_shots.py", version=VERSION, light=light, light_name=LIGHTS[light][0],
                              started=datetime.now().isoformat(timespec="seconds"), cameras={}, poses=[])
         self.manifest.update(tags or {})
+
+    def bench_fields(self, s):
+        """Per take, for the benchmark split: posture, motion (known_pose | free | fast) and the light switches."""
+        ex = s.get("extra", {})
+        out = dict(posture=self.manifest.get("position") or "", motion=ex.get("test_motion", "known_pose"))
+        if ex.get("light_switch"):
+            out["light_switch"] = [dict(x) for x in ex["light_switch"]]
+        return out
 
     def _say_cues(self):
         """Cue words in order, never over each other (a late cue is said late; the manifest has the planned times)."""
@@ -1527,7 +1571,8 @@ class Session:
         rej.append(dict(id=s["id"], dir="rejected/" + name, why=why, instruction=s["text"], hands=s["hands"],
                         frames=res["counts"], dropped=res.get("dropped", {}), start_timestamp_ns=res["start_ts_ns"], end_timestamp_ns=res["end_ts_ns"],
                         checks=[dict(name=c[0], ok=c[1], text=c[2]) for c in L["checks"]], check_passed=L["ok"],
-            measured=dict(brightness={str(n): round(mean(g), 1) for n, g in L["grids"].items()}, ir=read_ir())))
+            measured=dict(brightness={str(n): round(mean(g), 1) for n, g in L["grids"].items()}, ir=read_ir()),
+            **(self.bench_fields(s) if self.manifest.get("purpose") == "test" else {})))
         rp.write_manifest(self.sdir, self.manifest)
         self.comp.q.put(os.path.join(self.sdir, "rejected", name))
 
@@ -1558,7 +1603,8 @@ class Session:
             dropped=res.get("dropped", {}), attempt=self.attempt + 1,
             start_timestamp_ns=res["start_ts_ns"], end_timestamp_ns=res["end_ts_ns"],
             checks=[dict(name=c[0], ok=c[1], text=c[2]) for c in L["checks"]], check_passed=L["ok"],
-            measured=dict(brightness={str(n): round(mean(g), 1) for n, g in L["grids"].items()}, ir=read_ir())))
+            measured=dict(brightness={str(n): round(mean(g), 1) for n, g in L["grids"].items()}, ir=read_ir()),
+            **(self.bench_fields(s) if self.manifest.get("purpose") == "test" else {})))
         self.manifest["cameras"] = {str(k): dict(v, role=self.roles.get(str(k), "")) for k, v in sorted(self.recv.nodes.items())}
         self.manifest["retakes"] = self.retakes
         rp.write_manifest(self.sdir, self.manifest)
@@ -1965,7 +2011,8 @@ def run(args):
                                         if s.get("cues") else {})) for s in shots]
     root = os.path.expanduser("~/hand-shots")
     name = "_".join(x for x in (datetime.now().strftime("%Y%m%d_%H%M%S"), args.light, clean_tag(args.person),
-                                  clean_tag(args.place), clean_tag(args.tag), f"g{args.group}" if args.group else "") if x)
+                                  clean_tag(args.place), clean_tag(args.tag), f"g{args.group}" if args.group else "",
+                                  BENCH_TAG if is_test(args) else "") if x)
     sdir = args.out or os.path.join(root, name)
     os.makedirs(sdir, exist_ok=True)
     secs = sum(s["seconds"] for s in shots)
@@ -2007,6 +2054,10 @@ def run(args):
     tags = dict(person=args.person or "", place=args.place or "", position=args.position or "", tag=args.tag or "",
                 group=args.group or "", start=args.start if args.auto else "", capture=dict(cameras=nodes or "all", frames=frames,
                                                      mode="guest" if args.guest else "full"))
+    if is_test(args):       # the frozen benchmark set: the trainer refuses these sessions (contract, Dec 18)
+        tags.update(purpose="test", benchmark_version=BENCHMARK_VERSION, person_kind=args.person_kind or "",
+                    lang=args.lang or "en", hand_build=args.hand_build or "", nails=args.nails or "",
+                    vr_experience=args.vr_experience or "")
     if args.consent:
         try:
             tags["consent"] = json.load(open(args.consent))
@@ -2255,6 +2306,14 @@ def main(argv=None):
     r.add_argument("--person", help="person number, e.g. p3 (never a name)")
     r.add_argument("--place", help="room or place tag, e.g. room2")
     r.add_argument("--position", choices=("sitting", "standing"))
+    r.add_argument("--purpose", choices=("training", "test"), default="training",
+                   help="test = the frozen benchmark set: 'bench' in the session name, never used for training")
+    r.add_argument("--person-kind", choices=("seen", "unseen"), help="--purpose test: has this person's hands been "
+                   "in training data (seen) or not (unseen)")
+    r.add_argument("--lang", help="the language the person heard (en, de), for the benchmark manifest")
+    r.add_argument("--hand-build", choices=("slim", "medium", "heavy"), help="--purpose test: as the wearer says")
+    r.add_argument("--nails", choices=("polish", "none"), help="--purpose test")
+    r.add_argument("--vr-experience", choices=("none", "some"), help="--purpose test")
     r.add_argument("--consent", help="JSON file with the consent text and time, copied into the manifest")
     r.add_argument("--tracker-stopped", action="store_true", help="the tracker is already stopped (the app does it)")
     r.add_argument("--no-headwatch", action="store_true",
