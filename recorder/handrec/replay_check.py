@@ -83,7 +83,7 @@ def draw_sheet(path, frames_now, cams, trace, calib):
         w, h, img = frames_now[cam]
         cv.image(Image.from_gray(w, h, img, w // 2, h // 2), x, 0)
         for b in (cams.get(cam) or {}).get("boxes") or ():
-            col = (255, 255, 255) if int(b[6]) & 1 else (120, 120, 120)
+            col = (255, 255, 255) if int(b[6]) & 1 or b[4] >= handcheck.FIRST_SURE else (120, 120, 120)
             x0, y0, x1, y1 = (int(v / 2) for v in b[:4])
             for rx, ry, rw, rh in ((x0, y0, x1 - x0, 2), (x0, y1 - 2, x1 - x0, 2), (x0, y0, 2, y1 - y0), (x1 - 2, y0, 2, y1 - y0)):
                 cv.rect(x + rx, ry, max(rw, 1), max(rh, 1), col)

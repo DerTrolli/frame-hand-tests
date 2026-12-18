@@ -39,8 +39,8 @@ class Check(unittest.TestCase):
         self.round += 1
         return dict(time=t, round=self.round, cams={cam: dict(w=1056, h=1024, boxes=boxes)})
 
-    def box_at(self, u, v, p_right=0.95, gate=1):
-        return [u - 60, v - 60, u + 60, v + 60, 0.9, p_right, gate]
+    def box_at(self, u, v, p_right=0.95, gate=1, score=0.9):
+        return [u - 60, v - 60, u + 60, v + 60, score, p_right, gate]
 
     def test_a_box_where_the_ghost_is_turns_green(self):
         u, v = self.uv
@@ -49,11 +49,14 @@ class Check(unittest.TestCase):
 
     def test_far_away_new_or_still_boxes_and_wrong_side_do_not(self):
         u, v = self.uv
-        for b in (self.box_at(u + 400, v), self.box_at(u, v, gate=0), self.box_at(u, v, gate=2),
+        for b in (self.box_at(u + 400, v), self.box_at(u, v, gate=0, score=0.6), self.box_at(u, v, gate=2, score=0.6),
                   self.box_at(u, v, p_right=0.05)):
             hc = hck.HandCheck(self.td, calib=self.hc.calib)
             hc.feed(self.st, self.seen([b]), now=NOW)
             self.assertEqual(hc.ok, {"right": False}, b)
+        hc = hck.HandCheck(self.td, calib=self.hc.calib)      # a first sighting counts when the finder is sure
+        hc.feed(self.st, self.seen([self.box_at(u, v, gate=0, score=0.9)]), now=NOW)
+        self.assertEqual(hc.ok, {"right": True})
         hc = hck.HandCheck(self.td, calib=self.hc.calib)      # an unsure side counts for either hand
         hc.feed(self.st, self.seen([self.box_at(u, v, p_right=0.5)]), now=NOW)
         self.assertEqual(hc.ok, {"right": True})

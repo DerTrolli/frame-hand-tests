@@ -25,6 +25,7 @@ except ImportError:      # the recorder folder not on the path (render tools)
 TOL = 0.12              # of the picture's width: start value, tune on recorded takes (design doc)
 GLIDE_S = 1.2           # the ghost's glide; before it ends the hands are still on their way
 FRESH_S = 1.5           # an older seen.json is not about now
+FIRST_SURE = 0.8        # finder hand score this sure: a box seen for the first time counts too
 SURE = 0.8              # finder side score this sure, or 1 - this: the box's side is used
 MISSES_TO_CLEAR = 2
 LOWER = ("slam_left", "slam_right")
@@ -166,8 +167,11 @@ class HandCheck:
                 for b in c.get("boxes") or ():
                     bx, by = box_point(b)
                     r = ((bx - u) ** 2 + (by - v) ** 2) ** 0.5 / tol
-                    usable = bool(int(b[6]) & 1) and (crossed or side_ok(b, side))   # 1 = seen in the previous frame
-                    if near is None or r < near[0]:         # too; 2 (still spot) is fine: a hand in the ghost holds still
+                    # gate 1 = seen in the previous frame too; 2 (still spot) is fine: a hand in the ghost holds still.
+                    # A first sighting counts when the finder is sure (Dec 18 trace: 67 of 490 checks near the goal
+                    # failed only on gate 1, at 2 frames a second a hand that just arrived; most scored 0.8-0.97).
+                    usable = (bool(int(b[6]) & 1) or b[4] >= FIRST_SURE) and (crossed or side_ok(b, side))
+                    if near is None or r < near[0]:
                         near = (r, int(b[6]), b[5], usable)
                     if usable and r <= 1.0:
                         hit = True
@@ -225,7 +229,7 @@ class HandCheck:
                     edge[side] = (over, len(tiles), (cu * kx, cv_ * ky))
             boxes = []
             for b in (seen.get(cam) or {}).get("boxes") or ():
-                boxes.append((b[0] * kx, b[1] * ky, b[2] * kx, b[3] * ky, bool(int(b[6]) & 1)))
+                boxes.append((b[0] * kx, b[1] * ky, b[2] * kx, b[3] * ky, bool(int(b[6]) & 1) or b[4] >= FIRST_SURE))
             tiles.append(dict(cam=cam, w=w, h=h, grey=g, angle=self.up_angle(cam), dots=dots, boxes=boxes, calib=calib[cam]))
         for side, (_, i, pt) in edge.items():   # a hand no camera sees inside: on the nearest picture's edge (Dec 18
             if not any(side in t["dots"] for t in tiles):   # preview: the other hand's dot pinned to the edge read as
