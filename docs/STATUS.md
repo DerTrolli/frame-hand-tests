@@ -24,7 +24,7 @@ status document has the detail; this page is the overview a newcomer reads first
 |---|---|
 | `bash trolli-tools/tests/run.sh` | 157 passed, 0 failed. shellcheck clean. |
 | `pytest gaze train` | 80 passed, 3 skipped, 2 failed: both need PyTorch, which is not installed in the cloud runner (they pass on the training PC). |
-| `pytest recorder` | 254 passed, 2 failed: `test_record_command_dry_run` and the real-panel self-test need generated picture assets (`make_assets.py`). Known since Dec 17; owner: recording app thread. |
+| `pytest recorder` | 348 passed, 3 failed: `test_record_command_dry_run`, the game-mode run test and the real-panel self-test need generated picture assets (`assets/title.json` from `make_assets.py`). Same on the recording app's own branch; owner: recording app thread. |
 | C++ (UmeFrame patches, gaze, touch) | Not rerun tonight. CI builds them on push (`build-handview`, `build-tracker`). |
 
 ## Known gaps before this is handed to a friend
