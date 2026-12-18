@@ -26,7 +26,10 @@ FACINGS = ("palm", "back", "down", "up", "side", "side_up", "hang")
 GLIDE_S = 1.2              # a change of target glides this long: the dots' time (App.ANIM_S)
 EYES = [[-0.032, 0.0, 0.0], [0.032, 0.0, 0.0]]
 SHOULDER = (0.18, -0.22, 0.08)    # a shoulder's place from the eye midpoint (x: right shoulder +), for the reach test
-REACH_M = 0.75
+# How far from the shoulder a palm may be. Shoulder-grip length (ANSUR II 2012, NCSU Ergonomics Center summary tables):
+# women 5th/50th 0.60/0.65 m, men 50th 0.71 m. "Almost straight" is about 88 % of a 0.65 m arm: 0.57 m, so most adults
+# can put their hands inside a stretched-out ghost (Trolli, Dec 18: at 0.75 m it was out of reach, no full points).
+REACH_M = 0.57
 
 # --------------------------------------------------------------------------------------------------------------
 # vectors and quaternions
@@ -274,14 +277,25 @@ def level(d):
 UP = (0.0, 1.0, 0.0)
 
 
+def fingers_up_at(pos):
+    """"Fingers up" for a hand below the view's middle leans towards the middle: at the bottom corners straight up left
+    the fingertips pointing outwards, which a seated arm (armrests) can't do (Trolli, Dec 18). Up at and above the
+    middle; at the bottom corners about 30 deg in from up, towards the view's middle."""
+    c = place((0.5, 0.5))[1]                               # the view box's middle at arm's length
+    low = max(0.0, min(1.0, (c[1] - pos[1]) / 0.30))       # 0 at the middle's height, 1 about 30 cm below it
+    low *= max(0.0, min(1.0, (pos[1] - (c[1] - 0.45)) / 0.15))   # none for the lap, hips or hanging arms; the belly gets ~30 %, but its hands are palms down, so unused
+    to_mid = unit(sub(c, pos), UP)
+    return unit(add(UP, mul(to_mid, 2.4 * low)), UP)
+
+
 def orient(facing, pos, tilt=0.0):
     """The right hand's rotation (w, x, y, z) for a facing at `pos` (anchor frame). d = eye-to-palm direction.
     `tilt` (degrees) leans the fingers forward from where the facing has them (up), for hands held like praying."""
     d = unit(pos)
     if facing == "palm":                        # palm to you: back along d, fingers up
-        b, f = d, perp(UP, d)
+        b, f = d, perp(fingers_up_at(pos), d)
     elif facing == "back":                      # back to you: back against d, fingers up
-        b, f = mul(d, -1.0), perp(UP, d)
+        b, f = mul(d, -1.0), perp(fingers_up_at(pos), d)
     elif facing in ("down", "up"):              # palm down / up, fingers forward
         # Seen from the eyes a level flat hand is edge-on: an unreadable sliver (picture review, Dec 17). In the view
         # it is turned `tilt` degrees about its finger axis's side line, back (down) or palm (up) towards the eyes.

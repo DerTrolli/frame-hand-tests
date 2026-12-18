@@ -104,6 +104,27 @@ int main(int argc, char** argv) {
         check(!is_guide(p), "only bit 0 of pad[0] is the guide flag");
     }
 
+    // 2b. Own slots (Dec 18 headset demo: the guide and a tracked right hand took turns per packet): the tracked hand
+    // wins while it is live, the guide shows when it isn't, and a guide packet never replaces a tracked one.
+    {
+        using C = std::chrono::steady_clock;
+        const C::time_point t0 = C::now(), ms = t0;
+        auto at = [&](int m) { return ms + std::chrono::milliseconds(m); };
+        check(pick_slot(true, at(0), true, at(5), at(10)) == 0, "tracked and guide both live: the tracked hand");
+        int flips = 0, prev = -1;
+        for (int m = 0; m < 1000; m += 7) {     // packets interleaved: tracked at 72 Hz, guide at 60 Hz
+            const int k = pick_slot(true, at(m - m % 14), true, at(m - m % 16), at(m));
+            if (prev >= 0 && k != prev) ++flips;
+            prev = k;
+        }
+        check(flips == 0, "interleaved packets: no flicker between the two");
+        check(pick_slot(true, at(0), true, at(400), at(450)) == 1, "tracked hand gone 450 ms: the guide shows");
+        check(pick_slot(false, at(440), true, at(400), at(450)) == 1, "tracked hand lost (valid 0): the guide shows");
+        check(pick_slot(true, at(440), false, at(445), at(450)) == 0, "a guide hide (valid 0) leaves the tracked hand");
+        check(pick_slot(false, at(100), false, at(200), at(250)) == 1, "neither live: the newest packet (its valid 0 hides)");
+        check(pick_slot(false, at(0), false, at(0), at(500)) == 0, "nothing ever heard: slot 0 (valid 0, nothing drawn)");
+    }
+
     // 3. Both hands in one picture (patch 0005): guide pair, and a guide next to a normal hand.
     Quad qm = quad(0.45f);
     auto gp = h.draw({L(true, -0.07f), R(true, 0.07f)}, qm, eyes, st);

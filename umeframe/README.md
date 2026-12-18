@@ -141,6 +141,14 @@ whatever look `hand_model` says (Trolli's headset: solid dark gray, indistinguis
 `hand_model = glove` or a custom `.glb` it would be drawn wrong (those follow the bones, which such a packet doesn't
 have).
 
+**Own slots (Dec 18, after the first headset demo).** Guide packets are kept in their own slot per side, next to the
+tracked hand's slot, so a guide never replaces a tracked hand. Each frame draws the tracked hand while it is live (valid,
+a packet in the last 300 ms), else the guide while that is live, else whichever was heard from last, so its `valid = 0`
+hides it (`pick_slot()`). Before, one slot per side made the guide and a tracked right hand take turns per packet
+(the demo ran with tracking on). Trade-off: while your own hand on that side is tracked, its guide is not shown. During
+recordings the tracker is stopped, so only the guides are there. Checked in `test_handview_guide` (interleaved 72/60 Hz
+packets: no flips).
+
 **Fix.** A packet with `pad[0] & 1` is a guide hand (`pad` was always sent as 0). `fht_handview` draws it with the
 generic hand, fitted to the packet's joints, in the ghost look: colour `hand_guide_color_left` / `_right` (default
 408CE6 / FF9933), body `hand_guide_body` (0.26), outline `hand_guide_edge` (0.95), whatever `hand_model` is (ghost,
