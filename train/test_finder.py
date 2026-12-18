@@ -112,6 +112,37 @@ class Pieces(unittest.TestCase):
         self.assertEqual(set(fd.take_plan(lines, both, [])[0].values()), {-1})
         self.assertEqual(set(fd.take_plan(lines[10:], both, [], "right")[0].values()), {-1})
 
+    def test_sweep_labels_carry_sides_between_boxes_seen_together(self):
+        def line(*boxes):
+            return dict(width=1000, height=1000, raw=[list(b) + [0.4] for b in boxes])
+        both = {"left": "a", "right": "a"}
+        A, B = (100, 400, 200, 500), (700, 400, 800, 500)
+        # right hand alone for 10 frames, then the left comes in; the right leaves and comes back elsewhere
+        lines = [line(B)] * 10 + [line(A, B)] * 10 + [line(A)] * 10 + [line(A, (600, 100, 700, 200))] * 10
+        labs = fd.sweep_labels(lines, both, "right")
+        self.assertEqual([p[4] for p in labs[0][0]], [1])
+        self.assertEqual(sorted((round(p[0], 1), p[4]) for p in labs[15][0]), [(0.1, 0), (0.7, 1)])
+        self.assertEqual(sorted((round(p[0], 1), p[4]) for p in labs[35][0]), [(0.1, 0), (0.6, 1)])   # came back: still right
+        # no first hand named, or both there from the first frame: boxes yes, sides no
+        self.assertEqual({p[4] for lb in fd.sweep_labels(lines, both, None) for p in lb[0]}, {-1})
+        self.assertEqual({p[4] for lb in fd.sweep_labels(lines[10:], both, "right") for p in lb[0]}, {-1})
+        # the two boxes overlap for a while: sides before, none after (the hands may have been mixed up)
+        over = [line(B)] * 10 + [line(A, B)] * 10 + [line((640, 400, 740, 500), B)] * 10 + [line(A, B)] * 10
+        labs = fd.sweep_labels(over, both, "right")
+        self.assertEqual({p[4] for p in labs[15][0]}, {0, 1})
+        self.assertEqual({p[4] for lb in labs[20:] for p in lb[0]}, {-1})
+        # a third box together with both hands cannot be a hand of this person: no sides at all
+        C = (400, 100, 500, 200)
+        three = [line(B)] * 10 + [line(A, B)] * 10 + [line(A, B), line(A, C), line(B, C)] * 6
+        self.assertEqual({p[4] for lb in fd.sweep_labels(three, both, "right") if lb for p in lb[0]}, {-1})
+        # one-hand take: the shot's side; weak boxes are ignore areas; a frame with nothing strong is skipped
+        one = [dict(width=1000, height=1000, raw=[list(A) + [0.4], [500, 500, 560, 560, 0.15]])] * 10 + \
+              [dict(width=1000, height=1000, raw=[[500, 500, 560, 560, 0.15]])]
+        labs = fd.sweep_labels(one, {"left": "a"})
+        self.assertEqual((labs[0][0][0][4], len(labs[0][1]), labs[10]), (0, 1, None))
+        # ... and a second strong box (the hidden hand showed) takes the side away for that frame
+        self.assertEqual(fd.sweep_labels([line(A, B)] * 10, {"left": "a"})[0][0][0][4], -1)
+
     def test_first_hand_comes_from_the_shot_list(self):
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(os.path.join(d, "s1"))
@@ -200,6 +231,14 @@ class EndToEnd(unittest.TestCase):
                     ln["hands"] = [dict(box=b["box"], score=0.9, mp_side="left") for b in ln.pop("boxes")]
                     g.write(json.dumps(ln) + "\n")
             bj = os.path.join(td, "baseline.json")
+            ej = os.path.join(td, "ev", "g2.json")
+            self.assertEqual(fd.main(["eval", run, cache, "--out", ej, "--sessions", "test-g2", "--device", "cpu",
+                                      "--sheets", os.path.join(td, "ev", "check")]), 0)
+            with open(ej) as f:
+                ev = json.load(f)
+            self.assertEqual(list(ev["all"]["groups"]), ["C_test-g2"])
+            self.assertGreater(ev["all"]["recall"], 0.8)
+            self.assertTrue(os.path.isfile(os.path.join(td, "ev", "check_0.jpg")))
             self.assertEqual(fd.main(["baseline", cache, mp, "--out", bj, "--holdout", "test-g2"]), 0)
             with open(bj) as f:
                 bl = json.load(f)

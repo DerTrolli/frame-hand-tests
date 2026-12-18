@@ -19,6 +19,7 @@ sheet; for two-hand shots the side is left open here.
 """
 import argparse
 import json
+import re
 import os
 import sys
 import time
@@ -157,6 +158,28 @@ def write_summary(out, rows):
     return lines
 
 
+def all_rows(out, rows, part_file):
+    """Without --part: this run's rows. With it: saves this part's rows and returns the rows of every part found in
+    <out>/parts (a take labelled twice counts once, the newest file wins), so the last part to finish writes a
+    complete summary."""
+    if not part_file:
+        return rows
+    tmp = part_file + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(rows, f)
+    os.replace(tmp, part_file)
+    merged = {}
+    pdir = os.path.dirname(part_file)
+    for name in sorted((n for n in os.listdir(pdir) if n.endswith(".json")), key=lambda n: os.path.getmtime(os.path.join(pdir, n))):
+        try:
+            with open(os.path.join(pdir, name)) as f:
+                for r in json.load(f):
+                    merged[(r["session"], r["take"])] = r
+        except (OSError, ValueError):
+            pass
+    return list(merged.values())
+
+
 def main(argv=None, det=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("root")
@@ -171,9 +194,24 @@ def main(argv=None, det=None):
     ap.add_argument("--overlays", type=int, default=3)
     ap.add_argument("--model", default=None, help="another OWLv2 checkpoint, e.g. google/owlv2-large-patch14-ensemble")
     ap.add_argument("--device", default=None)
+    ap.add_argument("--part", default=None, metavar="K/N",
+                    help="label only every N-th take, starting at the K-th (1..N). Start N of these side by side, same "
+                         "--out, to share one GPU: the picture preparation runs on the CPU and is the slow part. "
+                         "Each writes its rows to <out>/parts/ and the summary is rebuilt from all of them.")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
     jobs = al.jobs_of(a.root, a)
+    part_file = None
+    if a.part:
+        try:
+            k, n = (int(x) for x in a.part.split("/"))
+            assert 1 <= k <= n
+        except (ValueError, AssertionError):
+            ap.error("--part wants K/N with 1 <= K <= N, e.g. 2/4")
+        jobs = jobs[k - 1::n]
+        os.makedirs(os.path.join(a.out, "parts"), exist_ok=True)
+        tag = re.sub(r"[^A-Za-z0-9_.-]+", "_", "-".join(a.sessions or ["all"]))
+        part_file = os.path.join(a.out, "parts", f"{tag}_{k}of{n}.json")
     if not jobs:
         print("no takes found under " + a.root, file=sys.stderr)
         return 1
@@ -192,8 +230,8 @@ def main(argv=None, det=None):
         except Exception as e:      # one broken take must not stop the night's run
             failed += 1
             print(f"[{n}/{len(jobs)}] FAILED {j[1]}: {e!r}", flush=True)
-        write_summary(a.out, rows)
-    lines = write_summary(a.out, rows)
+        write_summary(a.out, all_rows(a.out, rows, part_file))
+    lines = write_summary(a.out, all_rows(a.out, rows, part_file))
     print("\n".join(lines[-4:]))
     print(f"done: {len(rows)} takes labelled, {failed} failed. Summary: {os.path.join(a.out, 'summary.md')}")
     return 0 if rows else 1
