@@ -37,7 +37,7 @@ chosen after looking at the same sessions, so expect worse on another room, othe
 
 ## Next steps (need a recording, so Trolli's go)
 - 2 min per case in one room, same seat: natural only, lamps only, both, neither (IR on). That is the missing test for "both" and "dark".
-- Another room and Philip's seat, to see if blob position rules transfer.
+- Another room and the guest's seat, to see if blob position rules transfer.
 - Log camera exposure/gain from the driver if UmeFrame exposes it (not checked): that would be a cleaner darkness signal than picture noise.
 
 ## Update (Dec 17 evening): first dark and lamps-only test sessions

@@ -8,7 +8,7 @@ Trolli's plan: train round 3 on raw, repeat the compressed-vs-raw tests overnigh
 3. Compare to raw round 3 per seed: finds, boxes, side, and the hard holdouts (guest, new rooms, dark). Seed spread is about +-5 on the hard holdout, so a difference under that is no difference.
 
 ## Pass rule (set before the result)
-Compression is "no difference" when, on every holdout, the compressed-trained mean is within seed spread of raw, and agree stays at 93% or more on hand-in-view takes. Lap and dark takes are judged separately: the lap take measured 84.6% on Philip, so those may need to stay raw or lossless.
+Compression is "no difference" when, on every holdout, the compressed-trained mean is within seed spread of raw, and agree stays at 93% or more on hand-in-view takes. Lap and dark takes are judged separately: the lap take measured 84.6% on the guest recording, so those may need to stay raw or lossless.
 
 ## Morning decision table (fill with measured numbers)
 | Option | Expected size of 240 GB | Risk |

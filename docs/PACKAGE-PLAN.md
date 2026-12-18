@@ -58,6 +58,12 @@ One pull request from that branch brings all of it to `main` in one step.
 Not in it yet: PR 16 (our hand finder inside the tracker, patch 0007). It was written on an older state of the ghost
 hand branch and conflicts with the newer one in ten files; its owner has to bring it up to date first.
 
+**Merge it as a squash.** The branches' history still holds two things the final files do not: a guest's first name
+in old example data, and a 47 MB folder of pictures written by mistake. A squash merge puts only the final files on
+`main`, so neither reaches it. The price: `main` starts with one commit instead of about 300; the old branches keep the
+full notes until they are deleted. Deleting those branches (which removes the name from the public repository) needs
+Trolli's go.
+
 After the merge: close PRs 1-15 and 17 as "contained in the integration pull request".
 
 ## 4. Next steps, in order
