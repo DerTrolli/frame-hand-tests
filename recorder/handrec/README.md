@@ -113,6 +113,19 @@ run until SteamVR restarts. The evidence and the rules are in `docs/TRACKING-CRA
 `trolli-tab run` (start.sh) runs the app as the user unit `handrec`, which starts the hand tracker again however the app ends.
 `handrec.py stop` (over SSH) stops a recording after its current shot and keeps what was recorded.
 
+## What is still missing here (Dec 18)
+After person, place and light, the group screen offers "Still missing here": the groups this person has not recorded
+in this room and light yet, ranked by (1) not done here, (2) not done by this person anywhere, (3) focus groups,
+(4) fewest recordings by anyone here. coverage.py reads finished sessions' manifest.json files; the app merges the
+headset's own sessions with `~/.local/share/trolli-tools/handrec-private/coverage.json`, made on the PC from all
+recordings:
+
+    python3 coverage.py scan ~/hand-shots "/mnt/nas/Trolli/Handtracking Data/recordings" --out coverage.json
+    scp coverage.json frame:.local/share/trolli-tools/handrec-private/coverage.json
+
+The file holds only person numbers, room slugs, light codes, positions, group numbers and dates. If the quick set is
+already done here, its picks are replaced by the missing groups; picks a person already changed are kept.
+
 ## Tests
 
 `python3 -m pytest recorder/handrec/test_handrec.py` draws every screen, checks the guest frame filter against the

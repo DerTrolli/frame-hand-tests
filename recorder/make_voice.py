@@ -99,7 +99,7 @@ def prune(cache, texts):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default=os.path.join(HERE, "voice"))
-    ap.add_argument("--kokoro", help="base URL of a Kokoro TTS server, e.g. http://192.168.178.125:8880")
+    ap.add_argument("--kokoro", help="base URL of a Kokoro TTS server, e.g. http://<tts-host>:8880")
     ap.add_argument("--voice", default="bm_fable")
     ap.add_argument("--speed", type=float, default=0.85, help="Kokoro: slower than normal is clearer (user: 0.95 was too fast)")
     ap.add_argument("--lang", default="en", choices=[c for c, _ in lang.LANGS],
