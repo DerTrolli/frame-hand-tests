@@ -78,8 +78,8 @@ Bad side numbers on ONE camera only mean a picture-orientation mix-up, not a bad
 ## E. Assist test (after the shadow test; build with the gate, Dec 18 evening; announced, ~4 min)
 
 Needs the newer tracker (assist gate + `tries` in the log): PC `gh run download <run id> -R DerTrolli/frame-hand-tests
--n fht-trackerd-patched -D art` from the latest green "Build patched tracker" run on branch
-`claude/project-thread-r50ksl` (keep art/finder.onnx + art/finder.json from A2), copy finder.sh + shadow_report.py
+-n fht-trackerd-patched -D art` (run 50358465689 = commit 5a4883f, or a later green "Build patched tracker" run on branch
+`claude/project-thread-r50ksl`) (keep art/finder.onnx + art/finder.json from A2), copy finder.sh + shadow_report.py
 again, `scp -r ~/finder-live frame:`. Frame unworn and awake:
 `bash ~/finder-live/finder.sh install ~/finder-live/art --allow assist` (one ~5 s tracker restart, keeps the stock
 backup). Pass as in B1. With no window open nothing changes.
