@@ -32,6 +32,15 @@ UPPER = ("upper_left", "upper_right")
 EDGE_SLACK = 0.5        # an inset target this far past the picture (of its size) still shows, on the edge
 
 
+RIM = 0.85              # judged only this far out from the picture's centre (of half its height): at the fish-eye's
+                        # rim the finder sees little (Dec 18 replay: hands hanging at the hips were never found there)
+
+
+def in_circle(uv, cam):
+    kb = cam["kb"]
+    return ((uv[0] - kb[2]) ** 2 + (uv[1] - kb[3]) ** 2) ** 0.5 <= RIM * cam["height"] / 2
+
+
 def box_point(b):
     """The box's centre: the ghost's point is the mean of the hand's joints (fingers included)."""
     return (b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0
@@ -146,7 +155,7 @@ class HandCheck:
                 if cam not in calib:
                     continue
                 uv = ghost.project(side, st, calib, cam, posture=self.posture, said=said)
-                if uv is not None:
+                if uv is not None and in_circle(uv, calib[cam]):
                     goals.setdefault(side, []).append((cam, uv, c))
         trace = []
         for side, places in goals.items():

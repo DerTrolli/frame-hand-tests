@@ -103,7 +103,7 @@ def draw_sheet(path, frames_now, cams, trace, calib):
     cv.png(path, level=6)
 
 
-def replay(sdir, helper, tol, log, clock=None, sheet_dir=None):
+def replay(sdir, helper, tol, log, clock=None, sheet_dir=None, trace_f=None):
     man = json.load(open(os.path.join(sdir, "manifest.json")))
     roles = {n: c.get("role", "") for n, c in (man.get("cameras") or {}).items()}
     lower = {r: n for n, r in roles.items() if r in handcheck.LOWER}
@@ -148,6 +148,10 @@ def replay(sdir, helper, tol, log, clock=None, sheet_dir=None):
                     cams[cam] = dict(w=w, h=h, boxes=[[b["x0"], b["y0"], b["x1"], b["y1"], b["score"], b["p_right"],
                                                        b["gate"]] for b in ans[0]])
                 judged = hc.judge(st, dict(time=t, cams=cams), said)
+                if trace_f:
+                    trace_f.write(json.dumps(dict(session=os.path.basename(sdir), take=pose["id"], cue=k,
+                                                  t=round(t, 2), ok=judged, checks=hc.last_trace,
+                                                  boxes={c: v["boxes"] for c, v in cams.items()})) + "\n")
                 if sheet_dir and sheets.get(pose["id"], 0) < SHEETS_PER_TAKE and not all(judged.values()):
                     sheets[pose["id"]] = sheets.get(pose["id"], 0) + 1
                     draw_sheet(os.path.join(sheet_dir, f"{os.path.basename(sdir)}_{pose['id']}_{k}_{t:.1f}.png"),
@@ -180,6 +184,7 @@ def main(argv=None):
     ap.add_argument("--tol", type=float, default=handcheck.TOL, help="fraction of the picture width")
     ap.add_argument("--json", help="write the per-take results here")
     ap.add_argument("--model", help="finder model for the helper (default: its own lookup)")
+    ap.add_argument("--trace", help="JSON lines: every check with the goal, the nearest box and all boxes")
     ap.add_argument("--sheets", help="folder: up to 6 pictures per take of checks that missed (goal, tolerance, boxes)")
     ap.add_argument("--threshold", help="with --model: the run's threshold (r3_all: 0.40)")
     a = ap.parse_args(argv)
@@ -188,16 +193,19 @@ def main(argv=None):
     if not helper.ok:
         return 1
     res = []
+    trace_f = open(a.trace, "w") if a.trace else None
     try:
         for s in a.sessions:
             try:
                 if a.sheets:
                     os.makedirs(a.sheets, exist_ok=True)
-                res += replay(s, helper, a.tol, print, sheet_dir=a.sheets)
+                res += replay(s, helper, a.tol, print, sheet_dir=a.sheets, trace_f=trace_f)
             except (OSError, ValueError, KeyError) as e:
                 print(f"{s}: skipped ({e})")
     finally:
         helper.close()
+        if trace_f:
+            trace_f.close()
     tot = {}
     for r in res:
         for side in ("left", "right"):

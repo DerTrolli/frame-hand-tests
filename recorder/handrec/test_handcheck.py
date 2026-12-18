@@ -66,6 +66,15 @@ class Check(unittest.TestCase):
         self.assertTrue(self.hc.feed(self.st, self.seen([self.box_at(u, v)], t=NOW - 5), now=NOW))
         self.assertEqual(self.hc.ok, {})
 
+    def test_no_judgement_at_the_fisheye_rim(self):
+        u, v = self.uv
+        old = hck.RIM
+        try:
+            hck.RIM = 0.01                  # everything counts as rim: the hand can't be judged, not "not there"
+            self.assertEqual(self.hc.judge(self.st, self.seen([self.box_at(u, v)])), {})
+        finally:
+            hck.RIM = old
+
     def test_green_stays_through_one_miss(self):
         u, v = self.uv
         self.hc.feed(self.st, self.seen([self.box_at(u, v)]), now=NOW)
