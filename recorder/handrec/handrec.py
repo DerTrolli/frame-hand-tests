@@ -1359,7 +1359,7 @@ class App:
         cv = Canvas(self.CAMS_W, self.CAMS_H, theme.BG)
         f = self.a.font("dim")
         head = ("Cameras above you. The top of each picture is up." if views["where"] == "above" else
-                "Cameras below you. The top of each picture is in front of you.")
+                "Cameras below your view. The top of each picture is up.")
         cv.text(f, self.CAMS_W // 2, 18, head, anchor="c", max_w=self.CAMS_W - 40)
         tw, th = self.CAMS_TILE
         cache = self.__dict__.setdefault("_turn_cache", {})

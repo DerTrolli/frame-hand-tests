@@ -202,7 +202,7 @@ class HandCheck:
         where, sides, cams = ("above", above, UPPER) if above else ("below", below, LOWER)
         read = read or (findcheck.read_pgm if findcheck else (lambda p: None))
         seen = (self.read_seen() or {}).get("cams") or {} if where == "below" else {}
-        tiles = []
+        tiles, edge = [], {}       # edge: side -> (overflow, tile index, point) for dots just past a picture's edge
         for cam in cams:
             if cam not in calib:
                 continue
@@ -218,12 +218,18 @@ class HandCheck:
                 if uv is None:
                     continue
                 cu, cv_ = min(max(uv[0], 0.0), W - 1.0), min(max(uv[1], 0.0), H - 1.0)
-                if max(abs(uv[0] - cu) / W, abs(uv[1] - cv_) / H) <= EDGE_SLACK:    # just past the edge: on the edge
+                over = max(abs(uv[0] - cu) / W, abs(uv[1] - cv_) / H)
+                if over == 0.0:
                     dots[side] = (cu * kx, cv_ * ky)
+                elif over <= EDGE_SLACK and over < edge.get(side, (9.0,))[0]:
+                    edge[side] = (over, len(tiles), (cu * kx, cv_ * ky))
             boxes = []
             for b in (seen.get(cam) or {}).get("boxes") or ():
                 boxes.append((b[0] * kx, b[1] * ky, b[2] * kx, b[3] * ky, bool(int(b[6]) & 1)))
             tiles.append(dict(cam=cam, w=w, h=h, grey=g, angle=self.up_angle(cam), dots=dots, boxes=boxes))
+        for side, (_, i, pt) in edge.items():   # a hand no camera sees inside: on the nearest picture's edge (Dec 18
+            if not any(side in t["dots"] for t in tiles):   # preview: the other hand's dot pinned to the edge read as
+                tiles[i]["dots"][side] = pt                  # "the left camera wants both hands")
         return dict(where=where, tiles=tiles) if tiles else None
 
     def up_angle(self, cam):
