@@ -151,3 +151,41 @@ Bullets are 12 px DIM dots, never orange, because orange could be mistaken for t
   change reloads the whole card and blinks.
 - Tab: Back and Close top right on every screen, no second Back anywhere. Nothing pre-marked on the person screen;
   only the person being named is marked.
+
+## 12. Product and tool names (Dec 18)
+One name per thing, everywhere a person can read it (menus, dashboard, README, spoken text). Internal ids stay as they
+are (they keep settings, bindings and upstream merges working) and never appear on screen.
+
+| Say | For | Never on screen |
+|---|---|---|
+| **Trolli Tools** | the whole package, the installer menu, the dashboard tab | TT, trolli-tools (only as the command to type), hub |
+| **Frame Cord** | the Discord app | FrameCode, Vesktop (credits only) |
+| **Hand tracking** | UmeFrame with our patches, as one thing | fht, tracker daemon, driver, "Hand driver" outside the installer's detail view |
+| **3D hands fix** | the hand model view patch | handview, patch 0005 |
+| **Touch** | finger tap and scroll | touchd, touch beta N |
+| **Gaze select** | look and pinch | gazed, gazehit, gaze aim, gazepinch |
+| **Eye calibration** | the dot calibration | gazecal, Babble (credits and "Needs" lines only) |
+| **Hand Recording** | the recording app | handrec, trolli-tab, shot recorder |
+
+- A tool that is not finished carries its state as a word after the name: "Touch (beta)". States: stable, beta, soon.
+- Upstream names appear where they give credit or tell a person what to install: "Needs UmeFrame".
+- Versions shown to a person are short ("1.1.4"). Build ids go in logs and `list --long`.
+
+## 13. Terminal (installers and scripts)
+The terminal follows the same tokens, through one helper: `trolli-tools/lib/style.sh` (copied by marker block into
+single-file installers; `TT_STYLE_VERSION` says which copy).
+
+| Line | Look | Function |
+|---|---|---|
+| Heading | ACCENT, bold | `tt_head` |
+| Progress | bold `[tool]` tag, plain text | `tt_info` |
+| Finished | GREEN word "Done:" | `tt_ok` |
+| Something to know | ACCENT word "Note:" | `tt_warn` |
+| Cannot continue | ACCENT bold word "Problem:" | `tt_die` |
+| Detail | dim | `tt_dim` |
+| A question | ACCENT | `tt_ask` |
+
+- Never red: red means recording. A problem is ACCENT plus the word "Problem:".
+- Every state has its word, so the text reads the same with colours off (`NO_COLOR`, pipes, logs).
+- A message says what happened and the one thing to do next. No stack traces, no internal names (section 12).
+- Sentences as in section 8: short, imperative, one idea each.
