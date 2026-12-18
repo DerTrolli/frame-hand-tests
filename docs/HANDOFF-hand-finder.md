@@ -98,7 +98,7 @@ resumes it after a crash (see OVERNIGHT.md in the project files).
 2. Review the r3 sheets (only four were looked at so far), write `hand-tests/r3/exclude.reviewed.json`, prepare the reviewed cache.
 3. Count lap frames per session and how many of them the teacher boxed. Decide whether the lap group is needed.
 4. Round 3: train on everything reviewed; "train on the owner, check on the guest" with three seeds; daylight held out.
-5. Check how dark the owner's nail polish looks in the infrared pictures (unmeasured so far).
+5. Check how dark painted nails look in the infrared pictures (unmeasured so far).
 6. Label gaps: sides during two-hand crossings (wants a first-hand-alone start in continuation takes and an end
    anchor from the recording app), touching hands (one box today), long no-hands footage for false alarms.
 7. Hand-check a few hundred teacher boxes so the scores mean what they say.
