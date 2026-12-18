@@ -1,7 +1,7 @@
 # Hand touch (experimental)
 
 Tap, drag-scroll and press-and-hold on SteamVR panels with the index fingertip, like a phone.
-Design: [DESIGN.md](DESIGN.md). Status: built and tested offline only; not yet tried on the headset.
+Design: [DESIGN.md](DESIGN.md). Status: tried on the headset (beta 4 "worked a lot better", tests up to beta 6c); offline tests pass. Details: [../gaze/STATUS.md](../gaze/STATUS.md) and [DESIGN.md](DESIGN.md).
 
 - `touch_logic.h`: the touch state machine (tap, scroll with fling, hold-drag), header-only.
   Tests: `g++ -std=c++20 -Wall -Wextra -Werror -I touch touch/test_touch_logic.cpp -o /tmp/ttl && /tmp/ttl`
