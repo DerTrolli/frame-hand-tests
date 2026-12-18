@@ -1,0 +1,18 @@
+name: trolli-tools
+on:
+  push:
+    paths: ["trolli-tools/**", ".github/workflows/trolli-tools.yml"]
+  pull_request:
+    paths: ["trolli-tools/**", ".github/workflows/trolli-tools.yml"]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: trolli-tools
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck -x -P SCRIPTDIR trolli-tools get.sh components/*/*.sh tests/run.sh
+      - name: tests
+        run: bash tests/run.sh
