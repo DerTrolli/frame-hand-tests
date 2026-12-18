@@ -44,7 +44,14 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$O/state" "$O/log"
 cd "$HERE" || exit 2
 say() { echo "$(date '+%m-%d %H:%M') $*" | tee -a "$O/progress.txt"; }
-low() { nice -n 19 ionice -c3 "$@"; }
+# MEMMAX (default 24G): hard cgroup cap per job, so a runaway job is killed instead of freezing the PC.
+# Falls back to no cap when systemd-run --user is not usable (then the NEED_GB check is the only guard).
+MEMMAX=${MEMMAX:-24G}
+if systemd-run --user --scope -q -p MemoryMax=$MEMMAX true >/dev/null 2>&1; then
+    low() { nice -n 19 ionice -c3 systemd-run --user --scope -q -p MemoryMax=$MEMMAX -p MemorySwapMax=0 "$@"; }
+else
+    low() { nice -n 19 ionice -c3 "$@"; }
+fi
 hold() { [ -n "$1" ] && echo "--holdout ${1//,/ }"; }   # name:text1,text2 = several session texts   # empty text = no holdout (dry run)
 
 need() {
@@ -65,7 +72,7 @@ train() { local name=$1 out="" s; shift
     for s in "" _b _c _d _e; do [ ! -e "$R/$name$s" ] && { out="$R/$name$s"; break; }; done
     [ -n "$out" ] || { say "FAILED $name: no free folder"; return 1; }
     need; say "start $name"
-    if low "$P" finder.py train "$@" --out "$out" --workers "${WORKERS:-4}" $XTRA > "$O/log/$(basename "$out").log" 2>&1; then
+    if low "$P" finder.py train "$@" --out "$out" --workers "${WORKERS:-2}" $XTRA > "$O/log/$(basename "$out").log" 2>&1; then
         say "done $name: $(grep '^done:' "$O/log/$(basename "$out").log" | tail -1 | cut -c1-200)"
     else say "FAILED $name (see $O/log/$(basename "$out").log)"; return 1; fi
 }
