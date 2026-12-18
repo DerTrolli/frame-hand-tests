@@ -124,8 +124,11 @@ def main(argv=None):
     ap.add_argument("--helper", required=True, help="fht_findcheck (x64 build on the PC)")
     ap.add_argument("--tol", type=float, default=handcheck.TOL, help="fraction of the picture width")
     ap.add_argument("--json", help="write the per-take results here")
+    ap.add_argument("--model", help="finder model for the helper (default: its own lookup)")
+    ap.add_argument("--threshold", help="with --model: the run's threshold (r3_all: 0.40)")
     a = ap.parse_args(argv)
-    helper = findcheck.Helper(a.helper)
+    extra = (["--model", a.model] if a.model else []) + (["--threshold", a.threshold] if a.threshold else [])
+    helper = findcheck.Helper(a.helper, args=extra)
     if not helper.ok:
         return 1
     res = []

@@ -56,11 +56,11 @@ def parse_boxes(line):
 class Helper:
     """One fht_findcheck process. ask() returns the boxes, or None once it has failed (then it stays off)."""
 
-    def __init__(self, path, popen=subprocess.Popen, log=None):
+    def __init__(self, path, popen=subprocess.Popen, log=None, args=()):
         self.log = log or (lambda s: print("findcheck: " + s, file=sys.stderr, flush=True))
         self.proc, self.info = None, None
         try:
-            self.proc = popen([path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            self.proc = popen([path, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               bufsize=0)
             first = self._line()
         except OSError as e:
