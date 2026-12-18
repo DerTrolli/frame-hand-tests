@@ -47,7 +47,7 @@ the shadow log's "crop/box" number). In Meta's direct mode (not used on this Fra
 
 ## Open
 
-- Before assist is used: the hand-finder thread asks that a box must persist over a few looks before it acts (r3_all at 0.4 had 10/321 false alarms on unseen empty guest pictures). Plan: an assist-only extra find needs our box in 2 consecutive searches of that camera (centres within half a box), on top of MediaPipe's landmark check. Shadow is not affected. Fallback knob: threshold 0.5 in finder.json.
+- Before assist is used: the hand-finder thread asks that a box must persist over a few looks before it acts (r3_all at 0.4 had 10/321 false alarms on unseen empty guest pictures, all 10 one static pale object at the left rim of a single guest take, 0 on the other 311). Plan: an assist-only extra find needs our box in 2 consecutive searches of that camera (centres within half a box), on top of MediaPipe's landmark check. Second rule (hand-finder thread, Dec 18): ignore a box that stays within 2 px for more than 5 s (a still object, not a hand). Shadow is not affected; the shadow log can measure both rules first. Fallback knob: threshold 0.5 in finder.json.
 
 - Speed on the Frame (`finder.sh bench` times cpu0, cpu4, cpu7; cpu0-1 are the slow Cortex-A520s per UmeFrame's cpu_place.h, which of 2-7 are A720 or X4 is not checked: `lscpu -e` in the runbook). PC core: ~4-5 ms.
 - Whether the side convention holds live (1 = right in training labels; slam pictures are raw, unmirrored in both).
