@@ -17,6 +17,7 @@ import subprocess, sys, threading, time, zlib
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lang  # noqa: E402  (languages: voice/<lang>/, lang_<lang>.json)
 VERSION = "1.3"
 MAGIC = 0x50415443
 K_BUFFER, K_FRAME = 1, 2
@@ -630,7 +631,11 @@ def voice_file(text):
     """Pre-recorded prompt for this text (make_voice.py), in $FHT_VOICE_DIR or voice/ next to this script."""
     import hashlib
     d = os.environ.get("FHT_VOICE_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice")
-    return os.path.join(d, hashlib.sha1(text.encode()).hexdigest()[:16] + ".wav")
+    name = hashlib.sha1(text.encode()).hexdigest()[:16] + ".wav"      # always the English text (lang.py)
+    sub = lang.voice_subdir()
+    if sub and (os.path.exists(os.path.join(d, sub, name)) or not os.path.exists(os.path.join(d, name))):
+        return os.path.join(d, sub, name)
+    return os.path.join(d, name)    # a line the language has no recording of yet: English rather than espeak
 
 
 _PLAYING = {"proc": None, "muted": False}
