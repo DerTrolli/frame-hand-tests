@@ -850,6 +850,27 @@ class FakeRun(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("did not start", err.getvalue())                         # got past pgrep (review G5)
 
+    def test_ghost_demo_pauses_hand_tracking_and_restarts_it(self):
+        """Trolli, Dec 18: with the tracker on, his tracked right hand and the guide took turns (flicker)."""
+        calls, exe = [], os.path.join(self.td, "handrec-panel")
+        open(exe, "w").close()
+
+        def run(cmd, *a, **k):
+            if cmd[0] == "pgrep":
+                return subprocess.CompletedProcess(cmd, 1)
+            calls.append("panel")
+            return subprocess.CompletedProcess(cmd, 0)
+        with mock.patch.object(handrec.subprocess, "run", run), mock.patch.object(handrec, "panel_exe", lambda: exe), \
+                mock.patch.object(handrec, "tracker_active", lambda: True), \
+                mock.patch.object(handrec.rp, "systemctl", lambda act: calls.append(act)), \
+                mock.patch("sys.stderr", io.StringIO()):
+            rc = handrec.cmd_ghost_demo(handrec.argparse.Namespace(seconds=1.0, position="sitting", force=True))
+            self.assertEqual((rc, calls), (0, ["stop", "panel", "start"]))
+            calls.clear()
+            handrec.cmd_ghost_demo(handrec.argparse.Namespace(seconds=1.0, position="sitting", force=True,
+                                                              keep_tracker=True))
+            self.assertEqual(calls, ["panel"])
+
     def test_shapes_that_cannot_be_written_mean_no_ghost(self):
         with mock.patch.object(gh, "write_shapes", side_effect=OSError("disk full")), \
                 mock.patch("sys.stderr", io.StringIO()):
