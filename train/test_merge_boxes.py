@@ -24,5 +24,20 @@ class Merge(unittest.TestCase):
             self.assertEqual(open(os.path.join(d, "s1", "t2.jsonl")).read(), "B")
             self.assertEqual(merge_boxes.merge(d, [a, b], only=["s2"]), 1)
 
+class Parts(unittest.TestCase):
+    def test_parts_files_are_read_and_win_over_a_short_summary(self):
+        with tempfile.TemporaryDirectory() as t:
+            a, d = os.path.join(t, "a"), os.path.join(t, "d")
+            make(a, [dict(session="s9", take="t1", cameras={}, hands=[], tag="X")])      # summary.json: the last session only
+            for s in ("s1", "s2"):
+                os.makedirs(os.path.join(a, s))
+                open(os.path.join(a, s, "t1.jsonl"), "w").write("P")
+            os.makedirs(os.path.join(a, "parts"))
+            json.dump([dict(session="s1", take="t1", cameras={}, hands=[])], open(os.path.join(a, "parts", "s1_1of2.json"), "w"))
+            json.dump([dict(session="s2", take="t1", cameras={}, hands=[])], open(os.path.join(a, "parts", "s2_1of2.json"), "w"))
+            self.assertEqual(merge_boxes.merge(d, [a]), 3)
+            self.assertEqual(sorted(r["session"] for r in json.load(open(os.path.join(d, "summary.json")))), ["s1", "s2", "s9"])
+
+
 if __name__ == "__main__":
     unittest.main()

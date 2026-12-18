@@ -3,7 +3,7 @@
 
     merge_boxes.py DEST SRC [SRC ...] [--only TEXT ...]
 
-For every (session, take) the FIRST source that has it wins (put the relabelled folder first). Its row goes into
+Rows come from each source's summary.json AND its parts/*.json (see source_rows). For every (session, take) the FIRST source that has it wins (put the relabelled folder first). Its row goes into
 DEST/summary.json and its <session>/<take>.jsonl is linked into DEST/<session>/. Nothing is copied or deleted; DEST
 is rebuilt from scratch each time (only symlinks and the summary are replaced). --only keeps sessions whose name
 contains one of the texts."""
@@ -12,14 +12,33 @@ import json
 import os
 
 
+def source_rows(src):
+    """summary.json plus every <src>/parts/*.json (owl_label.py --part writes its rows there; a run without --part
+    overwrites summary.json with only its own rows, so the parts files are the safer record). A take found in both
+    counts once, the parts file (newer rows) winning."""
+    rows, seen = [], set()
+    pdir = os.path.join(src, "parts")
+    files = sorted((os.path.join(pdir, n) for n in os.listdir(pdir) if n.endswith(".json")),
+                   key=os.path.getmtime, reverse=True) if os.path.isdir(pdir) else []
+    files.append(os.path.join(src, "summary.json"))
+    for f in files:
+        try:
+            part = json.load(open(f))
+        except (OSError, ValueError):
+            continue
+        for r in part:
+            k = (r["session"], r["take"])
+            if k not in seen:
+                seen.add(k)
+                rows.append(r)
+    return rows
+
+
 def merge(dest, sources, only=None):
     rows, seen, linked = [], set(), 0
     os.makedirs(dest, exist_ok=True)
     for src in sources:
-        p = os.path.join(src, "summary.json")
-        if not os.path.isfile(p):
-            continue
-        for r in json.load(open(p)):
+        for r in source_rows(src):
             key = (r["session"], r["take"])
             if key in seen or (only and not any(t in r["session"] for t in only)):
                 continue
