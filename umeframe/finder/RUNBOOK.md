@@ -9,11 +9,11 @@ left/right is right on the Frame's live cameras, next to MediaPipe's, while trac
 
 ## A. On the PC (before the headset is on; no Frame needed)
 
-A1. Tracker build (CI artifact; run 50152092948 = commit 158bb39, or a later green "Build patched tracker" run on branch
+A1. Tracker build (CI artifact; run 50212049846 = commit 44f55fe, or a later green "Build patched tracker" run on branch
     `claude/project-thread-r50ksl`; the PR's last commit):
 ```
 mkdir -p ~/finder-live && cd ~/finder-live && rm -rf art && \
-gh run download 50152092948 -R DerTrolli/frame-hand-tests -n fht-trackerd-patched -D art && cat art/PATCHES_REV art/SHA256SUMS
+gh run download 50212049846 -R DerTrolli/frame-hand-tests -n fht-trackerd-patched -D art && cat art/PATCHES_REV art/SHA256SUMS
 ```
 A2. Model: the hand-finder thread names the run (round 3 if it passed its checks, else r2_all). Copy its `model.onnx`
     and `metrics.json` as `art/finder.onnx` and `art/finder.json`. Check it (handtrain venv has numpy, cv2, onnxruntime):
