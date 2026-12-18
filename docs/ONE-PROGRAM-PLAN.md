@@ -135,3 +135,90 @@ PR 21.
 - Into the fork: `umeframe/` patches (as commits), `gaze/`, `touch/`, `recorder/`, the installer, the style sheet.
 - Stays here, as the workshop: `train/`, `bench/`, research and data docs. Rename it later (for example
   `trolli-hand-lab`); GitHub redirects old links.
+
+## Addendum 2, Dec 18 evening: what UmeFrame changed since our version, and work briefs
+
+### UmeFrame since v1.1.4 (38 commits on main, Dec 11-18)
+
+In plain words:
+- **Settings inside SteamVR's own Settings window**, next to the UmeFrame tab, with the same choices in both.
+- **A lost hand comes back faster.** "Recovery" looks for a missing hand on its own and is on by default; upstream
+  measured long dropouts roughly halved.
+- **Lost hand hold** (optional): a lost hand stays where it was for a moment, dimmed, instead of vanishing.
+- **The drawn hand fades in and out and moves smoothly** at the display's rate instead of in steps.
+- **Steam menu gesture reworked**: instant by default, one settings row (off, either, left, right).
+- **Auto 60 Hz** when both hands are tracked; **game input pauses in Room View** by default.
+- **Camera and Wi-Fi fixes**: cameras keep their order after a reconnect, no stalls on Wi-Fi.
+- **Held pinches survive unsure frames** (fewer broken drags and double clicks).
+
+Overlap with our patches: recovery and the "second hand" patch (0002) touch the same code; the gesture rework and
+our false-pinch patch (0004) touch the same gesture; the hand view changes sit in the same file as 0005 and 0006.
+
+### Upstream branch `steffan-prediction-fixes` (not merged, 58 files, last change Dec 18)
+
+Work by Steffan Donal with Lumince on how hand motion is predicted and sent: poses computed for the moment the
+picture is shown (on the Frame and over Steam Link), smoothed velocity, a clock that follows Steam Link's own timing,
+a new compact packet format (v5), a "prediction strength" setting. It also **removes** standalone MediaPipe tracking
+(keeping it only to find hands), Meta's look-ahead models and firmware extraction.
+
+Why it matters to us if it merges:
+- Our recorder and scoring read hand packets in formats v2 and v3 (`recorder/fht_wire.py`); v5 needs a decoder.
+- Guide hands (0006) mark packets with a spare byte; the packet layout changes.
+- Our hand finder (0007) plugs into the MediaPipe hand search, which this branch restructures.
+- Gaze aim and Touch patch the driver file this branch rewrites large parts of.
+So: port to `main` first, keep each patch small, and test-apply against this branch weekly. Where we can help them:
+our replay bench and labelled recordings can measure their prediction changes (jitter, dropouts) before and after.
+
+### Briefs for separate threads (Opus for design and porting, Sonnet for mechanical work)
+
+Each brief stands alone. Rules for all: no headset changes (installs go through the coordinator's combined update);
+public repositories, so no names, recordings, serials or home network addresses; follow `docs/STYLE.md`; update
+README, STATUS and DECISIONS with every change; simple overview first, details below it.
+
+**A. Port the 3D hands fix to current UmeFrame and prepare it for upstream (Opus).**
+Repo: the new fork. Take `umeframe/patches/0005-hands-share-depth-when-together.patch` and its tests
+(`umeframe/tests/`, workflow `build-handview.yml`) from frame-hand-tests. Upstream changed `tools/fht_handview.cpp`
+(fade, hold dimming, display-time drawing). Re-implement 0005 on upstream `main` as one commit, port the render
+tests, CI green. Deliver a branch ready to offer upstream plus a short pull request text in plain words. Do not open
+the upstream pull request; Trolli does.
+
+**B. Decide the fate of 0001-0004 against current UmeFrame (Opus).**
+For each of 0001/0003 (left/right test), 0002 (second hand), 0004 (menu gesture): read upstream's recovery and
+gesture changes, then say "still needed", "covered upstream" or "rework", with evidence from the replay bench
+(`bench/`, `docs/TEST-KIT.md`) on existing recordings on the PC (one heavy job at a time, PC rules in project
+memory). Port what is still needed as one commit each. Output: a table in the fork's DECISIONS.
+
+**C. Port guide hands (0006), hand finder (0007), gaze aim and touch (Opus, after A).**
+Same method. Keep each as its own commit with its tests. Check each against `steffan-prediction-fixes` too and note
+what would break (packet format v5, MediaPipe search, driver rewrite).
+
+**D. Fork plumbing (Sonnet).**
+In the fork: weekly upstream-sync workflow (copy the Babble fork's), CI that builds the Frame bundle
+(`release/make_frame_bundle.sh`) and runs tests, THIRD-PARTY notices kept, README top section "Trolli Hand Tools,
+based on UmeFrame by Minty and Lumince", STATUS and DECISIONS files, a weekly job that test-applies our commits to
+`steffan-prediction-fixes` and reports.
+
+**E. One menu (Opus design, Sonnet build; after C).**
+In the fork's settings program (`tools/settings/`, RmlUi): rename visible strings to Trolli Hand Tools, apply
+STYLE.md, add tabs Home (mode switches from `gaze/trolli-tools`), Gaze, Touch, Record, About (credits and licences).
+Retire the separate tab program. Rendered pictures of every tab for review before any headset step.
+
+**F. One installer (Sonnet, after D).**
+In `trolli-tools/`: new component "Hand tracking" that installs the fork's bundle (sha256 pinned) with
+`frame_install.sh install-prebuilt`, offers the on-headset model build with the non-commercial note, upgrades from
+stock UmeFrame and from today's file swaps, and can go back to stock. Remove "Hand driver" and "3D hands fix" as menu
+items. Rehearse against fake home folders for the three starting states. Tests in `trolli-tools/tests/run.sh`.
+
+**G. Move the headset code into the fork (Sonnet, after Trolli's OK on layout).**
+Move `gaze/`, `touch/`, `recorder/`, `trolli-tools/`, `docs/STYLE.md` from frame-hand-tests into the fork with
+history-free copies and working CI; leave `train/`, `bench/` and research docs; fix links both ways.
+
+**H. Simple docs (Sonnet).**
+One page per repository that a non-developer can skim in two minutes: what it is, what works today, how to install,
+how to undo, what we are working on, who it builds on. No internal names (STYLE.md section 13). Detailed docs stay
+below it and are linked. Check every claim against STATUS before writing it.
+
+**I. Clean-up after the squash merge (Sonnet).**
+After Trolli merges PR 21: close the old pull requests with a one-line note, list the branches to delete for Trolli
+(all `claude/...` branches whose work is in main and whose threads are finished), restart active threads' branches
+from main.
