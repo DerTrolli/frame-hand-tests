@@ -88,6 +88,13 @@ all_ids() {
   done | sort -n | cut -d' ' -f2
 }
 available() { [ "$(conf_get "$1" available)" = yes ]; }
+# A tool whose job moved into something else (component.conf replaced=TEXT): listed, can be
+# stopped, never installed, updated, removed or tried (that would put old files back).
+replaced() { [ -n "$(conf_get "$1" replaced)" ]; }
+refuse_replaced() {
+  replaced "$1" || return 1
+  warn "$(conf_get "$1" name) was replaced by $(conf_get "$1" replaced). Trolli Tools no longer installs, updates, removes or tries it."
+}
 # Name for menus: "Gaze select (beta)" when component.conf says status=beta.
 dname() { local n s; n="$(conf_get "$1" name)"; s="$(conf_get "$1" status)"; [ "$s" = beta ] && n="$n (beta)"; printf '%s' "$n"; }
 # Short version for display: "1.1.4" for "1.1.4-gaze76ba8ac-touch2082912" (full with list --long).
@@ -130,6 +137,7 @@ installed_ids() {
 
 status_line() {  # status_line ID -> human status
   local id="$1" cur new found cs ns
+  if replaced "$id"; then printf '%sreplaced by %s%s' "$D" "$(conf_get "$id" replaced)" "$N"; return; fi
   if ! available "$id"; then printf '%scoming soon%s' "$D" "$N"; return; fi
   cur="$(installed_version "$id")" || cur=""
   new="$(latest_version "$id")"
@@ -229,6 +237,7 @@ do_install() {
   local id="$1" force="${2:-}" name req r tmp rc ver
   valid_id "$id" || { warn "unknown tool: $id (try: trolli-tools list)"; return 1; }
   name="$(conf_get "$id" name)"
+  ! refuse_replaced "$id" || return 1
   available "$id" || { warn "$name is not ready yet."; return 1; }
   umeframe_preflight "$id" || return 1
   for r in $(conf_get "$id" requires | tr ',' ' '); do
@@ -275,6 +284,7 @@ do_uninstall() {
   local id="$1" mode="${2:-}" name other tmp rc
   valid_id "$id" || { warn "unknown tool: $id"; return 1; }
   name="$(conf_get "$id" name)"
+  ! refuse_replaced "$id" || return 1
   installed_version "$id" >/dev/null || { info "$name is not installed."; return 0; }
   for other in $(installed_ids); do
     case ",$(conf_get "$other" requires)," in *",$id,"*)
@@ -304,6 +314,7 @@ do_update() {
   done
   for id in "${first[@]+"${first[@]}"}" "${rest[@]+"${rest[@]}"}"; do
     valid_id "$id" || { warn "unknown tool: $id"; rc=1; continue; }
+    if replaced "$id"; then info "$(conf_get "$id" name): replaced by $(conf_get "$id" replaced), skipped."; continue; fi
     installed_version "$id" >/dev/null || { info "$(conf_get "$id" name) is not installed."; continue; }
     do_install "$id" || rc=1
   done
@@ -357,6 +368,7 @@ self_update() {
 do_try() {  # do_try ID [MINUTES]
   local id="$1"; shift
   valid_id "$id" || { warn "unknown tool: $id"; return 1; }
+  ! refuse_replaced "$id" || return 1
   [ -f "$TT_ROOT/components/$id/try.sh" ] || { warn "$(conf_get "$id" name) has no trial mode."; return 1; }
   installed_version "$id" >/dev/null || { warn "$(conf_get "$id" name) is not installed."; return 1; }
   log "try $id $*"
@@ -402,6 +414,12 @@ tool_menu() {
     [ -z "$(conf_get "$id" needs)" ] || tt_dim "  Needs: $(conf_get "$id" needs)"
     offline_note
     say ""
+    if replaced "$id"; then
+      [ -f "$TT_ROOT/components/$id/stop.sh" ] || { ask "Press Enter to go back. " || return; return; }
+      say "  s  Stop it (if it is still running)"; say "  b  Back"; ask "> " || return
+      case "$REPLY" in s|S) do_stop "$id"; ask "Press Enter to continue. " || return ;; *) return ;; esac
+      continue
+    fi
     if ! available "$id"; then ask "Press Enter to go back. " || return; return; fi
     cur="$(installed_version "$id")" || cur=""
     if [ -z "$cur" ]; then say "  i  Install"; else

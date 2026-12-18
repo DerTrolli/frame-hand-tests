@@ -9,6 +9,7 @@ ok()   { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad()  { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '%s\n' "$2" | sed 's/^/     /'; }
 check() { if eval "$2"; then ok "$1"; else bad "$1" "${OUT:-}"; fi; }
 
+unreplace() { sed -i '/^replaced=/d' "$TT_ROOT"/components/*/component.conf; }
 setup() {
   T="$(mktemp -d)"
   export HOME="$T/home" FAKE_NET="$T/net" TT_HOME="$T/home/.local/share/trolli-tools"
@@ -25,6 +26,8 @@ setup() {
   export PATH="$FAKE_NET/bin:$ORIG_PATH"
   # A copy of the repo with the hand components switched on and local payloads.
   export TT_ROOT="$T/root"; cp -a "$REPO" "$TT_ROOT"
+  # The add-ons are marked replaced (integrated build, Dec 18); most tests still cover how they work.
+  unreplace
   DRV_DIR="$HOME/.local/share/Steam/steamapps/common/SteamVR/drivers/fht/bin/linuxarm64"
   mkdir -p "$DRV_DIR"; echo "umeframe original" >"$DRV_DIR/driver_fht.so"
   export FHT_SEARCH_DIRS="$HOME/.local/share/Steam"
@@ -209,6 +212,7 @@ teardown
 # 6c. the bundled real payloads unpack and pass their own checksums
 setup
 for c in hand-driver touch gaze hand-view; do cp "$REPO/components/$c/component.conf" "$TT_ROOT/components/$c/component.conf"; done
+unreplace
 echo "umeframe handview" >"$DRV_DIR/fht_handview"
 sed -i "s/^available=.*/available=yes/" "$TT_ROOT/components/touch/component.conf"
 tt install gaze touch hand-view
@@ -570,6 +574,30 @@ teardown
 
 # 15. README
 check "README: sections in the promised order" '[ "$(grep "^## " "$REPO/README.md" | head -6 | tr "\n" "|")" = "## Install|## Components|## What it changes on your headset and how to undo it|## Troubleshooting and logs|## Safety: curl | bash|## Credits|" ]'
+
+# 16. Replaced by the integrated hand tracking build (Dec 18): listed, stoppable, never reinstalled
+setup
+tt install hand-driver; tt install gaze touch hand-view   # old add-ons in place, as on the Frame
+for c in hand-driver hand-view gaze touch; do cp "$REPO/components/$c/component.conf" "$TT_ROOT/components/$c/component.conf"; done
+echo "integrated driver" >"$DRV_DIR/driver_fht.so"
+tt list
+check "replaced: the four add-ons say so in the list" '[ "$(echo "$OUT" | grep -c "replaced by the integrated hand tracking build")" = 4 ]'
+for c in hand-driver hand-view gaze touch; do
+  tt install "$c"; check "replaced: install $c refused" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "no longer installs"'
+  tt uninstall "$c"; check "replaced: uninstall $c refused" '[ "$RC" != 0 ]'
+done
+tt try gaze 5
+check "replaced: try gaze refused" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "no longer installs, updates, removes or tries"'
+tt update --yes
+check "replaced: update all skips them and leaves the driver alone" '[ "$RC" = 0 ] && echo "$OUT" | grep -q "Gaze select: replaced .*skipped" && ! echo "$OUT" | grep -q "installing" && [ "$(cat "$DRV_DIR/driver_fht.so")" = "integrated driver" ]'
+tt update hand-driver
+check "replaced: update hand-driver by name leaves the driver alone" '[ "$(cat "$DRV_DIR/driver_fht.so")" = "integrated driver" ]'
+DT="$HOME/.config/frame-hand-tracking/driver.txt"; mkdir -p "$(dirname "$DT")"; printf 'hand_model = glove\ngaze_aim = both\ntouch = right\n' >"$DT"
+tt stop gaze; R1=$RC; tt stop touch
+check "replaced: stop gaze and stop touch still work (B2 of the integrated install)" '[ "$R1" = 0 ] && [ "$RC" = 0 ] && grep -q "^gaze_aim = off$" "$DT" && grep -q "^touch = off$" "$DT" && grep -q "^hand_model = glove$" "$DT"'
+rm -f "$DT"; tt stop gaze; R1=$RC; tt stop touch
+check "replaced: stop with no driver.txt is fine and creates none" '[ "$R1" = 0 ] && [ "$RC" = 0 ] && [ ! -e "$DT" ]'
+teardown
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
