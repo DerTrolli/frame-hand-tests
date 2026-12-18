@@ -2586,14 +2586,23 @@ def cmd_ghost_demo(args):
     if busy:
         print("a recording is running: its own guide hands would fight the demo's", file=sys.stderr)
         return 1
-    if tracker_active():    # tracked real hands and guide hands on the same side would take turns per packet
+    # Tracked real hands and guide hands on the same side take turns per packet in the viewer (Trolli, Dec 18 18:50:
+    # "it constantly flickered"), so the demo stops hand tracking like a recording does, and starts it again after.
+    paused = not getattr(args, "keep_tracker", False) and tracker_active()
+    if paused:
+        print("hand tracking is off for the demo; it comes back by itself", file=sys.stderr)
+        rp.systemctl("stop")
+    elif tracker_active():
         print("hand tracking is on: keep your hands down (or out of view) during the demo", file=sys.stderr)
-    log(f"ghost demo: {args.seconds:g} s")
+    log(f"ghost demo: {args.seconds:g} s" + (", tracker paused" if paused else ""))
     try:
         return subprocess.run([exe, "--ghost-demo", shapes, script, f"{args.seconds:g}"]).returncode
     except OSError as e:
         print(f"handrec-panel did not start: {e}", file=sys.stderr)
         return 1
+    finally:
+        if paused:
+            rp.systemctl("start")
 
 
 def cmd_keepawake(args):
@@ -2805,6 +2814,7 @@ def main(argv=None):
     gd.add_argument("--seconds", type=float, default=30.0)
     gd.add_argument("--position", choices=POSITIONS, default="sitting")
     gd.add_argument("--force", action="store_true", help="show it even if the viewer cannot draw the guide look")
+    gd.add_argument("--keep-tracker", action="store_true", help="leave hand tracking on (hands must stay out of view)")
     ka = sub.add_parser("keepawake", help="put SteamVR's screen-off timeout back (after a hard stop)")
     ka.add_argument("--restore", action="store_true", required=True)
     mv = sub.add_parser("move-to-sd")
