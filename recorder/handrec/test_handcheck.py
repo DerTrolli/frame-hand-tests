@@ -238,7 +238,7 @@ class Replay(unittest.TestCase):
             helper = findcheck.Helper(exe, log=lambda s: None)
             try:
                 lines = []
-                res = replay_check.replay(sdir, helper, 0.12, lines.append)
+                res = replay_check.replay(sdir, helper, 0.12, lines.append, sheet_dir=td)
             finally:
                 helper.close()
             self.assertEqual(len(res), 1)

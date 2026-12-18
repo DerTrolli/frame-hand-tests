@@ -64,7 +64,46 @@ def brightest_near(rows, t, read, node):
     return best
 
 
-def replay(sdir, helper, tol, log, clock=None):
+SHEETS_PER_TAKE = 6
+
+
+def draw_sheet(path, frames_now, cams, trace, calib):
+    """A miss as a picture: each lower camera at half size, the goal (cross + tolerance circle, blue L / orange R)
+    and the finder's boxes (white = usable, grey = not)."""
+    from canvas import Canvas, Image
+    import theme
+    tiles = sorted(frames_now)
+    if not tiles:
+        return
+    W = sum(frames_now[c][0] // 2 for c in tiles) + 10 * (len(tiles) - 1)
+    H = max(frames_now[c][1] // 2 for c in tiles)
+    cv = Canvas(W, H, (0, 0, 0))
+    x = 0
+    for cam in tiles:
+        w, h, img = frames_now[cam]
+        cv.image(Image.from_gray(w, h, img, w // 2, h // 2), x, 0)
+        for b in (cams.get(cam) or {}).get("boxes") or ():
+            col = (255, 255, 255) if int(b[6]) & 1 else (120, 120, 120)
+            x0, y0, x1, y1 = (int(v / 2) for v in b[:4])
+            for rx, ry, rw, rh in ((x0, y0, x1 - x0, 2), (x0, y1 - 2, x1 - x0, 2), (x0, y0, 2, y1 - y0), (x1 - 2, y0, 2, y1 - y0)):
+                cv.rect(x + rx, ry, max(rw, 1), max(rh, 1), col)
+        for c in trace:
+            if c["cam"] != cam:
+                continue
+            u, v = c["goal"][0] / 2, c["goal"][1] / 2
+            col = theme.BLUE if c["side"] == "left" else theme.ACCENT
+            r = int(handcheck.TOL * w / 2)
+            for a in range(0, 360, 6):         # the tolerance circle, dotted
+                import math
+                px, py = u + r * math.cos(math.radians(a)), v + r * math.sin(math.radians(a))
+                cv.rect(x + int(px) - 1, int(py) - 1, 3, 3, col)
+            cv.rect(x + int(u) - 10, int(v) - 1, 20, 3, col)
+            cv.rect(x + int(u) - 1, int(v) - 10, 3, 20, col)
+        x += w // 2 + 10
+    cv.png(path, level=6)
+
+
+def replay(sdir, helper, tol, log, clock=None, sheet_dir=None):
     man = json.load(open(os.path.join(sdir, "manifest.json")))
     roles = {n: c.get("role", "") for n, c in (man.get("cameras") or {}).items()}
     lower = {r: n for n, r in roles.items() if r in handcheck.LOWER}
@@ -74,7 +113,8 @@ def replay(sdir, helper, tol, log, clock=None):
     hc = handcheck.HandCheck(sdir, posture, calib)
     handcheck.TOL = tol
     out = []
-    clock = clock if clock is not None else [0.0]      # a rising clock for the helper across takes (its gate)
+    clock = clock if clock is not None else [0.0]
+    sheets = {}      # a rising clock for the helper across takes (its gate)
     for pose in man.get("poses", []):
         sh = shots.get(pose["id"])
         cues = (pose.get("extra") or {}).get("cues")
@@ -93,7 +133,7 @@ def replay(sdir, helper, tol, log, clock=None):
             said = said_of(st)
             t = t_k + handcheck.GLIDE_S
             while t < t_next:
-                cams = {}
+                cams, frames_now = {}, {}
                 for cam, node in lower.items():
                     if node not in rows:
                         continue
@@ -101,12 +141,17 @@ def replay(sdir, helper, tol, log, clock=None):
                     if not got:
                         continue
                     _, ts, w, h, img = got
+                    frames_now[cam] = (w, h, img)
                     ans = helper.ask(cam, w, h, img, t=clock[0] + ts)
                     if ans is None:
                         raise SystemExit("the helper stopped")
                     cams[cam] = dict(w=w, h=h, boxes=[[b["x0"], b["y0"], b["x1"], b["y1"], b["score"], b["p_right"],
                                                        b["gate"]] for b in ans[0]])
                 judged = hc.judge(st, dict(time=t, cams=cams), said)
+                if sheet_dir and sheets.get(pose["id"], 0) < SHEETS_PER_TAKE and not all(judged.values()):
+                    sheets[pose["id"]] = sheets.get(pose["id"], 0) + 1
+                    draw_sheet(os.path.join(sheet_dir, f"{os.path.basename(sdir)}_{pose['id']}_{k}_{t:.1f}.png"),
+                               frames_now, cams, hc.last_trace, calib)
                 for side, ok in judged.items():
                     a = tally.setdefault(side, [0, 0])
                     a[0] += bool(ok)
@@ -135,6 +180,7 @@ def main(argv=None):
     ap.add_argument("--tol", type=float, default=handcheck.TOL, help="fraction of the picture width")
     ap.add_argument("--json", help="write the per-take results here")
     ap.add_argument("--model", help="finder model for the helper (default: its own lookup)")
+    ap.add_argument("--sheets", help="folder: up to 6 pictures per take of checks that missed (goal, tolerance, boxes)")
     ap.add_argument("--threshold", help="with --model: the run's threshold (r3_all: 0.40)")
     a = ap.parse_args(argv)
     extra = (["--model", a.model] if a.model else []) + (["--threshold", a.threshold] if a.threshold else [])
@@ -145,7 +191,9 @@ def main(argv=None):
     try:
         for s in a.sessions:
             try:
-                res += replay(s, helper, a.tol, print)
+                if a.sheets:
+                    os.makedirs(a.sheets, exist_ok=True)
+                res += replay(s, helper, a.tol, print, sheet_dir=a.sheets)
             except (OSError, ValueError, KeyError) as e:
                 print(f"{s}: skipped ({e})")
     finally:
