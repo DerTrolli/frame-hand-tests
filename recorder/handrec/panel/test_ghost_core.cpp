@@ -216,8 +216,15 @@ static void test_anchor() {
     // small motions are ignored: 10 degrees of turn, 5 cm, however long it lasts
     for (int i = 0; i < 200; ++i) a.update(head_from_angles(eyes + Vec3{0.05, 0, 0}, 10 * kDeg, 5 * kDeg), 0.02);
     CHECK(!a.gliding && near(a.yaw, 0) && near(a.pitch, 0) && near(a.pos, eyes));
-    for (int i = 0; i < 200; ++i) a.update(head_from_angles(eyes + Vec3{0, 0.15, 0}, 0, 0), 0.02);
-    CHECK(!a.gliding && near(a.pos, eyes));                // 0.15 m: under the 0.2 m
+    for (int i = 0; i < 200; ++i) a.update(head_from_angles(eyes + Vec3{0, 0.30, 0}, 0, 0), 0.02);
+    CHECK(!a.gliding && near(a.pos, eyes));                // 0.30 m: under the 0.35 m
+    // Trolli's live check (Dec 18): looking down at the hands, turning and tilting the head, moves nothing
+    for (int i = 0; i < 200; ++i) a.update(head_from_angles(eyes, 40 * kDeg, 0), 0.02);         // 40 degrees of yaw
+    CHECK(!a.gliding && near(a.yaw, 0));
+    for (int i = 0; i < 200; ++i) a.update(head_from_angles(eyes, ((i * 37) % 120 - 60) * kDeg, -60 * kDeg), 0.02);
+    CHECK(!a.gliding && near(a.yaw, 0) && near(a.pitch, 0));   // steep: its yaw swings 60 each way, ignored; no pitch
+    for (int i = 0; i < 200; ++i) a.update(head_from_angles(eyes, 0, 40 * kDeg), 0.02);        // looking up: nothing
+    CHECK(!a.gliding && near(a.pitch, 0));
     // a big turn is followed: starts at once, time constant 0.15 s, ends at the head
     a.update(head_from_angles(eyes, 60 * kDeg, 0), 0.0);
     CHECK(a.gliding);
@@ -225,24 +232,29 @@ static void test_anchor() {
     CHECK(near(a.yaw / kDeg, 60 * (1 - std::exp(-1.0)), 1e-6));      // 63 % after one time constant
     for (int i = 0; i < 200; ++i) a.update(head_from_angles(eyes, 60 * kDeg, 0), 0.02);
     CHECK(!a.gliding && near(a.yaw, 60 * kDeg) && near(a.pos, eyes));
-    // it stays still afterwards; 14 degrees away does nothing, 16 does
+    // it stays still afterwards; 44 degrees away does nothing, 46 does
     Anchor b = a;
-    for (int i = 0; i < 20; ++i) b.update(head_from_angles(eyes, 74 * kDeg, 0), 0.02);
+    for (int i = 0; i < 20; ++i) b.update(head_from_angles(eyes, 104 * kDeg, 0), 0.02);
     CHECK(!b.gliding && near(b.yaw, 60 * kDeg));
-    b.update(head_from_angles(eyes, 76.5 * kDeg, 0), 0.02);
+    b.update(head_from_angles(eyes, 106.5 * kDeg, 0), 0.02);
     CHECK(b.gliding);
-    // walking 0.25 m also starts it, and the position glides
+    // walking 0.4 m also starts it, and the position glides
     Anchor w;
     w.update(head_from_angles({}, 0, 0), 0.01);
-    w.update(head_from_angles({0.25, 0, 0}, 0, 0), 0.0);
+    w.update(head_from_angles({0.4, 0, 0}, 0, 0), 0.0);
     CHECK(w.gliding);
-    w.update(head_from_angles({0.25, 0, 0}, 0, 0), 0.15);
-    CHECK(near(w.pos.x, 0.25 * (1 - std::exp(-1.0)), 1e-6));
+    w.update(head_from_angles({0.4, 0, 0}, 0, 0), 0.15);
+    CHECK(near(w.pos.x, 0.4 * (1 - std::exp(-1.0)), 1e-6));
+    // a walk while looking down steeply glides the position, keeps the yaw, and clamps the pitch
+    Anchor wd;
+    wd.update(head_from_angles({}, 0, 0), 0.01);
+    for (int i = 0; i < 300; ++i) wd.update(head_from_angles({0.5, 0, 0}, 70 * kDeg, -70 * kDeg), 0.02);
+    CHECK(!wd.gliding && near(wd.pos, {0.5, 0, 0}) && near(wd.yaw, 0) && near(wd.pitch, -25 * kDeg, 1e-9));
     // tick rate does not change the speed: 0.5 s in 5 ms steps or in 100 ms steps
     Anchor f1, f2;
     f1.update(head_from_angles({}, 0, 0), 0);
     f2 = f1;
-    const HeadPose turned = head_from_angles({0, 0, 0}, 80 * kDeg, -20 * kDeg);
+    const HeadPose turned = head_from_angles({0, 0, 0}, 80 * kDeg, -20 * kDeg);   // within the pitch range
     f1.update(turned, 0);
     f2.update(turned, 0);
     for (int i = 0; i < 100; ++i) f1.update(turned, 0.005);
@@ -250,28 +262,35 @@ static void test_anchor() {
     CHECK(near(f1.yaw, f2.yaw, 1e-9) && near(f1.pitch, f2.pitch, 1e-9));
     // yaw takes the short way across +-180
     Anchor s;
-    s.update(head_from_angles({}, 170 * kDeg, 0), 0);
-    s.update(head_from_angles({}, -170 * kDeg, 0), 0);   // 20 degrees away through 180
+    s.update(head_from_angles({}, 160 * kDeg, 0), 0);
+    s.update(head_from_angles({}, -150 * kDeg, 0), 0);   // 50 degrees away through 180
     CHECK(s.gliding);
-    s.update(head_from_angles({}, -170 * kDeg, 0), 0.15);
-    CHECK(std::fabs(wrap_pi(s.yaw - 170 * kDeg)) < 20 * kDeg && std::fabs(wrap_pi(s.yaw - 170 * kDeg)) > 5 * kDeg);
-    // recenter: 4 degrees off does nothing, 6 starts a glide
+    s.update(head_from_angles({}, -150 * kDeg, 0), 0.15);
+    CHECK(std::fabs(wrap_pi(s.yaw - 160 * kDeg)) < 50 * kDeg && std::fabs(wrap_pi(s.yaw - 160 * kDeg)) > 20 * kDeg);
+    // recenter (a new take): 29 degrees of yaw off does nothing, 31 starts a glide; pitch alone never does
     Anchor r;
     r.update(head_from_angles({}, 0, 0), 0);
-    r.recenter(head_from_angles({}, 4 * kDeg, 0));
+    r.recenter(head_from_angles({}, 29 * kDeg, 0));
     CHECK(!r.gliding);
-    r.recenter(head_from_angles({}, 6 * kDeg, 0));
+    r.recenter(head_from_angles({}, 0, -40 * kDeg));
+    CHECK(!r.gliding);
+    r.recenter(head_from_angles({}, 31 * kDeg, 0));
     CHECK(r.gliding);
-    r.update(head_from_angles({}, 6 * kDeg, 0), 1.0);
-    CHECK(!r.gliding && near(r.yaw, 6 * kDeg));
+    r.update(head_from_angles({}, 31 * kDeg, 0), 1.0);
+    CHECK(!r.gliding && near(r.yaw, 31 * kDeg));
+    // placed while looking down at the lap: the pitch is clamped (-25), the yaw is the head's
+    Anchor pd;
+    pd.update(head_from_angles({}, 30 * kDeg, -55 * kDeg), 0);
+    CHECK(near(pd.pitch, -25 * kDeg, 1e-9) && near(pd.yaw, 30 * kDeg, 1e-9));
     Anchor un;
     un.recenter(head_from_angles({}, 90 * kDeg, 0));       // not placed: nothing
     CHECK(!un.gliding);
     // frames: head turned 90 left and up 30. v = yaw+pitch, b = yaw only, no roll
     Anchor fr;
-    fr.update(head_from_angles({1, 1.5, 1}, 90 * kDeg, 30 * kDeg), 0);
+    fr.update(head_from_angles({1, 1.5, 1}, 90 * kDeg, 20 * kDeg), 0);   // 20: the top of the pitch range
     const Vec3 ahead{0, 0, -1};
-    CHECK(near(rotate(fr.rot_v(), ahead), {-std::sqrt(0.75), 0.5, 0}));
+    const double c20 = std::cos(20 * kDeg), s20 = std::sin(20 * kDeg);
+    CHECK(near(rotate(fr.rot_v(), ahead), {-c20, s20, 0}));
     CHECK(near(rotate(fr.rot_b(), ahead), {-1, 0, 0}));
     CHECK(near(rotate(fr.rot_b(), {0, 1, 0}), {0, 1, 0}));               // level: up stays up
     CHECK(near(rotate(fr.rot_b(), {1, 0, 0}).y, 0) && near(rotate(fr.rot_v(), {1, 0, 0}).y, 0));   // no roll: x stays level
@@ -282,7 +301,7 @@ static void test_anchor() {
     Vec3 wv[kJoints], wb[kJoints];
     hv.world(fr, wv);
     hb.world(fr, wb);
-    CHECK(near(wv[0], Vec3{1, 1.5, 1} + Vec3{-std::sqrt(0.75), 0.5, 0} * 0.5));
+    CHECK(near(wv[0], Vec3{1, 1.5, 1} + Vec3{-c20, s20, 0} * 0.5));
     CHECK(near(wb[0], Vec3{1 - 0.5, 1.5, 1}));
     // a head from OpenVR's matrix: looking along world -X (yaw 90)
     const float m[3][4] = {{0, 0, 1, 0.5f}, {0, 1, 0, 1.5f}, {-1, 0, 0, 0.25f}};
@@ -294,8 +313,7 @@ static void test_anchor() {
     Anchor up;
     up.update(head_from_angles({}, 40 * kDeg, 0), 0);
     up.update(HeadPose{{}, {0, 1, 0}}, 0.1);
-    CHECK(up.gliding);                                                   // 90 degrees of pitch: yes it glides...
-    CHECK(near(up.yaw, 40 * kDeg));                                      // ...but never spins
+    CHECK(!up.gliding && near(up.yaw, 40 * kDeg) && near(up.pitch, 0));
     // a head with a bad pose does nothing
     Anchor bad;
     bad.update(HeadPose{{}, {0, 0, 0}}, 0.1);
@@ -594,22 +612,22 @@ static void test_ghost() {
         std::printf("  anchor glide: %d packets in 0.5 s\n", r.count(1, 1, t0, t0 + 0.5));
         CHECK(r.count(1, 1, t0, t0 + 0.5) >= 28);
     }
-    {   // ghost-recenter glides back only when more than 5 degrees off
+    {   // ghost-recenter glides back only when the yaw is more than 30 degrees off
         Rig r;
         r.cmd("ghost on");
         r.cmd("ghost R 1 open v 0 0 -0.5 1 0 0 0");
         r.run(0.1);
-        r.head = head_from_angles({0, 1.6, 0}, 4 * kDeg, 0);
+        r.head = head_from_angles({0, 1.6, 0}, 25 * kDeg, 0);
         r.run(0.1);
         r.cmd("ghost-recenter");
         CHECK(!r.g.anchor.gliding);
-        r.head = head_from_angles({0, 1.6, 0}, 10 * kDeg, 0);
+        r.head = head_from_angles({0, 1.6, 0}, 40 * kDeg, 0);
         r.run(0.1);
-        CHECK(!r.g.anchor.gliding);                              // the lazy follow ignores 10 degrees
+        CHECK(!r.g.anchor.gliding);                              // the lazy follow ignores 40 degrees
         r.cmd("ghost-recenter");
         CHECK(r.g.anchor.gliding);
         r.run(2.0);
-        CHECK(near(r.g.anchor.yaw, 10 * kDeg, 1e-3));
+        CHECK(near(r.g.anchor.yaw, 40 * kDeg, 1e-3));
     }
     {   // a long stall (the process was stopped) does not jump the glide: dt is capped
         Ghost g;
@@ -646,17 +664,18 @@ static void test_ghost() {
         CHECK(r.g.lib.find("a") && !r.g.lib.find("open"));
         std::remove(path);
     }
-    {   // frames through the whole path: head pitched up 30, hand at (0,0,-0.5) in v vs b
+    {   // frames through the whole path: head pitched down 30 (clamped to 25), hand at (0,0,-0.5) in v vs b
         Rig r;
-        r.head = head_from_angles({0, 1.6, 0}, 0, 30 * kDeg);
+        r.head = head_from_angles({0, 1.6, 0}, 0, -30 * kDeg);
         r.cmd("ghost on");
         r.cmd("ghost L 0 open v 0 0 -0.5 1 0 0 0");
         r.cmd("ghost R 0 open b 0 0 -0.5 1 0 0 0");
         r.run(0.05);
         Vec3 l[kJoints], rr[kJoints];
         CHECK(r.g.world(0, l) && r.g.world(1, rr));
-        CHECK(near(l[0], Vec3{0, 1.6 + 0.25, -0.5 * std::sqrt(0.75)}, 1e-9) && near(rr[0], Vec3{0, 1.6, -0.5}, 1e-9));
-        CHECK(near(l[0].y, 1.6 + 0.25, 1e-9) && near(rr[0].y, 1.6, 1e-9));   // wrist 0.5 m ahead: up 0.25 in v, level in b
+        const double c25 = std::cos(25 * kDeg), s25 = std::sin(25 * kDeg);
+        CHECK(near(l[0], Vec3{0, 1.6 - 0.5 * s25, -0.5 * c25}, 1e-9) && near(rr[0], Vec3{0, 1.6, -0.5}, 1e-9));
+        CHECK(near(l[0].y, 1.6 - 0.5 * s25, 1e-9) && near(rr[0].y, 1.6, 1e-9));   // 0.5 m ahead: down in v, level in b
     }
 }
 
@@ -798,13 +817,13 @@ static void test_review() {
         Anchor a;
         a.update(head_from_angles({0, 1.6, 0}, 40 * kDeg, 0), 0);
         const double y0 = a.yaw;
-        for (double pitch : {80.0, 85.0, 88.0, -80.0, -87.0}) {   // 0.3 horizontal = 72.5 degrees up
+        for (double pitch : {50.0, 80.0, 85.0, 88.0, -50.0, -80.0, -87.0}) {   // steep: past 45 degrees
             Anchor b = a;
             for (int i = 0; i < 100; ++i) b.update(head_from_angles({0, 1.6, 0}, (i * 37 % 360) * kDeg, pitch * kDeg), 0.02);
             CHECK(near(b.yaw, y0));
             CHECK(near(b.target_yaw(head_from_angles({0, 1.6, 0}, 123 * kDeg, pitch * kDeg)), y0));
         }
-        CHECK(near(a.target_yaw(head_from_angles({}, 123 * kDeg, 60 * kDeg)), 123 * kDeg, 1e-9));   // still follows below 72 deg
+        CHECK(near(a.target_yaw(head_from_angles({}, 123 * kDeg, 40 * kDeg)), 123 * kDeg, 1e-9));   // still follows below 45 deg
         Anchor c;   // placed while looking straight up: yaw 0, not noise
         c.update(head_from_angles({0, 1.6, 0}, 100 * kDeg, 85 * kDeg), 0);
         CHECK(c.placed && near(c.yaw, 0));
