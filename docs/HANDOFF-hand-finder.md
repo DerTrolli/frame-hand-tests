@@ -120,3 +120,28 @@ resumes it after a crash (see OVERNIGHT.md in the project files).
 - Frames of a one-hand take in which the teacher found no lasting hand box are skipped (unknown), never trained as "no hand" (finder.py frame_labels, commit 1105119). Caches built before that commit may still contain such frames from non-sweep sessions (the Dec 14 data); the Dec 15-17 sweep sessions use sweep_labels, which already skipped them.
 - train now compares the pictures in the caches with free memory before loading (warning, abort only when they cannot fit).
 - owl_label exits 2 when takes failed; merge_boxes reads parts/*.json as well as summary.json (a run without --part overwrites summary.json).
+
+## Before round 4: the trainer holds every picture in RAM (Dec 18)
+
+- What the 25 GB were: decoded 384x384 grey training pictures (147 KB each, about 170,000 of them), not recordings. Neither the raw nor the compressed size of the recordings enters into it, only how many pictures are trained on. The caches are plain `np.savez`, so on disk they are about as big as in RAM.
+- Stopgap (755ca45): `finder.py train` keeps every n-th picture of each take when the pictures exceed `--mem-gb` (default 12), n chosen automatically and logged ("keeping every nth frame"). Neighbouring frames are near copies, so the loss is small, but note it next to any score.
+- Before round 4 (needed once there is ~100 GB of compressed recordings, which is many times more frames than today): (1) cap or subsample frames per take already in `prepare`, otherwise the cache itself grows to terabytes; (2) store each take as `.npy` and load by `np.load(mmap_mode="r")` (index of take, frame), so RAM holds only the working set and the SSD serves the rest, with a shuffled-chunk sampler to keep reads sequential; (3) keep the bounded-RAM guard and the per-job cgroup cap in `tonight.sh`. Decoding straight from AV1 during training is not planned: too slow for the CPU budget.
+
+## Where to train: PC and laptop (Trolli's rule, Dec 18)
+
+- Training may always run on the laptop when the main PC is busy (gaming, streaming) or offline. Setup and limits: hand-tests/r3/LAPTOP-SETUP.md (nice, RAM, quiet, ports); queue example in TONIGHT.md section K and the Dec 18 `~/lab/queue.sh`.
+- Trolli's idea: full models on the laptop (slow, can run for hours), the many small test runs (seeds, holdouts, compression arm) on the PC where the turnaround is fast. Measured Dec 18: the laptop (Quadro T1000) needs about 7 s per 1000 training pictures against 1.8 s on the 4090, about 4x; a 20-epoch run on 30k pictures takes about 70 min.
+- Honest limit until the streaming loader (previous section) exists: the whole set (about 25 GB of pictures) does not fit the laptop's RAM budget, so a full model there is trained on a harder subsample (every 2nd to 4th picture) than the PC's headset model (every 3rd of the full set), and results are only comparable between runs with the same `--every`. The split therefore pays off fully after the loader exists; until then use the laptop for same-data side trials and overflow, and the PC for the headset model.
+
+### Staged loading (Trolli's question Dec 18): yes, with one rule
+
+Filling RAM with a chunk, training, dropping it and loading the next works, but only if every chunk is a random mix of the whole set and each epoch visits all chunks in shuffled order. Training chunk A to the end and then chunk B makes the model drift to B (forgetting; the data is no longer shuffled, which hurts training).
+Design for the round 4 loader, replacing "mmap only":
+1. `prepare` writes shards of about 1-2 GB, each filled with a random sample across all sessions/lights/takes (not one session per shard), with a per-take frame cap.
+2. Each epoch: shuffle the shard order, load a few shards at a time (RAM = 2-3 shards), shuffle pictures inside that window, train, drop, next. A background thread loads the next shard while the GPU trains.
+3. Check sets stay whole (holdout sessions in their own shards) so scores are unchanged.
+4. Simplest first version: `.npy` shards read with `np.load(mmap_mode="r")`, the same sharding, no new dependency; WebDataset-style tar shards only if the data has to be streamed over the network.
+Sources (found by web search Dec 18; only the pages' titles and summaries were checked, read them before relying on details): WebDataset sharding and shuffle buffer, https://huggingface.co/docs/hub/en/datasets-webdataset.md ; RINAS on why full dataset shuffling matters for training, https://arxiv.org/pdf/2312.02368 ; effect of shuffling on benchmark results, https://arxiv.org/pdf/2510.12617 . The coordinator's links (webdataset.github.io/webdataset/sharding, huggingface.co/docs/datasets/en/stream) describe the same technique.
+
+## Frozen benchmark (Dec 18)
+Plan, guards and metrics: docs/BENCHMARK.md. Guards are in finder.py (`is_benchmark`, `load_cache`), prepare and merge_boxes.py. Sessions with a `_bench` name part are never trained on.

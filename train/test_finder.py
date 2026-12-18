@@ -288,5 +288,55 @@ class CacheBytes(unittest.TestCase):
             self.assertEqual(fd.cache_bytes([t, t]), 1000)
 
 
+class LoadEvery(unittest.TestCase):
+    def test_every_nth_frame(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        labs = [dict(pos=[], ign=[], role="r", frame=i) for i in range(10)]
+        np.savez(os.path.join(d, "a.npz"), imgs=np.zeros((10, 8, 8), np.uint8), labels=json.dumps(labs))
+        with open(os.path.join(d, "index.json"), "w") as f:
+            json.dump(dict(size=8, takes=[dict(file="a.npz", session="s", take="t", frames=10)]), f)
+        self.assertEqual(len(fd.load_cache(d)[1]), 10)
+        self.assertEqual([x["frame"] for x in fd.load_cache(d, None, None, 3)[1]], [0, 3, 6, 9])
+
+
+class Shardify(unittest.TestCase):
+    def test_roundtrip_and_mmap(self):
+        d, o = tempfile.mkdtemp(), os.path.join(tempfile.mkdtemp(), "sh")
+        imgs = (np.arange(6 * 8 * 8) % 251).astype(np.uint8).reshape(6, 8, 8)
+        labs = [dict(pos=[[0.1, 0.1, 0.2, 0.2, 0]], ign=[], role="r", frame=i) for i in range(6)]
+        np.savez(os.path.join(d, "a.npz"), imgs=imgs, labels=json.dumps(labs))
+        with open(os.path.join(d, "index.json"), "w") as f:
+            json.dump(dict(size=8, takes=[dict(file="a.npz", session="s", take="t", hands=1, frames=6)]), f)
+        class A: pass
+        a = A(); a.cache, a.out = [d], o
+        self.assertEqual(fd.shardify(a), 0)
+        size, items = fd.load_cache(o)
+        self.assertEqual(size, 8)
+        self.assertEqual(len(items), 6)
+        self.assertTrue((np.asarray(items[3]["img"]) == imgs[3]).all())
+        self.assertEqual(items[2]["frame"], 2)
+        self.assertEqual(fd.cache_bytes(o), 0)
+        self.assertEqual([x["frame"] for x in fd.load_cache(o, None, None, 2)[1]], [0, 2, 4])
+
+
+class Benchmark(unittest.TestCase):
+    def test_names(self):
+        self.assertTrue(fd.is_benchmark("20261219_101500_C_p4_benchroom_g1_sweep"))
+        self.assertTrue(fd.is_benchmark("20261219_101500_D_p4_bench_g2"))
+        self.assertFalse(fd.is_benchmark("20261217_133811_A_p1_bedroom_g1_sweep"))
+        self.assertFalse(fd.is_benchmark("20261218_100000_C_p1_livingroom_g1"))
+
+    def test_train_loader_refuses_but_eval_reads(self):
+        d = tempfile.mkdtemp()
+        np.savez(os.path.join(d, "a.npz"), imgs=np.zeros((2, 8, 8), np.uint8),
+                 labels=json.dumps([dict(pos=[], ign=[], role="r", frame=i) for i in range(2)]))
+        with open(os.path.join(d, "index.json"), "w") as f:
+            json.dump(dict(size=8, takes=[dict(file="a.npz", session="20261219_101500_C_p4_benchroom_g1", take="t", hands=0, frames=2)]), f)
+        with self.assertRaises(SystemExit):
+            fd.load_cache(d)
+        self.assertEqual(len(fd.load_cache(d, allow_benchmark=True)[1]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

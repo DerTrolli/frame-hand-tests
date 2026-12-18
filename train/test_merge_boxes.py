@@ -24,6 +24,18 @@ class Merge(unittest.TestCase):
             self.assertEqual(open(os.path.join(d, "s1", "t2.jsonl")).read(), "B")
             self.assertEqual(merge_boxes.merge(d, [a, b], only=["s2"]), 1)
 
+class Bench(unittest.TestCase):
+    def test_benchmark_sessions_never_in_the_default_merge(self):
+        with tempfile.TemporaryDirectory() as t:
+            a, d, e = (os.path.join(t, x) for x in "ade")
+            make(a, [dict(session="20261219_1_C_p4_benchroom_g1", take="t", cameras={}, hands=[], tag="B"),
+                     dict(session="20261219_2_C_p1_livingroom_g1", take="t", cameras={}, hands=[], tag="T")])
+            self.assertEqual(merge_boxes.merge(d, [a]), 1)
+            self.assertFalse(os.path.exists(os.path.join(d, "20261219_1_C_p4_benchroom_g1")))
+            self.assertEqual(merge_boxes.merge(e, [a], bench=True), 1)
+            self.assertTrue(os.path.exists(os.path.join(e, "20261219_1_C_p4_benchroom_g1")))
+
+
 class Parts(unittest.TestCase):
     def test_parts_files_are_read_and_win_over_a_short_summary(self):
         with tempfile.TemporaryDirectory() as t:

@@ -315,6 +315,15 @@ def skip_empty_take(r, st, keep=None):
     return st.get("other_tracks", 0) == 0 and st.get("raw_any", 0) > 0.3 * max(1, st.get("frames", 0))
 
 
+BENCH_RE = re.compile(r"_bench[a-z0-9]*(_|$)")
+
+
+def is_benchmark(session):
+    """Sessions recorded in a benchmark room (room slug starts with "bench", e.g. benchroom) are the frozen test set:
+    never prepared for, loaded by, or trained on. Only eval and baseline may read them (docs/BENCHMARK.md)."""
+    return bool(BENCH_RE.search(session))
+
+
 def prepare(a):
     import cv2
     import autolabel as al
@@ -333,6 +342,11 @@ def prepare(a):
             exclude = json.load(f)                            # bystander.py: {session: {take: [[from_s, to_s], ...]}}
     left_out = 0
     index, total, skipped, stats = [], 0, 0, dict(side_known=0, side_open=0, rest_hands=0, two_side_known=0, two_side_open=0, sweep_frames=0, sweep_side_frames=0)
+    bench = [r for r in rows if is_benchmark(r["session"])]
+    if bench and len(bench) != len(rows):
+        print(f"refusing: {len(bench)} of {len(rows)} takes are benchmark-room sessions mixed with training ones "
+              f"(prepare benchmark sessions into their own cache, boxes folder with only them)", file=sys.stderr)
+        return 2
     for n, r in enumerate(sorted(rows, key=lambda r: (r["session"], r["take"])), 1):
         tdir = os.path.join(a.shots, r["session"], r["take"])
         if not (os.path.isfile(jp(r)) and os.path.isfile(os.path.join(tdir, "frames.csv"))):
@@ -401,7 +415,7 @@ def prepare(a):
         total += len(imgs)
         print(f"[{n}/{len(rows)}] {r['session']} {r['take']}: {len(imgs)} frames", flush=True)
     with open(os.path.join(a.out, "index.json"), "w") as f:
-        json.dump(dict(size=a.size, takes=index, stats=stats), f, indent=1)
+        json.dump(dict(size=a.size, takes=index, stats=stats, benchmark=bool(bench)), f, indent=1)
     print(f"done: {total} frames from {len(index)} takes in {a.out} ({skipped} frames skipped: a hand without a box). "
           f"One-hand shots per camera: side known {stats['side_known']}, side left open {stats['side_open']}, "
           f"resting hands used {stats['rest_hands']}. Two-hand shots per camera: sides known "
@@ -424,6 +438,8 @@ def cache_bytes(cache):
         return sum(cache_bytes(c) for c in cache)
     with open(os.path.join(cache, "index.json")) as f:
         index = json.load(f)
+    if index.get("npy"):
+        return 0                                              # memory-mapped: not held in RAM
     return sum(t.get("frames", 0) for t in index["takes"]) * index["size"] ** 2
 
 
@@ -438,12 +454,37 @@ def mem_available_bytes():
     return 0
 
 
-def load_cache(cache, only=None, holdout=None):
+def shardify(a):
+    """Rewrites npz caches as one .npy per take (+ labels .json) so training can memory-map them: RAM no longer limits
+    how many pictures a run sees. One take in memory at a time."""
+    os.makedirs(a.out, exist_ok=True)
+    takes, size, total = [], None, 0
+    for cache in a.cache:
+        with open(os.path.join(cache, "index.json")) as f:
+            index = json.load(f)
+        if size not in (None, index["size"]):
+            raise SystemExit(f"{cache}: picture size differs")
+        size = index["size"]
+        for t in index["takes"]:
+            base = f"{os.path.basename(os.path.normpath(cache))}__{os.path.splitext(t['file'])[0]}"
+            z = np.load(os.path.join(cache, t["file"]))
+            np.save(os.path.join(a.out, base + ".npy"), z["imgs"])
+            with open(os.path.join(a.out, base + ".json"), "w") as f:
+                f.write(str(z["labels"]))
+            takes.append(dict(t, file=base + ".npy", labels_file=base + ".json"))
+            total += t.get("frames", 0)
+    with open(os.path.join(a.out, "index.json"), "w") as f:
+        json.dump(dict(size=size, npy=True, takes=takes), f)
+    print(f"done: {total} pictures, {len(takes)} takes, {total * size * size / 1e9:.1f} GB in {a.out}")
+    return 0
+
+
+def load_cache(cache, only=None, holdout=None, every=1, allow_benchmark=False):
     """One cache folder or a list of them (same picture size), e.g. the first recordings plus a later set."""
     if not isinstance(cache, str):
         size, items = None, []
         for c in cache:
-            s, it = load_cache(c, only, holdout)
+            s, it = load_cache(c, only, holdout, every, allow_benchmark)
             if size not in (None, s):
                 raise SystemExit(f"{c}: picture size {s} differs from {size}")
             size, items = s, items + it
@@ -451,12 +492,24 @@ def load_cache(cache, only=None, holdout=None):
     with open(os.path.join(cache, "index.json")) as f:
         index = json.load(f)
     items = []
+    if not allow_benchmark and (index.get("benchmark") or any(is_benchmark(t["session"]) for t in index["takes"])):
+        raise SystemExit(f"{cache}: benchmark-room sessions are the frozen test set and can never be trained on (docs/BENCHMARK.md)")
     for t in index["takes"]:
         if only and not any(s in t["session"] for s in only):
             continue
-        z = np.load(os.path.join(cache, t["file"]))
-        labels = json.loads(str(z["labels"]))
-        imgs = z["imgs"]
+        if index.get("npy"):                                  # shardify output: pictures stay on the SSD, read through the page cache
+            imgs = np.load(os.path.join(cache, t["file"]), mmap_mode="r")
+            with open(os.path.join(cache, t["labels_file"])) as f:
+                labels = json.load(f)
+            if every > 1:
+                imgs, labels = imgs[::every], labels[::every]
+        else:
+            z = np.load(os.path.join(cache, t["file"]))
+            labels = json.loads(str(z["labels"]))
+            imgs = z["imgs"]
+        if every > 1 and not index.get("npy"):                                         # neighbouring frames are near copies: keep every n-th, free the rest
+            imgs = np.ascontiguousarray(imgs[::every])
+            labels = labels[::every]
         for k, lab in enumerate(labels):
             items.append(dict(img=imgs[k], pos=lab["pos"], ign=lab["ign"], session=t["session"], take=t["take"],
                               role=lab["role"], frame=lab["frame"],
@@ -787,6 +840,11 @@ def train(a):
     np.random.seed(a.seed)
     os.makedirs(a.out, exist_ok=True)
     need = cache_bytes(a.cache)
+    every = max(1, a.every)
+    if not a.every and need > a.mem_gb * 1e9:
+        every = int(-(-need // (a.mem_gb * 1e9)))
+        print(f"pictures would take {need / 1e9:.1f} GB (limit {a.mem_gb} GB): keeping every {every}th frame of each take", flush=True)
+    need //= every
     have = mem_available_bytes()
     if have and need > have:
         print(f"not enough free memory for the caches: about {need / 1e9:.1f} GB of pictures against {have / 1e9:.1f} GB "
@@ -795,7 +853,7 @@ def train(a):
     if have and need > have - 3e9:
         print(f"WARNING: the caches need about {need / 1e9:.1f} GB of {have / 1e9:.1f} GB available; the loader workers "
               f"and the graphics driver need more. Watch for swapping.", flush=True)
-    size, items = load_cache(a.cache, a.sessions, a.holdout)
+    size, items = load_cache(a.cache, a.sessions, a.holdout, every)
     tr = [it for it in items if not it["val"]]
     va = [it for it in items if it["val"]]
     if not tr or not va:
@@ -809,7 +867,7 @@ def train(a):
     info = f"{len(tr)} training pictures, {len(va)} check pictures, {params / 1e3:.0f}k weights, on {device}"
     write_progress(a.out, [], a.epochs, info)
     dl = torch.utils.data.DataLoader(make_dataset(tr, size, True, a.seed, a.shift, a.turn), batch_size=a.batch, shuffle=True, drop_last=len(tr) > a.batch,
-                                     num_workers=a.workers, persistent_workers=a.workers > 0, pin_memory=device == "cuda")
+                                     num_workers=a.workers, persistent_workers=a.workers > 0, pin_memory=device == "cuda", multiprocessing_context=("fork" if a.workers > 0 and "fork" in __import__("multiprocessing").get_all_start_methods() else None))
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
     steps = max(1, a.epochs * len(dl))
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=steps, pct_start=0.1)
@@ -893,7 +951,7 @@ def evaluate_run(a):
     import torch
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
     ck = torch.load(os.path.join(a.run, "best.pt"), map_location=device)
-    size, items = load_cache(a.cache, a.sessions, None)
+    size, items = load_cache(a.cache, a.sessions, None, allow_benchmark=True)
     if not items:
         print("no pictures match", file=sys.stderr)
         return 1
@@ -919,7 +977,7 @@ def evaluate_run(a):
 
 def baseline(a):
     """Scores MediaPipe's boxes (autolabel.py output) with the same yardstick, on the same check pictures as a run."""
-    size, items = load_cache(a.cache, None, a.holdout)
+    size, items = load_cache(a.cache, None, a.holdout, allow_benchmark=True)
     va = [it for it in items if it["val"]]
     cache = {}
     out = {}
@@ -975,6 +1033,10 @@ def main(argv=None):
     p.add_argument("--keep-empty", nargs="*", default=None,
                    help="take-id starts of no-hands takes that are never skipped for teacher boxes (default none_look)")
     p.set_defaults(fn=prepare)
+    sh = sub.add_parser("shardify", help="npz caches -> memory-mappable .npy takes (no RAM limit when training)")
+    sh.add_argument("cache", nargs="+")
+    sh.add_argument("--out", required=True)
+    sh.set_defaults(fn=shardify)
     t = sub.add_parser("train")
     t.add_argument("cache", nargs="+", help="one or more prepare folders")
     t.add_argument("--out", required=True)
@@ -987,6 +1049,8 @@ def main(argv=None):
     t.add_argument("--shift", type=float, default=0.08, help="largest picture shift in training, share of the picture")
     t.add_argument("--turn", type=float, default=15.0, help="largest picture turn in training, degrees")
     t.add_argument("--workers", type=int, default=8)
+    t.add_argument("--every", type=int, default=0, help="keep every n-th picture of each take (0 = automatic, only when the pictures exceed --mem-gb)")
+    t.add_argument("--mem-gb", type=float, default=12.0, help="most GB of pictures to hold in memory (loader workers and the driver need the rest)")
     t.add_argument("--eval-every", type=int, default=5)
     t.add_argument("--seed", type=int, default=1)
     t.add_argument("--device", default=None)
