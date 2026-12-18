@@ -1440,15 +1440,15 @@ class App:
     def show_card(self, st, group_pos=None):
         with self.lock:
             now = time.time()
-            g = self.ghost      # read once: handle() may drop it from the panel's thread (review G1, Dec 18)
-            if g:               # before the digest check: the hands move even when the card picture is the same
+            gst = self.ghost      # read once: handle() may drop it from the panel's thread (review G1, Dec 18)
+            if gst:               # before the digest check: the hands move even when the card picture is the same
                 try:
                     gs = self.guide_state(st, now)
                     said = self.said(gs) + ((gs.get("cues") or [])[:gs["walk"] + 1] if "walk" in gs else [])   # preview walk
-                    g.update(dict(gs, targets=self.view_targets(gs)), now, said)
+                    gst.update(dict(gs, targets=self.view_targets(gs)), now, said)
                 except Exception as e:      # a guide is never worth the card or the recording
                     log(f"ghost: off ({type(e).__name__}: {e})")
-                    g.off()
+                    gst.off()
                     self.ghost = None
             cv = self.draw_card(st, group_pos, now=now)
             digest = hashlib.sha1(cv.px).digest()
@@ -1794,9 +1794,9 @@ class App:
             self.awake, self.off_since, self.presence_alert = awake, None, None
             if awake:
                 self.panel.send("keepawake on")
-            g = self.ghost
-            if g:               # the tracker is off during a run: nothing else draws hands (docs/GHOST-HAND.md)
-                g.on()
+            gst = self.ghost
+            if gst:               # the tracker is off during a run: nothing else draws hands (docs/GHOST-HAND.md)
+                gst.on()
             for k, g in enumerate(groups):
                 if self.stop_requested:
                     self.last_outcome = "stopped"
@@ -1839,9 +1839,9 @@ class App:
             self.last_outcome = "error"
         finally:
             self.pre_unlisten()
-            g = self.ghost
-            if g:
-                g.off()                     # also on stop and on errors
+            gst = self.ghost
+            if gst:
+                gst.off()                     # also on stop and on errors
             if self.awake:
                 self.panel.send("keepawake off")
             self.awake, self.presence_alert = False, None
@@ -1979,9 +1979,9 @@ class App:
                 if st.get("phase") == "ready" and not st.get("piece") and st.get("shot") != take:
                     take = st.get("shot")
                     self.panel.send("place")        # each take's card in front of where the head looks now
-                    g = self.ghost
-                    if g:
-                        g.recenter()                # and the hands in front of where it looks
+                    gst = self.ghost
+                    if gst:
+                        gst.recenter()                # and the hands in front of where it looks
                 self.show_card(st, pos)
                 shown = time.time()
             elif (self.presence_check() or time.time() - shown >= self.clock_s() or   # the clock ticks: never frozen
@@ -2071,10 +2071,10 @@ class App:
             log(" ".join(ev))
         elif ev[0] == "error" and len(ev) > 1 and ev[1] == "ghost":
             log("panel: " + " ".join(ev))       # a guide-hand line the panel refused: never worth ending a recording
-            g = self.ghost
-            if g and "no usable shape" in " ".join(ev):
+            gst = self.ghost
+            if gst and "no usable shape" in " ".join(ev):
                 self.ghost = None               # first: the card thread reads it once and sees None from here on
-                g.off()                         # without its shapes every hand line would be refused too
+                gst.off()                         # without its shapes every hand line would be refused too
         elif ev[0] in ("bye", "error"):
             return False
         return True
