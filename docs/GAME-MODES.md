@@ -22,6 +22,23 @@ All modes score the same way, so the local board compares like with like.
 "Rotate" (a setting, not a mode) gives each person the mode they played least, so a guest sees a different one each
 visit. One visit keeps one mode and one score, also over "Record more groups".
 
+## First real try (Trolli, Dec 18) and what changed
+Trolli played Stars (via Rotate, in German): one take plus the group bonus gave "40", nothing showed during the take,
+a song played at the end, and nothing said what 40 meant. Cause: not a bug. The group had one two-part take (10 +
+5 clean + 5 new = 20) plus the group bonus 20; the per-take chime exists but one chime is easy to miss; the chip was
+a small "N pts" and Stars only showed a streak from the second clean take. The unit was also confusing next to the
+mode name "Stars" (there are no stars to collect; the unit is always points, there is no maximum, nothing is lost).
+Fixes (this change):
+- A game card at the start of a run: the mode's name, three short sentences, and "Best to beat · N" (or "First run").
+- Every mode shows points after a take: the Saved bar ("Saved ✓ · +20 · streak 2") and the card text
+  ("+20 points. Clean take. New pose.").
+- The group bonus is paid and shown when the recorder says "finished" ("Group done · +20", "Group bonus: 20 points. 40
+  points in all."), once per group.
+- The end screen says what the score means: the total, against your best ("Your best is 62 points. 23 more to beat
+  it." / "New best!" / "First run."), your place on the board, then the mode's line (weekly goal, streak, badge).
+- The Game mode screen has "How points work".
+- German for all of it (lang_de.json). No spoken line for the game intro yet (voice files are rendered on the PC).
+
 ## Points (no finder involved)
 - Kept take 10. Clean take (all checks passed on the first try) +5. New pose +5, where new means this person, this
   take, this room and this light combination has not been recorded before (so a second room or another light pays
@@ -52,7 +69,11 @@ Game mode screen shows the average per mode and the local board (best run per pe
 - Sounds go through `record_poses.tone` (pw-play). Untested on the Frame: check the beat is audible and that the
   voice listener ("yes", "next", "stop") does not hear it. The Sounds setting switches all game sounds off.
 - Beat ticks are timed from the status file (about 0.1 s granularity). Fine for a slow beat, not for rhythm scoring.
-- No spoken lines for the modes yet (voice needs make_voice). German: UI strings are English only.
+- No spoken lines for the modes yet (voice needs make_voice).
+- Ghost distance (Trolli, Dec 18): with arms stretched out the ghost hands sit too far away, so a distance check
+  would never give full marks. Any future distance or position scoring needs the ghost targets recalibrated from
+  recorded tracking data first. Fingertips at the bottom edges point outwards in the ghost, which a person on a
+  chair with armrests cannot do (fingers should point towards the centre). Both are ghost-hand (PR 13) items.
 - The ghost hand (PR 13) is not used yet. A later Beat version could move the ghosts on the beat.
 - "Pick the highest-need group automatically" (from the training side) is not part of this change: it belongs to
   the need-sorted group list. The coverage bonus above already points people at new rooms and lights.

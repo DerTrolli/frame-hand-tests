@@ -22,12 +22,18 @@ MODES = ("stars", "beat", "score")
 CHOICES = ("off",) + MODES + ("rotate",)
 LABEL = {"off": "Off", "stars": "Stars", "beat": "Beat", "score": "Score", "rotate": "Rotate"}
 BLURB = {"off": "No game. The plain recording app.",
-         "stars": "Chimes, a streak, a weekly goal and badges.",
-         "beat": "A slow beat while you move. Silence means freeze.",
+         "stars": "Chimes after each take, a streak of clean takes, a weekly goal and badges.",
+         "beat": "A slow beat while you move. When it stops, hold still.",
          "score": "Points after every take, with the reasons.",
          "rotate": "A different mode each run: the one this person played least."}
 
-SHORT = {"off": "plain app", "stars": "chimes, streak", "beat": "slow beat", "score": "points", "rotate": "least played"}
+SHORT = {"off": "plain app", "stars": "points, streak", "beat": "points, slow beat", "score": "points, reasons",
+         "rotate": "rotating"}
+
+INTRO = {"stars": "Earn points for every kept take. Clean takes in a row earn more. A chime plays after each take.",
+         "beat": "A slow beat plays while you move. When it stops, hold still. Points come from kept takes.",
+         "score": "Every kept take shows its points. Clean first tries earn more. New poses and rooms earn more."}
+HOWTO = "Kept take 10. Clean first try +5. New pose, room or light +5. Group done +20."
 
 BASE = 10            # a kept take
 CLEAN = 5            # all checks passed on the first try
@@ -143,6 +149,18 @@ class Store:
             out[m] = (sum(s) / len(s) if s else None, len(s))
         return out
 
+    def best(self, key, skip_ts=None):
+        """Highest run of this person, leaving out the run with this timestamp (the one now in progress)."""
+        return max((r.get("points", 0) for r in self.person(key)["runs"] if r.get("ts") != skip_ts), default=0)
+
+    def rank(self, key):
+        """(place, of) of this person's best run among everyone with a run; (0, 0) without a run."""
+        best = {k: max((r.get("points", 0) for r in p["runs"]), default=0) for k, p in self.d["people"].items()}
+        best = {k: v for k, v in best.items() if v > 0}
+        if key not in best:
+            return 0, 0
+        return 1 + sum(1 for v in best.values() if v > best[key]), len(best)
+
     def board(self, limit=5):
         """Best single run of every person with a run, best first: [(name, points, mode)]."""
         rows = []
@@ -204,6 +222,9 @@ class Game:
         self.best_streak = 0
         self.last = None               # (points, reasons, mult) of the take just kept
         self.counted = set()
+        self.awarded = set()           # groups whose bonus is paid
+        self.last_group = None         # group just paid (the card says "+20")
+        self.intro_shown = False
         self.ts = stamp(now)
         self.new_badges = []
         self.total_before = store.total_takes(key)
@@ -232,6 +253,8 @@ class Game:
             self.frozen = False
         elif self.beat_t0 is None:
             self.beat_t0, self.beat_n = now, 0
+        if phase in ("finished", "ended") and st.get("kept"):
+            ev += self.group_done("finished", st.get("kept"), st.get("group"))
         if phase == "kept" and st.get("shot") not in (None, "ref", "practice") and not st.get("more"):
             key = (st.get("group"), st.get("shot"))
             if key not in self.counted:
@@ -268,13 +291,16 @@ class Game:
             return self._tones(*CHIME)
         return []
 
-    def group_done(self, outcome, kept):
-        """The recorder's run of one group ended. Returns events."""
-        if outcome == "finished" and kept:
+    def group_done(self, outcome, kept, group=None):
+        """A group finished (the recorder's "finished" status shows it at once; the app calls this again when the
+        run ends: a group is paid once). Returns events."""
+        gkey = group if group is not None else f"n{len(self.awarded)}"
+        if outcome == "finished" and kept and gkey not in self.awarded:
+            self.awarded.add(gkey)
             self.groups += 1
             self.points += GROUP_DONE
-            if self.mode in ("stars", "score"):
-                return self._tones(*CHIME_GROUP)
+            self.last_group = gkey
+            return self._tones(*CHIME_GROUP)
         return []
 
     def tick(self, st, now=None):
@@ -311,12 +337,23 @@ class Game:
 
     def bar_text(self, st):
         """The wording of the green "Saved" bar in the modes that show points (28 characters at most), or None."""
-        if st.get("phase") == "kept" and self.last and self.mode in ("score", "stars") and not st.get("more"):
-            pts, reasons, mult = self.last
-            if self.mode == "score":
-                return f"Saved ✓ · +{pts}"
-            return f"Saved ✓ · streak {self.streak}" if self.streak > 1 else "Saved ✓"
+        if st.get("phase") == "kept" and self.last and not st.get("more"):
+            pts = self.last[0]
+            return f"Saved ✓ · +{pts}" + (f" · streak {self.streak}" if self.streak > 1 else "")
+        if st.get("phase") in ("finished", "ended") and self.last_group is not None:
+            return f"Group done · +{GROUP_DONE}"
         return None
+
+    def group_text(self):
+        """Extra sentences for the "group done" card."""
+        return f"Group bonus: {GROUP_DONE} points. {self.points} points in all." if self.last_group is not None else ""
+
+    def intro_text(self):
+        return INTRO[self.mode]
+
+    def intro_bar(self):
+        best = self.store.best(self.key)
+        return f"Best to beat · {best}" if best else "First run · set a score"
 
     def breakdown(self):
         """The take just kept as short sentences for the card (score mode), or ""."""
@@ -338,9 +375,21 @@ class Game:
         return max(0.0, (now or time.time()) - self.t0)
 
     def summary(self, now=None):
-        """Lines for the done screen, mode by mode."""
+        """Lines for the done screen: what you got, against your best and the board, then the mode's own line."""
         n = self.takes
         lines = [f"{LABEL[self.mode]} mode · {self.points} points · {n} take{'s' if n != 1 else ''}"]
+        before = self.store.best(self.key, skip_ts=self.ts)
+        if not before:
+            lines.append("First run. This is your best so far.")
+        elif self.points > before:
+            lines.append(f"New best! The one before was {before} points.")
+        else:
+            lines.append(f"Your best is {before} points. {before - self.points + 1} more to beat it.")
+        place, of = self.store.rank(self.key)
+        if of > 1:
+            lines.append(f"Place {place} of {of} on the board.")
+        for b in self.new_badges:
+            lines.append(f"New badge · {b} takes")
         if self.mode == "stars":
             goal = self.week_before + self.groups
             lines.append(f"Weekly goal · {min(goal, WEEK_GOAL)} of {WEEK_GOAL} groups" + (" ✓" if goal >= WEEK_GOAL else ""))
@@ -350,8 +399,6 @@ class Game:
             lines.append(f"Moved with the beat · {self.clean} clean take{'s' if self.clean != 1 else ''}")
         else:
             lines.append(f"{self.clean} of {n} clean on the first try" if n else "No takes kept")
-        for b in self.new_badges:
-            lines.append(f"New badge · {b} takes")
         return lines
 
     def finish(self, now=None):
@@ -364,5 +411,4 @@ class Game:
         return True
 
     def personal_best(self):
-        runs = self.store.person(self.key)["runs"]
-        return max((r.get("points", 0) for r in runs[:-1]), default=0) if runs else 0
+        return self.store.best(self.key, skip_ts=self.ts)
