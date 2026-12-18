@@ -817,7 +817,7 @@ def train(a):
     info = f"{len(tr)} training pictures, {len(va)} check pictures, {params / 1e3:.0f}k weights, on {device}"
     write_progress(a.out, [], a.epochs, info)
     dl = torch.utils.data.DataLoader(make_dataset(tr, size, True, a.seed, a.shift, a.turn), batch_size=a.batch, shuffle=True, drop_last=len(tr) > a.batch,
-                                     num_workers=a.workers, persistent_workers=a.workers > 0, pin_memory=device == "cuda")
+                                     num_workers=a.workers, persistent_workers=a.workers > 0, pin_memory=device == "cuda", multiprocessing_context=("fork" if a.workers > 0 and "fork" in __import__("multiprocessing").get_all_start_methods() else None))
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
     steps = max(1, a.epochs * len(dl))
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=steps, pct_start=0.1)
