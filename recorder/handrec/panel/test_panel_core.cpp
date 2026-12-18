@@ -40,6 +40,17 @@ int main() {
         const float side[3] = {1.f, 1.6f, 0.f}, back[3] = {0.f, 1.6f, 1.f};
         assert(std::fabs(view_angle(head, side) - 90.f) < 0.1f && view_angle(head, back) > 179.f);
     }
+    {   // utf8_trim: a name cut inside a character loses only that character
+        using handrec::utf8_trim;
+        assert(utf8_trim("Trolli") == "Trolli");
+        assert(utf8_trim("J\xC3\xBCrgen") == "J\xC3\xBCrgen");             // whole umlaut kept
+        assert(utf8_trim("J\xC3") == "J");                                    // half an umlaut cut
+        assert(utf8_trim("a\xE2\x82") == "a");                               // 2 of 3 bytes
+        assert(utf8_trim("a\xE2\x82\xAC") == "a\xE2\x82\xAC");             // euro sign kept
+        assert(utf8_trim("a\xF0\x9F\x98") == "a");                           // 3 of 4 bytes
+        assert(utf8_trim("\x80\x80") == "");
+        assert(utf8_trim("") == "");
+    }
     std::puts("panel_core: all checks passed");
     {   // CardPlacer: placed once, still for small turns, glides (no jump) after a big turn, settles in front.
         CardPlacer cp;

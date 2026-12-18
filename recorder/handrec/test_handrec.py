@@ -268,6 +268,25 @@ class Flow(unittest.TestCase):
         self.assertEqual(a.last_outcome, "error")
         self.assertIn("card-hide", self.panel.sent)
 
+    def test_a_recorder_left_running_by_an_error_is_stopped(self):
+        """Review H2: run_one raised while its recorder still ran; the tracker came back on top of it."""
+        a = self.app
+        a.person, a.place, a.consent = "p1", "bedroom", dict(person="p1")
+        a.screen = "running"
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+
+        def boom(*_a, **_k):
+            a.proc = child
+            raise RuntimeError("card failed")
+        a.run_one = boom
+        try:
+            a.run_groups(["2"])
+            self.assertIsNotNone(child.poll())
+            self.assertEqual(a.screen, "done")
+        finally:
+            if child.poll() is None:
+                child.kill()
+
     def test_menu_path_needs_place_and_consent(self):
         a = self.app
         a.go("home")
@@ -730,6 +749,21 @@ class Storage(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(os.path.join(sd, "hand-shots"))), ["s1", "s2"])
             self.assertEqual(sorted(os.listdir(root)), ["s3"])            # unfinished session stays
 
+    def test_move_skips_busy_paths_and_this_visit(self):
+        """The compressor's queue holds paths and this visit's sessions must stay for "Delete my recording" (M1)."""
+        with tempfile.TemporaryDirectory() as td:
+            root, sd = os.path.join(td, "hs"), os.path.join(td, "sd")
+            os.makedirs(sd)
+            for name in ("s1", "s2", "s3"):
+                os.makedirs(os.path.join(root, name, "ref"))
+                open(os.path.join(root, name, "ref", "cam0.raw"), "wb").write(b"x" * 100)
+                json.dump(dict(finished="t"), open(os.path.join(root, name, "manifest.json"), "w"))
+            m = handrec.Mover(root, sd, skip=[os.path.join(root, "s2"), os.path.join(root, "s3") + "/", None])
+            m.start()
+            m.join(timeout=30)
+            self.assertEqual(os.listdir(os.path.join(sd, "hand-shots")), ["s1"])
+            self.assertEqual(sorted(os.listdir(root)), ["s2", "s3"])
+
 
 class Voice(unittest.TestCase):
     def test_kokoro_and_every_sentence_listed(self):
@@ -788,6 +822,10 @@ class Names(unittest.TestCase):
             self.assertTrue(a.who().startswith("Trolli"))
             a.place = "room1"
             self.assertIn("p1", a.recorder_cmd("1", td, "c.json"))
+            # the consent text says a given name goes with the recording: Delete clears it (review S1, Dec 18)
+            a.visit_sessions = []
+            a.act("delete_yes")
+            self.assertEqual(handrec.Settings(os.path.join(td, "s.json"))["names"], {})
             self.assertNotIn("Trolli", " ".join(a.recorder_cmd("1", td, "c.json")))
 
 

@@ -2175,10 +2175,11 @@ def run(args):
             rp.write_manifest(sdir, sess.manifest)
         if comp.is_alive():
             comp.finish()
-            sess.phase = "ended"
-            sess.i = min(sess.i, len(sess.shots))
-            sess.status(f"Session ended ({outcome}). Kept {len(sess.kept)} shots: {', '.join(sess.kept)}."
-                        + (" Tracker started again." if stopped and not args.leave_tracker_stopped else ""))
+            if sess is not None:      # a camera that never connected: no session to report (review U3-3)
+                sess.phase = "ended"
+                sess.i = min(sess.i, len(sess.shots))
+                sess.status(f"Session ended ({outcome}). Kept {len(sess.kept)} shots: {', '.join(sess.kept)}."
+                            + (" Tracker started again." if stopped and not args.leave_tracker_stopped else ""))
         try:
             os.unlink(ctl)
         except OSError:

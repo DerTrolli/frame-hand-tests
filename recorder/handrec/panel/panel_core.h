@@ -129,4 +129,17 @@ inline Command parse(const std::string& line) {
     return c;
 }
 
+// SteamVR's keyboard text comes in a fixed buffer, so a long name can end in half a UTF-8 character. Drop an
+// unfinished last sequence so the app always gets valid text (overnight review H3).
+inline std::string utf8_trim(std::string s) {
+    size_t n = s.size(), k = 0;
+    while (k < n && k < 4 && (static_cast<unsigned char>(s[n - 1 - k]) & 0xC0) == 0x80) ++k;   // continuation bytes
+    if (k == n) return std::string();
+    const unsigned char lead = static_cast<unsigned char>(s[n - 1 - k]);
+    const size_t need = lead >= 0xF0 ? 3 : lead >= 0xE0 ? 2 : lead >= 0xC0 ? 1 : 0;
+    if (lead < 0x80 && k == 0) return s;
+    if (need != k) s.resize(n - 1 - k + (lead >= 0xC0 ? 0 : 1));    // unfinished or stray: cut it
+    return s;
+}
+
 }  // namespace handrec

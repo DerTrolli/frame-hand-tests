@@ -241,13 +241,30 @@ def sha256(path):
     return h.hexdigest()
 
 
+def fsync_path(path):
+    """fsync a file or folder (folders: their entries). Errors are left to the sha256 check."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
 class Mover(threading.Thread):
     """Moves finished sessions to <sd>/hand-shots: copy into <name>.part, compare every file's sha256, rename, and
     only then delete the headset's copy. Waits while the headset is worn (worn() True), between files."""
 
     def __init__(self, root, sd, worn=lambda: False, skip=()):
         super().__init__(daemon=True)
-        self.root, self.sd, self.worn, self.skip = root, sd, worn, set(skip)
+        # skip: session names or paths (the compressor's queue holds paths; the visit's sessions stay so that
+        # "Delete my recording" still finds them, review M1)
+        self.root, self.sd, self.worn = root, sd, worn
+        self.skip = {os.path.basename(os.path.normpath(x)) for x in skip if x}
         self.text, self.done_sessions, self.failed, self.finished, self.stop = "Starting", 0, [], False, False
 
     def run(self):
@@ -285,6 +302,7 @@ class Mover(threading.Thread):
                         if os.path.islink(a):
                             continue
                         shutil.copyfile(a, b)
+                        fsync_path(b)               # on the card for real before the source goes (M1)
                         if sha256(a) != sha256(b):
                             ok = False
                             self.failed.append(f"{name}/{rel}/{f}: copy differs")
@@ -294,7 +312,12 @@ class Mover(threading.Thread):
                 if not ok:
                     shutil.rmtree(tmp, ignore_errors=True)
                     continue
+                for base, dirs, _ in os.walk(tmp):
+                    for d in dirs:
+                        fsync_path(os.path.join(base, d))
+                fsync_path(tmp)
                 os.rename(tmp, dst)
+                fsync_path(dest_root)
                 shutil.rmtree(src)
                 self.done_sessions += 1
             self.text = (f"Moved {self.done_sessions} sessions to the SD card." +
@@ -420,12 +443,15 @@ class Panel:
         self.events = queue.Queue()
         self.sent = collections.deque(maxlen=64)        # the last commands (the self-test checks pictures with it)
         self.p = subprocess.Popen([exe, str(w), str(h), icon], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  text=True, bufsize=1)
+                                  text=True, bufsize=1, errors="replace")   # a cut UTF-8 name never kills clicks
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
-        for line in self.p.stdout:
-            self.events.put(line.split())
+        try:
+            for line in self.p.stdout:
+                self.events.put(line.split())
+        except (OSError, ValueError) as e:
+            log(f"panel read stopped: {e}")
         self.events.put(["bye"])
 
     def send(self, line):
@@ -1652,6 +1678,10 @@ class App:
                     self.compressor.cancel(d)
                 if os.path.dirname(os.path.abspath(d)) == os.path.abspath(self.root):
                     shutil.rmtree(d, ignore_errors=True)
+            names = dict(self.settings["names"] or {})
+            if self.person in names:            # the consent text promises the name goes with the recording (S1)
+                names.pop(self.person)
+                self.settings.set("names", names)
             self.new_visit()
             self.go("home", texts.DELETED)
         elif bid == "storage":
@@ -1660,7 +1690,8 @@ class App:
             sd = find_sd()
             if sd:
                 busy = ([self.compressor.current] + list(self.compressor.queue)) if self.compressor else []
-                self.mover = Mover(self.root, sd, worn=lambda: self.worn is not False, skip=busy)
+                self.mover = Mover(self.root, sd, worn=lambda: self.worn is not False,
+                                   skip=busy + list(self.visit_sessions))
                 self.mover.start()
             self.show()
         elif bid == "move_stop" and self.mover:
@@ -1832,6 +1863,7 @@ class App:
             self.last_outcome = "error"
         finally:
             self.pre_unlisten()
+            self.end_recorder()             # run_one raised: never restart the tracker under a live recorder (H2)
             if self.ghost:
                 self.ghost.off()            # also on stop and on errors
             if self.awake:
@@ -1850,6 +1882,25 @@ class App:
                      texts.NOTHING if nothing and self.last_outcome != "finished" else
                      {"finished": texts.ALL_DONE, "no hands": texts.PAUSED,
                       "stopped": texts.STOPPED_DONE}.get(self.last_outcome, texts.BREAK))
+
+    def end_recorder(self):
+        """A recorder child still running here was orphaned by an error: ask it to quit, then kill it, so it lets
+        go of the cameras before the tracker starts again."""
+        proc = getattr(self, "proc", None)
+        if proc is None or proc.poll() is not None:
+            return
+        log("recorder still running after the run: stopping it")
+        try:
+            proc.terminate()
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                log("recorder did not exit after kill")
+        except OSError:
+            pass
 
     def pre_listen(self):
         """Before and between the recorder's runs the app listens for "stop" itself (Trolli, Dec 16: "stop" did
@@ -1920,12 +1971,25 @@ class App:
 
     def _recorder_log(self, proc):
         """The recorder's messages with a time, in recorder.log and in the app's journal."""
-        with open(os.path.join(self.rt, "recorder.log"), "a") as f:
-            for line in proc.stderr:
+        try:
+            f = open(os.path.join(self.rt, "recorder.log"), "a")
+        except OSError:
+            f = None
+        try:
+            for line in proc.stderr:            # keep draining whatever happens: a full pipe freezes the recorder
                 line = line.rstrip()
-                f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
-                f.flush()
-                log("recorder: " + line)
+                try:
+                    if f:
+                        f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
+                        f.flush()
+                    log("recorder: " + line)
+                except Exception:   # disk full, odd text: never stop the drain (review H3)
+                    pass
+        except (OSError, ValueError):
+            pass
+        finally:
+            if f:
+                f.close()
 
     def voice_wait(self, limit=60):
         """Until the app's voice has finished speaking (not only taken the sentence off the queue: Dec 15 the
@@ -1941,7 +2005,7 @@ class App:
         with open(os.path.join(self.rt, "recorder.log"), "a") as f:
             f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + "recorder start: " + " ".join(cmd) + "\n")
         self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                                     preexec_fn=gentle_preexec)
+                                     errors="replace", preexec_fn=gentle_preexec)
         logger = threading.Thread(target=self._recorder_log, args=(self.proc,), daemon=True)
         logger.start()
         if "--brief" in cmd:

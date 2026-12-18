@@ -762,7 +762,7 @@ int main(int argc, char** argv) {
                  ev.eventType == vr::VREvent_KeyboardClosed) && !kb_person.empty()) {
                 char text[64] = {0};
                 ov->GetKeyboardText(text, sizeof text);
-                std::string t(text);
+                std::string t = handrec::utf8_trim(std::string(text));
                 for (char& q : t)
                     if (q == '\n' || q == '\r') q = ' ';
                 while (!t.empty() && t.back() == ' ') t.pop_back();
