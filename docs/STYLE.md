@@ -82,6 +82,9 @@ Wording is 28 characters at most, as "State · detail", with "·" as the separat
   - No dots on stopped, done or camera alerts.
   - Dot size is the distance: 54 px at half arm's length, 2x for "close to your face", 0.75x for "a bit further
     out", 0.6x for arms stretched out (third number in the step's target). Size glides with the position.
+- **Ghost hands (3D guide, fht_handview):** L is BLUE, R is ACCENT, see-through like the dots' colours. When the
+  app sees your hand in place, the outline, ring and palm dot turn GREEN (the body keeps BLUE/ACCENT, so the side stays
+  readable). GREEN means "done" here too.
 - **Bars:** the top bar shows group progress (ACCENT on LINE). The take bar is RED while recording and GREEN when kept.
   - There are no percentages on screen.
 

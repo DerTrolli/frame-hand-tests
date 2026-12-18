@@ -133,6 +133,8 @@ ghost-shapes <file>        load the shape library (lines: "shape <name> <78 floa
 ghost on | ghost off       on: anchor at the head now. off: both hands valid = 0 at once, nothing more is sent
 ghost-recenter             a new take: glide the anchor back in front of the head if it is > 5 deg off
 ghost <L|R> hide
+ghost <L|R> ok 1|0         in place (live position check): the viewer tints that guide green; ignored while off or
+                           hidden; a repeat does nothing; cleared by hide, off and every new hand line (send again)
 ghost <L|R> <glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz>
 ```
 stdout: `ghost <n> shapes` after loading, `error ghost ...` on a bad line.
@@ -150,7 +152,7 @@ numbers are refused with `error ghost ...`, and a shape file that yields no shap
 a recording); on "no usable shape" it turns the guide off for the session. An exception in the app's ghost code
 sends `ghost off` and disables it for the run; writing the shapes file failing means no ghost, the app runs on.
 
-Packets: `HandPacket` v3 as in `debug_view.h` (same size), `pad[0] = 1` (guide), joints only, bones zero, `device`
+Packets: `HandPacket` v3 as in `debug_view.h` (same size), `pad[0] = 1` (guide; 3 = guide in place, only on a shown hand), joints only, bones zero, `device`
 the identity pose (`device[3] = 1`, so no look can build a NaN rotation from it). A `valid = 0` goes only to a hand
 the ghost actually showed, so it never blanks a real tracked hand for a frame.
 Sent at 60 Hz while anything glides, else 15 Hz (keep-alive under the 300 ms timeout, 4 packets of margin). Head poses wake the sender only for the first one after `ghost on`; later ones are read at the next tick (review, Dec 18).
@@ -167,6 +169,10 @@ real hands, so a guide never hides a real hand in front of it (render check: 100
 is not running and the card's dots are the guide). Without the patch the guide still shows, in the user's own look
 (solid gray on Trolli's headset), and with `hand_model = glove` it would be wrong (zero bones): the panel only
 sends when the installed viewer has the patch or the look is ghost/solid (`ghost.viewer_ok()`).
+
+In place (Dec 18, live position check v1): `pad[0] & 3 == 3` turns the guide's outline, ring and dot
+`hand_guide_color_ok` (default 3EA868, Trolli Tools GREEN, "done"); the marks get 1.6x thicker. The body keeps its
+side's colour, so left and right stay readable. Render check: green pixels appear, same silhouette, body still blue.
 
 Tracked hands win (Dec 18): the viewer keeps guide packets in their own slot per side and draws the tracked hand
 while it is live, else the guide (no flicker when tracking is on, e.g. the demo). `ghost-demo` also stops the tracker

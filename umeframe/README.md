@@ -141,6 +141,10 @@ whatever look `hand_model` says (Trolli's headset: solid dark gray, indistinguis
 `hand_model = glove` or a custom `.glb` it would be drawn wrong (those follow the bones, which such a packet doesn't
 have).
 
+**In place (Dec 18).** `pad[0] & 2` (with the guide bit) means the app found your hand where the guide is: the
+outline, ring and palm dot turn `hand_guide_color_ok` (default 3EA868, Trolli Tools GREEN), marks 1.6x thicker, the
+body keeps its side's colour; a changed flag redraws the hand. Checked in `test_handview_guide` section 2c.
+
 **Own slots (Dec 18, after the first headset demo).** Guide packets are kept in their own slot per side, next to the
 tracked hand's slot, so a guide never replaces a tracked hand. Each frame draws the tracked hand while it is live (valid,
 a packet in the last 300 ms), else the guide while that is live, else whichever was heard from last, so its `valid = 0`

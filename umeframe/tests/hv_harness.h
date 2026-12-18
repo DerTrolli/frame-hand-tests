@@ -59,9 +59,9 @@ struct Harness {
             d.bones = nd == 0 ? sl.bones_set : sl.bones2_set;
             ++nd;
             hand_skin::bone_matrices(hand_skin::bones(gm.mesh[s], J, st.palm_mm * 0.001f, st.finger_width), bp);
-            hand_look(d, &gm, s, is_guide(h), st, st.look == "ghost");
+            hand_look(d, &gm, s, is_guide(h), st, st.look == "ghost", is_guide_ok(h));
             d.guide = is_guide(h);
-            if (d.guide) guide_marks(inst, h, st.guide_color[s], gm.mesh[s]);  // as main() does
+            if (d.guide) guide_marks(inst, h, st.guide_color[s], gm.mesh[s], is_guide_ok(h) ? st.guide_ok : nullptr);  // as main() does
         }
         ds[0].pre = 0;
         ds[0].under = ds[0].count = static_cast<uint32_t>(inst.size());

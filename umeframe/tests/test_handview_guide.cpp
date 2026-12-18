@@ -125,6 +125,29 @@ int main(int argc, char** argv) {
         check(pick_slot(false, at(0), false, at(0), at(500)) == 0, "nothing ever heard: slot 0 (valid 0, nothing drawn)");
     }
 
+    // 2c. In place (pad[0] bit 1, live position check, Dec 18): outline and marks turn GREEN, thicker; the body keeps
+    // its side's color.
+    {
+        auto okp = [&](debugview::HandPacket p) { p.pad[0] |= 2; return p; };
+        check(is_guide_ok(okp(L(true))) && !is_guide_ok(L(true)) && !is_guide_ok(okp(L(false))),
+              "in place = guide bit and ok bit (a normal hand never is)");
+        auto plain = h.draw({L(true)}, quad(0.6f), eyes, st);
+        auto ok = h.draw({okp(L(true))}, quad(0.6f), eyes, st);
+        save("guide_in_place_left.png", ok);
+        Stats sp = stats(plain, E, 0, E), so = stats(ok, E, 0, E);
+        std::printf("left guide plain rgb %.0f %.0f %.0f, in place %.0f %.0f %.0f\n", sp.r / sp.n, sp.g / sp.n, sp.b / sp.n,
+                    so.r / so.n, so.g / so.n, so.b / so.n);
+        long green_plain = 0, green_ok = 0;
+        for (auto* im : {&plain, &ok})
+            for (size_t i = 0; i < im->size(); i += 4)
+                if ((*im)[i + 3] > 8 && (*im)[i + 1] > (*im)[i] + 40 && (*im)[i + 1] > (*im)[i + 2] + 20)
+                    ++(im == &plain ? green_plain : green_ok);
+        std::printf("green pixels: plain %ld, in place %ld\n", green_plain, green_ok);
+        check(green_plain < 50 && green_ok > 400, "in place: a green outline and ring appear");
+        check(std::labs(so.n - sp.n) < sp.n / 10, "same silhouette in place");
+        check(so.b / so.n > so.r / so.n + 20, "in place the left body stays blueish (side still readable)");
+    }
+
     // 3. Both hands in one picture (patch 0005): guide pair, and a guide next to a normal hand.
     Quad qm = quad(0.45f);
     auto gp = h.draw({L(true, -0.07f), R(true, 0.07f)}, qm, eyes, st);
