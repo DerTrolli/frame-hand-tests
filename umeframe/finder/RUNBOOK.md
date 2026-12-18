@@ -15,14 +15,20 @@ A1. Tracker build (CI artifact; run 50212049846 = commit 44f55fe, or a later gre
 mkdir -p ~/finder-live && cd ~/finder-live && rm -rf art && \
 gh run download 50212049846 -R DerTrolli/frame-hand-tests -n fht-trackerd-patched -D art && cat art/PATCHES_REV art/SHA256SUMS
 ```
-A2. Model: the hand-finder thread names the run (round 3 if it passed its checks, else r2_all). Copy its `model.onnx`
-    and `metrics.json` as `art/finder.onnx` and `art/finder.json`. Check it (handtrain venv has numpy, cv2, onnxruntime):
+A2. Model: **r3_all** (hand-finder thread's pick, Dec 18; provisional until its false-alarm check is done; fallback
+    r2_all). Copies on the PC: /var/home/trolli/hand-runs/r3_all/{model.onnx,metrics.json} (also in project files as
+    finder-live-r3_all-model.onnx / -metrics.json; sha256 537992f267e3e824...). Checked in the tracker's C++ on Dec 18:
+    identical output to Python, threshold 0.40 from its metrics.
 ```
-cp RUN/model.onnx art/finder.onnx && cp RUN/metrics.json art/finder.json
+cp /var/home/trolli/hand-runs/r3_all/model.onnx art/finder.onnx && cp /var/home/trolli/hand-runs/r3_all/metrics.json art/finder.json
 python3 /var/home/trolli/Documents/GitHub/frame-hand-tests/umeframe/finder/check_model.py art/finder.onnx
 ```
-    Expected: `input image [1, 1, 384, 384]`, `threshold ... from art/finder.json`, `OK`. (Use the repo clone at the
+    Expected: `input image [1, 1, 384, 384]`, `threshold 0.4 from art/finder.json`, `OK`. (Use the repo clone at the
     PR's commit: `git fetch origin claude/project-thread-r50ksl && git checkout FETCH_HEAD -- umeframe/finder`.)
+    **If the false-alarm check raises the threshold** (say to 0.5): set it in art/finder.json before install:
+    `python3 -c "import json;p='art/finder.json';m=json.load(open(p));m['threshold']=0.5;json.dump(m,open(p,'w'),indent=1)"`.
+    Already installed: same edit on the Frame's ~/.local/share/frame-hand-tracking/models/trolli/finder.json, then
+    `finder.sh allow shadow` (one tracker restart) so it is read.
 A3. Kit: `cp <repo>/umeframe/finder/{finder.sh,shadow_report.py} ~/finder-live/` then
     `scp -r ~/finder-live frame:` (about 3 MB).
 
