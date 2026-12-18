@@ -113,3 +113,10 @@ resumes it after a crash (see OVERNIGHT.md in the project files).
 - Continuation takes that start with both hands in view get no sides.
 - The upper cameras are not labelled; on the guest they were covered by hair.
 - False-alarm numbers rest on very little no-hands footage.
+
+## Read the scores with these limits (overnight review, Dec 18)
+- A run without `--holdout` (r2_all, r3_all) is checked on every fifth TAKE of sessions it also trained on: same person, light and room, nearly the same pose. Its "check" numbers are in-session and overstate how it does on new sessions. Only `--holdout` runs (p2, darkbed) are leak-free.
+- The epoch and the threshold are picked on the same check pictures that are then reported, so absolute numbers are a little high; comparisons between runs of the same kind are fair.
+- Frames of a one-hand take in which the teacher found no lasting hand box are skipped (unknown), never trained as "no hand" (finder.py frame_labels, commit 1105119). Caches built before that commit may still contain such frames from non-sweep sessions (the Dec 14 data); the Dec 15-17 sweep sessions use sweep_labels, which already skipped them.
+- train now compares the pictures in the caches with free memory before loading (warning, abort only when they cannot fit).
+- owl_label exits 2 when takes failed; merge_boxes reads parts/*.json as well as summary.json (a run without --part overwrites summary.json).
