@@ -95,22 +95,52 @@ class Check(unittest.TestCase):
         hc = hck.HandCheck(os.path.join(self.td, "none"))
         self.assertIsNone(hc.calibration())
 
-    def test_inset_for_hands_above_the_head(self):
-        sh = next(x for x in rs.SHOTS if x["id"] == "both_hands_up_1")
-        st = dict(shot=sh["id"], phase="recording", hands=sh["hands"], instruction=sh["text"],
-                  cues=[c["text"] for c in sh["cues"]], cue=2, targets=sh["targets"][2])
-        self.assertTrue(all(t[1] < 0 for t in st["targets"].values()))
-        self.assertIsNone(self.hc.inset(self.st))           # nothing above: no picture
-        for cam in ("upper_left", "upper_right"):
-            findcheck.write_pgm(os.path.join(self.td, f"inset_{cam}.pgm"),
-                                *findcheck.downscale(640, 480, bytes(640 * 480)))
-        cam, (w, h, _), pts = self.hc.inset(st, said=handrec.App.said(st))
-        self.assertIn(cam, ("upper_left", "upper_right"))
-        self.assertEqual((w, h), (213, 160))
-        self.assertEqual(set(pts), {"left", "right"})
-        for u, v in pts.values():
-            self.assertTrue(0 <= u < w and 0 <= v < h)
+    def test_camera_views_above_and_below(self):
+        def st_of(sid, cue):
+            sh = next(x for x in rs.SHOTS if x["id"] == sid)
+            return dict(shot=sh["id"], phase="recording", hands=sh["hands"], instruction=sh["text"],
+                        cues=[c["text"] for c in sh["cues"]], cue=cue, targets=sh["targets"][cue])
+        self.assertIsNone(self.hc.views(self.st))           # nothing outside the view: no window
+        for cam, (w, h) in (("upper_left", (640, 480)), ("upper_right", (640, 480)), ("slam_left", (1280, 1024)),
+                            ("slam_right", (1280, 1024))):
+            findcheck.write_pgm(os.path.join(self.td, f"inset_{cam}.pgm"), *findcheck.downscale(w, h, bytes(w * h)))
+        up = st_of("both_hands_up_1", 2)
+        v = self.hc.views(up, said=handrec.App.said(up))
+        self.assertEqual(v["where"], "above")
+        self.assertEqual([t["cam"] for t in v["tiles"]], ["upper_left", "upper_right"])
+        for t in v["tiles"]:
+            for x, y in t["dots"].values():
+                self.assertTrue(0 <= x < t["w"] and 0 <= y < t["h"])
+        low = next((x["id"], k) for x in rs.SHOTS for k, tg in enumerate(x.get("targets") or [])
+                   if tg and all(len(p) > 1 and p[1] > 1.0 for p in tg.values()))
+        v = self.hc.views(st_of(*low))
+        self.assertEqual(v["where"], "below")
+        self.assertEqual([t["cam"] for t in v["tiles"]], ["slam_left", "slam_right"])
 
+    def test_turning_puts_the_wearers_up_on_top(self):
+        for cam in ("upper_left", "upper_right", "slam_left", "slam_right"):
+            ang = self.hc.up_angle(cam)
+            c = self.hc.calib[cam]
+            R, t = c["head_from_camera"]
+            # a point above the camera's view centre (head frame) must land above the centre once turned
+            axis = tuple(R[i][2] for i in range(3))                  # the camera's look direction in the head frame
+            pos = t
+            p0 = tuple(pos[i] + axis[i] for i in range(3))
+            p1 = (p0[0], p0[1] + 0.1, p0[2])
+            a, b = gh.project_point(p0, self.hc.calib, cam, inside=False), gh.project_point(p1, self.hc.calib, cam, inside=False)
+            w, h = c["width"], c["height"]
+            ta = hck.turn_point(a[0], a[1], w, h, ang, 1.0, w, h)
+            tb = hck.turn_point(b[0], b[1], w, h, ang, 1.0, w, h)
+            self.assertLess(tb[1], ta[1], cam)                        # higher up = higher in the picture
+            self.assertLess(abs(tb[0] - ta[0]), abs(tb[1] - ta[1]), cam)
+
+    def test_turn_table_matches_turn_point(self):
+        w, h, tw, th, ang = 40, 30, 50, 40, 0.7
+        idx, k = hck.turn_table(w, h, ang, tw, th)
+        u, v = hck.turn_point(10, 12, w, h, ang, k, tw, th)
+        got = idx[int(round(v)) * tw + int(round(u))]
+        self.assertLessEqual(abs(got % w - 10) + abs(got // w - 12), 2)    # the same pixel, give or take rounding
+        self.assertEqual(idx[0], w * h)                               # a corner: outside the picture
 
 class InTheApp(unittest.TestCase):
     """App.live_tick: seen.json -> green dot state, the ghost's "ok" verb on a change, never an error into the run."""
@@ -158,6 +188,21 @@ class InTheApp(unittest.TestCase):
             self.assertTrue(app.live_tick())
             self.assertEqual(app.hc.ok, {s: True for s in eff["targets"]})
             self.assertIn("ghost R ok 1", app.panel.sent)
+            tile = dict(cam="upper_left", w=32, h=24, grey=bytes(32 * 24), angle=0.5, dots={"left": (10.0, 5.0)},
+                        boxes=[])
+            app.show_cams(dict(where="above", tiles=[tile]), {"left": True})
+            line = app.panel.sent[-1].split()
+            self.assertEqual(line[0], "cams")
+            self.assertGreater(float(line[2]), 0.4)              # above the card
+            app.show_cams(dict(where="above", tiles=[tile]), {"left": True})
+            self.assertEqual(app.panel.sent[-1].split()[0], "cams")
+            n = len(app.panel.sent)
+            app.show_cams(dict(where="above", tiles=[tile]), {"left": True})
+            self.assertEqual(len(app.panel.sent), n)              # the same picture: nothing sent
+            app.show_cams(dict(where="below", tiles=[dict(tile, cam="slam_right")]), {})
+            self.assertLess(float(app.panel.sent[-1].split()[2]), -0.4)   # below the card
+            app.show_cams(None, {})
+            self.assertEqual(app.panel.sent[-1], "cams-hide")
             app.hc.read_seen = lambda: 1 / 0                    # a broken check switches itself off
             app.live_tick()
             self.assertIsNone(app.hc)

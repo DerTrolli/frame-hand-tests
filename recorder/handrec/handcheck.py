@@ -11,6 +11,7 @@ place (gate 1 already means two frames in a row) and goes after two misses in a 
 Judged only once the dots have stopped gliding (GLIDE_S after the step changed) and only while the run shows dots.
 """
 import json
+import math
 import os
 import time
 
@@ -46,7 +47,7 @@ def side_ok(b, side):
 
 
 class HandCheck:
-    def __init__(self, sdir, posture="sitting", calib=None, log=None):
+    def __init__(self, sdir, posture="sitting", calib=None, log=None, trace=False):
         self.sdir, self.posture, self.calib = sdir, posture or "sitting", calib
         self.log = log or (lambda s: None)
         self.ok = {}            # side -> True (in place) / False (not yet); missing = no judgement now
@@ -54,6 +55,9 @@ class HandCheck:
         self.round = None
         self.take, self.tally = None, {}       # per take: side -> [in place, judged]
         self.calib_failed = False
+        self.trace_path = os.path.join(sdir, "handcheck.jsonl") if trace else None
+        self.last_trace = []
+        self.rot_cache = {}
 
     def calibration(self):
         if self.calib is None and not self.calib_failed:
@@ -87,7 +91,15 @@ class HandCheck:
         self.round = seen.get("round")
         before = dict(self.ok)
         self._take(st)
+        self.last_trace = []
         judged = self.judge(st, seen, said)
+        if self.trace_path and self.last_trace:      # per check: goal, nearest box (distance / tolerance, gate, side)
+            try:
+                with open(self.trace_path, "a") as f:
+                    f.write(json.dumps(dict(t=round(seen.get("time") or 0, 2), shot=st.get("shot"), cue=st.get("cue"),
+                                            ok={k: bool(v) for k, v in judged.items()}, checks=self.last_trace)) + "\n")
+            except OSError:
+                self.trace_path = None
         for side in ("left", "right"):
             j = judged.get(side)
             if j is None:
@@ -136,20 +148,26 @@ class HandCheck:
                 uv = ghost.project(side, st, calib, cam, posture=self.posture, said=said)
                 if uv is not None:
                     goals.setdefault(side, []).append((cam, uv, c))
+        trace = []
         for side, places in goals.items():
             hit = False
             for cam, (u, v), c in places:
                 tol = TOL * (c.get("w") or calib[cam]["width"])
+                near = None
                 for b in c.get("boxes") or ():
-                    if b[6] != 1 or not (crossed or side_ok(b, side)):
-                        continue
                     bx, by = box_point(b)
-                    if (bx - u) ** 2 + (by - v) ** 2 <= tol * tol:
+                    r = ((bx - u) ** 2 + (by - v) ** 2) ** 0.5 / tol
+                    usable = bool(int(b[6]) & 1) and (crossed or side_ok(b, side))   # 1 = seen in the previous frame
+                    if near is None or r < near[0]:         # too; 2 (still spot) is fine: a hand in the ghost holds still
+                        near = (r, int(b[6]), b[5], usable)
+                    if usable and r <= 1.0:
                         hit = True
-                        break
+                trace.append(dict(side=side, cam=cam, goal=[round(u), round(v)], near=near and [round(near[0], 2),
+                                  near[1], near[2], near[3]]))
                 if hit:
                     break
             out[side] = hit
+        self.last_trace = trace
         return out
 
     def loose_point(self, side, st, calib, cam, said=None):
@@ -161,36 +179,82 @@ class HandCheck:
         mean = tuple(sum(p[i] for p in j) / len(j) for i in range(3))
         return ghost.project_point(ghost.head_point(mean, goal.frame), calib, cam, inside=False)
 
-    def inset(self, st, said=None, read=None):
-        """For a hands-above-the-head step: (camera, (w, h, grey bytes), {side: (u, v) in that picture}) of the upper
-        camera where the raised hand's place shows, or None."""
+    def views(self, st, said=None, read=None):
+        """The camera window for a step whose dots are above or below the view (Trolli, Dec 18): both upper or both
+        lower cameras, each turned so the wearer's up is up. None when no dot is outside the view.
+        -> dict(where="above"|"below", tiles=[dict(cam, w, h, grey, angle, dots={side: (x, y)}, boxes=[(x0, y0, x1, y1,
+        usable)])]) with dots and boxes in the small picture's pixels (before turning)."""
         tg = st.get("targets") or {}
         above = [s for s, t in tg.items() if len(t) > 1 and t[1] < 0.0]
+        below = [s for s, t in tg.items() if len(t) > 1 and t[1] > 1.0]
         calib = self.calibration()
-        if not above or not calib:
+        if not (above or below) or not calib:
             return None
+        where, sides, cams = ("above", above, UPPER) if above else ("below", below, LOWER)
         read = read or (findcheck.read_pgm if findcheck else (lambda p: None))
-        best = None
-        for cam in UPPER:
+        seen = (self.read_seen() or {}).get("cams") or {} if where == "below" else {}
+        tiles = []
+        for cam in cams:
             if cam not in calib:
                 continue
-            pts, off = {}, 0.0
+            pic = read(os.path.join(self.sdir, f"inset_{cam}.pgm"))
+            if pic is None:
+                continue
+            w, h, g = pic
             W, H = calib[cam]["width"], calib[cam]["height"]
-            for side in above:
+            kx, ky = w / W, h / H
+            dots = {}
+            for side in sides:
                 uv = self.loose_point(side, st, calib, cam, said)
                 if uv is None:
                     continue
                 cu, cv_ = min(max(uv[0], 0.0), W - 1.0), min(max(uv[1], 0.0), H - 1.0)
-                d = max(abs(uv[0] - cu) / W, abs(uv[1] - cv_) / H)
-                if d <= EDGE_SLACK:         # just past the edge (above the picture): the dot sits on the edge
-                    pts[side], off = (cu, cv_), off + d
-            if pts and (best is None or (len(pts), -off) > (len(best[1]), -best[2])):
-                best = (cam, pts, off)
-        if best is None:
-            return None
-        pic = read(os.path.join(self.sdir, f"inset_{best[0]}.pgm"))
-        if pic is None:
-            return None
-        cw, chh = calib[best[0]]["width"], calib[best[0]]["height"]
-        w, h = pic[0], pic[1]
-        return best[0], pic, {s: (u * w / cw, v * h / chh) for s, (u, v) in best[1].items()}
+                if max(abs(uv[0] - cu) / W, abs(uv[1] - cv_) / H) <= EDGE_SLACK:    # just past the edge: on the edge
+                    dots[side] = (cu * kx, cv_ * ky)
+            boxes = []
+            for b in (seen.get(cam) or {}).get("boxes") or ():
+                boxes.append((b[0] * kx, b[1] * ky, b[2] * kx, b[3] * ky, bool(int(b[6]) & 1)))
+            tiles.append(dict(cam=cam, w=w, h=h, grey=g, angle=self.up_angle(cam), dots=dots, boxes=boxes))
+        return dict(where=where, tiles=tiles) if tiles else None
+
+    def up_angle(self, cam):
+        """Radians to turn this camera's picture by (x right, y down; positive turns x towards y) so that the
+        wearer's up points up in it. For a camera looking down, up in the picture is then away from the wearer."""
+        if cam in self.rot_cache:
+            return self.rot_cache[cam]
+        R = self.calib[cam]["head_from_camera"][0]
+        ang = 0.0
+        for d in ((0.0, 1.0, 0.0), (0.0, 0.0, -1.0)):             # head up, else head forward
+            ux = sum(R[i][0] * d[i] for i in range(3))             # the direction in the camera's frame
+            uy = sum(R[i][1] * d[i] for i in range(3))
+            if ux * ux + uy * uy > 0.05:
+                ang = -math.pi / 2 - math.atan2(uy, ux)
+                break
+        ang = math.atan2(math.sin(ang), math.cos(ang))
+        self.rot_cache[cam] = ang
+        return ang
+
+
+def turn_table(w, h, angle, tw, th):
+    """(index table, scale): for a tw x th picture showing a w x h one turned by angle about its centre; index w * h
+    means "outside" (black). Built once per camera and size."""
+    c, s_ = math.cos(angle), math.sin(angle)
+    k = min(tw / w, th / h)     # as large as unturned: a turned picture loses its corners (the fish-eye's dark rim)
+    out = []
+    cx, cy, ox, oy = (w - 1) / 2.0, (h - 1) / 2.0, (tw - 1) / 2.0, (th - 1) / 2.0
+    n = w * h
+    for y in range(th):
+        dy = (y - oy) / k
+        for x in range(tw):
+            dx = (x - ox) / k
+            sx = int(round(cx + c * dx + s_ * dy))       # inverse turn
+            sy = int(round(cy - s_ * dx + c * dy))
+            out.append(sy * w + sx if 0 <= sx < w and 0 <= sy < h else n)
+    return out, k
+
+
+def turn_point(x, y, w, h, angle, k, tw, th):
+    """Where a point of the w x h picture lands in the turned tw x th one."""
+    c, s_ = math.cos(angle), math.sin(angle)
+    dx, dy = x - (w - 1) / 2.0, y - (h - 1) / 2.0
+    return (tw - 1) / 2.0 + k * (c * dx - s_ * dy), (th - 1) / 2.0 + k * (s_ * dx + c * dy)

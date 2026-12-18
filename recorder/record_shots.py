@@ -1276,14 +1276,15 @@ class Session:
 
     def live_update(self, st):
         """The live hand check (findcheck.py, Trolli Dec 18): the lower cameras while dots are shown, the upper ones'
-        small pictures while a dot is above the view. Info only; it never changes what is recorded."""
+        small pictures while a dot is above the view, the lower ones' while one is below it. Info only; it never changes what is recorded."""
         live = getattr(self, "live", None)
         if live is None:
             return
         tg = st.get("targets") or {}
         on = st.get("phase") in self.LIVE_PHASES and bool(tg) and not getattr(self, "resting", False)
         above = on and any(len(t) > 1 and t[1] < 0.0 for t in tg.values())
-        live.set(check=on, inset=list(live.upper) if above else ())
+        below = on and not above and any(len(t) > 1 and t[1] > 1.0 for t in tg.values())
+        live.set(check=on, inset=list(live.upper) if above else list(live.lower) if below else ())
 
     def practice(self, pause_s=2.5):
         """The practice after the brief: voice + card dots, nothing recorded; "stop" ends it at once."""

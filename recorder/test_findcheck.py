@@ -89,7 +89,7 @@ class Pictures(unittest.TestCase):
         w, h = 640, 480
         img = bytes((x // 10) % 60 for y in range(h) for x in range(w))      # dim, like an upper camera
         tw, th, data = fc.downscale(w, h, img)
-        self.assertEqual((tw, th, len(data)), (213, 160, 213 * 160))
+        self.assertEqual((tw, th, len(data)), (320, 240, 320 * 240))
         self.assertGreater(max(data), 200)
 
     def test_pgm_round_trip(self):
@@ -123,7 +123,7 @@ class WatcherRuns(unittest.TestCase):
         self.assertEqual(seen["cams"]["slam_right"]["node"], "3")
         self.assertEqual(w.found, 1)
         w.inset_once(["upper_left"])
-        self.assertEqual(fc.read_pgm(os.path.join(self.td, "inset_upper_left.pgm"))[:2], (213, 160))
+        self.assertEqual(fc.read_pgm(os.path.join(self.td, "inset_upper_left.pgm"))[:2], (320, 240))
         w.close()
         self.assertFalse(any(f == "seen.json" or f.startswith("inset_") for f in os.listdir(self.td)))   # live only
 
@@ -135,6 +135,9 @@ class WatcherRuns(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(self.td, "seen.json")))      # nothing asked: nothing looked at
             w.set(check=True, inset=["upper_left", "upper_right"])
             self.assertEqual(w.inset, ["upper_left"])                                 # only cameras it has
+            w.set(check=True, inset=["slam_left"])                                    # hands below the view
+            self.assertEqual(w.inset, ["slam_left"])
+            w.set(check=True, inset=["upper_left"])
             t0 = time.time()
             while w.rounds < 2 and time.time() - t0 < 5:
                 time.sleep(0.05)
@@ -167,6 +170,9 @@ class RecorderHook(unittest.TestCase):
         self.assertEqual(s.live.got, (True, []))
         s.live_update(dict(phase="recording", targets={"right": [0.5, -0.2]}))
         self.assertEqual(s.live.got, (True, ["upper_left", "upper_right"]))
+        s.live.lower = {"slam_left": "0", "slam_right": "3"}
+        s.live_update(dict(phase="recording", targets={"right": [0.5, 1.3]}))
+        self.assertEqual(s.live.got, (True, ["slam_left", "slam_right"]))
         s.live_update(dict(phase="saving", targets={"right": [0.5, -0.2]}))
         self.assertEqual(s.live.got, (False, []))
         s.live_update(dict(phase="recording", targets=None))

@@ -532,7 +532,7 @@ class App:
             self.ghost = None
         self.seq = 0
         for f in os.listdir(self.rt):                    # pictures of an earlier run
-            if f.endswith(".png") and f.split("-")[0] in ("menu", "card"):
+            if f.endswith((".png", ".rgba")) and f.split("-")[0] in ("menu", "card", "cams"):
                 try:
                     os.remove(os.path.join(self.rt, f))
                 except OSError:
@@ -708,13 +708,16 @@ class App:
         for a path, so reusing names (menu-0/menu-1) froze the tab on two old pictures. Keeps the last few."""
         self.seq += 1
         ext = "rgba" if getattr(self, "gl", False) else "png"     # the panel's GL path: updated in place, no blink
-        old = os.path.join(self.rt, f"{kind}-{self.seq - 6}.{ext}")
-        if os.path.exists(old) and not os.environ.get("HANDREC_KEEP_CARDS"):     # dry run: keep all for review
-            try:
-                os.remove(old)
-            except OSError:
-                pass
+        made = self.__dict__.setdefault("_made", {}).setdefault(kind, [])
+        while len(made) >= 6:       # per kind: with the camera window at 3/s a shared counter left cards behind
+            old = made.pop(0)
+            if not os.environ.get("HANDREC_KEEP_CARDS"):     # dry run: keep all for review
+                try:
+                    os.remove(old)
+                except OSError:
+                    pass
         path = os.path.join(self.rt, f"{kind}-{self.seq}.{ext}")
+        made.append(path)
         radius = self.CARD_RADIUS if kind == "card" else 0
         return cv.rgba(path, radius) if ext == "rgba" else cv.png(path, radius=radius)
 
@@ -1259,9 +1262,22 @@ class App:
             if route:
                 st = dict(st, route=route)
                 if getattr(self, "gl", False):
-                    k = int((now or 0) / self.PREVIEW_STEP_S) % len(route)
-                    st["targets"], st["walk"] = route[k], k
+                    k = self.walk_step(st.get("shot"), len(route), now)
+                    if k < 0:       # the empty start: no hands, then hand 1 comes in (never a glide from the end)
+                        st["targets"], st["walk"] = {}, -1
+                    else:
+                        st["targets"], st["walk"] = route[k], k
         return st
+
+    def walk_step(self, shot, n, now):
+        """The preview's step at `now`: -1 (empty) first, then 0 .. n-1 in order, the last held one step longer, then
+        empty again (Trolli, Dec 18: it started at step 3 and morphed the last step back into the first)."""
+        t0s = self.__dict__.setdefault("_walk_t0", {})
+        if shot not in t0s:
+            t0s.clear()                 # one preview at a time
+            t0s[shot] = now or 0.0
+        k = int(max(0.0, (now or 0.0) - t0s[shot]) / self.PREVIEW_STEP_S) % (n + 2)
+        return -1 if k == 0 else min(k - 1, n - 1)
 
     def draw_view(self, cv, st, x, y, size, now=None):
         """The view as a box, with a dot where each hand should be now (blue L, orange R), like the eye calibration.
@@ -1305,9 +1321,6 @@ class App:
         above = [h for h, t in targets.items() if t[1] < 0.0]       # above the head: over the view
         hc = getattr(self, "hc", None)
         ok = (hc.ok if hc is not None else None) or st.get("in_place") or {}    # in_place: renders and tests
-        pic = getattr(self, "live_pic", None) if above else None
-        if pic:         # the top camera's picture with where the hands go (Trolli, Dec 18: no looking up)
-            self.draw_inset(cv, pic, x + size // 2, fy + 84, ok)
         for hand in sorted(pts):
             px, py, d = int(pts[hand][0]), int(pts[hand][1]), dd[hand]
             col, style = (theme.BLUE, "dot_l") if hand == "left" else (theme.ACCENT, "dot_r")
@@ -1336,26 +1349,63 @@ class App:
         if cap:         # in the top margin: the bottom edge is where the lap dots sit (review: caption hid a dot)
             cv.text(pf, x + size // 2, y + (m - pf.h) // 2 - 2 if not above else y + size - 26, cap, anchor="c")
 
-    INSET_W = 210
+    CAMS_W, CAMS_H = 1120, 530         # the camera window under or over the card (Trolli, Dec 18)
+    CAMS_TILE = (530, 400)
 
-    def draw_inset(self, cv, pic, cx, top, ok):
-        """The upper camera's small picture (turned like the review pictures) centred at cx, with a dot where each
-        raised hand goes: its colour, a green ring once it is there."""
-        cam, (w, h, g), pts = pic
-        tw = self.INSET_W
-        th = tw * h // w
-        x0 = int(cx - tw // 2)
-        cv.rect(x0 - 4, top - 4, tw + 8, th + 8, theme.FRAME, radius=6)
-        cv.image(Image.from_gray(w, h, g, tw, th, flip=True), x0, top)
-        for hand, (u, v) in pts.items():
-            px, py = x0 + int((w - 1 - u) * tw / w), top + int((h - 1 - v) * th / h)
-            if not (x0 <= px < x0 + tw and top <= py < top + th):
-                continue
-            col = theme.BLUE if hand == "left" else theme.ACCENT
-            if ok.get(hand):
-                cv.rect(px - 15, py - 15, 30, 30, theme.GREEN, radius=15)
-            cv.rect(px - 10, py - 10, 20, 20, theme.PANEL, radius=10)
-            cv.rect(px - 8, py - 8, 16, 16, col, radius=8)
+    def draw_cams(self, views, ok):
+        """Both cameras side by side, each turned so the wearer's up is up (for the lower ones: the top is in front
+        of you), with a dot where each hand goes (green ring once it is there) and, below the view, the hands the
+        finder sees (white frame = counted)."""
+        cv = Canvas(self.CAMS_W, self.CAMS_H, theme.BG)
+        f = self.a.font("dim")
+        head = ("Cameras above you. The top of each picture is up." if views["where"] == "above" else
+                "Cameras below you. The top of each picture is in front of you.")
+        cv.text(f, self.CAMS_W // 2, 18, head, anchor="c", max_w=self.CAMS_W - 40)
+        tw, th = self.CAMS_TILE
+        cache = self.__dict__.setdefault("_turn_cache", {})
+        for tile in views["tiles"]:
+            left = tile["cam"].endswith("left")
+            x0, y0 = (20 if left else self.CAMS_W - 20 - tw), 110
+            key = (tile["cam"], tile["w"], tile["h"], round(tile["angle"], 3))
+            if key not in cache:
+                cache[key] = handcheck.turn_table(tile["w"], tile["h"], tile["angle"], tw, th)
+            idx, k = cache[key]
+            src = bytes(tile["grey"][:tile["w"] * tile["h"]]) + b"\x00"
+            g = bytes(map(src.__getitem__, idx))
+            rgb = bytearray(tw * th * 3)
+            rgb[0::3], rgb[1::3], rgb[2::3] = g, g, g
+            img = Image.__new__(Image)
+            img.w, img.h, img.data = tw, th, bytes(rgb)
+            cv.image(img, x0, y0)
+            cv.text(self.a.font("pic"), x0 + tw // 2, y0 - 36, "Left camera" if left else "Right camera", anchor="c")
+
+            def at(px, py):
+                u, v = handcheck.turn_point(px, py, tile["w"], tile["h"], tile["angle"], k, tw, th)
+                return x0 + int(u), y0 + int(v)
+            for b in tile.get("boxes") or ():
+                pts = [at(b[0], b[1]), at(b[2], b[1]), at(b[2], b[3]), at(b[0], b[3])]
+                xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+                col = theme.TEXT if b[4] else theme.DIM
+                bx0, by0, bx1, by1 = max(min(xs), x0), max(min(ys), y0), min(max(xs), x0 + tw), min(max(ys), y0 + th)
+                for rx, ry, rw, rh in ((bx0, by0, bx1 - bx0, 3), (bx0, by1 - 3, bx1 - bx0, 3), (bx0, by0, 3, by1 - by0),
+                                       (bx1 - 3, by0, 3, by1 - by0)):
+                    if rw > 0 and rh > 0:
+                        cv.rect(rx, ry, rw, rh, col)
+            for hand, (u, v) in tile["dots"].items():
+                px, py = at(u, v)
+                px, py = min(max(px, x0 + 14), x0 + tw - 14), min(max(py, y0 + 14), y0 + th - 14)
+                col = theme.BLUE if hand == "left" else theme.ACCENT
+                if ok.get(hand):
+                    cv.rect(px - 20, py - 20, 40, 40, theme.GREEN, radius=20)
+                cv.rect(px - 14, py - 14, 28, 28, theme.PANEL, radius=14)
+                cv.rect(px - 11, py - 11, 22, 22, col, radius=11)
+        return cv
+
+    def cams_offset(self, where):
+        """Metres from the card's centre to the camera window's centre (above: +), both 1 m wide."""
+        card_h, cams_h = theme.CARD_H / theme.CARD_W, self.CAMS_H / self.CAMS_W
+        d = card_h / 2 + cams_h / 2 + 0.03
+        return d if where == "above" else -d
 
     def take_pos(self, g, shot):
         """(k, n): the shot's take is the k-th of the group's n takes for this person and posture; (0, n) if none."""
@@ -1723,16 +1773,28 @@ class App:
             self.ghost_ok(hc.ok)
             if now - getattr(self, "live_pic_t", 0.0) >= self.INSET_S:
                 self.live_pic_t = now
-                pic = hc.inset(eff, said)
-                old = getattr(self, "live_pic", None)
-                if (pic and pic[1][2]) != (old and old[1][2]) or (pic and old and pic[2] != old[2]):
-                    self.live_pic = pic
-                    changed = True
+                self.show_cams(hc.views(eff, said), hc.ok)
             return changed
         except Exception as e:      # noqa: BLE001 (a check is never worth the recording)
             log(f"hand check: off ({type(e).__name__}: {e})")
-            self.hc, self.live_pic = None, None
+            self.hc = None
+            self.show_cams(None, {})
             return True
+
+    def show_cams(self, views, ok):
+        """The camera window: sent when its picture changes, hidden when no dot is outside the view."""
+        if not views:
+            if getattr(self, "cams_shown", False):
+                self.panel.send("cams-hide")
+                self.cams_shown, self._cams_digest = False, None
+            return
+        cv = self.draw_cams(views, ok)
+        digest = hashlib.sha1(cv.px).digest()
+        if digest == getattr(self, "_cams_digest", None):
+            return
+        self._cams_digest = digest
+        self.panel.send(f"cams {self._png(cv, 'cams')} {self.cams_offset(views['where']):.3f}")
+        self.cams_shown = True
 
     def ghost_ok(self, ok):
         """The ghost hand turns green too ("ghost L ok 1|0", patch 0006): sent only on a change, while it shows."""
@@ -2370,7 +2432,7 @@ class App:
             self.briefed = True
         seq, stop_sent, shown, take = None, False, 0.0, None
         self.card_pos = pos
-        self.hc = handcheck.HandCheck(out, self.position, log=log) if self.settings["check"] else None
+        self.hc = handcheck.HandCheck(out, self.position, log=log, trace=True) if self.settings["check"] else None
         self.card_state = dict(group=g, phase="starting", shot="ref", total=len(rs.group_ids(g, self.person, self.position)),
                                index=1, since=time.time())
         self.show_card(self.card_state, pos)
@@ -2415,7 +2477,8 @@ class App:
         if self.hc is not None:
             self.hc.summary()
             self.ghost_ok({})
-            self.hc, self.live_pic = None, None
+            self.show_cams(None, {})
+            self.hc = None
         try:
             man = json.load(open(os.path.join(out, "manifest.json")))
         except (OSError, ValueError):
@@ -2966,18 +3029,25 @@ def cmd_render(args):
                      ("take_kept", staged_state("quick_palms_2", "kept", 5)),
                      ("take_in_place", staged_state("quick_palms_1", "recording", 1,         # live hand check (Dec 18)
                                                     in_place={"left": True, "right": False})),
-                     ("take_hands_up_inset", staged_state("both_hands_up_1", "recording", 2,
-                                                          in_place={"right": True})),
                      ("camera_lost", staged_state("quick_backs_1", "camera_lost")),
                      ("starting", dict(group="1", phase="starting", shot="ref", total=len(ids1), index=1,
                                        since=now - 3)),
                      ("brief", dict(group="1", phase="brief", shot="ref", total=len(ids1), index=1, text=rs.BRIEF,
                                     since=now - 20))):
         app._dots = {}          # each preview shows the dots where they end up
-        app.live_pic = (("upper_left", (213, 160, bytes((x + y) % 200 for y in range(160) for x in range(213))),
-                         {"left": (150.0, 110.0), "right": (60.0, 100.0)}) if name == "take_hands_up_inset" else None)
         app.draw_card(st, (1, 1), now=now).png(os.path.join(args.out, f"card_{name}.png"), level=6,
                                                radius=App.CARD_RADIUS)
+    def fake_tile(cam, w, h, angle, dots, boxes=()):      # a test picture: brighter towards the camera's own top
+        return dict(cam=cam, w=w, h=h, angle=angle, dots=dots, boxes=list(boxes),
+                    grey=bytes(min(255, 40 + (h - y) * 180 // h + (40 if (x // 40 + y // 40) % 2 else 0))
+                               for y in range(h) for x in range(w)))
+    for where, cams, (w, h), ang in (("above", ("upper_left", "upper_right"), (320, 240), (0.6, -0.6)),
+                                     ("below", ("slam_left", "slam_right"), (352, 341), (0.8, -0.8))):
+        views = dict(where=where, tiles=[fake_tile(c, w, h, a, {"left" if c.endswith("left") else "right":
+                                                                (w * 0.5, h * 0.3)},
+                                                   [(w * 0.35, h * 0.2, w * 0.6, h * 0.45, True)] if where == "below" else ())
+                                         for c, a in zip(cams, ang)])
+        app.draw_cams(views, {"left": True}).png(os.path.join(args.out, f"cams_{where}.png"), level=6)
     ids = rs.group_ids("2")
     app.draw_card(dict(group="2", phase="intro", shot=ids[1], total=len(ids), index=0, kept=0, hands={},
                        instruction=texts.group_intro("2", GROUP_TITLE["2"], len(GROUP_IDS["2"]), True)), (2, 5)).png(

@@ -1013,9 +1013,16 @@ class SharedWithTheDots(unittest.TestCase):
         a.gl = True
         sh = next(s for s in rs.SHOTS if s["id"] == "quick_palms_1")
         st = dict(shot="quick_palms_1", phase="asking", staged=True, hands=sh["hands"], targets=None, cues=[], instruction=sh["text"])
-        got = [a.guide_state(st, k * a.PREVIEW_STEP_S + 0.1) for k in range(len(sh["targets"]))]
+        n, S = len(sh["targets"]), a.PREVIEW_STEP_S
+        first = a.guide_state(st, 100.1)            # the preview starts empty, wherever the clock is (Trolli, Dec 18)
+        self.assertEqual((first["targets"], first["walk"]), ({}, -1))
+        got = [a.guide_state(st, 100.15 + (k + 1) * S) for k in range(n)]
         self.assertEqual([g["targets"] for g in got], sh["targets"])
-        self.assertEqual([g["walk"] for g in got], list(range(len(sh["targets"]))))
+        self.assertEqual([g["walk"] for g in got], list(range(n)))
+        self.assertEqual(a.guide_state(st, 100.15 + (n + 1) * S)["walk"], n - 1)      # the last one held longer
+        self.assertEqual(a.guide_state(st, 100.15 + (n + 2) * S)["targets"], {})      # then empty: a jump, no glide
+        other = dict(st, shot="quick_palms_2")
+        self.assertEqual(a.guide_state(other, 100.15 + (n + 3) * S)["walk"], -1)      # the next take starts empty
         a.gl = False
         self.assertFalse(a.guide_state(st, 1.0).get("targets"))
 
