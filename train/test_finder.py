@@ -270,5 +270,23 @@ class SkipEmpty(unittest.TestCase):
         self.assertFalse(fd.skip_empty_take(dict(hands=[], take="ref"), dict(other_tracks=2, raw_any=90, frames=100)))
 
 
+class NoTrackIsUnknown(unittest.TestCase):
+    line = dict(width=100, height=100, boxes=[], raw=[])
+
+    def test_one_hand_take_without_a_track_is_skipped_not_a_negative(self):
+        self.assertIsNone(fd.frame_labels(self.line, {}, None, 1, {}))
+
+    def test_no_hands_take_still_gives_a_negative(self):
+        self.assertEqual(fd.frame_labels(self.line, {}, None, 0, {}), ([], []))
+
+
+class CacheBytes(unittest.TestCase):
+    def test_counts_frames_times_size_squared(self):
+        with tempfile.TemporaryDirectory() as t:
+            json.dump(dict(size=10, takes=[dict(frames=3), dict(frames=2)]), open(os.path.join(t, "index.json"), "w"))
+            self.assertEqual(fd.cache_bytes(t), 500)
+            self.assertEqual(fd.cache_bytes([t, t]), 1000)
+
+
 if __name__ == "__main__":
     unittest.main()
