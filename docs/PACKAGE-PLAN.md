@@ -51,14 +51,14 @@ the tab kit and own hand tracking are not downloadable yet.
 ## 3. Getting to main
 
 Nothing has been merged; that is Trolli's call. The integration branch `claude/project-thread-wwnfhm` already
-contains, merged in the Dec 17 plan's order with conflicts resolved: PR 7 (with 1 and 9), 5, 8, 6, 4 + 17, 3 (with 2)
-+ 10, 11, 12, 13. One pull request from that branch brings all of it to `main` in one step.
+contains, merged in the Dec 17 plan's order with conflicts resolved: PR 7 (with 1 and 9, and the recording app's
+combined Dec 18 state: game modes, German, ghost review fixes), 5, 8, 6, 4 + 17, 3 (with 2) + 10, 11, 12, 13, 14, 15.
+One pull request from that branch brings all of it to `main` in one step.
 
-Not in it yet, because each conflicts with PR 13 in the recording app's main file and their owners are still
-changing them tonight: PR 14 (German), PR 15 (head-tracking watchdog), PR 16 (hand finder in the tracker). The
-recording app thread is producing one combined commit for these; it merges on top.
+Not in it yet: PR 16 (our hand finder inside the tracker, patch 0007). It was written on an older state of the ghost
+hand branch and conflicts with the newer one in ten files; its owner has to bring it up to date first.
 
-After the merge: close PRs 1-13 and 17 as "contained in the integration pull request".
+After the merge: close PRs 1-15 and 17 as "contained in the integration pull request".
 
 ## 4. Next steps, in order
 

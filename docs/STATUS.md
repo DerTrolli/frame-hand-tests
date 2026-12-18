@@ -14,7 +14,7 @@ status document has the detail; this page is the overview a newcomer reads first
 | Touch | Beta 6c. Tap and scroll work; window handles answer a pinch only. | Yes, several rounds. | [gaze/STATUS](../gaze/STATUS.md), [touch/README](../touch/README.md) |
 | Gaze select | Reader and calibration work (1.2 degrees median after calibration). Aim is under test. | Yes, test builds. | [gaze/STATUS](../gaze/STATUS.md) |
 | Eye calibration in the Babble fork | Per-eye gaze and eyelid calibration built. | Device tests 1-4 run. | [Babble fork](https://github.com/DerTrolli/Babble-Frame-Runtime) |
-| Hand Recording app | In daily use for our own recordings; named rooms, groups, voice commands. German, the head-tracking watchdog and ghost hands are in open pull requests. | Yes. | [recorder/handrec/README](../recorder/handrec/README.md) |
+| Hand Recording app | In daily use for our own recordings; named rooms, groups, voice commands. German, game modes, the head-tracking watchdog and ghost hands are merged on this branch. | Yes. | [recorder/handrec/README](../recorder/handrec/README.md) |
 | Own hand finder (training, patch 0007) | Trained nightly on our recordings; runs inside the tracker behind an off / shadow / assist switch. | Not yet. | [HANDOFF-hand-finder](HANDOFF-hand-finder.md) |
 | Tracking test kit (recorder, bench, scoring) | Works. | Live scoring yes. | [TEST-KIT](TEST-KIT.md) |
 
