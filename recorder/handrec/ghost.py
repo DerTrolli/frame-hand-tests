@@ -244,7 +244,28 @@ MAP = dict(
     lap_depth=dict(forward=0.10, close=-0.08),   # "slide forward on your thighs" / "close to your body" (m)
     hang=dict(down=0.75, fwd=0.03, xs=1.30),
     above=dict(up=0.22, fwd=0.12, xs=0.80),
+    # Standing (Trolli's live check, Dec 18): the view's middle at -8 deg and 0.38 m put the hands at eye level, 0.48 m
+    # from the shoulder (~74 % of a 0.65 m arm): too far, and the stretched step (0.57 m) added only 9 cm. A standing
+    # head looks level, so "elbow bent, a forearm away" is a hand in front of the chest: the middle goes down to -30 deg
+    # (0.18 m below the eyes) and in to 0.34 m (0.38 m from the shoulder, ~58 %). The edges stay at the display's
+    # edges (the words say "top edge" / "bottom edge"); between them the elevation is piecewise linear.
+    standing=dict(dist_m=0.34, el_mid=-30.0, edges=(0.08, 0.92)),
 )
+
+
+def elevation(y, posture="sitting"):
+    """Degrees above the anchor's forward for a view-box y (0 top, 1 bottom)."""
+    sit = MAP["el_mid"] - (y - 0.5) * MAP["el_per_y"]
+    if posture != "standing":
+        return sit
+    st = MAP["standing"]
+    top, bot = st["edges"]
+    if y <= top or y >= bot:
+        return sit
+    a, b = elevation(top), elevation(bot)
+    if y < 0.5:
+        return a + (y - top) / (0.5 - top) * (st["el_mid"] - a)
+    return st["el_mid"] + (y - 0.5) / (bot - 0.5) * (b - st["el_mid"])
 
 
 def place(target, posture="sitting"):
@@ -253,9 +274,9 @@ def place(target, posture="sitting"):
     size = float(target[2]) if len(target) > 2 else 1.0
     lo, hi = MAP["view_y"]
     if lo <= y < hi:
-        d = MAP["dist_m"] / size
+        d = (MAP["standing"]["dist_m"] if posture == "standing" else MAP["dist_m"]) / size
         az = math.radians((x - 0.5) * MAP["az_per_x"])
-        el = math.radians(MAP["el_mid"] - (y - 0.5) * MAP["el_per_y"])
+        el = math.radians(elevation(y, posture))
         return "v", (d * math.sin(az) * math.cos(el), d * math.sin(el), -d * math.cos(az) * math.cos(el))
     if y < lo:
         m = MAP["above"]
@@ -277,25 +298,25 @@ def level(d):
 UP = (0.0, 1.0, 0.0)
 
 
-def fingers_up_at(pos):
+def fingers_up_at(pos, posture="sitting"):
     """"Fingers up" for a hand below the view's middle leans towards the middle: at the bottom corners straight up left
     the fingertips pointing outwards, which a seated arm (armrests) can't do (Trolli, Dec 18). Up at and above the
     middle; at the bottom corners about 30 deg in from up, towards the view's middle."""
-    c = place((0.5, 0.5))[1]                               # the view box's middle at arm's length
+    c = place((0.5, 0.5), posture)[1]                      # the view box's middle at arm's length
     low = max(0.0, min(1.0, (c[1] - pos[1]) / 0.30))       # 0 at the middle's height, 1 about 30 cm below it
     low *= max(0.0, min(1.0, (pos[1] - (c[1] - 0.45)) / 0.15))   # none for the lap, hips or hanging arms; the belly gets ~30 %, but its hands are palms down, so unused
     to_mid = unit(sub(c, pos), UP)
     return unit(add(UP, mul(to_mid, 2.4 * low)), UP)
 
 
-def orient(facing, pos, tilt=0.0):
+def orient(facing, pos, tilt=0.0, posture="sitting"):
     """The right hand's rotation (w, x, y, z) for a facing at `pos` (anchor frame). d = eye-to-palm direction.
     `tilt` (degrees) leans the fingers forward from where the facing has them (up), for hands held like praying."""
     d = unit(pos)
     if facing == "palm":                        # palm to you: back along d, fingers up
-        b, f = d, perp(fingers_up_at(pos), d)
+        b, f = d, perp(fingers_up_at(pos, posture), d)
     elif facing == "back":                      # back to you: back against d, fingers up
-        b, f = mul(d, -1.0), perp(fingers_up_at(pos), d)
+        b, f = mul(d, -1.0), perp(fingers_up_at(pos, posture), d)
     elif facing in ("down", "up"):              # palm down / up, fingers forward
         # Seen from the eyes a level flat hand is edge-on: an unreadable sliver (picture review, Dec 17). In the view
         # it is turned `tilt` degrees about its finger axis's side line, back (down) or palm (up) towards the eyes.
@@ -448,11 +469,11 @@ class Goal(collections.namedtuple("Goal", "shape frame pos rot")):
         return (self.shape, self.frame, tuple(round(v, 4) for v in self.pos), tuple(round(v, 4) for v in self.rot))
 
 
-def goal_right(shape, facing, frame, palm_pos, tilt=0.0):
+def goal_right(shape, facing, frame, palm_pos, tilt=0.0, posture="sitting"):
     """A right hand with its palm joint on `palm_pos`: the goal (wrist = palm_pos - R * PALM)."""
     if facing in ("down", "up") and not tilt:
         tilt = MAP["flat_tilt"] if frame == "v" else 0.0          # on the thighs the hands lie flat
-    q = orient(facing, palm_pos, tilt)
+    q = orient(facing, palm_pos, tilt, posture)
     return Goal(shape, frame, sub(palm_pos, rotate(q, PALM)), q)
 
 
@@ -500,35 +521,39 @@ def goal_at(side, shape, facing, target, posture="sitting", palm=None):
     frame, pos = palm or palm_place(side, target, posture)
     if facing == "hang" and float(target[1]) < MAP["hang_y"]:
         facing = "side"           # lifted from hanging (belly height): palm in, fingers forward, not fingers down
-    return goal_side(side, shape, facing, frame, pos)
+    return goal_side(side, shape, facing, frame, pos, posture=posture)
 
 
 # Holds without dots (group 11): only where the picture is simple. Palms are 3 cm apart in a palm-to-palm contact
 # (the palm joint sits mid-thickness), a clap is shown open, 12 cm apart.
 HOLD_PHASES = ("ready", "asking", "waiting", "countdown", "recording", "again")
 COVER_M = 0.03                            # palm joint to palm joint when one hand lies on the other
-HOLD_CENTER = place((0.5, 0.5))[1]        # the view box's centre at size 1
+HOLD_CENTER = place((0.5, 0.5))[1]        # the view box's centre at size 1 (sitting; standing: hold_center())
 
 
-def goal_side(side, shape, facing, frame, palm_pos, tilt=0.0):
+def hold_center(posture="sitting"):
+    return place((0.5, 0.5), posture)[1]
+
+
+def goal_side(side, shape, facing, frame, palm_pos, tilt=0.0, posture="sitting"):
     """A hand's goal with its palm joint on `palm_pos` (the hand's own place): the left hand is the right hand at the
     mirrored place, mirrored back."""
     if side == "left":
-        return mirrored(goal_right(shape, facing, frame, mirror_pos(palm_pos), tilt))
-    return goal_right(shape, facing, frame, palm_pos, tilt)
+        return mirrored(goal_right(shape, facing, frame, mirror_pos(palm_pos), tilt, posture))
+    return goal_right(shape, facing, frame, palm_pos, tilt, posture)
 
 
-def hold_goals(shot):
+def hold_goals(shot, posture="sitting"):
     """{side: Goal} for a take with no dots, or {} (the card keeps the picture)."""
-    c = HOLD_CENTER
+    c = hold_center(posture)
     if shot in ("both_pray", "both_clap"):
         half, tilt = (0.0155, 20.0) if shot == "both_pray" else (0.06, 30.0)
-        return {"right": goal_side("right", "open", "side_up", "v", add(c, (half, 0.0, 0.0)), tilt),
-                "left": goal_side("left", "open", "side_up", "v", add(c, (-half, 0.0, 0.0)), tilt)}
+        return {"right": goal_side("right", "open", "side_up", "v", add(c, (half, 0.0, 0.0)), tilt, posture),
+                "left": goal_side("left", "open", "side_up", "v", add(c, (-half, 0.0, 0.0)), tilt, posture)}
     if shot in ("both_cover_left", "both_cover_right"):
         under, over = ("left", "right") if shot == "both_cover_left" else ("right", "left")
-        return {under: goal_side(under, "open", "palm", "v", c),
-                over: goal_side(over, "open", "back", "v", add(c, mul(unit(c), -COVER_M)))}   # towards you, palm on palm
+        return {under: goal_side(under, "open", "palm", "v", c, posture=posture),
+                over: goal_side(over, "open", "back", "v", add(c, mul(unit(c), -COVER_M)), posture=posture)}   # towards you, palm on palm
     return {}
 
 
@@ -565,7 +590,7 @@ def goal_for(state, side, posture="sitting", said=None):
         return goal_at(side, shape, facing, targets[side], posture, (frame, palm))
     if (not targets and state.get("hands") and state.get("shot") in HOLD_SHOTS and state.get("phase") in HOLD_PHASES
             and not state.get("alert")):
-        return hold_goals(state["shot"]).get(side)
+        return hold_goals(state["shot"], posture).get(side)
     return None
 
 

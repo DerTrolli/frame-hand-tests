@@ -208,11 +208,17 @@ inline HeadPose head_from_angles(Vec3 pos, double yaw, double pitch) {
     return {pos, {-std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)}};
 }
 
-// Where the ghost's frame is: at the eyes, turned like the head by yaw (and pitch for the v frame), never rolled.
-// It follows the head lazily like the card, so a still head sees a world-steady ghost: it glides (time constant `tau`)
-// only after the head turned more than `turn_deg` away from it or moved more than `walk_m`, until it has caught up.
+// Where the ghost's frame is: at the eyes, turned like the head by yaw (and pitch for the v frame), never rolled. A still
+// head sees a world-steady ghost; it glides (time constant `tau`) only until it has caught up.
+// Where the guide hands hang in the world. Trolli's live check (Dec 18): following every 15 degrees of head motion made
+// the hands swing along when he looked down at them, and a tilted head looking down has an unstable yaw, so the hands
+// swung around his hips. Now the anchor stays at the pose it was placed at (ghost on; a new take, if far off): only a
+// turn of the head's YAW by more than `turn_deg`, or a walk of more than `walk_m`, moves it. While the head pitches
+// more than `steep_deg` up or down its yaw is ignored (kept), and the anchor's pitch is clamped to a comfortable range,
+// so looking down at the lap never tips the view frame down with it.
 struct Anchor {
-    double turn_deg = 15, walk_m = 0.2, tau = 0.15, recenter_deg = 5;
+    double turn_deg = 45, walk_m = 0.35, tau = 0.15, recenter_deg = 30, steep_deg = 45;
+    double pitch_min_deg = -25, pitch_max_deg = 20;
     bool placed = false, gliding = false;
     Vec3 pos;
     double yaw = 0, pitch = 0;
@@ -223,46 +229,50 @@ struct Anchor {
 
     static double yaw_of(Vec3 f) { return std::atan2(-f.x, -f.z); }
     static double pitch_of(Vec3 f) { return std::asin(std::max(-1.0, std::min(1.0, f.y))); }
-    // Degrees between where the head looks and where the anchor's -Z points.
-    double off_deg(const HeadPose& h) const {
+    // The horizontal part of the head's forward (1 level, 0 straight up/down); -1 for an unusable pose.
+    static double level(const HeadPose& h) {
         const double n = length(h.fwd);
-        if (!(n > 1e-9) || !finite(h.fwd)) return 0;
-        const double c = std::max(-1.0, std::min(1.0, dot(h.fwd, fwd()) / n));
-        return std::acos(c) / kDeg;
+        if (!(n > 1e-9) || !finite(h.fwd)) return -1;
+        return std::hypot(h.fwd.x, h.fwd.z) / n;
+    }
+    bool steep(const HeadPose& h) const { return level(h) < std::cos(steep_deg * kDeg); }
+    // Degrees the head's yaw is away from the anchor's; 0 while the head is steep (its yaw means nothing then).
+    double yaw_off_deg(const HeadPose& h) const {
+        if (steep(h)) return 0;
+        return std::fabs(wrap_pi(yaw_of(h.fwd) - yaw)) / kDeg;
     }
     void unplace() { placed = gliding = false; }
-    // A new take: glide back in front of the head if it is more than `recenter_deg` off.
+    // A new take: glide back in front of the head if its yaw is more than `recenter_deg` off.
     void recenter(const HeadPose& h) {
-        if (placed && off_deg(h) > recenter_deg) gliding = true;
+        if (placed && yaw_off_deg(h) > recenter_deg) gliding = true;
     }
-    // Looking nearly straight up or down leaves a noisy yaw (atan2 of a tiny horizontal part, jittery from ~3 to ~15
-    // degrees off vertical): keep the one we have while the horizontal part of the forward is under 0.3 (~72 degrees).
-    double target_yaw(const HeadPose& h) const {
-        const double n = length(h.fwd);
-        if (!(n > 1e-9) || !finite(h.fwd) || !(std::hypot(h.fwd.x, h.fwd.z) / n >= 0.3)) return yaw;
-        return yaw_of(h.fwd);
+    // The yaw to glide to: the head's, or the one we have while the head is steep.
+    double target_yaw(const HeadPose& h) const { return steep(h) ? yaw : yaw_of(h.fwd); }
+    double target_pitch(const HeadPose& h) const {
+        const double p = pitch_of(h.fwd * (1 / length(h.fwd)));
+        return std::max(pitch_min_deg * kDeg, std::min(pitch_max_deg * kDeg, p));
     }
     // `dt` seconds passed; the head is where `h` says. The speed depends on dt only (exp), not on how often we are called.
     void update(const HeadPose& h, double dt) {
-        const double n = length(h.fwd);
         if (!usable(h)) return;
-        const double ty = target_yaw(h), tp = pitch_of(h.fwd * (1 / n));
+        const double tp = target_pitch(h);
         if (!placed) {
             pos = h.pos;
-            yaw = ty;
+            yaw = level(h) >= 0.3 ? yaw_of(h.fwd) : 0.0;   // placed while looking nearly straight up/down: no yaw in that
             pitch = tp;
             placed = true;
             gliding = false;
             return;
         }
-        if (!gliding && (off_deg(h) > turn_deg || length(h.pos - pos) > walk_m)) gliding = true;
+        if (!gliding && (yaw_off_deg(h) > turn_deg || length(h.pos - pos) > walk_m)) gliding = true;
         if (!gliding) return;
+        const double ty = target_yaw(h);
         const double a = dt <= 0 ? 0 : 1 - std::exp(-dt / tau);
         yaw += wrap_pi(ty - yaw) * a;
         pitch += (tp - pitch) * a;
         pos = lerp(pos, h.pos, a);
         if (length(h.pos - pos) < 0.005 && std::fabs(wrap_pi(ty - yaw)) < 0.5 * kDeg && std::fabs(tp - pitch) < 0.5 * kDeg) {
-            pos = h.pos;   // there: settle, and stay still until the head moves a lot again
+            pos = h.pos;   // there: settle, and stay still until the head turns or walks a lot again
             yaw = ty;
             pitch = tp;
             gliding = false;

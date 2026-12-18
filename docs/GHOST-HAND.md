@@ -139,11 +139,14 @@ ghost <L|R> <glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz>
 ```
 stdout: `ghost <n> shapes` after loading, `error ghost ...` on a bad line.
 
-Anchor: placed at `ghost on`; it follows the head lazily, like the card: it glides (time constant 0.15 s) only when
-the head turns more than 15 deg away from it or moves more than 0.2 m. So a still head sees a world-steady ghost
-(no swimming), and a turned head gets it back. The head pose for the anchor is read in
-`TrackingUniverseRawAndUncalibrated`, the viewer's space (the card uses Standing; the two differ). The yaw is
-frozen while the head looks nearly straight up or down (level forward < 0.3), where yaw is unstable.
+Anchor: placed at `ghost on`, then it stays at that pose. It glides (time constant 0.15 s) only when the head's YAW
+turns more than 45 deg away from it or the head moves more than 0.35 m; `ghost-recenter` (a new take) glides it back
+when the yaw is more than 30 deg off. While the head pitches more than 45 deg up or down, its yaw is ignored (a tilted
+head looking down has an unstable yaw), and the anchor's pitch is clamped to -25..+20 deg, so looking down at the
+lap never tips the view frame. Before Dec 18 evening it followed any 15 deg of head motion: in Trolli's live check the
+hands swung along when he looked down at them, and around his hips with a small tilt. The card placer in the app uses
+the same rule (yaw only, 45/30 deg, frozen while steep). The head pose for the anchor is read in
+`TrackingUniverseRawAndUncalibrated`, the viewer's space (the card uses Standing; the two differ).
 
 Robustness (panel review, Dec 17): the head is cleared on `ghost on`/`off`, hand lines are ignored while off, the
 sender sleeps on a condition variable (no busy polling), lines with |pos| > 5 m, a non-unit quaternion or non-finite
@@ -186,6 +189,15 @@ if it still feels far: measure each person's reach from tracked hands while the 
 bottom corners the fingertips pointed outwards (straight up in 3D), which a seated arm with armrests can't do: "fingers
 up" for palm/back hands now leans towards the view's middle below its height (`fingers_up_at`, about 27 deg at the
 bottom corners, 0 at and above the middle, not for lap/hips/hanging).
+
+Live check standing (Trolli, Dec 18 evening): standing, the view's middle at -8 deg and 0.38 m put the hands at eye
+level, 0.48 m from the shoulder (~74 % of an arm): too far, stretching added only 9 cm, and the practice line "at chest
+height" (dot y 0.5) showed at eye height. A standing head looks level, so standing (`MAP["standing"]`) the middle goes
+down to -30 deg and in to 0.34 m (0.38 m from the shoulder, ~58 %; stretched adds 17 cm); the top and bottom edges
+stay where they were and the elevation between them is piecewise linear (`elevation()`). Sitting is unchanged. The
+live check projects the same goals, so its target moved too. Overhead "wider" did spread (x 0.14 -> 0.40 m); those
+hands are far outside the display, and turning the head to see them made the old anchor follow, so they never looked
+apart: fixed by the anchor rule above (not yet checked on the headset).
 
 ## Storyboard file (ghost.py storyboard -> ghost_storyboard)
 

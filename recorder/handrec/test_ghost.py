@@ -327,8 +327,9 @@ class EveryStep(unittest.TestCase):
                         if -0.05 <= y < 0.95:           # in the view: back to the dot's azimuth, elevation and size
                             az, el = az_el(palm)
                             self.assertAlmostEqual(az, (t[0] - 0.5) * gh.MAP["az_per_x"], places=4, msg=msg)
-                            self.assertAlmostEqual(el, gh.MAP["el_mid"] - (y - 0.5) * gh.MAP["el_per_y"], places=4, msg=msg)
-                            self.assertLessEqual(gh.norm(palm), 0.38 / (t[2] if len(t) > 2 else 1.0) + 1e-9, msg)
+                            self.assertAlmostEqual(el, gh.elevation(y, posture), places=4, msg=msg)
+                            d1 = 0.34 if posture == "standing" else 0.38
+                            self.assertLessEqual(gh.norm(palm), d1 / (t[2] if len(t) > 2 else 1.0) + 1e-9, msg)
                         shoulder = (0.18 if side == "right" else -0.18, -0.22, 0.08)
                         self.assertLessEqual(gh.dist(palm, shoulder), gh.REACH_M + 1e-9, msg)
 
@@ -1109,3 +1110,75 @@ class CrossCheck(unittest.TestCase):
         # the rotations differ only a little (fingers up at another distance): positions blend almost linearly
         want = [gh.add(gh.mul(p, 1 - k), gh.mul(q, k)) for p, q in zip(ja, jb)]
         self.assertLess(max(gh.dist(p, q) for p, q in zip(mid["R"], want)), 0.003)
+
+
+class StandingLiveCheck(unittest.TestCase):
+    """Trolli's live check standing (Dec 18): hands at eye level ~70 % of an arm out felt too far, stretching added
+    little, and "chest height" showed at eye height. Standing: the view's middle is in front of the chest and closer."""
+    SH = (0.18, -0.22, 0.08)
+
+    def palm(self, target, posture, side="right"):
+        return gh.palm_place(side, target, posture)[1]
+
+    def test_middle_is_chest_height_and_closer(self):
+        p = self.palm([0.67, 0.5], "standing")
+        self.assertLess(p[1], -0.12)                                   # well below the eyes (was -0.05)
+        self.assertGreater(p[1], -0.30)                                # not the belly
+        self.assertLess(gh.dist(p, self.SH), 0.42)                     # ~58 % of a 0.65 m arm (was 0.48)
+        self.assertGreater(gh.dist(p, self.SH), 0.30)                  # not cramped against the chest
+
+    def test_stretching_adds_a_real_distance(self):
+        bent, far = self.palm([0.67, 0.5], "standing"), self.palm([0.67, 0.5, 0.6], "standing")
+        self.assertGreater(gh.dist(far, self.SH) - gh.dist(bent, self.SH), 0.15)   # was 9 cm
+        self.assertLessEqual(gh.dist(far, self.SH), gh.REACH_M + 1e-9)
+
+    def test_edges_stay_and_elevation_is_continuous_and_monotonic(self):
+        for y in (-0.05, 0.0, 0.08, 0.92, 0.94):
+            self.assertAlmostEqual(gh.elevation(y, "standing"), gh.elevation(y, "sitting"), places=9)
+        ys = [i / 200 for i in range(-10, 190)]
+        els = [gh.elevation(y, "standing") for y in ys]
+        self.assertTrue(all(a > b for a, b in zip(els, els[1:])))              # lower y = higher, always
+        self.assertLess(max(abs(a - b) for a, b in zip(els, els[1:])), 1.0)    # no jumps (0.005 steps)
+
+    def test_sitting_is_unchanged(self):
+        p = self.palm([0.67, 0.5], "sitting")
+        self.assertAlmostEqual(gh.norm(p), 0.38, places=9)
+        self.assertAlmostEqual(math.degrees(math.atan2(p[1], math.hypot(p[0], p[2]))), -8.0, places=6)
+
+    def test_chest_height_line_standing_is_below_the_shoulders_reach_line(self):
+        """The practice line "Right hand in, at chest height" (dot y 0.5) and the "chest height" rule (y 0.72)."""
+        for y in (0.5, 0.72):
+            p = self.palm([0.67, y], "standing")
+            self.assertLess(p[1], -0.15, y)                               # chest, not eye level
+
+    def test_fingers_straight_up_at_the_standing_middle(self):
+        g = gh.goal_at("right", "open", "palm", [0.67, 0.5], "standing")
+        f = gh.fingers_dir(g.rot)
+        d = gh.unit(gh.palm_place("right", [0.67, 0.5], "standing")[1])
+        self.assertTrue(close(f, gh.perp(gh.UP, d), 1e-6))              # plain "up" (facing the eyes), no lean to a middle
+
+    def test_holds_standing_use_the_standing_middle(self):
+        g = gh.hold_goals("both_cover_left", "standing")["left"]
+        self.assertTrue(close(gh.world_joints(g, "left")[0], gh.hold_center("standing"), 1e-6))
+
+
+class PreviewWalk(unittest.TestCase):
+    """The app's preview walk (Dec 18): empty step, hand 1 in, hand 2 in, ..., pause, jump back to empty. An empty
+    targets dict hides both ghosts at once, and they come back without a glide (never from the last step to the first)."""
+
+    def test_empty_hides_at_once_and_comes_back_without_a_glide(self):
+        sent = []
+        g = gh.Ghost(sent.append)
+        g.on()
+        sh = next(x for x in rs.SHOTS if x["id"] == "stand_palms_1")
+        base = dict(shot=sh["id"], phase="ready", hands=sh["hands"], instruction=sh["text"], cues=[], staged=True)
+        g.update(dict(base, targets={"right": [0.67, 0.5]}))
+        g.update(dict(base, targets={"left": [0.33, 0.5], "right": [0.67, 0.5]}))
+        g.update(dict(base, targets={"left": [0.33, 0.08], "right": [0.67, 0.08]}))
+        n = len(sent)
+        g.update(dict(base, targets={}))                                     # the jump back to the empty step
+        self.assertEqual(sorted(sent[n:]), ["ghost L hide", "ghost R hide"])
+        n = len(sent)
+        g.update(dict(base, targets={"right": [0.67, 0.5]}))                # hand 1 in again: appears, no glide
+        self.assertEqual(len(sent) - n, 1)
+        self.assertTrue(sent[-1].startswith("ghost R 0 "), sent[-1])
