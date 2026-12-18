@@ -8,7 +8,8 @@ all use the English text. Only what a person sees or hears is translated, at the
 
 The tables are lang_<code>.json next to this file: English unit -> translation. A unit is a whole line, a sentence,
 or one "·"-separated piece. "#" stands for a number in the same order ("#1", "#2" when a language reorders them),
-"{}" for a name the person typed. "<key>|1" is the text for a count of 1 (German singular).
+"{}" for a name the person typed. "<key>|1" is the text for a count of 1 (German singular);
+with several numbers "<key>|n1" (n = not 1) names which of them is 1, and wins over "|1".
 Lines with nothing in the table are drawn in English and noted in MISSES (test_lang checks there are none).
 """
 import json
@@ -74,6 +75,9 @@ def _exact(s, t):
     nums = _NUM.findall(s)
     if nums:
         key = _NUM.sub("#", s)
+        shape = key + "|" + "".join("1" if n == "1" else "n" for n in nums)   # "|n1": only the 2nd number is 1
+        if len(nums) > 1 and shape in t:        # ("3 Posen in 1 Gruppe", Trolli's done screen, Dec 18)
+            return _fill(t[shape], nums)
         if "1" in nums and key + "|1" in t:     # "1 Sitzung", not "1 Sitzungen": "<key>|1" is the singular
             return _fill(t[key + "|1"], nums)
         if key in t:
