@@ -14,3 +14,9 @@ venv/
 recorder/voice/
 recorder/handrec/panel/build/
 recorder/handrec/assets/
+gaze/gazedot/build/
+touch/touchd/build/
+gaze/trolli-tools/build/
+gaze/gazehit/build/
+gaze/dist/
+touch/touchcal/build/
