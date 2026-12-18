@@ -1,5 +1,6 @@
 """handcheck.py: the app's half of the live hand check (ghost goal vs finder boxes, 2D) and the top-camera inset."""
-import json, os, shutil, sys, tempfile, time, unittest
+import json
+import math, os, shutil, sys, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -138,18 +139,66 @@ class Check(unittest.TestCase):
             p1 = (p0[0], p0[1] + 0.1, p0[2])
             a, b = gh.project_point(p0, self.hc.calib, cam, inside=False), gh.project_point(p1, self.hc.calib, cam, inside=False)
             w, h = c["width"], c["height"]
-            ta = hck.turn_point(a[0], a[1], w, h, ang, 1.0, w, h)
-            tb = hck.turn_point(b[0], b[1], w, h, ang, 1.0, w, h)
+            turn = hck.Turn(w, h, ang, w, h)
+            ta, tb = turn.point(*a), turn.point(*b)
             self.assertLess(tb[1], ta[1], cam)                        # higher up = higher in the picture
             self.assertLess(abs(tb[0] - ta[0]), abs(tb[1] - ta[1]), cam)
 
     def test_turn_table_matches_turn_point(self):
         w, h, tw, th, ang = 40, 30, 50, 40, 0.7
-        idx, k = hck.turn_table(w, h, ang, tw, th)
-        u, v = hck.turn_point(10, 12, w, h, ang, k, tw, th)
-        got = idx[int(round(v)) * tw + int(round(u))]
+        turn = hck.Turn(w, h, ang, tw, th)
+        u, v = turn.point(10, 12)
+        got = turn.table[int(round(v)) * tw + int(round(u))]
         self.assertLessEqual(abs(got % w - 10) + abs(got // w - 12), 2)    # the same pixel, give or take rounding
-        self.assertEqual(idx[0], w * h)                               # a corner: outside the picture
+        self.assertEqual(turn.table[0], w * h)                        # a corner: outside the picture
+
+    def test_turned_picture_fits_whole(self):
+        """Dec 18: fingers over the head were cut off; every corner of the turned picture stays in the tile."""
+        for ang in (0.0, 0.7, -1.47, 1.41, 2.16, math.pi):
+            turn = hck.Turn(320, 240, ang, 530, 400)
+            for x, y in ((0, 0), (319, 0), (0, 239), (319, 239)):
+                u, v = turn.point(x, y)
+                self.assertTrue(-1 <= u <= 530 and -1 <= v <= 400, (ang, x, y, u, v))
+
+    def test_dropped_pixels_are_left_out_and_the_rest_fills_the_tile(self):
+        w, h = 40, 30
+        drop = bytes(1 if y < 20 else 0 for y in range(h) for x in range(w))     # keep only the bottom third
+        turn = hck.Turn(w, h, 0.0, 80, 24, drop)
+        kept = [i for i in turn.table if i < w * h]
+        self.assertTrue(kept and all(i // w >= 20 for i in kept))
+        self.assertGreater(len(kept), 80 * 24 * 0.8)                  # cut to the bottom: it fills the tile (whole: ~13%)
+        u, v = turn.point(20, 25)
+        self.assertTrue(0 <= u < 80 and 0 <= v < 24)
+
+    def test_window_keeps_only_what_lies_past_the_view(self):
+        checked = 0
+        for cam, where in (("slam_left", "below"), ("slam_right", "below"), ("upper_left", "above"),
+                           ("upper_right", "above")):
+            c = self.hc.calib[cam]
+            R, t = c["head_from_camera"]
+            w, h = 80, 60
+            half = 30.0             # the fake calibration's cameras look less far out than the Frame's
+            m = hck.seen_part(c, w, h, where, half=half, step=1)
+            pts = [((0.0, 0.0, -2.0), 1)]                                  # straight ahead: seen in the display
+            for ax, ay in ((0.0, 0.0), (0.3, 0.0), (-0.3, 0.0), (0.0, 1.0), (0.0, -1.0), (0.0, 2.0), (0.0, -2.0)):
+                d = tuple(R[i][2] + ax * R[i][0] + ay * R[i][1] for i in range(3))
+                el = math.degrees(math.asin(d[1] / math.sqrt(sum(x * x for x in d))))
+                past = el < -half - 2 if where == "below" else el > half + 2
+                inside = abs(el) < half - 2
+                if past or inside:
+                    pts.append((tuple(t[i] + d[i] for i in range(3)), 0 if past else 1))
+            for p, want in pts:
+                uv = gh.project_point(p, self.hc.calib, cam)
+                if uv is None:
+                    continue
+                x, y = int(uv[0] * w / c["width"]), int(uv[1] * h / c["height"])
+                self.assertEqual(m[y * w + x], want, (cam, p))
+                checked += want == 0
+        self.assertGreater(checked, 3)                                # kept points were really looked at
+        for c in self.hc.calib.values():
+            u, v = gh.kb4_project(c["kb"], hck.kb4_unproject(c["kb"], 400.0, 300.0))
+            self.assertAlmostEqual(u, 400.0, 3)
+            self.assertAlmostEqual(v, 300.0, 3)
 
 class InTheApp(unittest.TestCase):
     """App.live_tick: seen.json -> green dot state, the ghost's "ok" verb on a change, never an error into the run."""

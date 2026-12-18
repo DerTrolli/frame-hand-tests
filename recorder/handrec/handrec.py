@@ -1353,8 +1353,8 @@ class App:
     CAMS_TILE = (530, 400)
 
     def draw_cams(self, views, ok):
-        """Both cameras side by side, each turned so the wearer's up is up (for the lower ones: the top is in front
-        of you), with a dot where each hand goes (green ring once it is there) and, below the view, the hands the
+        """Both cameras side by side, each turned so the wearer's up is up and cut to what the display does not
+        show, with a dot where each hand goes (green ring once it is there) and, below the view, the hands the
         finder sees (white frame = counted)."""
         cv = Canvas(self.CAMS_W, self.CAMS_H, theme.BG)
         f = self.a.font("dim")
@@ -1366,12 +1366,21 @@ class App:
         for tile in views["tiles"]:
             left = tile["cam"].endswith("left")
             x0, y0 = (20 if left else self.CAMS_W - 20 - tw), 110
-            key = (tile["cam"], tile["w"], tile["h"], round(tile["angle"], 3))
-            if key not in cache:
-                cache[key] = handcheck.turn_table(tile["w"], tile["h"], tile["angle"], tw, th)
-            idx, k = cache[key]
+            key = (tile["cam"], tile["w"], tile["h"], round(tile["angle"], 3), views["where"], "calib" in tile)
+            if key not in cache:    # only what the display does not show (Trolli's pick, Dec 18), fitted whole
+                drop = (handcheck.seen_part(tile["calib"], tile["w"], tile["h"], views["where"])
+                        if tile.get("calib") else None)
+                cache[key] = handcheck.Turn(tile["w"], tile["h"], tile["angle"], tw, th, drop)
+            turn = cache[key]
+            idx = turn.table
             src = bytes(tile["grey"][:tile["w"] * tile["h"]]) + b"\x00"
             g = bytes(map(src.__getitem__, idx))
+            if not hasattr(turn, "sample"):   # every 16th tile pixel that shows the camera: for the brightness
+                turn.sample = [j for j in range(0, len(idx), 16) if idx[j] < tile["w"] * tile["h"]]
+            if turn.sample:     # brighten what is shown (the picture was brightened whole; the cut part is often dark)
+                vals = sorted(g[j] for j in turn.sample)
+                top = max(vals[int(len(vals) * 0.98) - 1 if len(vals) > 1 else 0], 150)   # at most 1.7x: noise
+                g = g.translate(bytes(min(255, v * 255 // top) for v in range(256)))
             rgb = bytearray(tw * th * 3)
             rgb[0::3], rgb[1::3], rgb[2::3] = g, g, g
             img = Image.__new__(Image)
@@ -1380,7 +1389,7 @@ class App:
             cv.text(self.a.font("pic"), x0 + tw // 2, y0 - 36, "Left camera" if left else "Right camera", anchor="c")
 
             def at(px, py):
-                u, v = handcheck.turn_point(px, py, tile["w"], tile["h"], tile["angle"], k, tw, th)
+                u, v = turn.point(px, py)
                 return x0 + int(u), y0 + int(v)
             for b in tile.get("boxes") or ():
                 pts = [at(b[0], b[1]), at(b[2], b[1]), at(b[2], b[3]), at(b[0], b[3])]

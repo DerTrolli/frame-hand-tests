@@ -226,7 +226,7 @@ class HandCheck:
             boxes = []
             for b in (seen.get(cam) or {}).get("boxes") or ():
                 boxes.append((b[0] * kx, b[1] * ky, b[2] * kx, b[3] * ky, bool(int(b[6]) & 1)))
-            tiles.append(dict(cam=cam, w=w, h=h, grey=g, angle=self.up_angle(cam), dots=dots, boxes=boxes))
+            tiles.append(dict(cam=cam, w=w, h=h, grey=g, angle=self.up_angle(cam), dots=dots, boxes=boxes, calib=calib[cam]))
         for side, (_, i, pt) in edge.items():   # a hand no camera sees inside: on the nearest picture's edge (Dec 18
             if not any(side in t["dots"] for t in tiles):   # preview: the other hand's dot pinned to the edge read as
                 tiles[i]["dots"][side] = pt                  # "the left camera wants both hands")
@@ -250,26 +250,87 @@ class HandCheck:
         return ang
 
 
-def turn_table(w, h, angle, tw, th):
-    """(index table, scale): for a tw x th picture showing a w x h one turned by angle about its centre; index w * h
-    means "outside" (black). Built once per camera and size."""
-    c, s_ = math.cos(angle), math.sin(angle)
-    k = min(tw / w, th / h)     # as large as unturned: a turned picture loses its corners (the fish-eye's dark rim)
-    out = []
-    cx, cy, ox, oy = (w - 1) / 2.0, (h - 1) / 2.0, (tw - 1) / 2.0, (th - 1) / 2.0
-    n = w * h
-    for y in range(th):
-        dy = (y - oy) / k
-        for x in range(tw):
-            dx = (x - ox) / k
-            sx = int(round(cx + c * dx + s_ * dy))       # inverse turn
-            sy = int(round(cy - s_ * dx + c * dy))
-            out.append(sy * w + sx if 0 <= sx < w and 0 <= sy < h else n)
-    return out, k
+# The display's view, half-angles in degrees from straight ahead (Valve: "110 x 110", Nov 2025 reveal; stated, not
+# measured). The camera window shows only what lies past the view's bottom (or top) edge (Trolli, Dec 18: "cut out
+# the areas that are seen completely and only display the areas that are unseen").
+VIEW_HALF_DEG = (55.0, 55.0)
 
 
-def turn_point(x, y, w, h, angle, k, tw, th):
-    """Where a point of the w x h picture lands in the turned tw x th one."""
-    c, s_ = math.cos(angle), math.sin(angle)
-    dx, dy = x - (w - 1) / 2.0, y - (h - 1) / 2.0
-    return (tw - 1) / 2.0 + k * (c * dx - s_ * dy), (th - 1) / 2.0 + k * (s_ * dx + c * dy)
+def kb4_unproject(kb, u, v):
+    """Unit ray (camera frame) of pixel (u, v): the inverse of ghost.kb4_project (Newton on the KB4 polynomial)."""
+    fx, fy, cx, cy, k1, k2, k3, k4 = kb
+    mx, my = (u - cx) / fx, (v - cy) / fy
+    d = math.hypot(mx, my)
+    if d < 1e-9:
+        return 0.0, 0.0, 1.0
+    th = d
+    for _ in range(12):
+        t2 = th * th
+        f = th * (1 + t2 * (k1 + t2 * (k2 + t2 * (k3 + t2 * k4)))) - d
+        df = 1 + t2 * (3 * k1 + t2 * (5 * k2 + t2 * (7 * k3 + t2 * 9 * k4)))
+        th -= f / df
+        th = min(max(th, 0.0), 1.75)
+    s = math.sin(th)
+    return s * mx / d, s * my / d, math.cos(th)
+
+
+def seen_part(cam, w, h, where, half=VIEW_HALF_DEG[1], step=4):
+    """bytes, 1 per pixel of a w x h copy of camera `cam` (calibration dict): 1 = leave it out of the camera window,
+    because it is not past the display's bottom edge (where="below") or top edge ("above"). Trolli, Dec 18: the
+    lower cameras only need the part below the view; sideways and the ceiling only distract. Worked out every `step`
+    pixels (the border is a smooth curve: ~15 ms on a PC); built once per camera, size and side."""
+    R = cam["head_from_camera"][0]
+    W, H = cam["width"], cam["height"]
+    edge = math.sin(math.radians(half))
+    out = bytearray(b"\x01" * (w * h))
+    for y0 in range(0, h, step):
+        for x0 in range(0, w, step):
+            x, y = min(x0 + step / 2.0, w), min(y0 + step / 2.0, h)
+            p = kb4_unproject(cam["kb"], x * W / w - 0.5, y * H / h - 0.5)
+            up = R[1][0] * p[0] + R[1][1] * p[1] + R[1][2] * p[2]           # sine of the ray's elevation (head y up)
+            if (up < -edge) if where == "below" else (up > edge):
+                x1 = min(x0 + step, w)
+                for yy in range(y0, min(y0 + step, h)):
+                    out[yy * w + x0:yy * w + x1] = bytes(x1 - x0)
+    return bytes(out)
+
+
+class Turn:
+    """A w x h picture turned by `angle` (radians, x towards y) about its centre and scaled to fit a tw x th tile
+    whole: nothing the camera sees is cut (Dec 18: fingers over the head were cut off when the turned picture was
+    scaled like the unturned one). With `drop` (1 per pixel), those pixels are left out and the rest is fitted:
+    the cropped window shows only what the display does not.
+    .table: tile pixel -> source index, w * h = outside (black); .point(x, y) -> tile position."""
+
+    def __init__(self, w, h, angle, tw, th, drop=None):
+        self.w, self.h, self.tw, self.th = w, h, tw, th
+        self.c, self.s = math.cos(angle), math.sin(angle)
+        self.cx, self.cy = (w - 1) / 2.0, (h - 1) / 2.0
+        if drop is None:
+            pts = ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1))
+        else:
+            pts = [(i % w, i // w) for i in range(w * h) if not drop[i]] or [(self.cx, self.cy)]
+        rx = [self._rot(x, y)[0] for x, y in pts]
+        ry = [self._rot(x, y)[1] for x, y in pts]
+        bw, bh = max(rx) - min(rx) + 1.0, max(ry) - min(ry) + 1.0
+        self.k = min(tw / bw, th / bh)
+        self.mx, self.my = (max(rx) + min(rx)) / 2.0, (max(ry) + min(ry)) / 2.0
+        ox, oy, n, c, s_ = (tw - 1) / 2.0, (th - 1) / 2.0, w * h, self.c, self.s
+        t = []
+        for y in range(th):
+            dy = (y - oy) / self.k + self.my
+            for x in range(tw):
+                dx = (x - ox) / self.k + self.mx
+                sx = int(round(self.cx + c * dx + s_ * dy))       # inverse turn
+                sy = int(round(self.cy - s_ * dx + c * dy))
+                i = sy * w + sx if 0 <= sx < w and 0 <= sy < h else n
+                t.append(n if i < n and drop is not None and drop[i] else i)
+        self.table = t
+
+    def _rot(self, x, y):
+        dx, dy = x - self.cx, y - self.cy
+        return self.c * dx - self.s * dy, self.s * dx + self.c * dy
+
+    def point(self, x, y):
+        rx, ry = self._rot(x, y)
+        return (self.tw - 1) / 2.0 + self.k * (rx - self.mx), (self.th - 1) / 2.0 + self.k * (ry - self.my)
