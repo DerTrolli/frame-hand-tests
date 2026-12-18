@@ -168,6 +168,10 @@ is not running and the card's dots are the guide). Without the patch the guide s
 (solid gray on Trolli's headset), and with `hand_model = glove` it would be wrong (zero bones): the panel only
 sends when the installed viewer has the patch or the look is ghost/solid (`ghost.viewer_ok()`).
 
+Tracked hands win (Dec 18): the viewer keeps guide packets in their own slot per side and draws the tracked hand
+while it is live, else the guide (no flicker when tracking is on, e.g. the demo). `ghost-demo` also stops the tracker
+for its 30 s (app thread).
+
 ## Storyboard file (ghost.py storyboard -> ghost_storyboard)
 
 ```
