@@ -74,3 +74,35 @@ Bad side numbers on ONE camera only mean a picture-orientation mix-up, not a bad
 - Don't use `install_patched.sh` while this build is in: roll back here first.
 - Send the B and C output and `~/.local/share/frame-hand-tracking/trolli-finder/searches-*.jsonl` (no pictures in
   it: boxes and scores only) to the finder thread.
+
+## E. Assist test (after the shadow test; build with the gate, Dec 18 evening; announced, ~4 min)
+
+Needs the newer tracker (assist gate + `tries` in the log): PC `gh run download <run id> -R DerTrolli/frame-hand-tests
+-n fht-trackerd-patched -D art` from the latest green "Build patched tracker" run on branch
+`claude/project-thread-r50ksl` (keep art/finder.onnx + art/finder.json from A2), copy finder.sh + shadow_report.py
+again, `scp -r ~/finder-live frame:`. Frame unworn and awake:
+`bash ~/finder-live/finder.sh install ~/finder-live/art --allow assist` (one ~5 s tracker restart, keeps the stock
+backup). Pass as in B1. With no window open nothing changes.
+
+Assist is real: inside its window SteamVR gets the hands it finds. Every window closes by itself.
+Say first: "Finder test with real effect this time, 5 short steps. Each step: bring the hand up, hold it a moment, put it
+behind your back, and repeat until I say stop. Tell me how quickly the hand shows up." Then, per step: say the line,
+wait for "ready", run the command; it closes itself.
+
+| Step | Say to Trolli | Command |
+|---|---|---|
+| left_watch | "Left hand only: up in front of you, hold, then behind your back, again and again. Right hand stays behind your back." | `bash ~/finder-live/finder.sh step left_watch 30` |
+| left_assist | "Same again, left hand only. This time the new finder helps." | `bash ~/finder-live/finder.sh step left_assist 30 assist` |
+| right_watch | "Now the right hand only, same up and down. Left hand behind your back." | `... step right_watch 30` |
+| right_assist | "Right hand again, the new finder helps." | `... step right_assist 30 assist` |
+| both_assist | "Both hands: up, cross them, apart, down behind your back, a few times, slowly." | `... step both_assist 60 assist` |
+
+Then `bash ~/finder-live/finder.sh report` and copy the searches-*.jsonl to the finder thread. Ask Trolli after
+left_assist and right_assist: "Did the hand show up faster than in the step before? Was it ever the wrong hand?"
+
+Read: in left_assist, "ours finds tried: N became hands" > 0 means assist found the left hand MediaPipe missed. If our
+left-hand finds are all "refused by the landmark check" (presence median under 0.5), assist can't help through that
+check: next is the check itself (crop size from our box, `mediapipe_min_presence`), not the finder. "skipped
+(refused there moments ago)" counts mean the false-spot memory is blocking retries.
+Undo: `finder.sh allow shadow` (assist off, one tracker restart) or `finder.sh rollback`.
+

@@ -70,6 +70,18 @@ class Report(unittest.TestCase):
         self.assertIn("false alarms 0", text)
         self.assertNotIn("wave (shadow, 0 s): 1 searches (slam_left 1), ours 30.0 ms median / 30 max\n  ours:      1 right, 0 left boxes, in 100% of searches   right", text)
 
+    def test_gate_and_tries(self):
+        # Dec 18 evening log format: box flags (7th value) and the finds the search tried.
+        rows = [dict(t=1.0, mode="assist", step="left", cam="slam_left", ms=12, palms=[], hands=[],
+                     ours=[[10, 10, 50, 50, 0.9, 0.1, 1], [60, 60, 90, 90, 0.5, 0.1, 0], [0, 0, 9, 9, 0.5, 0.9, 3]],
+                     tries=[[30, 30, 60, 0, 0.12, 0], [30, 30, 60, 0, -1, -1], [30, 30, 60, 1, 0.31, 0], [30, 30, 60, 1, 0.8, 1]])]
+        text = sr.report(sr.summarise(rows))
+        self.assertIn("pass the assist gate (seen twice, not still): 1 of 3", text)
+        self.assertIn("palm finds tried: 0 became hands, 1 refused by the landmark check, refused presence median 0.12, 1 skipped", text)
+        self.assertIn("ours finds tried: 1 became hands, 1 refused by the landmark check, refused presence median 0.31, 0 skipped", text)
+        # Older lines (6 values, no tries) still report, without these lines.
+        self.assertNotIn("assist gate", sr.report(sr.summarise(self.rows())))
+
     def test_load_skips_bad_lines_and_since(self):
         with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as f:
             for r in self.rows():

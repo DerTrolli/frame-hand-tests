@@ -45,9 +45,25 @@ the shadow log's "crop/box" number). In Meta's direct mode (not used on this Fra
   the Frame's unmirrored cameras (mp_hands.h). In the UmeTrack backend the side is fixed when the track starts, so an
   assist side holds. The shadow "same side" figure must confirm this before assist is used.
 
+## Shadow test on the headset (Dec 18, 18:57-19:04 CET)
+
+Full numbers: /mnt/project-files/hand-tests/finder-live/SHADOW-TEST-DEC18.md (project files; log
+finder-live-searches-20261218.jsonl). One lamp, Trolli facing a different way than usual.
+- Left hand only, 18 s: MediaPipe confirmed **no** hand; its palm detector fired near the hand 15 times and the
+  landmark check refused all. Ours boxed it in 90% of searches, side left 96%.
+- Right hand only: ours 94%, side 100%; MediaPipe 7 hands, first after 3.1 s, side right 6 of 7.
+- None: 1 false box of ours (score 0.419), 0 of MediaPipe's.
+- 60 s of overlap/crossing/hiding: 11 side disagreements; 8 are MediaPipe's own side score swinging (0.05-0.80) on a
+  hand it already followed while ours stayed 0.98-1.00; 3 are fast overlaps where ours flipped for one search.
+- Speed 11.4-11.7 ms median per search (max 48.6). Searches run only while a hand is missing: ~8/s with none (cameras
+  alternate), ~3/s with one, none with both held. So ours costs ~11-14% of one core while hunting and nothing otherwise.
+- Consequence: assist's extra finds still need the same landmark check, so it may not fix the left hand on its own.
+  From this build the log also records every find the search tried (`tries`: source, presence, became a hand /
+  refused / skipped because the spot was refused moments ago) so the assist test shows why a hand is refused.
+
 ## Open
 
-- Before assist is used: the hand-finder thread asks that a box must persist over a few looks before it acts (r3_all at 0.4 had 10/321 false alarms on unseen empty guest pictures, all 10 one static pale object at the left rim of a single guest take, 0 on the other 311). Plan: an assist-only extra find needs our box in 2 consecutive searches of that camera (centres within half a box), on top of MediaPipe's landmark check. Second rule (hand-finder thread, Dec 18): ignore a box that stays within 2 px for more than 5 s (a still object, not a hand). Shadow is not affected; the shadow log can measure both rules first. Fallback knob: threshold 0.5 in finder.json.
+- Before assist is used: the hand-finder thread asks that a box must persist over a few looks before it acts (r3_all at 0.4 had 10/321 false alarms on unseen empty guest pictures, all 10 one static pale object at the left rim of a single guest take, 0 on the other 311). DONE Dec 18 evening (finder_core.h `Gate`, settings `trolli_finder_need_seen` / `_still_px` / `_still_s`): an assist-only extra find needs our box in that camera's previous search too (centres within half a box, at most 1.5 s apart) and is skipped while it sits within 2 px of where it first showed for more than 5 s (hand-finder thread's still-object rule). Shadow logs the flags (7th value of each box) but changes nothing. On the Dec 18 shadow log the gate keeps 144 of 175 left-hand boxes and 34 of 52 right-hand boxes (the first box of each appearance waits one search) and drops the one false box of the "none" step. Fallback knob: threshold 0.5 in finder.json.
 
 - Speed on the Frame (`finder.sh bench` times cpu0, cpu4, cpu7; cpu0-1 are the slow Cortex-A520s per UmeFrame's cpu_place.h, which of 2-7 are A720 or X4 is not checked: `lscpu -e` in the runbook). PC core: ~4-5 ms.
 - Whether the side convention holds live (1 = right in training labels; slam pictures are raw, unmirrored in both).

@@ -52,7 +52,8 @@ new hands".
 - Replay of UmeTrack's sample (one hand): within run-to-run noise (all 67.5-70.1% vs 68.8% before); the new rules
   never fired. UmeFrame's tests pass.
 
-Not yet run on a Frame.
+First headset shadow test Dec 18 (docs/FINDER-LIVE.md): ours found the left hand MediaPipe never confirmed, 11.5 ms
+per search.
 
 ## 0003: left/right test off by default
 
@@ -86,7 +87,8 @@ The gesture itself, its angle (35 deg), openness and hold time are unchanged.
   margin and doesn't block genuine turns.
 - Cost: a little more deliberate: turn the palm, then pinch about a third of a second later.
 
-Not yet run on a Frame.
+First headset shadow test Dec 18 (docs/FINDER-LIVE.md): ours found the left hand MediaPipe never confirmed, 11.5 ms
+per search.
 
 ## 0005: both hands in one picture where they meet (hand model view)
 
@@ -200,7 +202,8 @@ away, and bent fingertips seen from the palm side let nails peek out at the rim.
   are hidden while a game is running (only drawn with the dashboard open or no game), `always` shows them in games,
   `dashboard` only on the dashboard. `hand_model = off` shows none.
 
-Not yet run on a Frame.
+First headset shadow test Dec 18 (docs/FINDER-LIVE.md): ours found the left hand MediaPipe never confirmed, 11.5 ms
+per search.
 
 ## 0007: Trolli hand finder next to the palm detector
 
@@ -213,11 +216,14 @@ new hands are found; following a hand (UmeTrack, every frame) is untouched. Code
 **Switch.** `trolli_finder = off | shadow | assist` (read at start, default off: not even loaded). It only ever runs
 while the window file (`/run/user/<uid>/fht-trolli-finder`: `<shadow|assist> <until unix s> [step]`, at most 120 s
 ahead) is open, so every test closes by itself with no restart. shadow only logs; assist sets the side of new hands
-from its sure left/right and tries its own boxes as new hands (MediaPipe's landmark model still confirms them).
+from its sure left/right and tries its own boxes as new hands (MediaPipe's landmark model still confirms them), but
+only a box the camera's previous search also had and that isn't a still spot (2 px for 5 s: a pale object, not a hand).
+The search log also lists every find tried and the landmark model's answer.
 Tools: `finder/finder.sh` (install, bench, step, report, rollback on the Frame), `fht_finder_bench` (timing).
 
 **Evidence (offline).** Picture squeeze identical to OpenCV INTER_AREA (0 of 147,456 pixels differ, 1056x1024 and
 640x480 to 384); the round-1 model gives the same output in the C++ and in Python ONNX Runtime (max difference 0);
 decode matches finder.decode; a full tracker replay (bench/fht_replay, MediaPipe backend, made-up pictures) gives
 byte-identical hand output with off, shadow and assist; UmeFrame's tests pass; CI builds and runs it all on arm64.
-Not yet run on a Frame.
+First headset shadow test Dec 18 (docs/FINDER-LIVE.md): ours found the left hand MediaPipe never confirmed, 11.5 ms
+per search.

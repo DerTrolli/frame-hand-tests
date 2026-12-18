@@ -46,7 +46,8 @@ def summarise(rows):
         s = steps.setdefault(key, dict(runs=0, ms=[], cams={}, ours={"right": 0, "left": 0},
                                                                     mp={"right": 0, "left": 0}, both_saw=0, same=0, hands=0,
                                                                     ours_runs=0, mode=set(), t0=r["t"], t1=r["t"],
-                                       added=0, assisted=0))
+                                       added=0, assisted=0, gate_ok=0, gated=0,
+                                       tries={"palm": [0, 0, 0, []], "ours": [0, 0, 0, []]}))
         s["runs"] += 1
         s["ms"].append(r.get("ms", 0))
         s["cams"][r.get("cam", "?")] = s["cams"].get(r.get("cam", "?"), 0) + 1
@@ -56,6 +57,14 @@ def summarise(rows):
         s["ours_runs"] += bool(ours)
         for b in ours:
             s["ours"][side(b[5])] += 1
+            if len(b) > 6:  # gate flags (logged from Dec 18 evening): 1 seen in the camera's last search, 2 still spot
+                s["gated"] += 1
+                s["gate_ok"] += (b[6] & 1) == 1 and not (b[6] & 2)
+        for tr in r.get("tries", []):  # [cx, cy, size, ours, presence, result 1 ok / 0 refused / -1 skipped]
+            t = s["tries"]["ours" if tr[3] else "palm"]
+            t[{1: 0, 0: 1, -1: 2}.get(tr[5], 1)] += 1
+            if tr[5] == 0:
+                t[3].append(tr[4])
         for h in r.get("hands", []):
             if h.get("from_ours"):  # assist: a hand only ours found is not a MediaPipe hand
                 s["added"] += 1
@@ -99,6 +108,14 @@ def report(steps):
         out.append(f"  MediaPipe: {s['mp']['right']} right, {s['mp']['left']} left hands"
                    f"   {verdict(name, s['mp'])}")
         out.append(f"  both on the same hand: {s['both_saw']} of {s['hands']} MediaPipe hands, same side {s['same']} of {s['both_saw']}")
+        if s["gated"]:
+            out.append(f"  ours that would pass the assist gate (seen twice, not still): {s['gate_ok']} of {s['gated']}")
+        for src, (ok, refused, skipped, pres) in s["tries"].items():
+            if ok or refused or skipped:
+                pres = sorted(pres)
+                mid = f", refused presence median {pres[len(pres) // 2]:.2f}" if pres else ""
+                out.append(f"  {src} finds tried: {ok} became hands, {refused} refused by the landmark check{mid}, "
+                           f"{skipped} skipped (refused there moments ago)")
         if s["added"] or s["assisted"]:
             out.append(f"  assist: side set on {s['assisted']} hands, {s['added']} hands found only by ours")
     return "\n".join(out)

@@ -1,4 +1,4 @@
-From 5e8e1d18849a9b6585cee382fd583b4ef3fe126c Mon Sep 17 00:00:00 2001
+From 9dc2d6cb67bd15ecea1de5577a39d940c7a3990f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 20:21:08 +0000
 Subject: [PATCH] 0007: Trolli hand finder next to the palm detector
@@ -6,16 +6,16 @@ Subject: [PATCH] 0007: Trolli hand finder next to the palm detector
 
 ---
  CMakeLists.txt                               |  16 +-
- config/handtracking.example.conf             |  20 ++
- src/backends/finder/finder_core.h            | 184 ++++++++++++
- src/backends/finder/trolli_finder.cpp        | 293 +++++++++++++++++++
- src/backends/finder/trolli_finder.h          | 115 ++++++++
- src/backends/mediapipe/mediapipe_backend.cpp | 114 +++++++-
+ config/handtracking.example.conf             |  25 ++
+ src/backends/finder/finder_core.h            | 235 ++++++++++++++
+ src/backends/finder/trolli_finder.cpp        | 303 +++++++++++++++++++
+ src/backends/finder/trolli_finder.h          | 132 ++++++++
+ src/backends/mediapipe/mediapipe_backend.cpp | 130 +++++++-
  src/backends/umetrack/umetrack_backend.cpp   |   2 +
- tests/test_finder.cpp                        | 169 +++++++++++
+ tests/test_finder.cpp                        | 212 +++++++++++++
  tests/test_finder_model.cpp                  | 160 ++++++++++
- tools/fht_finder_bench.cpp                   | 149 ++++++++++
- 10 files changed, 1219 insertions(+), 3 deletions(-)
+ tools/fht_finder_bench.cpp                   | 149 +++++++++
+ 10 files changed, 1359 insertions(+), 5 deletions(-)
  create mode 100644 src/backends/finder/finder_core.h
  create mode 100644 src/backends/finder/trolli_finder.cpp
  create mode 100644 src/backends/finder/trolli_finder.h
@@ -65,10 +65,10 @@ index a838e01..6838c13 100644
    if(Python3_Interpreter_FOUND)
      add_test(NAME conf_merge COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_conf_merge.py)
 diff --git a/config/handtracking.example.conf b/config/handtracking.example.conf
-index 13ecfa6..d233d54 100644
+index 13ecfa6..2e5c723 100644
 --- a/config/handtracking.example.conf
 +++ b/config/handtracking.example.conf
-@@ -109,6 +109,26 @@ pc_driver_port = 27870
+@@ -109,6 +109,31 @@ pc_driver_port = 27870
  # head. Steadier over Steam Link on head turns.
  send_room_space = true
  
@@ -91,16 +91,21 @@ index 13ecfa6..d233d54 100644
 +#trolli_finder_window_max_s = 120
 +# One JSON line per search while a window is open ("" = none)
 +#trolli_finder_log = ~/.local/share/frame-hand-tracking/trolli-finder
++# Assist only tries a box as a new hand if that camera's previous search had it too (1 = on) and it isn't a spot
++# that has stayed within still_px for more than still_s seconds (a still object, not a hand).
++#trolli_finder_need_seen = 1
++#trolli_finder_still_px = 2
++#trolli_finder_still_s = 5
 +
  # --- Finding hands (MediaPipe and Meta's hand detector) ------------------------------------------------------------
  # How new hands are found: auto = the backend's own way (meta: Meta's detector, its finds going straight to Meta's
  # model as in Meta's runtime; umetrack: MediaPipe's palm detector, checked by MediaPipe's landmark model). palm =
 diff --git a/src/backends/finder/finder_core.h b/src/backends/finder/finder_core.h
 new file mode 100644
-index 0000000..2340a3a
+index 0000000..2d6af09
 --- /dev/null
 +++ b/src/backends/finder/finder_core.h
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,235 @@
 +// Trolli hand finder, the parts without ONNX Runtime (so they build and are tested everywhere): the picture going in
 +// and the boxes coming out. The network is frame-hand-tests train/finder.py: a small CenterNet-style net trained on the
 +// Frame's own lower cameras (grey, the whole picture squeezed to S x S, S = 384 so far). Output: 6 x S/8 x S/8 =
@@ -284,13 +289,64 @@ index 0000000..2340a3a
 +    return res;
 +}
 +
++// Assist safety for boxes that would become new hands (per camera, one call per search of that camera):
++//   seen: the box also showed in this camera's previous search (centres closer than half the box's long side, that
++//         search at most max_gap_s ago), so one-off flashes never start a hand;
++//   still: the box has stayed within still_px of where it first showed for more than still_s, which a real hand
++//         almost never does (a pale object at the rim did, Dec 18 false-alarm check).
++enum GateFlag : uint8_t { kSeen = 1, kStill = 2 };
++struct Gate {
++    double max_gap_s = 1.5, still_px = 2, still_s = 5;
++    struct Spot {
++        float x, y;
++        double since, last;
++    };
++    std::vector<Box> prev;
++    double prev_t = -1e9;
++    std::vector<Spot> spots;
++    std::vector<uint8_t> check(const std::vector<Box>& boxes, double t) {
++        std::vector<uint8_t> flags(boxes.size(), 0);
++        bool recent = t - prev_t <= max_gap_s && t >= prev_t;
++        // a spot not seen within max_gap_s is gone; past 16 spots the longest unseen go first
++        spots.erase(std::remove_if(spots.begin(), spots.end(), [&](const Spot& sp) { return t - sp.last > max_gap_s || t < sp.last; }),
++                    spots.end());
++        for (size_t i = 0; i < boxes.size(); ++i) {
++            const Box& b = boxes[i];
++            if (recent)
++                for (const Box& p : prev)
++                    if (std::hypot(p.cx() - b.cx(), p.cy() - b.cy()) < 0.5f * std::max(b.long_side(), p.long_side())) {
++                        flags[i] |= kSeen;
++                        break;
++                    }
++            Spot* hit = nullptr;
++            for (Spot& sp : spots)
++                if (std::hypot(sp.x - b.cx(), sp.y - b.cy()) <= still_px) {
++                    hit = &sp;
++                    break;
++                }
++            if (hit) {
++                hit->last = t;
++                if (t - hit->since > still_s) flags[i] |= kStill;
++            } else {
++                spots.push_back({b.cx(), b.cy(), t, t});
++            }
++        }
++        while (spots.size() > 16)
++            spots.erase(std::min_element(spots.begin(), spots.end(),
++                                         [](const Spot& a, const Spot& b) { return a.last < b.last; }));
++        prev = boxes;
++        prev_t = t;
++        return flags;
++    }
++};
++
 +}  // namespace fht::finder
 diff --git a/src/backends/finder/trolli_finder.cpp b/src/backends/finder/trolli_finder.cpp
 new file mode 100644
-index 0000000..035586b
+index 0000000..f9aac5d
 --- /dev/null
 +++ b/src/backends/finder/trolli_finder.cpp
-@@ -0,0 +1,293 @@
+@@ -0,0 +1,303 @@
 +#include "backends/finder/trolli_finder.h"
 +
 +#include <sys/stat.h>
@@ -312,7 +368,8 @@ index 0000000..035586b
 +void touch_settings(const Config& cfg) {
 +    for (const char* k : {"trolli_finder", "trolli_finder_model", "trolli_finder_threshold", "trolli_finder_threads",
 +                          "trolli_finder_cameras", "trolli_finder_side_min", "trolli_finder_size_scale",
-+                          "trolli_finder_window", "trolli_finder_window_max_s", "trolli_finder_log"})
++                          "trolli_finder_window", "trolli_finder_window_max_s", "trolli_finder_log",
++                          "trolli_finder_need_seen", "trolli_finder_still_px", "trolli_finder_still_s"})
 +        (void)cfg.get_string(k, "");
 +}
 +
@@ -336,6 +393,9 @@ index 0000000..035586b
 +    side_min_ = static_cast<float>(std::clamp(cfg.get_double("trolli_finder_side_min", 0.8), 0.5, 1.0));
 +    size_scale_ = static_cast<float>(std::clamp(cfg.get_double("trolli_finder_size_scale", 1.25), 0.5, 3.0));
 +    window_max_s_ = std::clamp(cfg.get_double("trolli_finder_window_max_s", 120), 1.0, 3600.0);
++    need_seen_ = cfg.get_int("trolli_finder_need_seen", 1) != 0;
++    still_px_ = std::clamp(cfg.get_double("trolli_finder_still_px", 2), 0.0, 50.0);
++    still_s_ = std::clamp(cfg.get_double("trolli_finder_still_s", 5), 0.5, 600.0);
 +    window_path_ = cfg.get_path("trolli_finder_window", "/run/user/" + std::to_string(getuid()) + "/fht-trolli-finder");
 +    log_dir_ = cfg.get_path("trolli_finder_log", "~/.local/share/frame-hand-tracking/trolli-finder");
 +    bool thr_set = cfg.has("trolli_finder_threshold");
@@ -540,7 +600,8 @@ index 0000000..035586b
 +                 mode_name(n.mode), n.step.c_str(), n.camera.c_str(), n.ms);
 +    for (size_t i = 0; i < n.ours.size(); ++i) {
 +        const Box& b = n.ours[i];
-+        std::fprintf(log_, "%s[%.0f,%.0f,%.0f,%.0f,%.3f,%.3f]", i ? "," : "", b.x0, b.y0, b.x1, b.y1, b.score, b.p_right);
++        int gate = i < n.gate.size() ? n.gate[i] : 0;
++        std::fprintf(log_, "%s[%.0f,%.0f,%.0f,%.0f,%.3f,%.3f,%d]", i ? "," : "", b.x0, b.y0, b.x1, b.y1, b.score, b.p_right, gate);
 +    }
 +    std::fprintf(log_, "],\"palms\":[");
 +    for (size_t i = 0; i < n.palms.size(); ++i)
@@ -550,6 +611,11 @@ index 0000000..035586b
 +        const auto& hd = n.hands[i];
 +        std::fprintf(log_, "%s{\"c\":[%.0f,%.0f],\"right\":%.3f,\"presence\":%.2f,\"fresh\":%d,\"ours\":%d,\"assisted\":%d,\"from_ours\":%d}",
 +                     i ? "," : "", hd.cx, hd.cy, hd.right_score, hd.presence, hd.fresh, hd.ours, hd.assisted, hd.from_ours);
++    }
++    std::fprintf(log_, "],\"tries\":[");
++    for (size_t i = 0; i < n.tries.size(); ++i) {
++        const auto& tr = n.tries[i];
++        std::fprintf(log_, "%s[%.0f,%.0f,%.0f,%d,%.2f,%d]", i ? "," : "", tr.cx, tr.cy, tr.size, tr.ours, tr.presence, tr.result);
 +    }
 +    std::fprintf(log_, "]}\n");
 +    long at = std::ftell(log_);  // buffered: flushed with the 2-s summary, not per line
@@ -586,16 +652,17 @@ index 0000000..035586b
 +}  // namespace fht::finder
 diff --git a/src/backends/finder/trolli_finder.h b/src/backends/finder/trolli_finder.h
 new file mode 100644
-index 0000000..3854580
+index 0000000..3318204
 --- /dev/null
 +++ b/src/backends/finder/trolli_finder.h
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,132 @@
 +// Trolli hand finder in the tracker: a second hand detector next to MediaPipe's palm detector in the hand search
 +// (frame-hand-tests umeframe/patches/0007). Settings (handtracking.conf, read when the tracker starts):
 +//   trolli_finder = off | shadow | assist   the most it may do (default off: the model isn't even loaded)
 +//   trolli_finder_model, trolli_finder_threshold, trolli_finder_threads, trolli_finder_cameras,
 +//   trolli_finder_side_min, trolli_finder_size_scale, trolli_finder_window, trolli_finder_window_max_s,
-+//   trolli_finder_log  (see config/handtracking.example.conf)
++//   trolli_finder_log, trolli_finder_need_seen, trolli_finder_still_px, trolli_finder_still_s
++//   (see config/handtracking.example.conf)
 +// It only works while a time window is open: a small file (trolli_finder_window, default
 +// /run/user/<uid>/fht-trolli-finder) holding "<shadow|assist> <until, unix seconds> [step name]". Past "until", or
 +// further ahead than trolli_finder_window_max_s, or without the file, it does nothing; a request for assist when the
@@ -603,7 +670,8 @@ index 0000000..3854580
 +//   shadow: runs on the same pictures as the palm detector and only logs (2 s summary + one JSON line per search);
 +//           the hands found are exactly the old tracker's.
 +//   assist: its confident left/right sets the side of each new hand it overlaps, and its boxes the palm detector
-+//           missed are tried as new hands (MediaPipe's landmark model still has to confirm them).
++//           missed are tried as new hands (MediaPipe's landmark model still has to confirm them), but only a box
++//           that also showed in that camera's previous search and isn't a still spot (finder_core.h Gate).
 +#pragma once
 +#include <chrono>
 +#include <cstdio>
@@ -631,6 +699,7 @@ index 0000000..3854580
 +    std::string camera;
 +    double ms = 0;
 +    std::vector<Box> ours;
++    std::vector<uint8_t> gate;  // per box: kSeen / kStill (finder_core.h Gate), the same in shadow and assist
 +    struct Palm {
 +        float cx, cy, size;
 +    };
@@ -643,6 +712,13 @@ index 0000000..3854580
 +        bool from_ours = false; // assist mode: found only because of our box
 +    };
 +    std::vector<Hand> hands;  // hands the landmark model confirmed in this camera after the search
++    struct Try {
++        float cx, cy, size;
++        bool ours;        // an extra find from our box (else the palm detector's)
++        float presence;   // the landmark model's answer (-1: not run)
++        int result;       // 1 became a hand, 0 refused, -1 skipped (a spot refused moments ago, head still)
++    };
++    std::vector<Try> tries;  // every find the search tried, so a refused hand shows why
 +};
 +
 +class TrolliFinder {
@@ -661,6 +737,12 @@ index 0000000..3854580
 +    std::vector<Box> find(const uint8_t* data, int w, int h, int stride, double* ms = nullptr);
 +    float side_min() const { return side_min_; }
 +    float size_scale() const { return size_scale_; }
++    // Settings for each camera's Gate.
++    void setup_gate(Gate& g) const {
++        g.still_px = still_px_;
++        g.still_s = still_s_;
++    }
++    bool need_seen() const { return need_seen_; }
 +    // Matching rule shared by the backend and the log: a point (a palm find or a hand's landmark centre) belongs to
 +    // our box if it lies inside it grown by 15% on each side.
 +    static int match(const std::vector<Box>& ours, float x, float y);
@@ -680,7 +762,8 @@ index 0000000..3854580
 +    std::string model_path_, window_path_, log_dir_, cameras_;
 +    int size_ = 0, threads_ = 1;
 +    float thr_ = 0.3f, side_min_ = 0.8f, size_scale_ = 1.25f;
-+    double window_max_s_ = 120;
++    double window_max_s_ = 120, still_px_ = 2, still_s_ = 5;
++    bool need_seen_ = true;
 +    std::mutex run_m_, stat_m_, win_m_;
 +    Window window_;
 +    bool have_window_ = false;
@@ -706,7 +789,7 @@ index 0000000..3854580
 +
 +}  // namespace fht::finder
 diff --git a/src/backends/mediapipe/mediapipe_backend.cpp b/src/backends/mediapipe/mediapipe_backend.cpp
-index 63704ff..5603ad5 100644
+index 63704ff..f3f9834 100644
 --- a/src/backends/mediapipe/mediapipe_backend.cpp
 +++ b/src/backends/mediapipe/mediapipe_backend.cpp
 @@ -13,6 +13,7 @@
@@ -727,15 +810,16 @@ index 63704ff..5603ad5 100644
  };
  
  struct Cam {
-@@ -48,6 +52,7 @@ struct Cam {
+@@ -48,6 +52,8 @@ struct Cam {
      double detect_ms = 0, landmark_ms = 0;
      int detect_runs = 0, landmark_runs = 0, seeds = 0;
      bool search = true;  // runs the palm finder (else only follows hands found by other cameras)
 +    bool trolli = false;  // the Trolli finder looks at this camera's searches (trolli_finder_cameras)
++    finder::Gate gate;    // its boxes over this camera's searches: seen twice / still spot
      // This frame's finds from the shared detector pass (all searching cameras in one run of Meta's detector).
      bool batched = false;
      std::vector<MetaDetector::Found> batch_finds;
-@@ -146,6 +151,10 @@ public:
+@@ -146,6 +152,10 @@ public:
              error = "no calibrated cameras";
              return false;
          }
@@ -746,7 +830,7 @@ index 63704ff..5603ad5 100644
          if (!debug_dir_.empty()) mkdir(debug_dir_.c_str(), 0755);
          // Set by the UmeTrack backend when it runs Meta's tracking model: Meta's finds go straight to it as guessed
          // hands (no landmark check here), as in Meta's own runtime; its hand-existence score is the check.
-@@ -413,9 +422,80 @@ private:
+@@ -413,9 +423,85 @@ private:
                  }
                  if (!cam.batched) cam.detect_ms += cam.meta.last_ms;
              }
@@ -761,6 +845,8 @@ index 63704ff..5603ad5 100644
 +                note.step = trolli_->step();
 +                note.camera = cam.name;
 +                note.ours = trolli_->find(img.data, img.width, img.height, img.stride, &note.ms);
++                trolli_->setup_gate(cam.gate);
++                note.gate = cam.gate.check(note.ours, std::chrono::duration<double>(Clock::now().time_since_epoch()).count());
 +                for (const HandRect& r : finds) note.palms.push_back({r.cx, r.cy, r.size});
 +                // Direct mode (Meta's detector straight to Meta's tracking model): its finds are guesses, not finds.
 +                auto centre = [](const HandLandmarks& g, float& x, float& y) {
@@ -807,8 +893,11 @@ index 63704ff..5603ad5 100644
 +                    float deg = turns.empty() ? 0 : turns[cam.turn % turns.size()];
 +                    // At most one box of ours per search becomes a find (best first: decode sorts by score), so a
 +                    // steady false box costs one landmark run per search, not up to four.
++                    // Only a box this camera's previous search also had, and not a still spot (Gate).
 +                    for (size_t k = 0, added = 0; k < note.ours.size() && added < 1; ++k) {
 +                        if (covered[k]) continue;
++                        if (trolli_->need_seen() && !(note.gate[k] & finder::kSeen)) continue;
++                        if (note.gate[k] & finder::kStill) continue;
 +                        ++added;
 +                        const finder::Box& b = note.ours[k];
 +                        float crop = std::clamp(trolli_->size_scale() * b.long_side(), 16.0f,
@@ -828,7 +917,15 @@ index 63704ff..5603ad5 100644
                  Track* slot = !cam.tracks[0].active ? &cam.tracks[0] : (!cam.tracks[1].active ? &cam.tracks[1] : nullptr);
                  if (!slot) break;
                  bool known = false;  // already followed?
-@@ -427,7 +507,7 @@ private:
+@@ -423,24 +509,55 @@ private:
+                     if (t.active && std::hypot(t.rect.cx - r.cx, t.rect.cy - r.cy) < 0.5f * std::max(t.rect.size, r.size) * 0.5f)
+                         known = true;
+                 if (known) continue;
+-                if (remembered_false(cam, r)) continue;
++                if (remembered_false(cam, r)) {
++                    if (fmode != finder::Mode::Off) note.tries.push_back({r.cx, r.cy, r.size, extra[fi], -1.0f, -1});
++                    continue;
++                }
                  HandLandmarks lm = cam.models.landmarks(img, r);
                  cam.landmark_ms += cam.models.last_landmark_ms;
                  ++cam.landmark_runs;
@@ -837,7 +934,15 @@ index 63704ff..5603ad5 100644
                      // Near miss on a guessed direction: crop again from what the landmark model saw, once.
                      lm = cam.models.landmarks(img, rect_from_landmarks(lm));
                      cam.landmark_ms += cam.models.last_landmark_ms;
-@@ -439,8 +519,33 @@ private:
+                     ++cam.landmark_runs;
+                 }
+-                if (!lm.valid || lm.presence < min_presence_) {
++                bool ok = lm.valid && lm.presence >= min_presence_;
++                if (fmode != finder::Mode::Off)
++                    note.tries.push_back({r.cx, r.cy, r.size, extra[fi], lm.valid ? lm.presence : -1.0f, ok ? 1 : 0});
++                if (!ok) {
+                     remember_false(cam, r);
+                     continue;
                  }
                  slot->active = true;
                  slot->lm = lm;
@@ -871,7 +976,7 @@ index 63704ff..5603ad5 100644
          }
          // To 3D views.
          std::vector<const HandLandmarks*> seen;
-@@ -504,6 +609,10 @@ private:
+@@ -504,6 +621,10 @@ private:
              }
              std::printf("fht-trackerd: mediapipe:%s |%s\n", line.c_str(), hands.empty() ? " no hands" : hands.c_str());
              std::fflush(stdout);
@@ -882,7 +987,7 @@ index 63704ff..5603ad5 100644
              last_log_ = now;
          }
          if (!debug_dir_.empty() && std::chrono::duration<double>(now - last_debug_).count() > debug_every_s_) {
-@@ -547,6 +656,7 @@ private:
+@@ -547,6 +668,7 @@ private:
      }
  
      std::vector<std::unique_ptr<Cam>> cams_;
@@ -912,10 +1017,10 @@ index 4b7e72c..64dfa8e 100644
          // mediapipe_hand_finder = palm turns it off; without det_v81 the palm detector is used as before.
 diff --git a/tests/test_finder.cpp b/tests/test_finder.cpp
 new file mode 100644
-index 0000000..a76b0a2
+index 0000000..de759d0
 --- /dev/null
 +++ b/tests/test_finder.cpp
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,212 @@
 +// Trolli hand finder (patch 0007), the parts without ONNX Runtime: picture squeeze vs OpenCV, decode vs
 +// train/finder.py, the time window. Data: frame-hand-tests umeframe/finder/gen_testdata.py (copied to tests/data/finder).
 +#include <cmath>
@@ -1070,6 +1175,48 @@ index 0000000..a76b0a2
 +    CHECK(parse_mode("assist") == Mode::Assist && parse_mode("Shadow") == Mode::Off && parse_mode("") == Mode::Off);
 +}
 +
++static Box box_at(float cx, float cy, float side) {
++    Box b;
++    b.x0 = cx - side / 2, b.x1 = cx + side / 2, b.y0 = cy - side / 2, b.y1 = cy + side / 2, b.score = 0.9f;
++    return b;
++}
++
++static void test_gate() {
++    // A hand moving across the picture: seen from the 2nd search on, never still.
++    Gate g;
++    for (int i = 0; i < 30; ++i) {
++        auto f = g.check({box_at(200 + 6.0f * i, 300, 120)}, 0.25 * i);
++        CHECK((f[0] & kSeen) == (i > 0 ? kSeen : 0));
++        CHECK(!(f[0] & kStill));
++    }
++    // One-off flash after a gap: not seen.
++    CHECK(g.check({box_at(800, 600, 100)}, 20.0)[0] == 0);
++    // A box that jumps far between searches: not seen.
++    Gate j;
++    j.check({box_at(100, 100, 80)}, 0);
++    CHECK(!(j.check({box_at(400, 400, 80)}, 0.25)[0] & kSeen));
++    // A still object at the rim (1 px jitter): seen, and still once past 5 s.
++    Gate s;
++    uint8_t last = 0;
++    bool still_early = false;
++    for (int i = 0; i <= 28; ++i) {
++        double t = 0.25 * i;
++        last = s.check({box_at(1000 + (i % 2), 700 - (i % 3 == 0), 90)}, t)[0];
++        if (t <= 5.0 && (last & kStill)) still_early = true;
++    }
++    CHECK(!still_early);
++    CHECK((last & kStill) && (last & kSeen));
++    // ...and it stays ignored while a moving hand next to it isn't.
++    auto two = s.check({box_at(1000, 700, 90), box_at(500, 500, 120)}, 7.25);
++    CHECK((two[0] & kStill) && !(two[1] & kStill));
++    // A gap longer than max_gap_s forgets the still spot.
++    CHECK(!(s.check({box_at(1000, 700, 90)}, 10.0)[0] & kStill));
++    // Hundreds of moving boxes never grow the list past 16.
++    Gate m;
++    for (int i = 0; i < 500; ++i) m.check({box_at(10.0f * (i % 90), 5.0f * (i % 7), 50)}, 0.01 * i);
++    CHECK(m.spots.size() <= 16);
++}
++
 +int main() {
 +    test_squeeze(1056, 1024, 384, 0);
 +    test_squeeze(1056, 1024, 384, 64);
@@ -1078,6 +1225,7 @@ index 0000000..a76b0a2
 +    test_squeeze(640, 480, 64, 0);
 +    test_decode();
 +    test_window();
++    test_gate();
 +    if (failures) {
 +        std::printf("%d check(s) failed\n", failures);
 +        return 1;
