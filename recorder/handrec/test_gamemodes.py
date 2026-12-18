@@ -111,6 +111,73 @@ class Points(Base):
         self.assertEqual(g.points, gm.BASE + gm.NEW_POSE)
 
 
+class Understandable(Base):
+    """Dec 18, Trolli's first try: nothing visible during takes, a song at the end, "40" without a meaning."""
+
+    def test_every_mode_shows_points_on_the_saved_bar_and_card(self):
+        for k, mode in enumerate(gm.MODES):
+            g = self.game(mode, key=f"p{k + 5}")
+            g.observe(kept("a"))
+            self.assertEqual(g.bar_text(kept("a")), "Saved ✓ · +20")
+            self.assertTrue(g.breakdown().startswith("+20 points."))
+
+    def test_streak_shows_on_the_bar(self):
+        g = self.game("stars")
+        g.observe(kept("a"))
+        g.observe(kept("b"))
+        self.assertEqual(g.bar_text(kept("b")), "Saved ✓ · +22 · streak 2")
+
+    def test_group_is_paid_once_when_the_recorder_says_finished(self):
+        g = self.game("stars")
+        g.observe(kept("a"))
+        ev = g.observe(dict(phase="finished", group="2", kept=1))
+        self.assertEqual(ev, [("tone", gm.CHIME_GROUP)])
+        self.assertEqual(g.points, 20 + gm.GROUP_DONE)
+        self.assertEqual(g.bar_text(dict(phase="finished")), "Group done · +20")
+        self.assertEqual(g.group_text(), "Group bonus: 20 points. 40 points in all.")
+        self.assertEqual(g.group_done("finished", 1, "2"), [])          # the app's later call pays nothing more
+        self.assertEqual(g.points, 40)
+
+    def test_intro_and_bar_for_every_mode(self):
+        for mode in gm.MODES:
+            g = self.game(mode)
+            self.assertIn("points", gm.INTRO[mode].lower())
+            self.assertEqual(g.intro_bar(), "First run · set a score")
+        self.store.add_run("p1", "Philipp", dict(ts="x", mode="beat", points=62, takes=3, groups=1, week="w"))
+        self.assertEqual(self.game().intro_bar(), "Best to beat · 62")
+
+    def test_summary_says_what_the_score_means(self):
+        self.store.add_run("p1", "Philipp", dict(ts="old", mode="beat", points=62, takes=3, groups=1, week="w"))
+        self.store.add_run("p2", "Trolli", dict(ts="old", mode="score", points=118, takes=5, groups=1, week="w"))
+        g = self.game("stars", key="p1")
+        g.observe(kept("a"))
+        g.observe(dict(phase="finished", group="2", kept=1))
+        g.finish(now=2000.0)
+        lines = g.summary()
+        self.assertEqual(lines[0], "Stars mode · 40 points · 1 take")
+        self.assertEqual(lines[1], "Your best is 62 points. 23 more to beat it.")
+        self.assertEqual(lines[2], "Place 2 of 2 on the board.")
+        h = self.game("stars", key="p1", now=3000.0)
+        for i in range(8):
+            h.observe(kept(f"x{i}"))
+        h.observe(dict(phase="finished", group="2", kept=8))
+        h.ts = "later"
+        h.finish(now=3000.0)
+        self.assertTrue(h.summary()[1].startswith("New best!"))
+        self.assertEqual(h.summary()[2], "Place 1 of 2 on the board.")
+
+    def test_first_run_line(self):
+        g = self.game("score", key="p7")
+        g.observe(kept("a"))
+        g.finish(now=2000.0)
+        self.assertEqual(g.summary()[1], "First run. This is your best so far.")
+
+    def test_howto_fits_the_fonts_characters(self):
+        import theme
+        for text in list(gm.INTRO.values()) + [gm.HOWTO]:
+            self.assertTrue(set(text) <= set(theme.CHARS), text)
+
+
 class Sounds(Base):
     def test_stars_chimes_clean_and_plain(self):
         g = self.game("stars")

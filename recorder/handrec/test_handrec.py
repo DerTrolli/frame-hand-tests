@@ -549,6 +549,21 @@ class Flow(unittest.TestCase):
         self.assertNotIn("p2", json.dumps(man).replace('"p2"', "").replace("person", ""))  # no game data in the recording
         self.assertFalse([f for f in os.listdir(os.path.join(self.root, d)) if "game" in f or "score" in f])
 
+    def test_game_intro_card_once_per_game(self):
+        """Trolli, Dec 18: nothing said what the game was. A card at the start names it, once."""
+        a = self.app
+        a.person, a.place, a.light = "p1", "bedroom", "C"
+        a.settings.set("game", "beat")
+        a.start_game()
+        before = len(a.panel.sent)
+        a.game_intro()
+        cards = [x for x in a.panel.sent[before:] if x.startswith("card ")]
+        self.assertEqual(len(cards), 1)
+        self.assertTrue(a.game.intro_shown)
+        a.game_intro()
+        self.assertEqual(len([x for x in a.panel.sent[before:] if x.startswith("card ")]), 1)
+        a.settings.set("game", "off")
+
     def test_stop_keeps_what_was_recorded(self):
         a = self.app
         a.briefed = True        # no brief or practice: the stop lands after the first takes

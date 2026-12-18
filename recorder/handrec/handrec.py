@@ -598,6 +598,19 @@ class App:
         self.game_choice = self.settings["game"]
         log(f"game: {mode or 'off'} (setting {self.settings['game']})")
 
+    def game_intro(self):
+        """Once per visit and mode: what the game is, on the card for a few seconds (no voice line yet: the voice
+        files are rendered on the PC). Never before the person has heard the start line."""
+        g = self.game
+        if not g or g.intro_shown or self.stop_requested:
+            return
+        g.intro_shown = True
+        st = dict(group=None, phase="note", shot="ref", title_meta="Game mode", head=f"{gamemodes.LABEL[g.mode]} mode",
+                  text=g.intro_text(), bar=g.intro_bar(), since=time.time(), total=1, index=0, kept=0, hands={}, wide=True)
+        self.show_card(st, (1, 1))
+        if not os.environ.get("FHT_TEST_SECONDS"):
+            time.sleep(min_read_s(g.intro_text()) + 1.5)
+
     def game_chip(self, st):
         return self.game.chip(st) if self.game and self.screen == "running" else None
 
@@ -968,10 +981,11 @@ class App:
         cv.text(f, 60, y, "Sounds")
         for (bid, x, yy, w, h), on in zip(row(["set:sounds:on", "set:sounds:off"], 60, y + 34, 440, 80), (True, False)):
             out.append((bid, x, yy, w, h, "On" if on else "Off", "", "on" if bool(self.settings["sounds"]) == on else "normal"))
-        y2 = y + 150
+        y2 = y + 128
         cv.text(f, 60, y2, "Ratings (all people)")
         for k, (m, (avg, n)) in enumerate(self.games.averages().items()):
             cv.text(f, 60, y2 + 34 + k * 32, f"{gamemodes.LABEL[m]} · " + (f"{avg:.1f} of 5 from {n}" if n else "not rated yet"))
+        cv.paragraph(self.a.font("dim"), 60, theme.MENU_H - 98, "How points work · " + gamemodes.HOWTO, theme.MENU_W - 120)
         cv.text(f, 640, y, "Leaderboard (best run)")
         board = self.games.board()
         for k, (name, pts, mode) in enumerate(board):
@@ -1309,7 +1323,7 @@ class App:
         if frames and not getattr(self, "gl", False):
             frames = frames[:1]         # files: one still picture (each change reloads the card: flicker)
         img = frames[int((now or 0) / self.FRAME_S) % len(frames)] if frames else None
-        wide = phase == "brief" and not alert      # the rules: no hands to show, the words get the whole card
+        wide = (phase == "brief" or (phase == "note" and st.get("wide"))) and not alert      # the rules: no hands to show, the words get the whole card
         if img:
             cv.image(img, 40, 46)
         elif not wide:
@@ -1326,7 +1340,7 @@ class App:
             k, n = self.take_pos(g, shot)
             word = texts.unit(g, getattr(self, "position", None), 1).capitalize() if k else ""
             meta += f" · {word} {k} of {n}" if k else " · Getting ready" if shot == "ref" else ""
-        chip = self.game_chip(st) if not alert and phase not in self.ENDINGS else None
+        chip = self.game_chip(st) if not alert and phase not in self.ENDINGS + ("note",) else None
         if chip:                        # the game's one short word, right of the meta line (Trolli Tools style 12)
             cf_ = self.a.font("card_small")
             cv.text(cf_, x + mw, 32, chip, anchor="r")
@@ -1384,9 +1398,9 @@ class App:
             text = st["cues"][st["cue"]] if st["cue"] < len(st["cues"]) else text   # the subtitle of what was said
         elif (piece and phase == "ready" or more) and not alert:
             text = "Hold still. The next part starts soon."
-        elif phase == "kept" and not more and not alert and self.game and self.game.mode == "score" \
-                and self.game.last and self.screen == "running":
-            text = self.game.breakdown()        # the points and the reasons, at once (score mode)
+        elif phase == "kept" and not more and not alert and self.game and self.game.last \
+                and self.screen == "running":
+            text = self.game.breakdown()        # the points and the reasons, at once (every mode, Dec 18)
         elif phase in ("saving", "kept") and st.get("staged") and not alert:
             text = "Saved. Hands down."
         elif phase == "stopped" and not alert:
@@ -1394,7 +1408,8 @@ class App:
         elif phase == "paused" and not alert:
             text = "Hands down and rest. We do this part again."
         elif phase in ("finished", "ended") and not alert:
-            text = "Hands down. Well done."
+            text = "Hands down. Well done." + ((" " + self.game.group_text()) if self.game and self.screen == "running"
+                                              and self.game.group_text() else "")
         elif phase == "starting" and not alert:
             text = "Hand tracking switches off while we record. Tuck long hair behind your ears. It can cover the top cameras."
         if phase in ("brief", "note", "practice", "stopask") and not alert:
@@ -1943,6 +1958,7 @@ class App:
             self.pre_listen()                       # "stop" counts from now on, also before the recorder runs
             self.say(texts.START)
             self.voice_wait()
+            self.game_intro()
             # The recorder stops the tracker itself, right before it opens the camera socket, and starts it again when
             # it ends (the Dec 14 path that worked). Dec 15 the app stopped the tracker 20+ s before the recorder
             # listened: the camera connection never came and SteamVR went to standby soon after.
@@ -1990,7 +2006,7 @@ class App:
                         self.compressor.add(out)
                 self.last_outcome = outcome
                 if self.game:
-                    self.play_events(self.game.group_done(outcome, self.results.get(g, (0,))[0]))
+                    self.play_events(self.game.group_done(outcome, self.results.get(g, (0,))[0], g))
                 if outcome != "finished":
                     break
                 self.selected.discard(g)
@@ -2697,6 +2713,16 @@ def cmd_render(args):
         app.game.observe(dict(phase="kept", shot="t0", group="1", ok=True, failed=[], attempt=0))
         for ph, extra in (("recording", dict(cue=0)), ("kept", {})):
             app.draw_card(dict(st, phase=ph, **extra), (1, 5)).png(os.path.join(args.out, f"card_game_{md}_{ph}.png"), level=6)
+    app.game = gamemodes.Game("stars", app.games, "p2", "Philipp", ctx="living+A")     # the start and end of a run
+    app.game.observe(dict(phase="kept", shot="t0", group="1", ok=True, failed=[], attempt=0))
+    app.game.observe(dict(phase="finished", group="1", kept=1))
+    app.screen = "running"
+    app.draw_card(dict(group=None, phase="note", shot="ref", title_meta="Game mode", head="Stars mode",
+                       text=app.game.intro_text(), bar=app.game.intro_bar(), total=1, index=0, kept=0, hands={}, wide=True),
+                  (1, 1)).png(os.path.join(args.out, "card_game_intro.png"), level=6)
+    app.draw_card(dict(st, phase="finished"), (1, 5)).png(os.path.join(args.out, "card_game_group_done.png"), level=6)
+    app.screen = "done"
+    app.draw_screen().png(os.path.join(args.out, "screen_done_stars.png"), level=6)
     app.game, app.screen = None, "done"
     for hint in ("show", "still"):
         app.draw_card(dict(st, phase="waiting", hint=hint), (1, 5)).png(
