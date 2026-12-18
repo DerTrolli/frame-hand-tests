@@ -29,9 +29,9 @@ as the payloads.
   Konsole, a stable and a pre-release channel, "run the installer again" as the repair step, a short safety note.
 - [UmeFrame](https://github.com/Minty245/UmeFrame): installer asks which parts to install; `--uninstall`; a "Credits
   and licences" README section naming every upstream and its licence, and an AI disclosure. We copy that layout.
-- Not verified tonight (pages did not load or said too little): published text sizes for VR panels, and the
-  calibration flows of EyeTrackVR, Varjo, Tobii and Apple. The eye calibration rework in section 4 needs that research
-  first; nothing here claims it.
+- Eye calibration flows and text and target sizes in other headsets: a second pass found sources; see
+  [RESEARCH-calibration-and-panels](RESEARCH-calibration-and-panels.md). Short version: gaze targets of 3 degrees
+  (6.8 cm at 1.3 m), keep our 13 dots and affine fit, add a validation pass with a plain verdict.
 
 **Fresh-headset audit of the installer**: six blockers. Four are fixed in 0.2.0 (private-repository wording, no UmeFrame
 check, blind driver swap, gaze without eye tracking; see [DECISIONS](DECISIONS.md)). Two remain: `main` is empty, and
@@ -68,16 +68,21 @@ After the merge: close PRs 1-15 and 17 as "contained in the integration pull req
 
 ## 4. Next steps, in order
 
-1. Trolli: merge the integration pull request, then the frame-cord and Babble pull requests. Decide the four open
-   points in [DECISIONS](DECISIONS.md) (repository name, stable channel, public tab kit, UmeFrame for friends).
+1. Trolli: merge the integration pull request (squash), then the frame-cord and Babble pull requests. Decide the open
+   points in [DECISIONS](DECISIONS.md).
 2. Read the full sha256 of the UmeFrame 1.1.4 driver off the headset into `known-drivers.txt` (one read-only command).
-3. Fresh-install rehearsal: on the owner's headset with `TT_HOME` and a clean test user folder, run the public link,
-   install each tool, uninstall each, compare file lists. Announced, time-boxed, per the device rule.
-4. One settings app. Today the dashboard has the Trolli Tools tab (modes, recording) and UmeFrame's own settings.
-   Target: one tab set, Home / Hand tracking / Gaze / Touch / Record / About, drawn with the shared theme module
+3. Fresh-install rehearsal on the owner's headset with a clean `TT_HOME`: run the public link, install each tool,
+   uninstall each, compare file lists. Announced and time-boxed, per the device rule.
+4. Public tab kit: the `build-tab-kit` workflow builds one on every recorder change (stand-in pictures, offline
+   voice). To make it installable: publish one build as a release, put its address and sha256 into
+   `components/trolli-tab/component.conf`. Before that, shrink the voice files (the kit is about 105 MB, most of it
+   uncompressed speech) and decide which voice a public kit ships.
+5. Eye calibration, in the Babble fork (review in its `FORK-STATUS.md`): Reset must not delete a calibration; sizes,
+   colours and wording to the style sheet; then a validation pass and German.
+6. Measure the dashboard panel's real width on the headset, then check the style sheet's text sizes against 1.5
+   degrees and gaze targets against 3 degrees.
+7. One settings app. Today the dashboard has the Trolli Tools tab (modes, recording), UmeFrame's settings and
+   Babble's tab. Target: Home / Hand tracking / Gaze / Touch / Record / About, drawn with the shared theme module
    (`recorder/handrec/theme.py`), which `gaze/trolli-tools/make_ui.py` should import instead of its own sizes.
-5. Eye calibration rework: research first (see section 1), then one flow in the style sheet's look for both the dot
-   calibration and the Babble per-eye calibration, with a result screen that says the error in plain words.
-6. Public tab kit and a guided "set up eye tracking" step, so Gaze select and Hand Recording are installable by a
-   friend.
-7. German for the installer menu: move its strings into one file per language, as the recording app did.
+8. A guided "set up eye tracking" step so Gaze select is installable by a friend.
+9. German for the installer menu: strings in one file per language, as the recording app did.

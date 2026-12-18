@@ -26,7 +26,12 @@ Package-level decisions. Each piece keeps its own detailed list: [gaze and touch
 2. **Release channel.** Today the menu follows `main` on every start. Recommended: a `stable` branch that only moves
    after the checks pass and a headset smoke test, with `main` as the pre-release channel (Decky does the same with
    Release and Pre-Release).
-3. **Public tab kit.** The Trolli Tools tab and Hand Recording kit is built on the PC and is not downloadable. A public
-   kit with stand-in pictures needs one build on the PC and a place to host about 50 MB (a GitHub release).
+3. **Public tab kit.** GitHub now builds a public kit (stand-in pictures, a robotic offline voice, no German voice,
+   about 105 MB). Decide: publish it as a release so friends can install the tab, and with which voice. Kokoro and the
+   Thorsten voice may be shipped (Apache-2.0 and CC0), but they are rendered on the PC today.
+5. **Old branches.** After a squash merge, delete the old branches so the guest's first name and the 47 MB folder
+   leave the public repository.
+6. **Babble fork extras.** The licence of the four models and of the VRCFaceTracking module zip in the Babble fork
+   is not stated anywhere upstream. Fine for personal use; ask Project Babble before advertising the fork widely.
 4. **UmeFrame for a friend.** UmeFrame's installer builds its models on a PC. We link to it; we cannot ship the
    models (CC BY-NC, and not ours).
