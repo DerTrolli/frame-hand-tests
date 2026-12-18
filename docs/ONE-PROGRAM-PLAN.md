@@ -1,0 +1,105 @@
+# One Trolli Tools program, with hand tracking inside
+
+Written 2026-12-18 evening, after Trolli's note that the headset shows two menus (UmeFrame's and Trolli Tools) and
+feels like two programs running side by side. This is a plan; nothing here is built or installed yet.
+
+## Where we really are
+
+Trolli's picture (one package, hand tracking included, our fixes on top) was agreed on Dec 15, and a rebrand plan was
+written then. **It was never built.** What is on the headset today:
+
+| What you see | What it is |
+|---|---|
+| UmeFrame's dashboard tab | UmeFrame's own settings program, unchanged, installed by UmeFrame's installer |
+| The Trolli Tools tab | Our separate program: mode switches (hand, gaze, touch) and Hand Recording |
+| The tracking itself | UmeFrame's files with single files swapped for our patched builds (driver, hand view) |
+
+So the "two programs" feeling is accurate. Our fixes are file swaps on top of someone else's install, not a fork.
+
+## Facts checked today (UmeFrame source at 95c407a, cloned 2026-12-18)
+
+1. **UmeFrame is MIT.** We may fork, rename and ship our build, keeping its copyright line and licence text.
+   Its own `docs/LEGAL.md` lists what must never be shipped: UmeTrack models (CC BY-NC), Meta's Quest models, Valve
+   files. Same limits apply to us.
+2. **No PC is needed.** Earlier notes of ours said UmeFrame needs a PC to build its models. That was wrong: its
+   Frame-side installer (`frame_install.sh install-prebuilt ... --build-models umetrack`) builds the UmeTrack models
+   on the headset itself, from Meta's public release, in about 1.5 minutes (about 1 GB of downloads the first time).
+   This is already in the version we pin (v1.1.4). The models are downloaded from Meta to the person's own headset and
+   built there, so we redistribute nothing.
+3. **Its settings program is small and extendable**: about 1,200 lines (RmlUi), three tabs today (Tracking, Hand
+   model, Gestures), fonts Inter and JetBrains Mono. Adding tabs is a list entry plus rows.
+4. **Upstream moves fast.** 38 commits since v1.1.4 (Dec 12 to Dec 18): settings inside SteamVR's own Settings,
+   per-hand recovery, lost-hand hold, auto 60 Hz, a reworked dashboard gesture. 71 files changed.
+5. **None of our 8 patches apply to today's upstream** (0001-0006, gaze aim, touch). All fail on the first file.
+   Some upstream changes cover the same ground as ours (recovery of a missing hand, the dashboard gesture), so part of
+   our patches may now be unnecessary. That has to be checked patch by patch.
+6. Only about 15 places hold the visible name "UmeFrame" (dashboard title, binding names, device names, SteamVR
+   settings page). The internal names (`fht`, `frame-hand-tracking`) can stay, which keeps settings, bindings and
+   upstream merges working. This matches the Dec 15 decision.
+
+## Target
+
+**One install, one menu, one name.** A friend runs the Trolli Tools link, picks "Hand tracking", and gets our fork:
+tracking, hand model, gestures, gaze, touch and recording in one dashboard tab called Trolli Tools. No UmeFrame
+installer, no second tab.
+
+| Today | Target |
+|---|---|
+| UmeFrame tab + Trolli Tools tab | One tab "Trolli Tools": Home (the mode switches) · Hand tracking (Tracking, Hand model, Gestures) · Gaze · Touch · Record · About |
+| UmeFrame installer, then our file swaps (Hand driver, 3D hands fix) | One component "Hand tracking": our fork's ready-built bundle, installed by Trolli Tools |
+| Models built by UmeFrame's installer | Same build, started from our menu, on the headset, with the non-commercial note shown |
+| Patches as files in `umeframe/patches/` | Commits in a public fork, synced with upstream weekly (as the Babble fork already does) |
+| About: nothing | "Hand tracking is based on UmeFrame by Minty and Lumince (MIT)" with licences, in the About tab |
+
+What stays separate, on purpose: Frame Cord (GPL-3.0, its own app and window) and the Babble eye tracking runtime
+(GPL-3.0, a separate service). They appear in the installer menu, and Gaze shows eye tracking's state, but their code
+cannot be merged into an MIT program.
+
+## Licence limits, concretely
+
+- Ship: our fork's code and builds (MIT, with UmeFrame's notice), MediaPipe models (Apache-2.0, UmeFrame ships them
+  too), our own hand finder (trained on our own recordings with OWLv2 boxes, Apache-2.0).
+- Never ship: UmeTrack models or anything built from them; Meta's Quest models. The installer builds UmeTrack on the
+  headset from Meta's own download. Quest models only from firmware the person provides themselves.
+- Later, "our own models for correction": if they are trained from UmeTrack's output they stay non-commercial and
+  should also be built or fetched under that label; if trained only on our recordings and Apache-licensed teachers
+  they are ours to ship. Decide per model and write the teacher down (already a rule in THIRD-PARTY-NOTICES).
+
+## Steps
+
+1. **Fork.** Trolli creates the public GitHub fork of `Minty245/UmeFrame` (name proposed on Dec 15:
+   `trolli-hand-tracking`) and adds it to the project. A cloud session cannot create a fork.
+2. **Bring our patches onto today's upstream**, one commit each, with their tests: for each patch decide "still
+   needed", "upstream fixed it" or "rework". Order: 0005 and 0006 (hand view, self-contained), 0001-0004 (tracker),
+   touch, gaze aim, then 0007 (our hand finder) when its headset test is done. Add the weekly upstream sync workflow
+   and a CI job that builds the Frame bundle (`fht-frame.tar.gz`) and runs all tests.
+3. **One menu.** In the fork's settings program: rename visible strings, apply the style sheet (colours, sizes,
+   names from STYLE.md sections 1, 2 and 13), add Home, Gaze, Touch, Record and About tabs. Home carries the mode
+   switches the Trolli Tools tab has now. Retire the separate tab program (`gaze/trolli-tools`). Record starts the
+   Hand Recording app, which stays its own program at first.
+4. **One installer.** New component "Hand tracking" in the Trolli Tools menu: downloads the fork's bundle (sha256
+   checked), runs the Frame-side installer, offers the model build. On a headset that already has UmeFrame or our file
+   swaps it upgrades in place and keeps settings and models. "Hand driver" and "3D hands fix" disappear as menu items.
+   Uninstall offers "back to stock UmeFrame" or "remove hand tracking".
+5. **Checks before any headset step**: all unit and render tests in CI, an install rehearsal against a fake home
+   folder for three starting states (nothing, stock UmeFrame, today's patched state), then one announced, time-boxed
+   combined update through the coordinator.
+
+Steps 2 and 3 are the bulk of the work. Step 2 is needed anyway: without it we cannot take any of upstream's 38 new
+commits.
+
+## Risks
+
+- **Upstream pace.** A fork that falls behind loses upstream's fixes. Weekly sync plus small, separate commits keeps
+  merges cheap. Offering our general fixes (hand view depth, false pinch) to upstream as pull requests would shrink
+  what we carry; that is Trolli's call, it speaks in his name.
+- **Regression on the way.** Upstream changed tracking behaviour (recovery on by default, new gesture). Our scores
+  from the recordings give a before and after; run the bench on both before switching the headset.
+- **Driver change needs a SteamVR restart.** One combined update, as always.
+
+## Decisions for Trolli
+
+1. Create the fork (step 1) and confirm the name.
+2. May we offer general fixes to UmeFrame as pull requests under your GitHub name?
+3. UmeFrame now also puts its settings into SteamVR's own Settings window. Keep that page (renamed) next to our tab,
+   or have only the Trolli Tools tab? Recommended: keep it, it costs nothing and follows upstream.

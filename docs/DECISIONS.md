@@ -33,5 +33,6 @@ Package-level decisions. Each piece keeps its own detailed list: [gaze and touch
    leave the public repository.
 6. **Babble fork extras.** The licence of the four models and of the VRCFaceTracking module zip in the Babble fork
    is not stated anywhere upstream. Fine for personal use; ask Project Babble before advertising the fork widely.
-4. **UmeFrame for a friend.** UmeFrame's installer builds its models on a PC. We link to it; we cannot ship the
-   models (CC BY-NC, and not ours).
+4. **One program.** Hand tracking as our own fork inside Trolli Tools, one menu: see
+   [ONE-PROGRAM-PLAN](ONE-PROGRAM-PLAN.md) (needs the fork created). Correction of an earlier note here: UmeFrame can
+   build its models on the headset itself, no PC needed; we still never ship the models (CC BY-NC).

@@ -30,7 +30,8 @@ status document has the detail; this page is the overview a newcomer reads first
 ## Known gaps before this is handed to a friend
 
 1. **Nothing is on `main` yet.** The install link in the README downloads `main`.
-2. **UmeFrame must be installed first**, and its installer needs a PC to build the hand models. We link to it.
+2. **UmeFrame must be installed first** (its own installer; it can build the hand models on the headset, no PC
+   needed). Plan to fold it into Trolli Tools as one program: [ONE-PROGRAM-PLAN](ONE-PROGRAM-PLAN.md).
 3. **The Trolli Tools tab and Hand Recording kit is not downloadable** (built on the PC, about 50 MB).
 4. **The hand driver is built for UmeFrame 1.1.4.** On any other version the installer refuses instead of guessing.
    The full hash of the 1.1.4 original still has to be read off a headset (`known-drivers.txt` has its first 8 digits).
