@@ -1,4 +1,4 @@
-From 9dc2d6cb67bd15ecea1de5577a39d940c7a3990f Mon Sep 17 00:00:00 2001
+From 92b7d6e0131ee0d6c2e62d3979f4469e1fce9071 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 17 Dec 2026 20:21:08 +0000
 Subject: [PATCH] 0007: Trolli hand finder next to the palm detector
@@ -7,15 +7,15 @@ Subject: [PATCH] 0007: Trolli hand finder next to the palm detector
 ---
  CMakeLists.txt                               |  16 +-
  config/handtracking.example.conf             |  25 ++
- src/backends/finder/finder_core.h            | 235 ++++++++++++++
+ src/backends/finder/finder_core.h            | 242 +++++++++++++++
  src/backends/finder/trolli_finder.cpp        | 303 +++++++++++++++++++
  src/backends/finder/trolli_finder.h          | 132 ++++++++
- src/backends/mediapipe/mediapipe_backend.cpp | 130 +++++++-
+ src/backends/mediapipe/mediapipe_backend.cpp | 136 ++++++++-
  src/backends/umetrack/umetrack_backend.cpp   |   2 +
- tests/test_finder.cpp                        | 212 +++++++++++++
+ tests/test_finder.cpp                        | 222 ++++++++++++++
  tests/test_finder_model.cpp                  | 160 ++++++++++
  tools/fht_finder_bench.cpp                   | 149 +++++++++
- 10 files changed, 1359 insertions(+), 5 deletions(-)
+ 10 files changed, 1382 insertions(+), 5 deletions(-)
  create mode 100644 src/backends/finder/finder_core.h
  create mode 100644 src/backends/finder/trolli_finder.cpp
  create mode 100644 src/backends/finder/trolli_finder.h
@@ -102,10 +102,10 @@ index 13ecfa6..2e5c723 100644
  # model as in Meta's runtime; umetrack: MediaPipe's palm detector, checked by MediaPipe's landmark model). palm =
 diff --git a/src/backends/finder/finder_core.h b/src/backends/finder/finder_core.h
 new file mode 100644
-index 0000000..2d6af09
+index 0000000..cb02b65
 --- /dev/null
 +++ b/src/backends/finder/finder_core.h
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,242 @@
 +// Trolli hand finder, the parts without ONNX Runtime (so they build and are tested everywhere): the picture going in
 +// and the boxes coming out. The network is frame-hand-tests train/finder.py: a small CenterNet-style net trained on the
 +// Frame's own lower cameras (grey, the whole picture squeezed to S x S, S = 384 so far). Output: 6 x S/8 x S/8 =
@@ -337,6 +337,13 @@ index 0000000..2d6af09
 +        prev = boxes;
 +        prev_t = t;
 +        return flags;
++    }
++    // A box over a hand being followed is a hand, whatever it did: its still spot (if any) is dropped, so a hand held
++    // very still and then lost can be found again at once.
++    void forget(const Box& b) {
++        spots.erase(std::remove_if(spots.begin(), spots.end(),
++                                   [&](const Spot& sp) { return std::hypot(sp.x - b.cx(), sp.y - b.cy()) <= still_px; }),
++                    spots.end());
 +    }
 +};
 +
@@ -789,7 +796,7 @@ index 0000000..3318204
 +
 +}  // namespace fht::finder
 diff --git a/src/backends/mediapipe/mediapipe_backend.cpp b/src/backends/mediapipe/mediapipe_backend.cpp
-index 63704ff..f3f9834 100644
+index 63704ff..d19ff20 100644
 --- a/src/backends/mediapipe/mediapipe_backend.cpp
 +++ b/src/backends/mediapipe/mediapipe_backend.cpp
 @@ -13,6 +13,7 @@
@@ -830,7 +837,7 @@ index 63704ff..f3f9834 100644
          if (!debug_dir_.empty()) mkdir(debug_dir_.c_str(), 0755);
          // Set by the UmeTrack backend when it runs Meta's tracking model: Meta's finds go straight to it as guessed
          // hands (no landmark check here), as in Meta's own runtime; its hand-existence score is the check.
-@@ -413,9 +423,85 @@ private:
+@@ -413,9 +423,90 @@ private:
                  }
                  if (!cam.batched) cam.detect_ms += cam.meta.last_ms;
              }
@@ -847,6 +854,11 @@ index 63704ff..f3f9834 100644
 +                note.ours = trolli_->find(img.data, img.width, img.height, img.stride, &note.ms);
 +                trolli_->setup_gate(cam.gate);
 +                note.gate = cam.gate.check(note.ours, std::chrono::duration<double>(Clock::now().time_since_epoch()).count());
++                for (const Track& t : cam.tracks)
++                    if (t.active) {
++                        int k = finder::TrolliFinder::match(note.ours, t.rect.cx, t.rect.cy);
++                        if (k >= 0) cam.gate.forget(note.ours[static_cast<size_t>(k)]);
++                    }
 +                for (const HandRect& r : finds) note.palms.push_back({r.cx, r.cy, r.size});
 +                // Direct mode (Meta's detector straight to Meta's tracking model): its finds are guesses, not finds.
 +                auto centre = [](const HandLandmarks& g, float& x, float& y) {
@@ -917,7 +929,7 @@ index 63704ff..f3f9834 100644
                  Track* slot = !cam.tracks[0].active ? &cam.tracks[0] : (!cam.tracks[1].active ? &cam.tracks[1] : nullptr);
                  if (!slot) break;
                  bool known = false;  // already followed?
-@@ -423,24 +509,55 @@ private:
+@@ -423,24 +514,56 @@ private:
                      if (t.active && std::hypot(t.rect.cx - r.cx, t.rect.cy - r.cy) < 0.5f * std::max(t.rect.size, r.size) * 0.5f)
                          known = true;
                  if (known) continue;
@@ -937,9 +949,10 @@ index 63704ff..f3f9834 100644
                      ++cam.landmark_runs;
                  }
 -                if (!lm.valid || lm.presence < min_presence_) {
-+                bool ok = lm.valid && lm.presence >= min_presence_;
++                bool ok = !(!lm.valid || lm.presence < min_presence_);  // the old test exactly (NaN included)
 +                if (fmode != finder::Mode::Off)
-+                    note.tries.push_back({r.cx, r.cy, r.size, extra[fi], lm.valid ? lm.presence : -1.0f, ok ? 1 : 0});
++                    note.tries.push_back({r.cx, r.cy, r.size, extra[fi], lm.valid && std::isfinite(lm.presence) ? lm.presence : -1.0f,
++                                          ok ? 1 : 0});
 +                if (!ok) {
                      remember_false(cam, r);
                      continue;
@@ -976,7 +989,7 @@ index 63704ff..f3f9834 100644
          }
          // To 3D views.
          std::vector<const HandLandmarks*> seen;
-@@ -504,6 +621,10 @@ private:
+@@ -504,6 +627,10 @@ private:
              }
              std::printf("fht-trackerd: mediapipe:%s |%s\n", line.c_str(), hands.empty() ? " no hands" : hands.c_str());
              std::fflush(stdout);
@@ -987,7 +1000,7 @@ index 63704ff..f3f9834 100644
              last_log_ = now;
          }
          if (!debug_dir_.empty() && std::chrono::duration<double>(now - last_debug_).count() > debug_every_s_) {
-@@ -547,6 +668,7 @@ private:
+@@ -547,6 +674,7 @@ private:
      }
  
      std::vector<std::unique_ptr<Cam>> cams_;
@@ -1017,10 +1030,10 @@ index 4b7e72c..64dfa8e 100644
          // mediapipe_hand_finder = palm turns it off; without det_v81 the palm detector is used as before.
 diff --git a/tests/test_finder.cpp b/tests/test_finder.cpp
 new file mode 100644
-index 0000000..de759d0
+index 0000000..f6c82c8
 --- /dev/null
 +++ b/tests/test_finder.cpp
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,222 @@
 +// Trolli hand finder (patch 0007), the parts without ONNX Runtime: picture squeeze vs OpenCV, decode vs
 +// train/finder.py, the time window. Data: frame-hand-tests umeframe/finder/gen_testdata.py (copied to tests/data/finder).
 +#include <cmath>
@@ -1211,6 +1224,16 @@ index 0000000..de759d0
 +    CHECK((two[0] & kStill) && !(two[1] & kStill));
 +    // A gap longer than max_gap_s forgets the still spot.
 +    CHECK(!(s.check({box_at(1000, 700, 90)}, 10.0)[0] & kStill));
++    // A followed hand's spot is forgotten: the same place isn't still right after.
++    s.forget(box_at(1000, 700, 90));
++    s.check({box_at(1000, 700, 90)}, 10.25);
++    CHECK(!(s.check({box_at(1000, 700, 90)}, 10.5)[0] & kStill));
++    // Other settings: 10 px / 1 s.
++    Gate q;
++    q.still_px = 10, q.still_s = 1;
++    uint8_t lq = 0;
++    for (int i = 0; i <= 6; ++i) lq = q.check({box_at(300 + (i % 2) * 8, 300, 80)}, 0.25 * i)[0];
++    CHECK(lq & kStill);
 +    // Hundreds of moving boxes never grow the list past 16.
 +    Gate m;
 +    for (int i = 0; i < 500; ++i) m.check({box_at(10.0f * (i % 90), 5.0f * (i % 7), 50)}, 0.01 * i);
