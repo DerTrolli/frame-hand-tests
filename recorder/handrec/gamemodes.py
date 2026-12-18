@@ -22,12 +22,13 @@ MODES = ("stars", "beat", "score")
 CHOICES = ("off",) + MODES + ("rotate",)
 LABEL = {"off": "Off", "stars": "Stars", "beat": "Beat", "score": "Score", "rotate": "Rotate"}
 BLURB = {"off": "No game. The plain recording app.",
-         "stars": "Chimes, a streak, a weekly goal and badges.",
-         "beat": "A slow beat while you move. Silence means freeze.",
+         "stars": "Chimes after each take, a streak of clean takes, a weekly goal and badges.",
+         "beat": "A slow beat while you move. When it stops, hold still.",
          "score": "Points after every take, with the reasons.",
          "rotate": "A different mode each run: the one this person played least."}
 
-SHORT = {"off": "plain app", "stars": "chimes, streak", "beat": "slow beat", "score": "points", "rotate": "rotating"}
+SHORT = {"off": "plain app", "stars": "points, streak", "beat": "points, slow beat", "score": "points, reasons",
+         "rotate": "rotating"}
 
 INTRO = {"stars": "Earn points for every kept take. Clean takes in a row earn more. A chime plays after each take.",
          "beat": "A slow beat plays while you move. When it stops, hold still. Points come from kept takes.",
