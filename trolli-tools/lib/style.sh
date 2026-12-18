@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034
 # Trolli Tools terminal style: one way for every installer and tool to print. Source it, never run it.
 # Follows docs/STYLE.md section "Terminal": ACCENT (255,153,51) for headings, questions and problems,
 # GREEN (62,168,104) for done, dim for detail. No red (red means recording). Every state also has a word,

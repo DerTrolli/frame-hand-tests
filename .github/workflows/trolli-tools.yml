@@ -13,6 +13,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: shellcheck
-        run: shellcheck -x -P SCRIPTDIR trolli-tools get.sh components/*/*.sh tests/run.sh
+        run: shellcheck -x -P SCRIPTDIR lib/style.sh trolli-tools get.sh components/*/*.sh tests/run.sh
       - name: tests
         run: bash tests/run.sh
