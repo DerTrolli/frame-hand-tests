@@ -827,5 +827,13 @@
  "tap to switch on": "tippen zum Einschalten",
  "then left": "dann links",
  "type its name": "Namen eingeben",
- "while we record": "während wir aufnehmen"
+ "while we record": "während wir aufnehmen",
+ "Still missing here": "Fehlt hier noch",
+ "groups {}": "Gruppen {}",
+ "nothing to suggest": "kein Vorschlag",
+ "done here #×": "hier #× gemacht",
+ "The groups still missing here are picked.": "Die Gruppen, die hier noch fehlen, sind gewählt.",
+ "Press start, or tap a family to change them.": "Drück auf Start, oder tipp auf einen Bereich, um sie zu ändern.",
+ "Still missing here: what this person has not recorded in this room and light.": "Fehlt hier noch: was diese Person in diesem Raum und Licht noch nicht aufgenommen hat.",
+ "Picks from all families add up.": "Auswahlen aus allen Bereichen zählen zusammen."
 }

@@ -216,6 +216,58 @@ class Flow(unittest.TestCase):
         click_id(a, "set:intro:on")
         self.assertIn("--brief", a.recorder_cmd("1", "/x", "/c"))
 
+    def test_group_screen_offers_what_is_still_missing_here(self):
+        """Trolli, Dec 18: pick who, where and which light; the app picks the groups still missing for that."""
+        os.environ["HANDREC_PRIVATE"] = os.path.join(self.td, "private")       # no PC list: the headset's own runs
+        try:
+            for g in ("1", "2", "3"):           # p2 already did the quick session in the living room in daylight
+                d = os.path.join(self.root, f"20261217_18000{g}_A_p2_livingroom_g{g}")
+                os.makedirs(d)
+                json.dump(dict(person="p2", place="livingroom", light="A", position="sitting", group=g,
+                               finished="x", poses=[dict(id="ref"), dict(id=rs.group_ids(g, "p2")[1])]),
+                          open(os.path.join(d, "manifest.json"), "w"))
+            a = self.app
+            a.go("home")
+            click_id(a, "start")
+            click_id(a, "person:p2")
+            click_id(a, "room:livingroom")
+            click_id(a, "sun:yes")
+            click_id(a, "lamps:no")
+            click_id(a, "consent")
+            click_id(a, "agree")
+            self.assertEqual(a.screen, "groups")
+            miss = set(a.suggestion()[0])
+            self.assertTrue(miss)
+            self.assertFalse(miss & {"1", "2", "3"})
+            self.assertEqual(a.selected, miss)                   # picked already, not the quick session again
+            a.draw_screen()
+            self.assertIn("sel:missing", [b.id for b in a.buttons])
+            click_id(a, "sel:short")
+            self.assertEqual(a.selected, {"1", "2", "3"})
+            click_id(a, "sel:missing")
+            self.assertEqual(a.selected, miss)
+            a.go("place")                                         # another room: nothing done there yet
+            click_id(a, "room:bedroom")
+            click_id(a, "consent")
+            self.assertEqual(a.selected, {"1", "2", "3"})         # first time there: the quick session
+        finally:
+            os.environ.pop("HANDREC_PRIVATE", None)
+
+    def test_an_error_in_the_run_setup_never_leaves_a_dead_menu(self):
+        """Overnight review, Dec 18: an exception before the old try (consent file, settings, pre_listen) left the
+        screen on "running" until a restart."""
+        a = self.app
+        a.person, a.place, a.consent = "p1", "bedroom", dict(person="p1")
+        a.screen = "running"
+
+        def boom():
+            raise OSError("disk full")
+        a.pre_listen = boom
+        a.run_groups(["2"])
+        self.assertEqual(a.screen, "done")
+        self.assertEqual(a.last_outcome, "error")
+        self.assertIn("card-hide", self.panel.sent)
+
     def test_menu_path_needs_place_and_consent(self):
         a = self.app
         a.go("home")

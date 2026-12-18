@@ -42,6 +42,7 @@ import compress  # noqa: E402
 import ghost  # noqa: E402
 import lang  # noqa: E402
 import review  # noqa: E402
+import coverage  # noqa: E402
 import texts  # noqa: E402
 import timeline  # noqa: E402
 import theme  # noqa: E402
@@ -528,6 +529,7 @@ class App:
         rooms = self.rooms()
         self.place = room_slug(rooms[0]) if rooms else None     # the room used last, one tap to change
         self.selected = set(rs.SHORT_SET)   # the quick session; focus groups are marked and one tap away
+        self._auto_pick = set(rs.SHORT_SET)     # what the app picked itself (replaced when the place changes)
         self.consent = None
         self.briefed = False              # the rules for every take are said once per visit, before the first take
         self.visit_sessions = []          # session folders recorded for this person in this visit
@@ -812,20 +814,25 @@ class App:
         out = []
         if fam is None:
             quick = [g for g in rs.SHORT_SET if rs.group_available(g, self.position)]
-            first = ("The quick session is a good start. Picks from all families add up; the Start button counts them. "
-                     "Every finished group is kept.")
+            first = ("Still missing here: what this person has not recorded in this room and light. "
+                     "Picks from all families add up. Every finished group is kept.")
             y = self.header(cv, "What to record?", note or first)
             th = min(150, (580 - y - 20) // 2)
             qm = visit_minutes(quick, self.position, not any(self.wants_brief(g) for g in quick))
-            out.append(("sel:short", 60, y + 10, 560, th, "Quick session",
+            miss, _ = self.suggestion()     # Trolli, Dec 18: who, where, which light -> what is still missing
+            mm = visit_minutes(miss, self.position, not any(self.wants_brief(g) for g in miss))
+            out.append(("sel:missing", 60, y + 10, 560, th, "Still missing here",
+                        (f"groups {', '.join(miss)} · {fmt_min(mm)}" if miss else "nothing to suggest"),
+                        "on" if miss and set(sel) == set(miss) else "normal"))
+            out.append(("sel:short", 660, y + 10, 560, th, "Quick session",
                         f"palms, backs, crossing · {fmt_min(qm)}", "on" if set(sel) == set(quick) else "normal"))
-            tiles = [(660, y + 10), (60, y + 20 + th), (660, y + 20 + th)]
+            tiles = [(60, y + 20 + th), (460, y + 20 + th), (860, y + 20 + th)]
             for (x, yy), (key, head) in zip(tiles, rs.FAMILIES):
                 gs = [g for g, _, _ in rs.GROUPS if rs.GROUP_FAMILY.get(g) == key]
                 ok = [g for g in gs if rs.group_available(g, self.position)]
                 picked = [g for g in gs if g in self.selected]
                 sub = f"{len(ok)} groups · {len(picked) or 'none'} picked"      # same form on every family
-                out.append((f"fam:{key}", x, yy, 560, th, head, sub))      # orange = picked groups only
+                out.append((f"fam:{key}", x, yy, 360, th, head, sub))      # orange = picked groups only
             if sel:
                 out.append(("sel:none", 60, 600, 270, 70, "None"))
         else:
@@ -845,6 +852,9 @@ class App:
                     sub = f"{n} {texts.unit(g, self.position, n)} · {fmt_min(group_minutes(g, self.position))}"
                     if g in self.focus:
                         sub = f"Needed · {fmt_min(group_minutes(g, self.position))}"
+                    here = self.done_here().get(g, {}).get("here", 0)
+                    if here:                            # recorded before by this person in this room and light
+                        sub = f"done here {here}× · {fmt_min(group_minutes(g, self.position))}"
                     if res:
                         sub = f"done · {res[0]} of {res[1]} kept"
                     off = not rs.group_available(g, self.position)
@@ -1583,7 +1593,7 @@ class App:
                                         agreed_at=had.get("agreed_at"),
                                         how="agreed earlier in the headset; not asked again")
                     log(f"consent: {self.person} agreed on {had.get('agreed_at')}, not asked again")
-                    self.go("groups", texts.GROUPS_ASK)
+                    self.groups_entry()
                 else:
                     self.go("consent", texts.CONSENT_ASK + " " + texts.CONSENT)
         elif bid == "agree":
@@ -1593,7 +1603,7 @@ class App:
             had = dict(self.settings["consented"] or {})
             had[self.person] = dict(version=texts.CONSENT_VERSION, agreed_at=self.consent["agreed_at"])
             self.settings.set("consented", had)
-            self.go("groups", texts.GROUPS_ASK)
+            self.groups_entry()
         elif kind == "group":
             self.group_note = None
             if rs.group_available(arg, self.position):
@@ -1609,7 +1619,8 @@ class App:
         elif kind == "sel":
             self.group_note = None
             fam = {g for g, _, _ in rs.GROUPS if rs.GROUP_FAMILY.get(g) == getattr(self, "family", None)}
-            self.selected = {"short": set(rs.SHORT_SET), "all": {g for g, _, _ in rs.GROUPS}, "none": set(),
+            self.selected = {"short": set(rs.SHORT_SET), "missing": set(self.suggestion()[0]),
+                             "all": {g for g, _, _ in rs.GROUPS}, "none": set(),
                              "focus": set(self.focus), "fam": self.selected | fam,
                              "famnone": self.selected - fam}[arg]
             self.selected = {g for g in self.selected if rs.group_available(g, self.position)}
@@ -1697,6 +1708,39 @@ class App:
         self.run_thread = threading.Thread(target=self.run_groups, args=(groups,), daemon=True)
         self.run_thread.start()
 
+    # ---- what is still missing (coverage.py)
+    def coverage_records(self):
+        """Sessions on this headset plus the PC's list of everything recorded (handrec-private/coverage.json)."""
+        here = [r for r in (coverage.record_of(n, m) for n, _, m in sessions(self.root)) if r]
+        return coverage.merge(coverage.load(os.path.join(private_dir(), coverage.FILE)), here)
+
+    def suggestion(self):
+        """(groups, counts) still missing for this person, room, light and posture; cached per visit choice."""
+        key = (self.person, self.place, getattr(self, "light", "C"), self.position, len(self.results))
+        if getattr(self, "_sugg_key", None) != key:
+            self._sugg_key = key
+            self._sugg = coverage.suggest(self.coverage_records(), self.person or "", self.place or "",
+                                          getattr(self, "light", "C") or "C", self.position or "sitting",
+                                          focus=set(self.focus), minutes=lambda g: group_minutes(g, self.position))
+        return self._sugg
+
+    def done_here(self):
+        return self.suggestion()[1]
+
+    def groups_entry(self):
+        """Into the group screen: the quick session the first time here, else what is still missing (Dec 18)."""
+        miss, c = self.suggestion()
+        quick = [g for g in rs.SHORT_SET if rs.group_available(g, self.position)]
+        untouched = not self.selected or self.selected == getattr(self, "_auto_pick", None)   # the person's own picks stay
+        if miss and all(c.get(g, {}).get("here", 0) for g in quick):
+            if untouched:
+                self.selected = self._auto_pick = set(miss)
+            self.go("groups", texts.GROUPS_ASK_MISSING if self.selected == set(miss) else texts.GROUPS_ASK)
+        else:
+            if untouched:
+                self.selected = self._auto_pick = set(quick)
+            self.go("groups", texts.GROUPS_ASK)
+
     def wants_brief(self, g):
         """The rules + practice once per visit, before the first group with hands; never for No hands, never with
         the "Intro and practice: Skip" setting (Trolli, Dec 17: the same every run, and useless for no-hands runs)."""
@@ -1717,32 +1761,35 @@ class App:
             + self.recorder_args
 
     def run_groups(self, groups):
-        os.makedirs(self.root, exist_ok=True)
-        consent_file = os.path.join(self.rt, f"consent-{self.person}.json")
-        json.dump(self.consent, open(consent_file, "w"), indent=1)
-        if self.place == "room1":               # the numbered rooms are gone: room1 was the bedroom
-            self.place = "bedroom"
-        if self.place:                          # the room used last comes first next time
-            name = self.room_name(self.place)
-            self.settings.set("rooms", [name] + [r for r in self.rooms() if room_slug(r) != room_slug(name)])
-        self.panel.send("hide-dashboard")      # the card floats free (Trolli: the Steam menu stayed open on top)
-        self.pre_listen()                       # "stop" counts from now on, also before the recorder runs
-        self.say(texts.START)
-        self.voice_wait()
-        # The recorder stops the tracker itself, right before it opens the camera socket, and starts it again when
-        # it ends (the Dec 14 path that worked). Dec 15 the app stopped the tracker 20+ s before the recorder
-        # listened: the camera connection never came and SteamVR went to standby soon after.
+        # Everything from here is inside try/finally (overnight review, Dec 18: an error in the setup left the screen
+        # on "running" with a dead menu until a restart).
         was_on = self.tracker_on
-        self.panel.send("distance " + ("1.8" if self.settings["card"] == "far" else "1.3"))
-        self.panel.send("place")
-        awake = bool(self.settings["keepawake"])    # changes a SteamVR setting for the run: only when switched on
-        self.awake, self.off_since, self.presence_alert = awake, None, None
-        if awake:
-            self.panel.send("keepawake on")
-        if self.ghost:      # the tracker is off during a run: nothing else draws hands (docs/GHOST-HAND.md)
-            self.ghost.on()
+        self.awake, self.presence_alert = False, None
         self.last_outcome = "finished"
         try:
+            os.makedirs(self.root, exist_ok=True)
+            consent_file = os.path.join(self.rt, f"consent-{self.person}.json")
+            json.dump(self.consent, open(consent_file, "w"), indent=1)
+            if self.place == "room1":               # the numbered rooms are gone: room1 was the bedroom
+                self.place = "bedroom"
+            if self.place:                          # the room used last comes first next time
+                name = self.room_name(self.place)
+                self.settings.set("rooms", [name] + [r for r in self.rooms() if room_slug(r) != room_slug(name)])
+            self.panel.send("hide-dashboard")      # the card floats free (Trolli: the Steam menu stayed open on top)
+            self.pre_listen()                       # "stop" counts from now on, also before the recorder runs
+            self.say(texts.START)
+            self.voice_wait()
+            # The recorder stops the tracker itself, right before it opens the camera socket, and starts it again when
+            # it ends (the Dec 14 path that worked). Dec 15 the app stopped the tracker 20+ s before the recorder
+            # listened: the camera connection never came and SteamVR went to standby soon after.
+            self.panel.send("distance " + ("1.8" if self.settings["card"] == "far" else "1.3"))
+            self.panel.send("place")
+            awake = bool(self.settings["keepawake"])    # changes a SteamVR setting for the run: only when switched on
+            self.awake, self.off_since, self.presence_alert = awake, None, None
+            if awake:
+                self.panel.send("keepawake on")
+            if self.ghost:      # the tracker is off during a run: nothing else draws hands (docs/GHOST-HAND.md)
+                self.ghost.on()
             for k, g in enumerate(groups):
                 if self.stop_requested:
                     self.last_outcome = "stopped"
@@ -1780,6 +1827,9 @@ class App:
                 if outcome != "finished":
                     break
                 self.selected.discard(g)
+        except Exception as e:         # never a dead menu: log it, end the run, show the done screen
+            log(f"run error: {type(e).__name__}: {e}")
+            self.last_outcome = "error"
         finally:
             self.pre_unlisten()
             if self.ghost:
