@@ -198,15 +198,16 @@ STOPPED_KEPT = "Okay, stopped. Your finished takes are kept."
 STOP_ASK = "I stopped this take. Your finished takes are kept. Say stop again to end, or yes to go on."
 # A short practice after the brief, nothing recorded (Alex's first run, Dec 16: unsure when to lift the hands, and
 # started with the arms stretched). (line, dots) with the dots as in step_targets.
+# Dots at y 0.72 = chest height (Trolli, Dec 18: "chest height" showed at eye height with y 0.5).
 PRACTICE = (("Let's practise once. Nothing is recorded.", {}),
             # palm, fingers, height and distance named (fresh-reader check, Dec 17: practice gave none of them)
             ("Right hand in, at chest height. Palm facing you, fingers up. Elbow bent, about a forearm away.",
-             {"right": [0.67, 0.5]}),
-            ("Left hand in, palm facing you. Same height, same distance.", {"left": [0.33, 0.5], "right": [0.67, 0.5]}),
+             {"right": [0.67, 0.72]}),
+            ("Left hand in, palm facing you. Same height, same distance.", {"left": [0.33, 0.72], "right": [0.67, 0.72]}),
             ("Now stretch your arms out in front, almost straight. Palms still facing you.",
-             {"left": [0.33, 0.5, 0.6], "right": [0.67, 0.5, 0.6]}),
+             {"left": [0.33, 0.72, 0.6], "right": [0.67, 0.72, 0.6]}),
             ("Elbows bent again, a forearm away. That is the normal distance.",
-             {"left": [0.33, 0.5], "right": [0.67, 0.5]}),
+             {"left": [0.33, 0.72], "right": [0.67, 0.72]}),
             ("Good. Hands behind your back. Now we record.", {}))
 # User (Dec 15 20:39-20:41): "relaxed" and "to the sides" were unclear (read as beside the head), and the loose-hand
 # takes were too long. Short, simple moves; "outside your view" only where the hands really leave it.

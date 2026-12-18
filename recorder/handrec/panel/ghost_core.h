@@ -357,7 +357,8 @@ struct HandPacket {
     uint32_t version = kVersion;
     uint8_t side = 0;   // 0 left, 1 right
     uint8_t valid = 0;  // 0: hand not tracked (hide it)
-    uint8_t pad[2] = {0, 0};   // pad[0] bit 1: a guide hand, bit 2: in place (patch 0006)
+    uint8_t held = 0;   // upstream's byte 10 (a held object): never set for a guide hand
+    uint8_t flags = 0;  // byte 11, bit 1: a guide hand, bit 2: in place (trolli/integrated viewer; patch 0006 read byte 10)
     int64_t steady_ns = 0;
     float joints[kJoints][3] = {};
     float bones[kBones][3] = {};
@@ -374,7 +375,7 @@ inline HandPacket make_packet(int side, bool valid, const Vec3* joints, int64_t 
     HandPacket p;
     p.side = uint8_t(side);
     p.valid = valid ? 1 : 0;
-    p.pad[0] = uint8_t(valid && ok ? 3 : 1);
+    p.flags = uint8_t(valid && ok ? 3 : 1);
     p.steady_ns = steady_ns;
     p.device[3] = 1.f;   // an identity device rotation: nothing divides by a zero quaternion; bones stay zero
     if (valid && joints)

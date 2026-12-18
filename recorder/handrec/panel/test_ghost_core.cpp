@@ -323,7 +323,7 @@ static void test_anchor() {
 static void test_packet() {
     CHECK(sizeof(HandPacket) == 1912);
     CHECK(offsetof(HandPacket, magic) == 0 && offsetof(HandPacket, version) == 4 && offsetof(HandPacket, side) == 8);
-    CHECK(offsetof(HandPacket, valid) == 9 && offsetof(HandPacket, pad) == 10 && offsetof(HandPacket, steady_ns) == 12);
+    CHECK(offsetof(HandPacket, valid) == 9 && offsetof(HandPacket, held) == 10 && offsetof(HandPacket, flags) == 11 && offsetof(HandPacket, steady_ns) == 12);
     CHECK(offsetof(HandPacket, joints) == 20 && offsetof(HandPacket, bones) == 332 && offsetof(HandPacket, device) == 704);
     CHECK(offsetof(HandPacket, bone_up) == 732 && offsetof(HandPacket, joint_up) == 1104 && offsetof(HandPacket, bone_rot) == 1416);
     CHECK(kMagic == 0x44544846 && kVersion == 3 && kPort == 27873 && kJoints == 26 && kBones == 31);
@@ -345,18 +345,18 @@ static void test_packet() {
     Vec3 j[kJoints];
     for (int i = 0; i < kJoints; ++i) j[i] = {i + 0.5, -double(i), 2.0 * i};
     HandPacket p = make_packet(1, true, j, 123456789);
-    CHECK(p.magic == 0x44544846 && p.version == 3 && p.side == 1 && p.valid == 1 && p.pad[0] == 1 && p.pad[1] == 0);
+    CHECK(p.magic == 0x44544846 && p.version == 3 && p.side == 1 && p.valid == 1 && p.flags == 1 && p.held == 0);
     CHECK(p.steady_ns == 123456789 && p.joints[25][0] == 25.5f && p.joints[25][1] == -25.f && p.joints[25][2] == 50.f);
     bool zero = true;
     for (auto& b : p.bones) zero = zero && b[0] == 0 && b[1] == 0 && b[2] == 0;
     CHECK(zero);
     HandPacket q = make_packet(0, false, nullptr, 5);
-    CHECK(q.valid == 0 && q.side == 0 && q.pad[0] == 1 && q.joints[3][0] == 0.f);
+    CHECK(q.valid == 0 && q.side == 0 && q.flags == 1 && q.joints[3][0] == 0.f);
     unsigned char raw[sizeof p];
     std::memcpy(raw, &p, sizeof p);
     uint32_t magic;
     std::memcpy(&magic, raw, 4);
-    CHECK(magic == 0x44544846 && raw[8] == 1 && raw[9] == 1 && raw[10] == 1);
+    CHECK(magic == 0x44544846 && raw[8] == 1 && raw[9] == 1 && raw[10] == 0 && raw[11] == 1);
 }
 
 static void test_parse() {
@@ -464,7 +464,7 @@ static void test_ghost() {
         r.cmd("ghost L 1 open v -0.1 0 -0.4 1 0 0 0");
         r.run(0.1);
         CHECK(!r.sent.empty());                                  // the anchor is placed, the hand goes out
-        CHECK(r.sent[0].second.side == 0 && r.sent[0].second.valid == 1 && r.sent[0].second.pad[0] == 1);
+        CHECK(r.sent[0].second.side == 0 && r.sent[0].second.valid == 1 && r.sent[0].second.flags == 1);
         CHECK(near(r.sent[0].second.joints[0][0], -0.1, 1e-5) && near(r.sent[0].second.joints[1][0], -0.1 - 0.01, 1e-5));   // the palm at the hand's pos; joint 1 mirrored (x -> -x) for the left hand
     }
     {   // rates: 15 Hz when nothing glides, 60 Hz while a glide runs, one packet per visible hand each time
@@ -582,7 +582,7 @@ static void test_ghost() {
         r.cmd("ghost R 1 open v 0.1 0 -0.4 1 0 0 0");
         r.run(0.1);
         r.g.shutdown(out);
-        CHECK(out.size() == 1 && out[0].side == 1 && out[0].valid == 0 && out[0].pad[0] == 1);
+        CHECK(out.size() == 1 && out[0].side == 1 && out[0].valid == 0 && out[0].flags == 1);
         out.clear();
         r.run(0.3);
         r.g.shutdown(out);
@@ -841,7 +841,7 @@ static void test_review() {
     }
 }
 
-// "ghost L ok 1|0" (in place): pad[0] bit 2 on that hand's packets, sent at once; cleared by a new goal, hide, off.
+// "ghost L ok 1|0" (in place): flags bit 2 on that hand's packets, sent at once; cleared by a new goal, hide, off.
 static void test_ok() {
     Rig r;
     CHECK(r.g.command("ghost L ok 1").empty());              // off: ignored, no error
@@ -851,7 +851,7 @@ static void test_ok() {
     r.cmd("ghost L 0 open v -0.1 0 -0.4 1 0 0 0");
     r.cmd("ghost R 0 open v 0.1 0 -0.4 1 0 0 0");
     r.run(0.3);
-    for (auto& s : r.sent) CHECK(s.second.pad[0] == 1);
+    for (auto& s : r.sent) CHECK(s.second.flags == 1);
     const size_t n0 = r.sent.size();
     r.cmd("ghost L ok 1");
     CHECK(r.g.wait() == 0.0);                                  // a change goes out at once
@@ -859,14 +859,14 @@ static void test_ok() {
     CHECK(r.sent.size() > n0);
     bool l3 = false, r1 = true;
     for (size_t i = n0; i < r.sent.size(); ++i) {
-        if (r.sent[i].second.side == 0) l3 = r.sent[i].second.pad[0] == 3;
-        else r1 = r1 && r.sent[i].second.pad[0] == 1;          // only the hand named
+        if (r.sent[i].second.side == 0) l3 = r.sent[i].second.flags == 3;
+        else r1 = r1 && r.sent[i].second.flags == 1;          // only the hand named
     }
     CHECK(l3 && r1);
     r.run(0.5);
-    CHECK(r.sent.back().second.pad[0] == 3 || r.sent.back().second.side == 1);
+    CHECK(r.sent.back().second.flags == 3 || r.sent.back().second.side == 1);
     int l_ok = 0;
-    for (auto& s : r.sent) if (s.first > 0.4 && s.second.side == 0) { CHECK(s.second.pad[0] == 3); ++l_ok; }
+    for (auto& s : r.sent) if (s.first > 0.4 && s.second.side == 0) { CHECK(s.second.flags == 3); ++l_ok; }
     CHECK(l_ok >= 5);                                          // keep-alives carry it too
     r.run(0.1);
     r.cmd("ghost L ok 1");                                    // a repeat: nothing to wake for
@@ -883,9 +883,9 @@ static void test_ok() {
     r.cmd("ghost off");                                       // off clears it; the off packet is plain (valid 0, pad 1)
     CHECK(!r.g.hand[1].ok);
     r.run(0.05);
-    CHECK(r.sent.back().second.valid == 0 && r.sent.back().second.pad[0] == 1);
+    CHECK(r.sent.back().second.valid == 0 && r.sent.back().second.flags == 1);
     HandPacket p = make_packet(0, false, nullptr, 0, true);   // never "ok" on a hide packet
-    CHECK(p.pad[0] == 1);
+    CHECK(p.flags == 1);
 }
 
 int main() {
