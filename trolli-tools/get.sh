@@ -57,7 +57,7 @@ main() {
   tt_info "Downloading Trolli Tools..."
   # Ask GitHub for the newest commit; the status code tells what went wrong.
   code="$(curl -sS --retry 3 -o "$tmp/sha" -w '%{http_code}' "${auth[@]+"${auth[@]}"}" -H "Accept: application/vnd.github.sha" \
-    -H "Cache-Control: no-cache" "$API/repos/$REPO/commits/$REF?t=$(date +%s)" || echo 000)"
+    -H "Cache-Control: no-cache" "$API/repos/$REPO/commits/$REF?t=$(date +%s)" || true)"   # with no connection curl itself prints 000
   case "$code" in
     200) ;;
     000) tt_die "Could not reach GitHub. Check the network and run the command again." ;;
