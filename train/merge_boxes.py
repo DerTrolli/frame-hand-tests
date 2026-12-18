@@ -10,6 +10,7 @@ contains one of the texts."""
 import argparse
 import json
 import os
+import re
 
 
 def source_rows(src):
@@ -34,12 +35,18 @@ def source_rows(src):
     return rows
 
 
-def merge(dest, sources, only=None):
+BENCH_RE = re.compile(r"_bench[a-z0-9]*(_|$)")
+
+
+def merge(dest, sources, only=None, bench=False):
+    """Benchmark-room sessions (docs/BENCHMARK.md) are left out unless bench=True, which keeps only them."""
     rows, seen, linked = [], set(), 0
     os.makedirs(dest, exist_ok=True)
     for src in sources:
         for r in source_rows(src):
             key = (r["session"], r["take"])
+            if bool(BENCH_RE.search(r["session"])) != bench:
+                continue
             if key in seen or (only and not any(t in r["session"] for t in only)):
                 continue
             j = os.path.join(src, r["session"], r["take"].replace("/", "_") + ".jsonl")
@@ -64,8 +71,9 @@ def main(argv=None):
     ap.add_argument("dest")
     ap.add_argument("sources", nargs="+")
     ap.add_argument("--only", nargs="*")
+    ap.add_argument("--bench", action="store_true", help="keep only benchmark-room sessions (for the test set); default leaves them out")
     a = ap.parse_args(argv)
-    n = merge(a.dest, a.sources, a.only)
+    n = merge(a.dest, a.sources, a.only, a.bench)
     print(f"merged {n} takes into {a.dest}")
     return 0 if n else 1
 

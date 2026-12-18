@@ -315,6 +315,15 @@ def skip_empty_take(r, st, keep=None):
     return st.get("other_tracks", 0) == 0 and st.get("raw_any", 0) > 0.3 * max(1, st.get("frames", 0))
 
 
+BENCH_RE = re.compile(r"_bench[a-z0-9]*(_|$)")
+
+
+def is_benchmark(session):
+    """Sessions recorded in a benchmark room (room slug starts with "bench", e.g. benchroom) are the frozen test set:
+    never prepared for, loaded by, or trained on. Only eval and baseline may read them (docs/BENCHMARK.md)."""
+    return bool(BENCH_RE.search(session))
+
+
 def prepare(a):
     import cv2
     import autolabel as al
@@ -333,6 +342,11 @@ def prepare(a):
             exclude = json.load(f)                            # bystander.py: {session: {take: [[from_s, to_s], ...]}}
     left_out = 0
     index, total, skipped, stats = [], 0, 0, dict(side_known=0, side_open=0, rest_hands=0, two_side_known=0, two_side_open=0, sweep_frames=0, sweep_side_frames=0)
+    bench = [r for r in rows if is_benchmark(r["session"])]
+    if bench and len(bench) != len(rows):
+        print(f"refusing: {len(bench)} of {len(rows)} takes are benchmark-room sessions mixed with training ones "
+              f"(prepare benchmark sessions into their own cache, boxes folder with only them)", file=sys.stderr)
+        return 2
     for n, r in enumerate(sorted(rows, key=lambda r: (r["session"], r["take"])), 1):
         tdir = os.path.join(a.shots, r["session"], r["take"])
         if not (os.path.isfile(jp(r)) and os.path.isfile(os.path.join(tdir, "frames.csv"))):
@@ -401,7 +415,7 @@ def prepare(a):
         total += len(imgs)
         print(f"[{n}/{len(rows)}] {r['session']} {r['take']}: {len(imgs)} frames", flush=True)
     with open(os.path.join(a.out, "index.json"), "w") as f:
-        json.dump(dict(size=a.size, takes=index, stats=stats), f, indent=1)
+        json.dump(dict(size=a.size, takes=index, stats=stats, benchmark=bool(bench)), f, indent=1)
     print(f"done: {total} frames from {len(index)} takes in {a.out} ({skipped} frames skipped: a hand without a box). "
           f"One-hand shots per camera: side known {stats['side_known']}, side left open {stats['side_open']}, "
           f"resting hands used {stats['rest_hands']}. Two-hand shots per camera: sides known "
@@ -465,12 +479,12 @@ def shardify(a):
     return 0
 
 
-def load_cache(cache, only=None, holdout=None, every=1):
+def load_cache(cache, only=None, holdout=None, every=1, allow_benchmark=False):
     """One cache folder or a list of them (same picture size), e.g. the first recordings plus a later set."""
     if not isinstance(cache, str):
         size, items = None, []
         for c in cache:
-            s, it = load_cache(c, only, holdout, every)
+            s, it = load_cache(c, only, holdout, every, allow_benchmark)
             if size not in (None, s):
                 raise SystemExit(f"{c}: picture size {s} differs from {size}")
             size, items = s, items + it
@@ -478,6 +492,8 @@ def load_cache(cache, only=None, holdout=None, every=1):
     with open(os.path.join(cache, "index.json")) as f:
         index = json.load(f)
     items = []
+    if not allow_benchmark and (index.get("benchmark") or any(is_benchmark(t["session"]) for t in index["takes"])):
+        raise SystemExit(f"{cache}: benchmark-room sessions are the frozen test set and can never be trained on (docs/BENCHMARK.md)")
     for t in index["takes"]:
         if only and not any(s in t["session"] for s in only):
             continue
@@ -935,7 +951,7 @@ def evaluate_run(a):
     import torch
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
     ck = torch.load(os.path.join(a.run, "best.pt"), map_location=device)
-    size, items = load_cache(a.cache, a.sessions, None)
+    size, items = load_cache(a.cache, a.sessions, None, allow_benchmark=True)
     if not items:
         print("no pictures match", file=sys.stderr)
         return 1
@@ -961,7 +977,7 @@ def evaluate_run(a):
 
 def baseline(a):
     """Scores MediaPipe's boxes (autolabel.py output) with the same yardstick, on the same check pictures as a run."""
-    size, items = load_cache(a.cache, None, a.holdout)
+    size, items = load_cache(a.cache, None, a.holdout, allow_benchmark=True)
     va = [it for it in items if it["val"]]
     cache = {}
     out = {}

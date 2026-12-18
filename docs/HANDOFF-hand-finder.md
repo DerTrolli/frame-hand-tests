@@ -142,3 +142,6 @@ Design for the round 4 loader, replacing "mmap only":
 3. Check sets stay whole (holdout sessions in their own shards) so scores are unchanged.
 4. Simplest first version: `.npy` shards read with `np.load(mmap_mode="r")`, the same sharding, no new dependency; WebDataset-style tar shards only if the data has to be streamed over the network.
 Sources (found by web search Dec 18; only the pages' titles and summaries were checked, read them before relying on details): WebDataset sharding and shuffle buffer, https://huggingface.co/docs/hub/en/datasets-webdataset.md ; RINAS on why full dataset shuffling matters for training, https://arxiv.org/pdf/2312.02368 ; effect of shuffling on benchmark results, https://arxiv.org/pdf/2510.12617 . The coordinator's links (webdataset.github.io/webdataset/sharding, huggingface.co/docs/datasets/en/stream) describe the same technique.
+
+## Frozen benchmark (Dec 18)
+Plan, guards and metrics: docs/BENCHMARK.md. Guards are in finder.py (`is_benchmark`, `load_cache`), prepare and merge_boxes.py. Sessions with a `_bench` name part are never trained on.

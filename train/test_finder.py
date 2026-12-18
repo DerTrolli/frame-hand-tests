@@ -320,5 +320,23 @@ class Shardify(unittest.TestCase):
         self.assertEqual([x["frame"] for x in fd.load_cache(o, None, None, 2)[1]], [0, 2, 4])
 
 
+class Benchmark(unittest.TestCase):
+    def test_names(self):
+        self.assertTrue(fd.is_benchmark("20261219_101500_C_p4_benchroom_g1_sweep"))
+        self.assertTrue(fd.is_benchmark("20261219_101500_D_p4_bench_g2"))
+        self.assertFalse(fd.is_benchmark("20261217_133811_A_p1_bedroom_g1_sweep"))
+        self.assertFalse(fd.is_benchmark("20261218_100000_C_p1_livingroom_g1"))
+
+    def test_train_loader_refuses_but_eval_reads(self):
+        d = tempfile.mkdtemp()
+        np.savez(os.path.join(d, "a.npz"), imgs=np.zeros((2, 8, 8), np.uint8),
+                 labels=json.dumps([dict(pos=[], ign=[], role="r", frame=i) for i in range(2)]))
+        with open(os.path.join(d, "index.json"), "w") as f:
+            json.dump(dict(size=8, takes=[dict(file="a.npz", session="20261219_101500_C_p4_benchroom_g1", take="t", hands=0, frames=2)]), f)
+        with self.assertRaises(SystemExit):
+            fd.load_cache(d)
+        self.assertEqual(len(fd.load_cache(d, allow_benchmark=True)[1]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
