@@ -177,3 +177,6 @@ Bullets are 12 px DIM dots, never orange, because orange could be mistaken for t
   says "failed", "miss" or "late".
 - Rating screen: five equal number buttons (1-5), the chosen one ACCENT; favourites are three equal buttons below.
 - Tab: "Game mode" is a home tile next to Settings; Back goes home, the rating screen's Back goes to the done screen.
+- Game intro card (Dec 18): the "note" card without the view box (wide text): meta "Game mode", head "<Mode> mode", three
+  short sentences, bar "Best to beat · N" or "First run · set a score". Group-done card adds "Group bonus: 20 points."
+  and "N points in all."; its bar says "Group done · +20".

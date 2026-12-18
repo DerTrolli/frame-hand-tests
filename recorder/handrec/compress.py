@@ -84,6 +84,11 @@ class Compressor(threading.Thread):
     def add(self, session, released=False):
         if os.path.isdir(session) and not any("frames.csv" in fs for _, _, fs in os.walk(session)):
             return          # nothing was recorded (stopped before the first take): nothing to compress (C7)
+        try:
+            if json.load(open(os.path.join(session, "manifest.json"))).get("purpose") == "test":
+                return      # the benchmark set stays raw: no codec effect in the test numbers (contract, Dec 18)
+        except (OSError, ValueError):
+            pass
         with self.lock:
             if released:
                 self.released.add(session)

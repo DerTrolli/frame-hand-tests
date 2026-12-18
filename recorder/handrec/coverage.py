@@ -94,11 +94,19 @@ def counts(records, person, place, light, position):
     return c
 
 
+def is_bench(place):
+    """A test-only room: its slug starts with "bench" (the trainer refuses those sessions)."""
+    return str(place or "").startswith(rs.BENCH_TAG)
+
+
 def suggest(records, person, place, light, position, focus=(), minutes=None, target=TARGET_MIN, most=MOST):
     """The groups still missing here, best first, about `target` minutes. minutes(g) -> length of a group."""
+    bench = is_bench(place)
+    if not bench:       # the frozen test set never counts as training coverage (benchmark contract, Dec 18)
+        records = [r for r in records if not is_bench(r.get("place", ""))]
     c = counts(records, person, place, light, position)
     zero = dict(here=0, person=0, anyone_here=0)
-    gs = [g for g, _, _ in rs.GROUPS if rs.group_available(g, position)]
+    gs = [g for g, _, _ in rs.GROUPS if rs.group_available(g, position) and (bench or g not in rs.TEST_ONLY_GROUPS)]
     ranked = sorted(gs, key=lambda g: (c.get(g, zero)["here"] > 0, c.get(g, zero)["person"] > 0, g not in focus,
                                        c.get(g, zero)["anyone_here"], int(g)))
     pick, total = [], 0.0
