@@ -251,5 +251,24 @@ class EndToEnd(unittest.TestCase):
             self.assertNotIn("http-equiv=refresh", page)
 
 
+class SkipEmpty(unittest.TestCase):
+    busy = dict(other_tracks=0, raw_any=40, frames=100)
+
+    def test_clutter_only_take_is_skipped(self):
+        self.assertTrue(fd.skip_empty_take(dict(hands=[], take="ref"), self.busy))
+
+    def test_none_look_is_kept(self):
+        self.assertFalse(fd.skip_empty_take(dict(hands=[], take="none_look_2"), self.busy))
+
+    def test_keep_list_can_be_emptied_or_changed(self):
+        self.assertTrue(fd.skip_empty_take(dict(hands=[], take="none_look_2"), self.busy, keep=[]))
+        self.assertFalse(fd.skip_empty_take(dict(hands=[], take="ref"), self.busy, keep=["ref"]))
+
+    def test_takes_with_hands_and_quiet_takes_unchanged(self):
+        self.assertFalse(fd.skip_empty_take(dict(hands=["left"], take="ref"), self.busy))
+        self.assertFalse(fd.skip_empty_take(dict(hands=[], take="ref"), dict(other_tracks=0, raw_any=10, frames=100)))
+        self.assertFalse(fd.skip_empty_take(dict(hands=[], take="ref"), dict(other_tracks=2, raw_any=90, frames=100)))
+
+
 if __name__ == "__main__":
     unittest.main()

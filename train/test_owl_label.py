@@ -16,6 +16,9 @@ class Filter(unittest.TestCase):
     def test_clean_drops_sizes_and_overlaps(self):
         raw = [[100, 100, 200, 200, 0.3], [105, 100, 205, 198, 0.2], [0, 0, 900, 900, 0.5], [10, 10, 14, 14, 0.4]]
         self.assertEqual(ol.clean(raw, 1056, 1024), [[100, 100, 200, 200, 0.3]])
+        big = [[0, 0, 600, 500, 0.4]]
+        self.assertEqual(ol.clean(big, 1056, 1024), [])
+        self.assertEqual(ol.clean(big, 1056, 1024, max_area=0.4), big)
 
     def test_steady_hand_beats_flicker(self):
         frames = []
@@ -164,3 +167,15 @@ class SweepSession(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CompareLabels(unittest.TestCase):
+    def test_match_and_compare(self):
+        import compare_labels as cl
+        A = {("s", "t", "slam_left"): {0: [[0, 0, 100, 100]], 1: [[0, 0, 100, 100]], 2: []}}
+        B = {("s", "t", "slam_left"): {0: [[2, 2, 102, 102]], 2: [[0, 0, 5, 5]]}}
+        r = cl.compare(A, B)[0]
+        self.assertEqual(r["common"], 2)
+        self.assertEqual(r["both"], 1)
+        self.assertEqual(r["agree"], 1.0)
+        self.assertEqual(cl.match([[0, 0, 10, 10]], [[50, 50, 60, 60]]), 0)

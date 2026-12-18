@@ -302,6 +302,17 @@ def read_lines(path):
     return by_role
 
 
+KEEP_EMPTY = ("none_look",)       # reviewed no-hands takes (sheets checked by eye): their clutter boxes are the hard negatives
+
+
+def skip_empty_take(r, st, keep=None):
+    """True for a no-hands take of which the teacher saw something in many frames but nothing lasting. Takes whose id
+    starts with one of `keep` (default none_look: group 15 No hands, sheet-reviewed) are never skipped."""
+    if len(r["hands"]) != 0 or any(r["take"].startswith(k) for k in (KEEP_EMPTY if keep is None else keep)):
+        return False
+    return st.get("other_tracks", 0) == 0 and st.get("raw_any", 0) > 0.3 * max(1, st.get("frames", 0))
+
+
 def prepare(a):
     import cv2
     import autolabel as al
@@ -336,10 +347,10 @@ def prepare(a):
                 st = r.get("cameras", {}).get(role, {})
                 # A no-hands shot in which the teacher sees something in many frames but nothing lasting: hands or
                 # clutter it cannot pin down. It must not teach "this is not a hand", so it is left out.
-                if want == 0 and st.get("other_tracks", 0) == 0 and st.get("raw_any", 0) > 0.3 * max(1, st.get("frames", 0)):
+                if skip_empty_take(r, st, getattr(a, "keep_empty", None)):
                     skipped += len(lines)
                     continue
-                sweep = want >= 1 and any(x in r["session"] for x in (a.sweep or []))
+                sweep = want >= 1 and any(x in r["session"] for x in (getattr(a, "sweep", None) or ["sweep"]))
                 if sweep:
                     labs = sweep_labels(lines, r["hands"], first_hand(a.shots, r["session"], r["take"]) if want == 2 else None)
                     known = sum(1 for lb in labs if lb and any(p[4] in (0, 1) for p in lb[0]))
@@ -930,6 +941,8 @@ def main(argv=None):
     p.add_argument("--sweep", nargs="*", default=["sweep"],
                    help="sessions whose name contains one of these are moving takes and use the sweep label rules")
     p.add_argument("--exclude", help="exclude.json from bystander.py: time spans with other people in the room")
+    p.add_argument("--keep-empty", nargs="*", default=None,
+                   help="take-id starts of no-hands takes that are never skipped for teacher boxes (default none_look)")
     p.set_defaults(fn=prepare)
     t = sub.add_parser("train")
     t.add_argument("cache", nargs="+", help="one or more prepare folders")

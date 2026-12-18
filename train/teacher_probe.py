@@ -60,12 +60,14 @@ def ref_picture(sdir, node):
 
 
 class Detector:
-    def __init__(self, name, device):
+    def __init__(self, name, device, fp16=False):
         import torch
         from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
         self.torch, self.name, self.device = torch, name, device
         self.proc = AutoProcessor.from_pretrained(name)
-        self.model = AutoModelForZeroShotObjectDetection.from_pretrained(name).to(device).eval()
+        kw = {"torch_dtype": torch.float16} if fp16 and device != "cpu" else {}
+        self.fp16 = bool(kw)
+        self.model = AutoModelForZeroShotObjectDetection.from_pretrained(name, **kw).to(device).eval()
 
     def boxes(self, img, thr):
         from PIL import Image
@@ -74,6 +76,8 @@ class Detector:
         with self.torch.no_grad():
             if "owl" in self.name:
                 inp = self.proc(text=[["a photo of a human hand"]], images=rgb, return_tensors="pt").to(self.device)
+                if self.fp16:
+                    inp["pixel_values"] = inp["pixel_values"].half()
                 r = self.proc.post_process_grounded_object_detection(self.model(**inp), threshold=thr, target_sizes=size)[0]
             else:
                 inp = self.proc(images=rgb, text="a hand.", return_tensors="pt").to(self.device)
