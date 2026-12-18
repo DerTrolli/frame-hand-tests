@@ -12,6 +12,7 @@ Between people, finished sessions can be moved to the SD card (verified, and onl
 
     python3 handrec.py run                 start the app (needs SteamVR; handrec-panel next to this file)
     python3 handrec.py mode hand|gaze|touch|gaze+touch   set the shared input mode (no SteamVR needed)
+    python3 handrec.py ghost-demo [--seconds 30]   the pose guide hands alone: a timed look, nothing recorded
     python3 handrec.py stop                stop a running recording from SSH (keeps what was recorded)
     python3 handrec.py render OUT          draw every screen and card as PNGs (review on a PC, no SteamVR)
     python3 handrec.py move-to-sd [--yes]  move finished sessions to the SD card from SSH
@@ -38,6 +39,7 @@ REC = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, REC)
 import compress  # noqa: E402
+import ghost  # noqa: E402
 import review  # noqa: E402
 import texts  # noqa: E402
 import timeline  # noqa: E402
@@ -70,7 +72,7 @@ BYTES_PER_S = 15 * 2 * rp.EST_BYTES_PER_FRAME               # guest capture at l
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
     DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, consented={}, upper=True, intro=True,
-                    compress=True, delete_raw=False)   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
+                    compress=True, delete_raw=False, ghost=False)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
         self.path = path or os.environ.get("HANDREC_CONFIG") or os.path.expanduser("~/.config/trolli-tools/handrec.json")
@@ -483,6 +485,15 @@ class App:
         self.speak_fn = speak or rp.speak
         self.tracker = tracker or rp.systemctl
         self.rt = runtime_dir()
+        self.ghost = None
+        try:
+            if self.settings["ghost"] and ghost.viewer_ok():     # the guide hands (Trolli, Dec 17), only where the viewer can show them
+                shapes = ghost.write_shapes(os.path.join(self.rt, "ghost-shapes.txt"))
+                self.ghost = ghost.Ghost(self.panel.send, lambda: self.position)
+                self.panel.send("ghost-shapes " + shapes)
+        except Exception as e:      # e.g. a full runtime dir: the app runs on without the guide
+            log(f"ghost: off ({type(e).__name__}: {e})")
+            self.ghost = None
         self.seq = 0
         for f in os.listdir(self.rt):                    # pictures of an earlier run
             if f.endswith(".png") and f.split("-")[0] in ("menu", "card"):
@@ -980,6 +991,31 @@ class App:
         k = k * k * (3 - 2 * k)                 # smoothstep
         return to if k >= 1.0 else tuple(a + (b - a) * k for a, b in zip(fr, to))
 
+    def is_down(self, st):
+        return (st.get("phase") in ("saving", "recorded", "kept", "stopped", "paused", "stopask", "finished", "ended")
+                and not st.get("more"))
+
+    def view_targets(self, st):
+        """Where the hands should be, as the dots show it (no gliding): none after a take, "Saved. Hands down." must not
+        show dots still up at the top edge (review, Dec 16). The ghost hands use this too, so they never disagree."""
+        return {} if self.is_down(st) else (st.get("targets") or {})
+
+    def guide_state(self, st, now=None):
+        """The state the card's dots are drawn from: nothing while stopped, paused, lost or with an alert, and during the
+        preview (GL) the dots walk the take's route. Shared by the card and the ghost hands (Trolli, Dec 17)."""
+        phase = st.get("phase")
+        if phase in self.ENDINGS + ("paused", "head_lost") or phase == "camera_lost" or st.get("alert"):   # no guide
+            st = dict(st, targets=None, start_targets=None, hands={}, cues=None, cue=None)
+        if self.previewing(st):     # before the take: its route, and with GL the dots walk it (Trolli, Dec 16: show it first)
+            sh = next((x for x in rs.SHOTS if x["id"] == (st.get("shot") or "ref")), {})
+            route = sh.get("targets") or []
+            if route:
+                st = dict(st, route=route)
+                if getattr(self, "gl", False):
+                    k = int((now or 0) / self.PREVIEW_STEP_S) % len(route)
+                    st["targets"], st["walk"] = route[k], k
+        return st
+
     def draw_view(self, cv, st, x, y, size, now=None):
         """The view as a box, with a dot where each hand should be now (blue L, orange R), like the eye calibration.
         A hand the step does not name stays behind the back. Dots past the edge sit on the edge, half outside."""
@@ -992,14 +1028,11 @@ class App:
         cv.rect(fx + fs // 2 - 14, fy + fs // 2 - 1, 28, 2, theme.LINE)
         # Gliding dots only with GL pictures: with files every in-between position reloads the whole card (Trolli,
         # Dec 16: "every position the circles take is one flicker").
-        raw = st.get("targets") or {}
+        raw = self.view_targets(st)
         route = st.get("route")
         if route:       # the preview: the whole take's path as small dots, so the moves are seen before they start
             self.draw_route(cv, route, fx, fy, fs)
-        down = (st.get("phase") in ("saving", "recorded", "kept", "stopped", "paused", "stopask", "finished", "ended")
-                and not st.get("more"))
-        if down:        # "Saved. Hands down." must not show dots still up at the top edge (review, Dec 16)
-            raw = {}
+        down = self.is_down(st)
         targets = self.anim_targets(raw, now) if getattr(self, "gl", False) else raw
         hidden = [h for h in ("left", "right") if h not in targets and h in (st.get("hands") or {})]
         pts, dd = {}, {}
@@ -1121,8 +1154,7 @@ class App:
         shot = st.get("shot") or "ref"
         phase = st.get("phase")
         alert = st.get("alert")
-        if phase in self.ENDINGS + ("paused", "head_lost") or phase == "camera_lost" or alert:   # no hand guide: stop, rest
-            st = dict(st, targets=None, start_targets=None, hands={}, cues=None, cue=None)
+        st = self.guide_state(st, now)
         if phase == "camera_lost" and not alert:
             alert = ("Cameras stopped", rs.CAMERA_LOST, "Waiting for the cameras")
         if phase == "head_lost" and not alert:     # Dec 17: SteamVR's head tracking broke (headwatch.py)
@@ -1130,13 +1162,6 @@ class App:
         piece = st.get("piece") and phase in ("ready", "recording", "saving")
         more = st.get("more") and phase in ("saving", "recorded", "kept")      # another piece follows at once
         preview = self.previewing(st)
-        if preview:     # before the take: its route, and with GL the dots walk it (Trolli, Dec 16: show it first)
-            sh = next((x for x in rs.SHOTS if x["id"] == shot), {})
-            route = sh.get("targets") or []
-            if route:
-                st = dict(st, route=route)
-                if getattr(self, "gl", False):
-                    st["targets"] = route[int((now or 0) / self.PREVIEW_STEP_S) % len(route)]
         frames = [] if (st.get("targets") or st.get("staged") or shot == "ref") else self.a.pose_frames(shot)
         if frames and not getattr(self, "gl", False):
             frames = frames[:1]         # files: one still picture (each change reloads the card: flicker)
@@ -1339,8 +1364,9 @@ class App:
 
     @staticmethod
     def said(st):
-        """What the person has been told so far in this take, oldest first: the take's text, then the cues said."""
-        out = [st.get("instruction") or ""]
+        """What the person has been told so far in this take, oldest first: the earlier pieces' words, the take's text,
+        then the cues said (the badge and the ghost hands both read this)."""
+        out = ghost.earlier_words(st.get("shot")) + [st.get("instruction") or ""]
         cues, cue = st.get("cues") or [], st.get("cue")
         if st.get("phase") == "recording" and cue is not None:
             out += cues[:cue + 1]
@@ -1393,7 +1419,12 @@ class App:
 
     def show_card(self, st, group_pos=None):
         with self.lock:
-            cv = self.draw_card(st, group_pos, now=time.time())
+            now = time.time()
+            if self.ghost:      # before the digest check: the hands move even when the card picture is the same
+                gs = self.guide_state(st, now)
+                said = self.said(gs) + ((gs.get("cues") or [])[:gs["walk"] + 1] if "walk" in gs else [])   # the preview walk
+                self.ghost.update(dict(gs, targets=self.view_targets(gs)), now, said)
+            cv = self.draw_card(st, group_pos, now=now)
             digest = hashlib.sha1(cv.px).digest()
             if digest == getattr(self, "_card_digest", None):
                 return False                    # the same picture: nothing sent (each send used to blink, B2)
@@ -1691,6 +1722,8 @@ class App:
         self.awake, self.off_since, self.presence_alert = awake, None, None
         if awake:
             self.panel.send("keepawake on")
+        if self.ghost:      # the tracker is off during a run: nothing else draws hands (docs/GHOST-HAND.md)
+            self.ghost.on()
         self.last_outcome = "finished"
         try:
             for k, g in enumerate(groups):
@@ -1732,6 +1765,8 @@ class App:
                 self.selected.discard(g)
         finally:
             self.pre_unlisten()
+            if self.ghost:
+                self.ghost.off()            # also on stop and on errors
             if self.awake:
                 self.panel.send("keepawake off")
             self.awake, self.presence_alert = False, None
@@ -1869,6 +1904,8 @@ class App:
                 if st.get("phase") == "ready" and not st.get("piece") and st.get("shot") != take:
                     take = st.get("shot")
                     self.panel.send("place")        # each take's card in front of where the head looks now
+                    if self.ghost:
+                        self.ghost.recenter()       # and the hands in front of where it looks
                 self.show_card(st, pos)
                 shown = time.time()
             elif (self.presence_check() or time.time() - shown >= self.clock_s() or   # the clock ticks: never frozen
@@ -1956,6 +1993,11 @@ class App:
             self.activity = ev[1]
         elif ev[0] in ("keepawake", "card", "keyboard"):
             log(" ".join(ev))
+        elif ev[0] == "error" and len(ev) > 1 and ev[1] == "ghost":
+            log("panel: " + " ".join(ev))       # a guide-hand line the panel refused: never worth ending a recording
+            if self.ghost and "no usable shape" in " ".join(ev):
+                self.ghost.off()                # without its shapes every hand line would be refused too
+                self.ghost = None
         elif ev[0] in ("bye", "error"):
             return False
         return True
@@ -2235,6 +2277,31 @@ def cmd_record(args):
     return 0 if app.last_outcome == "finished" else 1
 
 
+def cmd_ghost_demo(args):
+    """A first look at the pose guide on the headset (docs/GHOST-HAND.md): the panel plays a timed script of ghost lines
+    (palms at the centre, the edges, the lap, fists, pinch, point) and hides the hands at the end."""
+    rt = runtime_dir()
+    shapes = ghost.write_shapes(os.path.join(rt, "ghost-shapes.txt"))
+    script = ghost.write_demo(os.path.join(rt, "ghost-demo.txt"), args.position)
+    exe = panel_exe()
+    if not os.path.exists(exe):
+        print("handrec-panel not found: " + exe, file=sys.stderr)
+        return 1
+    if not ghost.viewer_ok() and not args.force:
+        print("the hand viewer would draw the guide wrongly (driver.txt hand_model); install patch 0006 or use ghost/solid "
+              "(--force shows it anyway)", file=sys.stderr)
+        return 1
+    if subprocess.run(["pgrep", "-f", "record_shots.py"], capture_output=True).returncode == 0:
+        print("a recording is running: its own guide hands would fight the demo's", file=sys.stderr)
+        return 1
+    log(f"ghost demo: {args.seconds:g} s")
+    try:
+        return subprocess.run([exe, "--ghost-demo", shapes, script, f"{args.seconds:g}"]).returncode
+    except OSError as e:
+        print(f"handrec-panel did not start: {e}", file=sys.stderr)
+        return 1
+
+
 def cmd_keepawake(args):
     """Puts SteamVR's screen-off timeout back after a run (for ExecStopPost: a hard stop of the app can skip it).
     Safe to call any time: it changes nothing unless a run of ours left it raised."""
@@ -2422,6 +2489,10 @@ def main(argv=None):
     rc.add_argument("--start", choices=("voice", "hand", "timer"), help="how takes start, this run only")
     rc.add_argument("--fake", action="store_true", help="no SteamVR panel (tests)")
     rc.add_argument("--minutes", type=float, default=0, help="stop after the current take once this long")
+    gd = sub.add_parser("ghost-demo", help="30 s look at the pose guide hands on the headset (no recording)")
+    gd.add_argument("--seconds", type=float, default=30.0)
+    gd.add_argument("--position", choices=POSITIONS, default="sitting")
+    gd.add_argument("--force", action="store_true", help="show it even if the viewer cannot draw the guide look")
     ka = sub.add_parser("keepawake", help="put SteamVR's screen-off timeout back (after a hard stop)")
     ka.add_argument("--restore", action="store_true", required=True)
     mv = sub.add_parser("move-to-sd")
@@ -2431,7 +2502,7 @@ def main(argv=None):
         p.add_argument("--root", default=default_root())
     a = ap.parse_args(argv)
     return {"run": cmd_run, "stop": cmd_stop, "render": cmd_render, "outbox": cmd_outbox, "move-to-sd": cmd_move, "mode": cmd_mode,
-            "selftest": cmd_selftest, "record": cmd_record,
+            "selftest": cmd_selftest, "record": cmd_record, "ghost-demo": cmd_ghost_demo,
             "keepawake": cmd_keepawake}[a.what](a)
 
 
