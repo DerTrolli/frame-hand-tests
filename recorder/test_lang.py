@@ -60,7 +60,7 @@ class Table(unittest.TestCase):
         self.assertEqual(lang.tr("Trolli Tools 0.4.1", "de"), "Trolli Tools 0.4.1")
         self.assertEqual(lang.tr("Hands down", "de"), DE["Hands down."][:-1])      # a bullet: no full stop
         self.assertEqual(lang.tr("Tuck long hair behind your ears", "de"), DE["Tuck long hair behind your ears."][:-1])
-        self.assertEqual(lang.tr("Saved: Philipp.", "de"), DE["Saved: {}."].replace("{}", "Philipp"))
+        self.assertEqual(lang.tr("Saved: Alex.", "de"), DE["Saved: {}."].replace("{}", "Alex"))
         self.assertEqual(lang.tr("Group 1 · Palms", "de"), DE["Group #"].replace("#", "1") + " · " + DE["Palms"])
         de = lang.tr("Hands down.", "de")
         self.assertEqual(lang.tr(de, "de"), de)        # a translated (wrapped) line drawn again stays as it is
@@ -229,7 +229,7 @@ class Screens(unittest.TestCase):
                 H.cmd_render(A)
                 self.assertEqual(lang.current(), "de")
             self.assertEqual(problems, [])
-            left = {m for m in lang.MISSES if not re.fullmatch(r"(Philipp?\.?|room\d+)", m)}
+            left = {m for m in lang.MISSES if not re.fullmatch(r"(Alex\.?|room\d+)", m)}
             self.assertFalse(sorted(left), "drawn in English: add them to lang_de.json")
         finally:
             os.environ.clear()

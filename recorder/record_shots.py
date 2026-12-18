@@ -142,7 +142,7 @@ TRIANGLE = ("Both hands up. Top edge.",
 SQUARE = ("Both hands up. Top edge.",
           "Apart. Side edges.",
           "Down the sides. Bottom edge.",
-          "Down onto your thighs. Keep looking ahead.",        # Philip: "lap" read as between the legs
+          "Down onto your thighs. Keep looking ahead.",        # Alex: "lap" read as between the legs
           "Straight up. Back to the center.")
 # Standing (Trolli, Dec 16): no lap, so the bottom centre is in front of the hips.
 SQUARE_STANDING = SQUARE[:3] + ("Down in front of your hips.",) + SQUARE[4:]   # short: parts stay under 60 s
@@ -192,10 +192,10 @@ ANYTIME_HINT = "Say pause to rest, or stop to end, at any time."
 BRIEF = BRIEF_MAIN + " " + ANYTIME_HINT     # the card; said as two lines, so "stop" counts during the first one
 STOPPED_EARLY = "Okay, stopped. Nothing was recorded."
 STOPPED_KEPT = "Okay, stopped. Your finished takes are kept."
-# The first "stop" after the start asks first (Philip, Dec 16: panicked in the lap take, said stop, and thought the
+# The first "stop" after the start asks first (Alex, Dec 16: panicked in the lap take, said stop, and thought the
 # whole run was gone). The take that was running is dropped either way; finished takes are always kept.
 STOP_ASK = "I stopped this take. Your finished takes are kept. Say stop again to end, or yes to go on."
-# A short practice after the brief, nothing recorded (Philip's first run, Dec 16: unsure when to lift the hands, and
+# A short practice after the brief, nothing recorded (Alex's first run, Dec 16: unsure when to lift the hands, and
 # started with the arms stretched). (line, dots) with the dots as in step_targets.
 PRACTICE = (("Let's practise once. Nothing is recorded.", {}),
             # palm, fingers, height and distance named (fresh-reader check, Dec 17: practice gave none of them)
@@ -254,7 +254,7 @@ LOW_STARTS = {     # where: (first hand's line, other hand's line)
               "{B} hand beside it, a hand-width apart. Same height, palm down."),
     "hang": ("Let your {a} arm hang at your side. Hold still.", "Now your {b} arm too."),
 }
-# One place word for the lap: thighs (Philip, Dec 16: "knees" and "lap" sent his hands to different spots, and
+# One place word for the lap: thighs (Alex, Dec 16: "knees" and "lap" sent his hands to different spots, and
 # "tap twice" could mean tapping the knees). Fingers are named in every tap.
 # Every step names palm, place and how far (Trolli, Dec 17: "towards your hips" read as beside the hips, and it was
 # unclear which hand shape carried over). Nothing relies on "same as before".
@@ -397,7 +397,7 @@ def facing(shape):
 
 
 def with_lap_shape(ms, shape):
-    """Every stop in the lap or at the hips says which way the palms face (Philip, Dec 16: "into your lap" got palms
+    """Every stop in the lap or at the hips says which way the palms face (Alex, Dec 16: "into your lap" got palms
     down, the natural rest, while the take wanted palms facing him)."""
     out, far, lapped = [], False, False
     for m in ms:
@@ -413,17 +413,17 @@ def with_lap_shape(ms, shape):
                 f = re.sub(r"(still )?facing (you|up).*$", "still facing you." if "hips" in low else "up.", f)
             first, _, rest = m.partition(". ")
             m = f"{first.rstrip('.')}. {f if f else 'Same hand shape.'}" + (f" {rest}" if rest else "")
-            # Philip, Dec 16: kept his hands just inside his view, not knowing the cameras see the lap too
+            # Alex, Dec 16: kept his hands just inside his view, not knowing the cameras see the lap too
             m = m.replace("Keep looking ahead.", "Out of view is fine.")
         elif re.match(r"(cross your hands|cross again|cross them again)\b", low) and "facing" not in low:
-            # Philip, Dec 16: unsure in the crossing take whether palms or backs were wanted: say it every time
+            # Alex, Dec 16: unsure in the crossing take whether palms or backs were wanted: say it every time
             f = facing(shape)
             if f:
                 f = re.sub(r"(still )?facing (you|up).*$", "facing you.", f)
                 first, _, rest = m.partition(". ")
                 m = f"{first.rstrip('.')}. {f}" + (f" {rest}" if rest else "")
         elif far and lapped and low.startswith("straight up."):
-            # Philip, Dec 16: after the stretched square, "back to the center" with growing dots did not tell him
+            # Alex, Dec 16: after the stretched square, "back to the center" with growing dots did not tell him
             # to bend his arms again; say it
             m = "Straight up. Elbows bent again." + m[len("Straight up."):]
             far = False
@@ -1084,7 +1084,7 @@ class Session:
         self.i, self.phase, self.done, self.quiet = 0, "ready", 0, quiet
         self.abort = False      # "stop" said at any time (voice commands)
         self.pause_req = False  # "pause" said: cut the take, rest, then redo it after "yes" (Trolli, Dec 16)
-        self.stop_req = self.stop_armed = False     # first "stop" asks; a second one ends (Philip, Dec 16)
+        self.stop_req = self.stop_armed = False     # first "stop" asks; a second one ends (Alex, Dec 16)
         self.phase_before_stop = None
         self.skip_intro = False         # "next" during the brief/practice (Trolli, Dec 17)
         self.resting = False    # the card shows "rest your arms" while asking
@@ -1270,7 +1270,7 @@ class Session:
             self.read_wait(s["text"])
         return f"Shot {self.i + 1}/{len(self.shots)} {s['id']} ({s['seconds']} s): {s['text']}  -> go when in position"
 
-    ASK = "Hands behind your back. Say yes when you're ready."      # Philip: start from behind the back
+    ASK = "Hands behind your back. Say yes when you're ready."      # Alex: start from behind the back
     ASK_AGAIN = "Say yes when you're ready. Or say next to skip."
     ASK_TRIES, ASK_WAIT_S = 6, 20.0
     ASK_REST = "Take your time. Say yes when you're ready."

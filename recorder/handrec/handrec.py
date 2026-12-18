@@ -1083,7 +1083,7 @@ class App:
             cv.text(pf, x + size // 2, fy + max(dd[h] for h in above) // 2 + 14, "Above your view", anchor="c")
         zs = [t[2] for t in targets.values() if len(t) > 2]
         dist = ("Arms stretched out" if zs and max(zs) < 0.9 else "Close to your face" if zs and min(zs) > 1.5 else None)
-        if dist and not above:  # the dot size in words too (Philip, Dec 16: big dots alone did not say "bend")
+        if dist and not above:  # the dot size in words too (Alex, Dec 16: big dots alone did not say "bend")
             cv.text(pf, x + size // 2, fy + 12, dist, anchor="c")
         cap = ("Hands down and rest" if down and st.get("hands") else
                "Both hands behind your back" if len(hidden) == 2 else

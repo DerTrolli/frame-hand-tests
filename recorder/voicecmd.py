@@ -172,7 +172,7 @@ class Listener:
             final, partial = out if isinstance(out, tuple) else (out, "")
             # "stop" and "pause" count at any time, even while our voice plays (B5: ignored for 10 s), except
             # while our own sentence names them (guard). Other words only from a finished phrase, while asking.
-            # Only a CLEAR word counts (Philip's run, Dec 16: false stops; the PC repro showed Vosk partials flash
+            # Only a CLEAR word counts (Alex's run, Dec 16: false stops; the PC repro showed Vosk partials flash
             # "stop" for "Hello there." and "[unk] stop" for "Ready? Say yes."): a finished phrase that is just the
             # word, or a partial that has been just the word for PARTIAL_RUN chunks in a row.
             hit = self.clear_word(final, partial)

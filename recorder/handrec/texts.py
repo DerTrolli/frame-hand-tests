@@ -13,7 +13,7 @@ CONSENT_ASK = "Please listen to how your recording is used. If you agree, press 
 GROUPS_ASK = ("The quick session is already picked. Press start, or tap a family to add more groups.")
 # no minutes in the voice: the Start button shows the time for what is picked (Dec 17: a fixed number went stale)
 START = ("Starting. Hand tracking switches off while we record. Tuck long hair behind your ears. "
-         "It can cover the top cameras.")     # Philip, Dec 16: hair covered both upper cameras in every take
+         "It can cover the top cameras.")     # Alex, Dec 16: hair covered both upper cameras in every take
 STOPPED_EARLY = "Okay, stopped. Nothing was recorded."      # "stop" before the first take (Trolli, Dec 16)
 FIRST_REF = "First, look straight ahead and put both hands down, out of view."
 BREAK = "Short break. Hand tracking is back on."

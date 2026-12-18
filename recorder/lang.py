@@ -85,7 +85,7 @@ _WILD = {}
 
 
 def _wild(s, t):
-    """Keys with "{}" hold a name or text the person or the system supplied ("Saved: {}." matches "Saved: Philipp.");
+    """Keys with "{}" hold a name or text the person or the system supplied ("Saved: {}." matches "Saved: Alex.");
     "#" in them is a number, as elsewhere. Names and numbers go back in their own order."""
     pats = _WILD.get(id(t))
     if pats is None:

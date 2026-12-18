@@ -18,13 +18,13 @@ WALK = [
     ("Give a name", "name_person", None),
     ("tap Person 2", "person:p2", None),
     ("keyboard opens", None, "keyboard shown p2"),
-    ("type 'Philip', press the check key", None, "name p2 Philip"),
+    ("type 'Alex', press the check key", None, "name p2 Alex"),
     ("keyboard reports done", None, "keyboard done p2"),
     ("Give a name again", "name_person", None),
     ("Cancel naming", "name_person", None),
-    ("tap Philip", "person:p2", None),
+    ("tap Alex", "person:p2", None),
     ("Back", "back", None),
-    ("tap Philip again", "person:p2", None),
+    ("tap Alex again", "person:p2", None),
 ]
 
 
@@ -154,6 +154,8 @@ def sheet(frames, path):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) < 2 or sys.argv[1].startswith("-"):   # never an output folder named after a flag
+        sys.exit(__doc__)
     out = sys.argv[1]
     app = make_app(out)
     fr, pr = walk(app, out)
