@@ -29,6 +29,7 @@ cat > "$kit/finish-on-pc.sh" <<'FIN'
 # Run on the PC before the kit goes to the Frame (or into the installer):
 #   ./finish-on-pc.sh SHOTS_ROOT KOKORO_URL [BOXES_ROOT]
 #   e.g. ./finish-on-pc.sh /var/home/trolli/hand-shots http://HOST:8880 /var/home/trolli/hand-boxes-large
+#   KOKORO_URL "-" renders the voice offline with espeak-ng (no server)
 #   SHOTS_ROOT "-" keeps the stand-in pictures: the public build for the installer (no real hands or rooms in it)
 # 1. a pose picture per shot from the owner's kept takes (tight crops with the teacher's hand boxes), needs Pillow
 # 2. every spoken sentence from the TTS server, so the headset needs no network
@@ -40,7 +41,10 @@ boxes=()
 if [ "${1:?shots root, or - for stand-ins}" != "-" ]; then
   python3 "$k/handrec/make_assets.py" poses "$k/handrec/assets" --shots-root "$1" "${boxes[@]}"
 fi
-python3 "$k/make_voice.py" --kokoro "${2:?Kokoro URL}" --out "$k/voice" | tail -1
+#    KOKORO_URL "-": no server, the offline espeak-ng voice (plainer; what the public CI kit uses)
+kok=(--kokoro "${2:?Kokoro URL, or - for the offline espeak-ng voice}")
+[ "$2" = "-" ] && kok=()
+python3 "$k/make_voice.py" "${kok[@]}" --out "$k/voice" | tail -1
 # 2b. German (lang_de.json), Piper Thorsten high (Trolli's pick, Dec 17), offline on this PC or the laptop:
 #     PIPER_PY=<python with piper-tts 1.9.2> PIPER_DE=<path>/de_DE-thorsten-high.onnx ./finish-on-pc.sh ...
 #     Without them the German setting falls back to the English voice (the cards are still German).

@@ -21,7 +21,7 @@ After the first run, type `trolli-tools` to open the menu again.
 | 3D hands fix | beta | Draws folded or touching hands in the SteamVR menu as one 3D hand instead of two flat ones. | Replaces one UmeFrame program (`fht_handview`); your original is saved. Needs UmeFrame. |
 | Gaze select | beta | Look at something and pinch to click; a double blink switches it on and off. | Adds two background services and a SteamVR dashboard tab, switched off until you try it. Needs UmeFrame, Babble eye tracking and a one-time eye calibration. |
 | Touch | beta | Tap and scroll SteamVR panels with your right index finger. | Adds a small background program, switched off until you try it. Needs UmeFrame. |
-| Trolli Tools tab | beta | A tab in the SteamVR dashboard with switches for hand tracking, touch and gaze, and "Record training data". | Adds files only; built on the PC: `trolli-tools install trolli-tab --from FILE.tar.gz`. |
+| Trolli Tools tab | beta | A tab in the SteamVR dashboard with switches for hand tracking, touch and gaze, and "Record training data". | Adds files only; not downloadable yet, coming with the first public kit (until then only from a kit file: `--from FILE.tar.gz`). |
 | Hand tracking | soon | Trolli's own improved hand tracking. | Not available yet. |
 
 **UmeFrame** is the open-source hand tracking for the Frame by Minty and Lumince: <https://github.com/Minty245/UmeFrame>. Install it first; Trolli Tools tells you when it is missing and changes nothing until it is there.

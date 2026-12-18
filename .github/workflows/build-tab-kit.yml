@@ -1,0 +1,66 @@
+# Builds the PUBLIC "Trolli Tools tab + Hand Recording" kit (hand-rec-kit-<version>.tar.gz) on a native arm64 runner:
+# the arm64 panel helper, glyph pictures, drawn stand-in pose pictures (no real hands or rooms), and the offline English
+# voice (espeak-ng). German voice and Vosk voice commands are left out on purpose (they need big private or
+# separately licensed downloads); the app falls back to the English voice and to hand/gaze input. Runs the kit's own
+# checks (SHA256SUMS) and the recorder unit tests, then uploads the tarball as the artifact "public-tab-kit".
+name: Build public tab kit
+on:
+  push:
+    paths: ['recorder/**', '.github/workflows/build-tab-kit.yml']
+  pull_request:
+    paths: ['recorder/**', '.github/workflows/build-tab-kit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kit:
+    runs-on: ubuntu-22.04-arm   # native aarch64, glibc 2.35 (older than the Frame's)
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y g++ espeak-ng python3-pil fontconfig fonts-dejavu-core
+      - name: OpenVR SDK (pinned tag)
+        run: git clone --depth 1 --branch v2.5.1 https://github.com/ValveSoftware/openvr "$RUNNER_TEMP/openvr"
+      - name: Pictures for the unit tests
+        # the three tests that read recorder/handrec/assets (record dry run, game run, selftest) need these first
+        run: |
+          python3 recorder/handrec/make_assets.py fonts recorder/handrec/assets
+          python3 recorder/handrec/make_assets.py poses recorder/handrec/assets
+      - name: Recorder unit tests
+        run: |
+          python3 -m unittest discover -s recorder -p 'test_*.py' -t recorder
+          python3 -m unittest discover -s recorder/handrec -p 'test_*.py' -t recorder/handrec
+      - name: Build the kit
+        # native arm64: g++ is the arm64 compiler, so no cross compiler (CXX is package.sh's override)
+        env:
+          OPENVR: ${{ runner.temp }}/openvr
+          CXX: g++
+        run: |
+          mkdir -p dist
+          recorder/handrec/package.sh dist
+          ls dist
+      - name: Finish with stand-in pictures and the offline voice
+        run: |
+          kit="$(echo dist/hand-rec-kit-*/)"
+          # SHOTS_ROOT "-": stand-in pictures; KOKORO_URL "-": espeak-ng, no server. It seals the kit again.
+          "${kit}finish-on-pc.sh" - -
+          test -f "${kit%/}.tar.gz"
+      - name: Check the kit
+        run: |
+          tgz="$(echo "$PWD"/dist/hand-rec-kit-*.tar.gz)"
+          (cd "$(dirname "$tgz")" && sha256sum "$(basename "$tgz")" | tee "$(basename "$tgz").sha256")
+          mkdir -p "$RUNNER_TEMP/check" && tar -xzf "$tgz" -C "$RUNNER_TEMP/check"
+          cd "$RUNNER_TEMP/check"/hand-rec-kit-*/
+          sha256sum --quiet -c SHA256SUMS
+          test "$(grep -c . SHA256SUMS)" = "$(find . -type f ! -name SHA256SUMS | wc -l)"
+          [[ "$(file -b handrec/handrec-panel)" == *aarch64* ]]
+          test "$(find voice -maxdepth 1 -name "*.wav" | wc -l)" -gt 300
+          test -f handrec/assets/icon.png
+          du -sh . "$tgz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-tab-kit
+          path: |
+            dist/hand-rec-kit-*.tar.gz
+            dist/hand-rec-kit-*.tar.gz.sha256
