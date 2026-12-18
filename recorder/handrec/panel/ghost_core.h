@@ -214,11 +214,13 @@ inline HeadPose head_from_angles(Vec3 pos, double yaw, double pitch) {
 // the hands swing along when he looked down at them, and a tilted head looking down has an unstable yaw, so the hands
 // swung around his hips. Now the anchor stays at the pose it was placed at (ghost on; a new take, if far off): only a
 // turn of the head's YAW by more than `turn_deg`, or a walk of more than `walk_m`, moves it. While the head pitches
-// more than `steep_deg` up or down its yaw is ignored (kept), and the anchor's pitch is clamped to a comfortable range,
-// so looking down at the lap never tips the view frame down with it.
+// more than `steep_deg` up or down its yaw is ignored (kept). The anchor is LEVEL (pitch 0): Trolli, Dec 18 22:21 CET,
+// after the demo: "If I look up to start with, that doesn't mean that my eye line starts up there. It should find the
+// neutral spot when it is level." Looking up or down at placement no longer raises or lowers the hands; the clamp
+// range stays a parameter (0..0) should a little pitch ever be wanted again.
 struct Anchor {
     double turn_deg = 45, walk_m = 0.35, tau = 0.15, recenter_deg = 30, steep_deg = 45;
-    double pitch_min_deg = -25, pitch_max_deg = 20;
+    double pitch_min_deg = 0, pitch_max_deg = 0;
     bool placed = false, gliding = false;
     Vec3 pos;
     double yaw = 0, pitch = 0;

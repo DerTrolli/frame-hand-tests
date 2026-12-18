@@ -2866,6 +2866,9 @@ def cmd_ghost_demo(args):
     rt = runtime_dir()
     shapes = ghost.write_shapes(os.path.join(rt, "ghost-shapes.txt"))
     script = ghost.write_demo(os.path.join(rt, "ghost-demo.txt"), args.position)
+    # Trolli stood for the Dec 18 demo, which placed the hands for sitting (higher, further out): say which it is.
+    print(f"ghost demo placed for {args.position}" + (" (standing: --position standing)" if args.position == "sitting" else ""),
+          file=sys.stderr)
     exe = panel_exe()
     if not os.path.exists(exe):
         print("handrec-panel not found: " + exe, file=sys.stderr)
