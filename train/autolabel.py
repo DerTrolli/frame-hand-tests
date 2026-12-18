@@ -51,6 +51,29 @@ def read_index(tdir):
     return rows
 
 
+def compressed_cameras(tdir):
+    """node -> entry of compressed.json (recorder/encode_session.py) for a take compressed on the headset."""
+    p = os.path.join(tdir, "compressed.json")
+    if not os.path.isfile(p):
+        return {}
+    with open(p) as f:
+        return json.load(f).get("cameras", {})
+
+
+def decode_compressed(tdir, node):
+    """The whole camera as raw grey bytes in the recorder's layout (frame k at k * width * height)."""
+    import subprocess
+    cam = compressed_cameras(tdir).get(str(node))
+    if not cam:
+        raise FileNotFoundError(f"{tdir}: no raw or compressed file for camera {node}")
+    r = subprocess.run([os.environ.get("FFMPEG", "ffmpeg"), "-v", "error", "-nostdin", "-i", os.path.join(tdir, cam["file"]),
+                        "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True)
+    want = cam["frames"] * cam["width"] * cam["height"]
+    if len(r.stdout) != want:
+        raise ValueError(f"{tdir} camera {node}: decoded {len(r.stdout)} bytes, expected {want}")
+    return r.stdout
+
+
 class Clip:
     """One camera's frames of one take; unpacked (.raw) clips are read frame by frame, packed ones (.raw.z) whole."""
 
@@ -59,9 +82,11 @@ class Clip:
         self.fh, self.data = None, None
         if os.path.exists(raw):
             self.fh = open(raw, "rb")
-        else:
+        elif os.path.exists(raw + ".z"):
             with open(raw + ".z", "rb") as f:
                 self.data = zlib.decompress(f.read())
+        else:
+            self.data = decode_compressed(tdir, node)
 
     def frame(self, w, h, off):
         if self.fh:
