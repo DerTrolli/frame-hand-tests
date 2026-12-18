@@ -50,7 +50,7 @@ hold() { [ -n "$1" ] && echo "--holdout ${1//,/ }"; }   # name:text1,text2 = sev
 need() {
     [ "$DRY" = 1 ] && return 0
     while [ -f "$O/PAUSE" ]; do sleep 60; done
-    while pgrep -af '^[^ ]*python[0-9.]* +(-[^ ]+ +)*(owl_label\.py|finder\.py +(train|prepare|eval)|bystander\.py|codec_test\.py)' >/dev/null; do sleep 60; done
+    while pgrep -af '^[^ ]*python[0-9.]* +(-[^ ]+ +)*(owl_label\.py|finder\.py +(train|prepare|eval)|bystander\.py|codec_test\.py|codec_files\.py)' >/dev/null; do sleep 60; done
     while [ "$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)" -lt "$NEED_GB" ]; do sleep 60; done
 }
 step() { local n=$1; shift
@@ -86,15 +86,15 @@ prep_all() {
     "$P" merge_boxes.py "$BN" "$BQ" --only "$TODAY" || return 1
     "$P" merge_boxes.py "$BA" "$B3B" "$B3" --only ${DEC16:-20261216} || return 1
     low "$P" finder.py prepare "$S" "$BA" --out "$C4A" --exclude "$EXCL" || return 1
+    # raw arm never waits on the encode
+    low "$P" finder.py prepare "$S" "$BN" --out "$C4N" --exclude "$EXCL"
+}
+prep_av1() {
     ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libsvtav1 || { echo "FAIL: no ffmpeg with libsvtav1 on PATH"; return 1; }
-    low "$P" codec_test.py encode "$S" --boxes "$BN" --sessions "$TODAY" --codecs raw "$CODEC" --out "$ENC" $ENC_ARGS || return 1
-    "$P" - "$ENC/takes.json" "$CODEC" <<'PY' || { echo "FAIL: codec $CODEC was not encoded (see encode log)"; return 1; }
-import json, sys
-c = json.load(open(sys.argv[1])).get("codecs", [])
-sys.exit(0 if sys.argv[2] in c and "raw" in c else 1)
-PY
-    low "$P" codec_test.py cache "$BN" "$ENC" --codec raw --cache "$C4N" --exclude "$EXCL" || return 1
-    low "$P" codec_test.py cache "$BN" "$ENC" --codec "$CODEC" --cache "$C4Z" --exclude "$EXCL"
+    export CODEC_TMP=${CODEC_TMP:-$HOME/handtrain/tmp}; mkdir -p "$CODEC_TMP"
+    # file-based ffmpeg with timeouts (codec_files.py): no pipe through the host relay, a stall ends in an error
+    low "$P" codec_files.py encode "$S" --boxes "$BN" --sessions "$TODAY" --codecs "$CODEC" --out "$ENC" $ENC_ARGS || return 1
+    low "$P" codec_files.py cache "$BN" "$ENC" --codec "$CODEC" --cache "$C4Z" --exclude "$EXCL"
 }
 compare() {
     "$P" - "$R" "$O" > "$O/R3-COMPARE.md" <<'PY'
@@ -134,6 +134,8 @@ for s in $SEEDS; do
     done
 done
 train r3_all $BASE "$C4A" "$C4N" --seed 1
+AV1_OK=1; step prepare_av1 prep_av1 || AV1_OK=0
+[ "$AV1_OK" = 1 ] || { say "AV1 arm skipped: prepare_av1 failed"; exit 4; }
 for s in $SEEDS; do
     for h in $HOLDOUTS; do
         n=${h%%:*}; t=${h#*:}
