@@ -237,7 +237,7 @@ class Screens(unittest.TestCase):
                 H.cmd_render(A)
                 self.assertEqual(lang.current(), "de")
             self.assertEqual(problems, [])
-            left = {m for m in lang.MISSES if not re.fullmatch(r"(Alex\.?|room\d+)", m)}
+            left = {m for m in lang.MISSES if not re.fullmatch(r"((Alex|Trolli)\.?|room\d+)", m)}
             self.assertFalse(sorted(left), "drawn in English: add them to lang_de.json")
         finally:
             os.environ.clear()

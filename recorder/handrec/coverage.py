@@ -1,5 +1,5 @@
 """What is already recorded, and which groups are still missing for this person, room, light and posture (Trolli,
-Dec 18: "Philip is ready, we are in the living room: what data do we still need?").
+Dec 18: "Alex is ready, we are in the living room: what data do we still need?").
 
 A record is one finished group run: dict(person, place, light, position, group, takes, date). They come from two
 places, merged and de-duplicated by session name:

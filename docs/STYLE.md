@@ -167,3 +167,13 @@ Bullets are 12 px DIM dots, never orange, because orange could be mistaken for t
   change reloads the whole card and blinks.
 - Tab: Back and Close top right on every screen, no second Back anywhere. Nothing pre-marked on the person screen;
   only the person being named is marked.
+
+## Dec 18 additions (game modes, docs/GAME-MODES.md)
+- Game chip: one short word right-aligned on the card's meta row, `card_small` (28 px, TEXT), 14 characters at most, ASCII
+  only: "15 pts", "Streak 3", "Beat 2", "Freeze". The meta text gives way to it, never the other way round.
+- Saved bar in the points modes: "Saved ✓ · +20" or "Saved ✓ · streak 3" (28 characters at most, still GREEN / INK).
+- Score text after a take: short sentences, one per bullet: "+20 points." "Clean take." "New pose." "Combo x1.1."
+- Mode names are one word: Off, Stars, Beat, Score, Rotate. A mode never uses red, never shows a loss, and never
+  says "failed", "miss" or "late".
+- Rating screen: five equal number buttons (1-5), the chosen one ACCENT; favourites are three equal buttons below.
+- Tab: "Game mode" is a home tile next to Settings; Back goes home, the rating screen's Back goes to the done screen.

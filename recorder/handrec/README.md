@@ -127,3 +127,6 @@ runs the recorder with a fake journal.
 The kit ships stand-in pose pictures. If `~/.local/share/trolli-tools/handrec-private/poses/` exists (or `HANDREC_PRIVATE`
 points elsewhere), pictures found there are shown first, so reinstalls and updates of the kit keep them. Recordings
 are written to `~/hand-shots` (`HANDREC_ROOT`), never inside the installed kit, which uninstall removes.
+
+## Game modes (offline build, default Off)
+Home, "Game mode": Stars, Beat, Score or Rotate. Design, points and privacy: docs/GAME-MODES.md.
