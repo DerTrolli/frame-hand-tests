@@ -93,6 +93,13 @@ rsync -a /tmp/out/hand-rec-kit-<ver>/ frame:hand-rec-kit/
 ssh frame hand-rec-kit/trolli-tab try 15                       # first trial: closes itself after 15 minutes
 ```
 
+### Head-tracking watchdog (Dec 17)
+
+Every recorder run watches SteamVR's tracking service through `../headwatch.py`. If XRService's vision accelerator (CVP)
+stops answering, or head tracking stays on IMU only for more than 4 s, the run stops at once and keeps the finished
+takes. The card shows "Head tracking stopped" and the voice asks for a SteamVR restart. A broken XRService gets no new
+run until SteamVR restarts. The evidence and the rules are in `docs/TRACKING-CRASH.md`.
+
 `trolli-tab run` (start.sh) runs the app as the user unit `handrec`, which starts the hand tracker again however the app ends.
 `handrec.py stop` (over SSH) stops a recording after its current shot and keeps what was recorded.
 
@@ -101,6 +108,8 @@ ssh frame hand-rec-kit/trolli-tab try 15                       # first trial: cl
 `python3 -m pytest recorder/handrec/test_handrec.py` draws every screen, checks the guest frame filter against the
 measured camera timing, clicks through the menus, records two groups against the fake camera feed, stops a run, deletes
 a visit, and moves sessions to a fake SD card. `panel/build.sh` runs the helper's own checks (card placement, mouse y).
+`python3 -m unittest recorder/test_headwatch.py` replays the Frame's real XRService logs through the watchdog and
+runs the recorder with a fake journal.
 `python3 handrec.py render OUT` writes every screen and card as PNGs for a look on a PC.
 
 ### Real pose pictures (owner's headset only)

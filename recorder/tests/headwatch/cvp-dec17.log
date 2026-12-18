@@ -1,0 +1,70 @@
+# XRService journal lines (-o short-unix), Steam Frame, Dec 17 2026 20:16-20:44 CET: the CVP hang.
+# Only lines headwatch.py reads (plus a few others); KF/old-buffer lines thinned to the first 40.
+1797535012.000000 frame XRService[2030]: [CVP] System initialization done!
+1797535012.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797535013.000000 frame XRService[2030]: Frame type mismatch between cameras 0 and 2. Camera upper_left will be replaced with a dummy frame.
+1797535013.000000 frame XRService[2030]: Frame type mismatch between cameras 0 and 3. Camera upper_right will be replaced with a dummy frame.
+1797535013.000000 frame XRService[2030]: Frame type mismatch between cameras 0 and 2. Camera upper_left will be replaced with a dummy frame.
+1797535013.000000 frame XRService[2030]: Frame type mismatch between cameras 0 and 3. Camera upper_right will be replaced with a dummy frame.
+1797535013.000000 frame XRService[2030]: Frame type mismatch between cameras 0 and 2. Camera upper_left will be replaced with a dummy frame.
+1797535013.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797535071.000000 frame XRService[2030]: [CVPWrapper] 20000 CVP operations completed, average wait time for last 20000 packets 0.35ms
+1797535132.000000 frame XRService[2030]: [CVPWrapper] 40000 CVP operations completed, average wait time for last 20000 packets 0.35ms
+1797535189.000000 frame XRService[2030]: [CVPWrapper] 60000 CVP operations completed, average wait time for last 20000 packets 0.35ms
+1797535238.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: DIPr
+1797535239.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797535242.000000 frame XRService[2030]: [CVPWrapper] 80000 CVP operations completed, average wait time for last 20000 packets 0.34ms
+1797535306.000000 frame XRService[2030]: [CVPWrapper] 100000 CVP operations completed, average wait time for last 20000 packets 0.35ms
+1797535366.000000 frame XRService[2030]: [CVPWrapper] 120000 CVP operations completed, average wait time for last 20000 packets 0.35ms
+1797535431.000000 frame XRService[2030]: [CVPWrapper] 140000 CVP operations completed, average wait time for last 20000 packets 0.35ms
+1797535491.000000 frame XRService[2030]: [CVPWrapper] 160000 CVP operations completed, average wait time for last 20000 packets 0.35ms
+1797535553.000000 frame XRService[2030]: [CVPWrapper] 180000 CVP operations completed, average wait time for last 20000 packets 0.35ms
+1797535614.000000 frame XRService[2030]: [CVPWrapper] 200000 CVP operations completed, average wait time for last 20000 packets 0.35ms
+1797535674.000000 frame XRService[2030]: [CVPWrapper] 220000 CVP operations completed, average wait time for last 20000 packets 0.35ms
+1797535737.000000 frame XRService[2030]: [CVPWrapper] 240000 CVP operations completed, average wait time for last 20000 packets 0.35ms
+1797535796.000000 frame XRService[2030]: [CVPWrapper] 260000 CVP operations completed, average wait time for last 20000 packets 0.34ms
+1797535852.000000 frame XRService[2030]: [CVPWrapper] 280000 CVP operations completed, average wait time for last 20000 packets 0.34ms
+1797535911.000000 frame XRService[2030]: [CVPWrapper] 300000 CVP operations completed, average wait time for last 20000 packets 0.34ms
+1797535973.000000 frame XRService[2030]: [CVPWrapper] 320000 CVP operations completed, average wait time for last 20000 packets 0.35ms
+1797536010.000000 frame XRService[2030]: [CVP] Timed out after waiting for a response to a packet for more than 500 ms (unit: 0, expectedResponsePacketType: 67244035, expectedConfigOperationId: 0, size: 392)
+1797536010.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36976483756452
+1797536011.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36976918823119
+1797536012.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36977922823119
+1797536013.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36978926823119
+1797536014.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36980064689785
+1797536015.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36981068689785
+1797536016.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36982072689785
+1797536017.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36983076689785
+1797536018.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36984080689785
+1797536019.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36985084689785
+1797536020.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36986088689785
+1797536021.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36987410600410
+1797536022.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36988414600410
+1797536024.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36989418600410
+1797536025.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36991326200619
+1797536026.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36992330200410
+1797536027.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36993334200619
+1797536028.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36994338200410
+1797536029.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36995342200619
+1797536030.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36996346200410
+1797536032.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36997350200410
+1797536034.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 36999374956452
+1797536035.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 37000713623119
+1797536036.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 37001717623119
+1797536037.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 37002721623119
+1797536038.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 37003725623119
+1797536039.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 37004729623119
+1797536041.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 37005951133744
+1797536042.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 37007892200619
+1797536043.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 37009013356452
+1797536044.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 37010017356452
+1797536048.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 37011021356452
+1797536049.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 37014602289785
+1797536050.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 37015689933744
+1797536051.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 37016693933744
+1797536052.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 37017697933744
+1797536054.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 37019488423119
+1797536055.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 37021396023119
+1797536056.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 37022400023119
+1797536057.000000 frame XRService[2030]: Keyframe processing queue is full (1 keyframes), drop keyframe 37023404023119
+1797536647.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: DIPr

@@ -1,0 +1,8 @@
+# XRService journal lines (-o short-unix), Steam Frame: 19:02 wake-up IMU moment (benign).
+1797530401.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797530405.000000 frame XRService[2030]: [UserPresence] Received onEnterStandby from SteamVR. Setting UserPresenceDetected to 0.
+1797530405.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: 3DoF
+1797530483.000000 frame XRService[2030]: [UserPresence] Received onLeaveStandby from SteamVR. Setting UserPresenceDetected to 1.
+1797530483.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled
+1797530525.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Enabled, type: DIPr
+1797530528.000000 frame XRService[2030]: SLAMConsole: [IMUFallback] Disabled

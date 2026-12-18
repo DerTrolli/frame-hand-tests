@@ -22,6 +22,7 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import record_poses as rp  # noqa: E402
+import headwatch  # noqa: E402
 
 VERSION = "0.12"
 IR_LED = "/sys/class/leds/mp3317-scene-illum-ir/brightness"
@@ -755,13 +756,16 @@ BUSY_PHRASE = ("Another app is using a lot of the headset's power. Please close 
                "steady picture.")
 CAMERA_LOST = "The cameras paused. Look around a little. I'll wait."     # no "standby": read as a false alarm (B3)
 CAMERA_BACK = "The cameras are back. We'll do that take again."
+# Dec 17 (CVP hang, headwatch.py): head tracking broke during a run and the run went on for ten more minutes.
+HEAD_LOST = "Head tracking stopped working, so I stopped the recording. Your finished takes are saved."
 PHRASES = (SKIP_HINT, BRIEF_MAIN, ANYTIME_HINT, STOPPED_EARLY, STOPPED_KEPT, STOP_ASK, "Hands behind your back. Say yes when you're ready.", *(p[0] for p in PRACTICE), "Ready? Say yes.", "Paused. Hands down and rest. We do this part again.",
            "Hands down. Rest your arms for a moment.", "Take your time. Say yes when you're ready.", "Say yes when you're ready. Or say next to skip.", "Stopped. That take was not saved.", BUSY_PHRASE, "3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
            "That was the last shot. Thank you.", "Once more, please.", "Look straight ahead. Both hands down, out of view.",
-           "Group done.", "Hold still.", CAMERA_LOST, CAMERA_BACK,
+           "Group done.", "Hold still.", CAMERA_LOST, CAMERA_BACK, HEAD_LOST,
            "The cameras did not come back. The recording stops here. What was recorded is kept.",
            "The camera connection was lost. The recording stops here. What was recorded is kept.")
 AUTO_PAUSE_S = 4.0   # after the spoken instruction, time to get into position (user rule: no per-shot "ready")
+HEAD_READY_S = 6.0       # at most this long reading XRService's log back to its start before the run begins
 READY_TIMEOUT_S = 20.0   # --start hand: the countdown starts anyway after this long
 READY_SAMPLES = 3        # --start hand: this many still looks in a row (4 a second) start the countdown
 
@@ -1079,6 +1083,7 @@ class Session:
         self.expect_cameras, self.group, self.attempt, self.no_hand_streak = expect_cameras, group, 0, 0
         self.view_resets = 0
         self.keep_all = False
+        self.head = None        # headwatch.HeadWatch: SteamVR's head tracking (run() sets it)
         self.start_mode, self.ready_timeout, self.watch = "timer", READY_TIMEOUT_S, None
         self.cue = None
         self.hint = None
@@ -1098,9 +1103,20 @@ class Session:
     STALL_S = 3.0      # no frame for this long: cameras lost (standby turns them off)
     DARK_CHECKS = 3    # this many black looks in a row (one a second): cameras off
 
+    def head_fault(self):
+        """SteamVR's head-tracking fault (headwatch.py) now, or any seen since this run began (a 6 s IMU-only stretch
+        that recovered in an unpolled moment still ends the run: the person saw the world freeze), or None. A fault
+        ends the run: takes so far are kept."""
+        head = getattr(self, "head", None)
+        if head is None:
+            return None
+        return head.fault() or head.tripped_since(getattr(self, "head_t0", 0.0))
+
     def cams_problem(self):
-        """None while the cameras deliver, else why not: "closed", "no frames", "dark". Dec 15: in SteamVR standby
-        the cameras stopped and the run went on without a word."""
+        """None while the cameras deliver, else why not: "closed", "no frames", "dark", "head tracking". Dec 15: in
+        SteamVR standby the cameras stopped and the run went on without a word."""
+        if self.head_fault():
+            return "head tracking"
         if self.recv.closed.is_set():
             return "closed"
         t = getattr(self.recv, "last_frame_t", None)
@@ -1118,7 +1134,7 @@ class Session:
         self.say(CAMERA_LOST)
         t0 = time.time()
         while time.time() - t0 < limit:
-            if self.recv.closed.is_set():
+            if self.recv.closed.is_set() or self.head_fault():     # head tracking: run() ends the run
                 return False
             if not self.cams_problem():
                 s = self.shots[self.i] if self.i < len(self.shots) else None
@@ -1250,7 +1266,7 @@ class Session:
     ASK_REST = "Take your time. Say yes when you're ready."
 
     def cutting(self):
-        return self.abort or getattr(self, "pause_req", False)
+        return self.abort or getattr(self, "pause_req", False) or bool(self.head_fault())
 
     PAUSED = "Paused. Hands down and rest. We do this part again."
     REST = "Hands down. Rest your arms for a moment."
@@ -1301,8 +1317,11 @@ class Session:
             while k < self.ASK_TRIES:       # a "pause" is not a try: only silence counts towards giving up
                 end = time.time() + self.ASK_WAIT_S
                 w = lis.wait(0.25)
-                while w is None and not self.abort and not getattr(self, "pause_req", False) and time.time() < end:
+                while w is None and not self.abort and not getattr(self, "pause_req", False) and time.time() < end \
+                        and not self.head_fault():
                     w = lis.wait(0.25)
+                if self.head_fault():
+                    return "head"
                 if self.abort:
                     return "stop"
                 if getattr(self, "stop_req", False):           # first "stop" while asking: ask before ending
@@ -1600,6 +1619,8 @@ class Session:
             self.resting = False
             if w == "stop":
                 return "stopped"
+            if w == "head":             # head tracking failed while asking: run() ends the run
+                return "camera"
             if w == "again":            # say the instructions once more
                 return "next"
             if w == "next":             # skip this take, all its pieces
@@ -1625,6 +1646,8 @@ class Session:
         if getattr(self, "pause_req", False):   # "pause" during the instructions: nothing recorded yet
             self.paused()
             return "next"
+        if self.head_fault():           # head tracking failed during the instructions: nothing recorded yet
+            return "camera"
         self.status(self.record(auto=True))
         if self.abort:                  # "stop": nothing of the cut take is kept (Trolli, Dec 16: someone walked in)
             self.discard("voice: stop")
@@ -1988,6 +2011,31 @@ def run(args):
         comp.start()
     q, stop, recv, rc, stopped, sess = queue.Queue(), threading.Event(), None, 0, False, None
     outcome = "quit"
+    head = None
+    if not args.no_headwatch and not os.environ.get("FHT_NO_HEADWATCH"):
+        since = os.environ.get("FHT_HEADWATCH_SINCE")     # tests: where the fake journal starts
+        head = headwatch.HeadWatch(journalctl=os.environ.get("FHT_HEADWATCH_JOURNALCTL"),
+                                   since=float(since) if since else None,
+                                   log=lambda m: print(m, file=sys.stderr, flush=True)).start()
+        if not head.ready.wait(HEAD_READY_S):   # XRService's log since it started: a broken one must not be recorded on
+            print("warning: head tracking: the earlier log is still being read; a fault found there stops the run",
+                  file=sys.stderr, flush=True)
+        if not head.available():
+            print("warning: head tracking watch off (the journal can't be read)", file=sys.stderr, flush=True)
+        if head.fault():                # broken (or on IMU only right now): nothing is recorded
+            print(f"ERROR: head tracking: {headwatch.MESSAGES[head.fault()]} Nothing recorded.", file=sys.stderr)
+            head.stop()
+            if comp.is_alive():
+                comp.finish()
+            for p in (ctl, os.path.join(root, "latest") if not args.out else None):
+                try:
+                    if p and (p == ctl or os.path.realpath(p) == os.path.realpath(sdir)):
+                        os.unlink(p)
+                except OSError:
+                    pass
+            if not any("frames.csv" in f for _, _, f in os.walk(sdir)):
+                shutil.rmtree(sdir, ignore_errors=True)    # nothing was recorded: no empty session folder
+            return 4
     old_term = signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(143)))
     try:
         if not args.tracker_stopped:
@@ -2006,6 +2054,7 @@ def run(args):
         sess = Session(sdir, args.light, shots, recv, comp, roles, quiet=args.quiet, tags=tags,
                        expect_cameras=len(nodes) if nodes else None, group=args.group)
         sess.read_pace = getattr(args, "read_pace", False)
+        sess.head, sess.head_t0 = head, time.time()
         sess.base_nodes = [int(n) for n in nodes] if nodes else None
         sess.lower_nodes = [int(n) for n in guest_nodes(roles)] if args.guest else None
         sess.min_fps = {"lit15": 12, "lit30": 24}.get(frames, 20)
@@ -2030,6 +2079,13 @@ def run(args):
                 cmd = q.get_nowait().strip().lower()
             except queue.Empty:
                 cmd = ""
+            if sess.head_fault():       # SteamVR's head tracking failed: stop now, keep what is done (Dec 17)
+                outcome, rc = "head tracking", 4
+                rp.unmute()
+                sess.phase = "head_lost"
+                sess.status(f"Head tracking: {headwatch.MESSAGES[sess.head_fault()]}", final=False)
+                sess.say(HEAD_LOST)
+                break
             if cmd in ("quit", "q", "pause", "stop"):
                 outcome = "stopped"
                 if sess.abort:
@@ -2045,8 +2101,12 @@ def run(args):
                 outcome, rc = "disk full", 3
                 break
             r = sess.auto_shot(pause=args.pause)
+            if r == "camera" and sess.head_fault():
+                continue                # the check at the top of the loop ends the run
             if r == "camera":
                 if not sess.wait_cameras():
+                    if sess.head_fault():
+                        continue        # the check at the top of the loop ends the run (head tracking, rc 4)
                     outcome, rc = "camera lost", 1
                     sess.say("The cameras did not come back. The recording stops here. What was recorded is kept.")
                     break
@@ -2095,9 +2155,13 @@ def run(args):
             recv.close()
         if stopped and not args.leave_tracker_stopped:
             rp.systemctl("start")
+        if head is not None:
+            head.stop()
         if sess is not None:          # before the compression wait, so a stop during it loses nothing
             sess.manifest["finished"] = datetime.now().isoformat(timespec="seconds")
             sess.manifest["outcome"] = outcome
+            if head is not None:
+                sess.manifest["head_tracking"] = head.summary()
             rp.write_manifest(sdir, sess.manifest)
         if comp.is_alive():
             comp.finish()
@@ -2177,6 +2241,8 @@ def main(argv=None):
     r.add_argument("--position", choices=("sitting", "standing"))
     r.add_argument("--consent", help="JSON file with the consent text and time, copied into the manifest")
     r.add_argument("--tracker-stopped", action="store_true", help="the tracker is already stopped (the app does it)")
+    r.add_argument("--no-headwatch", action="store_true",
+                   help="do not watch SteamVR's head tracking (headwatch.py); by default a failure ends the run")
     r.add_argument("--leave-tracker-stopped", action="store_true", help="do not start the tracker at the end")
     s = sub.add_parser("send")
     s.add_argument("cmd")
