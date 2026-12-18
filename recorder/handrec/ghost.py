@@ -283,7 +283,7 @@ def fingers_up_at(pos):
     middle; at the bottom corners about 30 deg in from up, towards the view's middle."""
     c = place((0.5, 0.5))[1]                               # the view box's middle at arm's length
     low = max(0.0, min(1.0, (c[1] - pos[1]) / 0.30))       # 0 at the middle's height, 1 about 30 cm below it
-    low *= max(0.0, min(1.0, (pos[1] - (c[1] - 0.45)) / 0.15))   # not for the lap, hips or hanging arms (body frame)
+    low *= max(0.0, min(1.0, (pos[1] - (c[1] - 0.45)) / 0.15))   # none for the lap, hips or hanging arms; the belly gets ~30 %, but its hands are palms down, so unused
     to_mid = unit(sub(c, pos), UP)
     return unit(add(UP, mul(to_mid, 2.4 * low)), UP)
 
