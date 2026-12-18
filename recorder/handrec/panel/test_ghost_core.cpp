@@ -337,7 +337,8 @@ static void test_packet() {
     CHECK(sizeof(HandPacket) == sizeof(P));
     CHECK(offsetof(HandPacket, magic) == offsetof(P, magic) && offsetof(HandPacket, version) == offsetof(P, version));
     CHECK(offsetof(HandPacket, side) == offsetof(P, side) && offsetof(HandPacket, valid) == offsetof(P, valid));
-    CHECK(offsetof(HandPacket, pad) == offsetof(P, pad) && offsetof(HandPacket, steady_ns) == offsetof(P, steady_ns));
+    CHECK(offsetof(HandPacket, held) == offsetof(P, held) && offsetof(HandPacket, flags) == offsetof(P, flags));   // integrated UmeFrame (Dec 18)
+    CHECK(offsetof(HandPacket, steady_ns) == offsetof(P, steady_ns));
     CHECK(offsetof(HandPacket, joints) == offsetof(P, joints) && offsetof(HandPacket, bones) == offsetof(P, bones));
     CHECK(offsetof(HandPacket, device) == offsetof(P, device) && offsetof(HandPacket, bone_up) == offsetof(P, bone_up));
     CHECK(offsetof(HandPacket, joint_up) == offsetof(P, joint_up) && offsetof(HandPacket, bone_rot) == offsetof(P, bone_rot));
