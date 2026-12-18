@@ -1051,7 +1051,9 @@ class App:
         cv.text(f, 60, y2, "Ratings (all people)")
         for k, (m, (avg, n)) in enumerate(self.games.averages().items()):
             cv.text(f, 60, y2 + 34 + k * 32, f"{gamemodes.LABEL[m]} · " + (f"{avg:.1f} of 5 from {n}" if n else "not rated yet"))
-        cv.paragraph(self.a.font("dim"), 60, theme.MENU_H - 98, "How points work · " + gamemodes.HOWTO, theme.MENU_W - 120)
+        rated = len(self.games.averages())      # below the ratings, never on top of them (German render, Dec 18)
+        cv.paragraph(self.a.font("dim"), 60, max(theme.MENU_H - 98, y2 + 34 + rated * 32 + 12),
+                     "How points work · " + gamemodes.HOWTO, theme.MENU_W - 120)
         cv.text(f, 640, y, "Leaderboard (best run)")
         board = self.games.board()
         for k, (name, pts, mode) in enumerate(board):
@@ -1063,7 +1065,7 @@ class App:
     def screen_rate(self, cv):
         g = self.game
         mode = g.mode if g else "score"
-        y = self.header(cv, f"How was {gamemodes.LABEL[mode]}?", "Tap a number. 5 is best.")
+        y = self.header(cv, f"How did you like {lang.tr(gamemodes.LABEL[mode])}?", "Tap a number. 5 is best.")
         out = [(f"rate:{n}", x, yy, w, 130, str(n), "", "on" if self.rating == n else "normal")
                for (bid, x, yy, w, h), n in zip(row([f"r{n}" for n in range(1, 6)], 60, y, 1160, 130), range(1, 6))]
         y += 170
