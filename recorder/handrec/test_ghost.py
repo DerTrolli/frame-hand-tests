@@ -1060,9 +1060,10 @@ class CrossCheck(unittest.TestCase):
 
     @staticmethod
     def to_world(p, frame, head):
-        """The anchor frame (eyes at the origin) placed at a head: v = yaw then pitch, b = yaw only."""
+        """The anchor frame (eyes at the origin) placed at a head: yaw only, for v and b alike (the anchor is level since
+        Trolli's Dec 18 demo: a head looking up or down at the start must not raise or lower the hands)."""
         x, y, z, yaw, pitch = head
-        yw, pt = math.radians(yaw), math.radians(pitch if frame == "v" else 0.0)
+        yw, pt = math.radians(yaw), 0.0
         px, py, pz = p
         py, pz = py * math.cos(pt) - pz * math.sin(pt), py * math.sin(pt) + pz * math.cos(pt)     # about x
         px, pz = px * math.cos(yw) + pz * math.sin(yw), -px * math.sin(yw) + pz * math.cos(yw)    # about y

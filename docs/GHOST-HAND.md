@@ -142,9 +142,10 @@ stdout: `ghost <n> shapes` after loading, `error ghost ...` on a bad line.
 Anchor: placed at `ghost on`, then it stays at that pose. It glides (time constant 0.15 s) only when the head's YAW
 turns more than 45 deg away from it or the head moves more than 0.35 m; `ghost-recenter` (a new take) glides it back
 when the yaw is more than 30 deg off. While the head pitches more than 45 deg up or down, its yaw is ignored (a tilted
-head looking down has an unstable yaw), and the anchor's pitch is clamped to -25..+20 deg, so looking down at the
-lap never tips the view frame. Before Dec 18 evening it followed any 15 deg of head motion: in Trolli's live check the
-hands swung along when he looked down at them, and around his hips with a small tilt. The card placer in the app uses
+head looking down has an unstable yaw). The anchor is LEVEL (pitch 0, Trolli after the Dec 18 demo: "If I look up
+to start with, that doesn't mean that my eye line starts up there. It should find the neutral spot when it is level"),
+so looking up or down when the ghost starts never raises or lowers the hands; frames v and b now agree. Before Dec 18
+evening it followed any 15 deg of head motion: in Trolli's live check the hands swung along when he looked down at them, and around his hips with a small tilt. The card placer in the app uses
 the same rule (yaw only, 45/30 deg, frozen while steep). The head pose for the anchor is read in
 `TrackingUniverseRawAndUncalibrated`, the viewer's space (the card uses Standing; the two differ).
 

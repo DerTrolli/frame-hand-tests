@@ -249,7 +249,7 @@ static void test_anchor() {
     Anchor wd;
     wd.update(head_from_angles({}, 0, 0), 0.01);
     for (int i = 0; i < 300; ++i) wd.update(head_from_angles({0.5, 0, 0}, 70 * kDeg, -70 * kDeg), 0.02);
-    CHECK(!wd.gliding && near(wd.pos, {0.5, 0, 0}) && near(wd.yaw, 0) && near(wd.pitch, -25 * kDeg, 1e-9));
+    CHECK(!wd.gliding && near(wd.pos, {0.5, 0, 0}) && near(wd.yaw, 0) && near(wd.pitch, 0, 1e-12));
     // tick rate does not change the speed: 0.5 s in 5 ms steps or in 100 ms steps
     Anchor f1, f2;
     f1.update(head_from_angles({}, 0, 0), 0);
@@ -278,16 +278,21 @@ static void test_anchor() {
     CHECK(r.gliding);
     r.update(head_from_angles({}, 31 * kDeg, 0), 1.0);
     CHECK(!r.gliding && near(r.yaw, 31 * kDeg));
-    // placed while looking down at the lap: the pitch is clamped (-25), the yaw is the head's
-    Anchor pd;
+    // placed while looking down at the lap or up: the anchor is level (Trolli, Dec 18), the yaw is the head's
+    Anchor pd, pu;
     pd.update(head_from_angles({}, 30 * kDeg, -55 * kDeg), 0);
-    CHECK(near(pd.pitch, -25 * kDeg, 1e-9) && near(pd.yaw, 30 * kDeg, 1e-9));
+    CHECK(near(pd.pitch, 0, 1e-12) && near(pd.yaw, 30 * kDeg, 1e-9));
+    pu.update(head_from_angles({}, -20 * kDeg, 25 * kDeg), 0);
+    CHECK(near(pu.pitch, 0, 1e-12) && near(pu.yaw, -20 * kDeg, 1e-9));
+    CHECK(near(rotate(pu.rot_v(), {0, 0, -1}).y, 0, 1e-12));             // the view frame's forward is level
     Anchor un;
     un.recenter(head_from_angles({}, 90 * kDeg, 0));       // not placed: nothing
     CHECK(!un.gliding);
     // frames: head turned 90 left and up 30. v = yaw+pitch, b = yaw only, no roll
     Anchor fr;
-    fr.update(head_from_angles({1, 1.5, 1}, 90 * kDeg, 20 * kDeg), 0);   // 20: the top of the pitch range
+    fr.pitch_min_deg = -30;                                              // the general case: a v frame with pitch
+    fr.pitch_max_deg = 30;
+    fr.update(head_from_angles({1, 1.5, 1}, 90 * kDeg, 20 * kDeg), 0);
     const Vec3 ahead{0, 0, -1};
     const double c20 = std::cos(20 * kDeg), s20 = std::sin(20 * kDeg);
     CHECK(near(rotate(fr.rot_v(), ahead), {-c20, s20, 0}));
@@ -664,8 +669,18 @@ static void test_ghost() {
         CHECK(r.g.lib.find("a") && !r.g.lib.find("open"));
         std::remove(path);
     }
-    {   // frames through the whole path: head pitched down 30 (clamped to 25), hand at (0,0,-0.5) in v vs b
+    {   // Trolli (Dec 18 demo): looking up at "ghost on" must not raise the hands; the level eye line is the reference
         Rig r;
+        r.head = head_from_angles({0, 1.6, 0}, 0, 25 * kDeg);
+        r.cmd("ghost on");
+        r.cmd("ghost L 0 open v 0 -0.05 -0.38 1 0 0 0");
+        r.run(0.05);
+        Vec3 l[kJoints];
+        CHECK(r.g.world(0, l) && near(l[0], Vec3{0, 1.6 - 0.05, -0.38}, 1e-9));
+    }
+    {   // frames through the whole path: head pitched down 30 (allowed down to 25 here), hand at (0,0,-0.5) in v vs b
+        Rig r;
+        r.g.anchor.pitch_min_deg = -25;
         r.head = head_from_angles({0, 1.6, 0}, 0, -30 * kDeg);
         r.cmd("ghost on");
         r.cmd("ghost L 0 open v 0 0 -0.5 1 0 0 0");
