@@ -1417,10 +1417,16 @@ class App:
     def show_card(self, st, group_pos=None):
         with self.lock:
             now = time.time()
-            if self.ghost:      # before the digest check: the hands move even when the card picture is the same
-                gs = self.guide_state(st, now)
-                said = self.said(gs) + ((gs.get("cues") or [])[:gs["walk"] + 1] if "walk" in gs else [])   # the preview walk
-                self.ghost.update(dict(gs, targets=self.view_targets(gs)), now, said)
+            g = self.ghost      # read once: handle() may drop it from the panel's thread (review G1, Dec 18)
+            if g:               # before the digest check: the hands move even when the card picture is the same
+                try:
+                    gs = self.guide_state(st, now)
+                    said = self.said(gs) + ((gs.get("cues") or [])[:gs["walk"] + 1] if "walk" in gs else [])   # preview walk
+                    g.update(dict(gs, targets=self.view_targets(gs)), now, said)
+                except Exception as e:      # a guide is never worth the card or the recording
+                    log(f"ghost: off ({type(e).__name__}: {e})")
+                    g.off()
+                    self.ghost = None
             cv = self.draw_card(st, group_pos, now=now)
             digest = hashlib.sha1(cv.px).digest()
             if digest == getattr(self, "_card_digest", None):
@@ -1719,8 +1725,9 @@ class App:
         self.awake, self.off_since, self.presence_alert = awake, None, None
         if awake:
             self.panel.send("keepawake on")
-        if self.ghost:      # the tracker is off during a run: nothing else draws hands (docs/GHOST-HAND.md)
-            self.ghost.on()
+        g = self.ghost
+        if g:               # the tracker is off during a run: nothing else draws hands (docs/GHOST-HAND.md)
+            g.on()
         self.last_outcome = "finished"
         try:
             for k, g in enumerate(groups):
@@ -1762,8 +1769,9 @@ class App:
                 self.selected.discard(g)
         finally:
             self.pre_unlisten()
-            if self.ghost:
-                self.ghost.off()            # also on stop and on errors
+            g = self.ghost
+            if g:
+                g.off()                     # also on stop and on errors
             if self.awake:
                 self.panel.send("keepawake off")
             self.awake, self.presence_alert = False, None
@@ -1900,8 +1908,9 @@ class App:
                 if st.get("phase") == "ready" and not st.get("piece") and st.get("shot") != take:
                     take = st.get("shot")
                     self.panel.send("place")        # each take's card in front of where the head looks now
-                    if self.ghost:
-                        self.ghost.recenter()       # and the hands in front of where it looks
+                    g = self.ghost
+                    if g:
+                        g.recenter()                # and the hands in front of where it looks
                 self.show_card(st, pos)
                 shown = time.time()
             elif (self.presence_check() or time.time() - shown >= self.clock_s() or   # the clock ticks: never frozen
@@ -1989,9 +1998,10 @@ class App:
             log(" ".join(ev))
         elif ev[0] == "error" and len(ev) > 1 and ev[1] == "ghost":
             log("panel: " + " ".join(ev))       # a guide-hand line the panel refused: never worth ending a recording
-            if self.ghost and "no usable shape" in " ".join(ev):
-                self.ghost.off()                # without its shapes every hand line would be refused too
-                self.ghost = None
+            g = self.ghost
+            if g and "no usable shape" in " ".join(ev):
+                self.ghost = None               # first: the card thread reads it once and sees None from here on
+                g.off()                         # without its shapes every hand line would be refused too
         elif ev[0] in ("bye", "error"):
             return False
         return True
@@ -2285,9 +2295,15 @@ def cmd_ghost_demo(args):
         print("the hand viewer would draw the guide wrongly (driver.txt hand_model); install patch 0006 or use ghost/solid "
               "(--force shows it anyway)", file=sys.stderr)
         return 1
-    if subprocess.run(["pgrep", "-f", "record_shots.py"], capture_output=True).returncode == 0:
+    try:
+        busy = subprocess.run(["pgrep", "-f", "record_shots.py"], capture_output=True).returncode == 0
+    except OSError:         # no pgrep: nothing to go by (review G5)
+        busy = False
+    if busy:
         print("a recording is running: its own guide hands would fight the demo's", file=sys.stderr)
         return 1
+    if tracker_active():    # tracked real hands and guide hands on the same side would take turns per packet
+        print("hand tracking is on: keep your hands down (or out of view) during the demo", file=sys.stderr)
     log(f"ghost demo: {args.seconds:g} s")
     try:
         return subprocess.run([exe, "--ghost-demo", shapes, script, f"{args.seconds:g}"]).returncode

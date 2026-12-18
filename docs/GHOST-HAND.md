@@ -153,7 +153,7 @@ sends `ghost off` and disables it for the run; writing the shapes file failing m
 Packets: `HandPacket` v3 as in `debug_view.h` (same size), `pad[0] = 1` (guide), joints only, bones zero, `device`
 the identity pose (`device[3] = 1`, so no look can build a NaN rotation from it). A `valid = 0` goes only to a hand
 the ghost actually showed, so it never blanks a real tracked hand for a frame.
-Sent at 60 Hz while anything glides, else 10 Hz (keep-alive under the 300 ms timeout).
+Sent at 60 Hz while anything glides, else 15 Hz (keep-alive under the 300 ms timeout, 4 packets of margin). Head poses wake the sender only for the first one after `ghost on`; later ones are read at the next tick (review, Dec 18).
 
 ## Patch 0006: guide hands (fht_handview)
 
