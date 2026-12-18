@@ -74,7 +74,9 @@ hand is, 2x a second; design hand-tests/handrec/research-dec18/LIVE-POSITION-CHE
 - Lower cameras only: the finder has never seen upper-camera pictures (hands at their bottom, forearms boxed there).
 - Checked: umeframe/finder/test_findcheck.py (same boxes as Python ORT + reference.decode, max 0.34 px with r3_all on a
   real frame; gate seen/gap/still; bad header, short frame, missing model), in CI on arm64 and x86-64.
-- Speed on an A520 not measured yet: `fht_finder_bench --cpus 0,1 --threads 1 --nice 19` on the Frame.
+- Speed on the Frame (Dec 18, nice 19, 1 thread, 50 runs): cpu0/1 A520 48.3/46.9 ms median, cpu2 A720 10.9, cpu7 X4 7.6
+  (lscpu: 0-1 A520 2.27 GHz, 2-6 A720, 7 X4). 2 cams x 2 Hz on cpu0-1 = ~190 ms per second = ~10% of the two little
+  cores. The binary must sit in ~/.local/share/frame-hand-tracking/bin/ (rpath ../onnxruntime/lib).
 
 ## Open
 
