@@ -87,3 +87,47 @@ The gesture itself, its angle (35 deg), openness and hold time are unchanged.
 - Cost: a little more deliberate: turn the palm, then pinch about a third of a second later.
 
 Not yet run on a Frame.
+
+## 0005: both hands in one picture where they meet (hand model view)
+
+**Problem.** In the SteamVR menu (and with no game running) the hands are drawn by `fht_handview`: each hand is a
+real 3D mesh rendered with depth, per eye, but onto its *own* overlay. SteamVR stacks overlays with no depth between
+them (same sort order: back to front by distance to the headset, `openvr.h` `SetOverlaySortOrder`), so when the hands
+fold, touch palm to palm or interlock, the nearer hand's whole picture covers the other hand. They look like two flat
+images sliding over each other.
+
+**Fix.** While the two hands' pictures would overlap (margins included; apart again only once 2 cm clear), both hands
+are drawn into the left overlay with one shared depth buffer (all depth first, then color, so only the nearest surface
+of either hand shows) and the right overlay is hidden. A second bones buffer per left-overlay slot holds the right
+hand. `hand_model_merge = 0` in driver.txt turns it off (applies live; the driver may log the key as unknown, as only
+`fht_handview` reads it). No driver or tracker change.
+
+**First try on the Frame (2026-12-15 evening, rev 0be68b6) merged only once in a 15 s interlocked-fingers hold.**
+Two causes, both fixed in rev 2:
+- *Picture size cap.* Pictures were capped at `--width` (30 cm). The generic hand carries 5.3 cm of flesh around its
+  joints, so one hand alone already needs 27-30 cm (34 cm at 1.15x hand size: single hands were being clipped, and the
+  log's "overlays 30 cm on average" was the cap), and a pair never fit. Rev 2 adds 640 and 768 px picture sizes (37.5
+  and 45 cm at the same pixels per meter); a pair merges up to 45 cm.
+- *A hand dropping out while the hands touch* (log: "showing right" for whole 10 s windows). Rev 2 keeps the merged
+  state for 0.8 s after both hands were last seen together, the remaining hand staying in the left overlay, so the pair
+  is one picture again as soon as the lost hand is back. Long dropouts are the tracker's (second-hand search), not
+  fixable here.
+
+**Evidence (offline).**
+- `umeframe/tests/test_handview_merge.cpp`: the generic hand's own joints and reach, palm to palm, folded, fingers
+  interlocked across, "roof" (interlocked, tips up), and 40 cm apart, at 30 and 45 cm from the eyes and 1x/1.15x hand
+  size: every touching pose merges (pairs 27-36 cm), apart stays two pictures; plus the merge state machine (0.3 s
+  dropout stays merged, 0.9 s splits, 2 cm hysteresis, too big splits, off switch).
+- `umeframe/tests/test_handview_render.cpp`: renders with the real pipeline on a software GPU (lavapipe), a right hand
+  crossing through a left one (wrist in front, fingertips behind). Before (two overlays stacked): left hand 6464 px
+  visible. After (one picture): 7835 px, the right hand's fingers disappear behind the left palm; drawing order
+  doesn't change the solid hand (differences only on the cut line, under 2%). CI uploads both pictures
+  (`handview-render-check`).
+- Builds with UmeFrame's CMake target, no warnings at `-Wall -Wextra`. CI (`build-handview.yml`) builds the Frame
+  binary and runs both checks.
+
+**Cost.** GPU memory for the larger picture slots: about +48 MB. Drawing cost only rises while a picture is larger.
+
+**On the Frame.** To try: replace `~/.local/share/frame-hand-tracking/bin/fht_handview` (keep the `.orig`) and
+`pkill -x fht_handview`; the driver starts the new one within a few seconds, no SteamVR restart. Its log
+(`fht_handview.log` next to it) prints "hands together: both in one picture" when it merges.
