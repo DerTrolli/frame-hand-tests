@@ -148,11 +148,11 @@ class Understandable(Base):
             g = self.game(mode)
             self.assertIn("points", gm.INTRO[mode].lower())
             self.assertEqual(g.intro_bar(), "First run · set a score")
-        self.store.add_run("p1", "Philipp", dict(ts="x", mode="beat", points=62, takes=3, groups=1, week="w"))
+        self.store.add_run("p1", "Alex", dict(ts="x", mode="beat", points=62, takes=3, groups=1, week="w"))
         self.assertEqual(self.game().intro_bar(), "Best to beat · 62")
 
     def test_summary_says_what_the_score_means(self):
-        self.store.add_run("p1", "Philipp", dict(ts="old", mode="beat", points=62, takes=3, groups=1, week="w"))
+        self.store.add_run("p1", "Alex", dict(ts="old", mode="beat", points=62, takes=3, groups=1, week="w"))
         self.store.add_run("p2", "Trolli", dict(ts="old", mode="score", points=118, takes=5, groups=1, week="w"))
         g = self.game("stars", key="p1")
         g.observe(kept("a"))

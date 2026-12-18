@@ -2920,7 +2920,7 @@ def cmd_render(args):
         app.game.observe(dict(phase="kept", shot="t0", group="1", ok=True, failed=[], attempt=0))
         for ph, extra in (("recording", dict(cue=0)), ("kept", {})):
             app.draw_card(dict(st, phase=ph, **extra), (1, 5)).png(os.path.join(args.out, f"card_game_{md}_{ph}.png"), level=6)
-    app.game = gamemodes.Game("stars", app.games, "p2", "Philipp", ctx="living+A")     # the start and end of a run
+    app.game = gamemodes.Game("stars", app.games, "p2", "Alex", ctx="living+A")     # the start and end of a run
     app.game.observe(dict(phase="kept", shot="t0", group="1", ok=True, failed=[], attempt=0))
     app.game.observe(dict(phase="finished", group="1", kept=1))
     app.screen = "running"
