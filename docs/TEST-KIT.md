@@ -93,7 +93,7 @@ This repository's own code is under the MIT licence (`LICENSE`).
 
 | Used | By | Licence | How |
 |---|---|---|---|
-| [UmeFrame](https://github.com/Minty245/UmeFrame) | Minty and Lumince | MIT | `umeframe/patches/` are changes to its code (MIT); the bench builds against a pinned checkout fetched by `tools/setup_bench.sh` |
+| [UmeFrame](https://github.com/Minty245/UmeFrame) | Minty and Lumince | MIT | our changes to its code live in the [fork](https://github.com/DerTrolli/trolli-hand-tracking) (MIT); the bench builds against a pinned checkout fetched by `tools/setup_bench.sh` |
 | [UmeTrack](https://github.com/facebookresearch/UmeTrack) model and sample data | Meta | CC BY-NC 4.0 (non-commercial) | Never included here. Models come from your own headset or are built on your machine; `bench/tools/convert_umetrack.py` reads a local checkout |
 | MediaPipe Hands models | Google | Apache-2.0 | Fetched with UmeFrame |
 | [Frametop](https://github.com/DeeJanuz/frametop) | DeeJanuz | MIT, Copyright (c) 2026 DeeJanuz | Gaze tools; see `gaze/README.md` Credits |

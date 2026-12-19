@@ -63,7 +63,7 @@ Nothing is at stage 3.
 
 | Feature | Fork PR | Stage | Switch (default) | Last headset test |
 |---|---|---|---|---|
-| 3D hands fix | [1](https://github.com/DerTrolli/trolli-hand-tracking/pull/1) | 2 | `hand_model_merge` (on; see note) | Dec 18, integrated build |
+| 3D hands fix | [1](https://github.com/DerTrolli/trolli-hand-tracking/pull/1) | 2 | `hand_model_merge` (on, visual only) | Dec 18, integrated build |
 | Guide hands | [2](https://github.com/DerTrolli/trolli-hand-tracking/pull/2), stacked on 1 | 2 | set by Hand Recording per packet (off) | Dec 19, recordings |
 | Menu false-pinch guard | [3](https://github.com/DerTrolli/trolli-hand-tracking/pull/3) | 2 | `dashboard_arm_ms` (0 = upstream feel) | Not written down yet |
 | Hand finder | [4](https://github.com/DerTrolli/trolli-hand-tracking/pull/4) | 2 | `trolli_finder` (off) | Dec 19, replace mode |
@@ -72,8 +72,8 @@ Nothing is at stage 3.
 | Touch | [7](https://github.com/DerTrolli/trolli-hand-tracking/pull/7), stacked on 6 | 2 | `touch` (off) | Not yet on the port |
 | NPU backbone (trial of upstream PR 14) | [10](https://github.com/DerTrolli/trolli-hand-tracking/pull/10) | 2 | `umetrack_backbone` (`ncnn_int8` = CPU) | Dec 19, A/B; left on by Trolli's choice |
 
-Note: `hand_model_merge` defaults to on in fork PR 1, against promotion rule 2 (defaults unchanged). Trolli wants the
-3D hands on, so the choice is either "keep on, and say so in PR 1" or "default off, switch on by config". Open.
+Note: `hand_model_merge` defaults to on in fork PR 1. That is allowed: it is visual only (promotion rule 2, Trolli
+Dec 19); functional features default off.
 
 ## Headset test log (fork features)
 

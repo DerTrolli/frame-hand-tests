@@ -207,19 +207,21 @@ def test_babble_offsets_correct_babbles_output():
     assert po > 2.5 and yo > 1.5  # Babble yaw is right-positive: moving the gaze right is a positive offset
 
 
-def test_apply_babble_keeps_other_settings_and_backs_up():
+def test_clear_babble_removes_only_gazecal_offsets_and_backs_up():
     d = tempfile.mkdtemp()
     path = os.path.join(d, "settings.json")
-    orig = {"outputs": {"babble_osc": True}, "pipelines": {"gaze": {"smoothing": 0, "gaze_source": "independent"}}}
+    orig = {"outputs": {"babble_osc": True},
+            "pipelines": {"gaze": {"smoothing": 0, "yaw_offset": 1.5, "pitch_offset": -2.25, "max_deg": 50}}}
     with open(path, "w") as f:
         json.dump(orig, f)
-    backup = gazecal.apply_babble(1.5, -2.25, path)
+    backup = gazecal.clear_babble(path)
     with open(path) as f:
         new = json.load(f)
     assert new["outputs"] == orig["outputs"]
-    assert new["pipelines"]["gaze"] == {"smoothing": 0, "gaze_source": "independent", "yaw_offset": 1.5, "pitch_offset": -2.25}
+    assert new["pipelines"]["gaze"] == {"smoothing": 0, "max_deg": 50}  # no gazecal backup: max_deg is Babble's
     with open(backup) as f:
         assert json.load(f) == orig
+    assert gazecal.clear_babble(path) is None
 
 
 def test_dot_png_is_a_valid_png():
@@ -344,17 +346,15 @@ def test_babble_gain_fixes_a_vertical_overshoot():
     assert abs(g - 1 / 1.15) < 0.01 and abs(yo) < 0.1 and abs(po) < 0.1
 
 
-def test_apply_babble_gain_sets_max_deg_from_45():
+def test_clear_babble_drops_max_deg_when_gazecal_set_it():
     d = tempfile.mkdtemp()
     path = os.path.join(d, "settings.json")
     with open(path, "w") as f:
-        json.dump({"pipelines": {"gaze": {"max_deg": 50}}}, f)
-    gazecal.apply_babble(0.0, 0.0, path, gain=0.9)
+        json.dump({"pipelines": {"gaze": {"max_deg": 50, "yaw_offset": 0.5}}}, f)
+    open(path + ".bak-gazepinch-20261214-120000", "w").close()
+    gazecal.clear_babble(path)
     with open(path) as f:
-        assert json.load(f)["pipelines"]["gaze"]["max_deg"] == 50.0
-    gazecal.apply_babble(0.0, 0.0, path, gain=1.0)
-    with open(path) as f:
-        assert "max_deg" not in json.load(f)["pipelines"]["gaze"]
+        assert json.load(f)["pipelines"]["gaze"] == {}
 
 
 def test_run2_babble_gain_beats_offsets():
