@@ -1,0 +1,30 @@
+{"id":"c0029","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"translate","conf":2,"note":"open hand on table, arm from right","hands":1}
+{"id":"c0028","hand":"yes","side":"unsure","shape":"point","facing":"side_on","movement":"translate","conf":2,"note":"index pointing over electronics, one arm","hands":1}
+{"id":"c0027","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"translate","conf":1,"note":"hand over electronics board, dark","hands":1}
+{"id":"c0026","hand":"yes","side":"both","shape":"open","facing":"palm","movement":"translate","conf":2,"note":"two hands on round mat, one holds pen","hands":2}
+{"id":"c0025","hand":"yes","side":"unsure","shape":"point","facing":"side_on","movement":"translate","conf":2,"note":"index pointing on carpet, watch visible","hands":1}
+{"id":"c0024","hand":"yes","side":"unsure","shape":"open","facing":"back","movement":"translate","conf":1,"note":"hands on table near photos, lights","hands":2}
+{"id":"c0023","hand":"yes","side":"unsure","shape":"point","facing":"side_on","movement":"translate","conf":2,"note":"index pointing on dark carpet","hands":1}
+{"id":"c0022","hand":"yes","side":"unsure","shape":"point","facing":"unsure","movement":"wave","conf":1,"note":"hand waving in dark room","hands":1}
+{"id":"c0021","hand":"yes","side":"both","shape":"open","facing":"back","movement":"translate","conf":2,"note":"two flat hands with dark nails","hands":2}
+{"id":"c0020","hand":"yes","side":"unsure","shape":"point","facing":"unsure","movement":"translate","conf":1,"note":"pointing hand on carpet, second hand low","hands":2}
+{"id":"c0019","hand":"yes","side":"both","shape":"open","facing":"back","movement":"translate","conf":2,"note":"two spread hands on round surface","hands":2}
+{"id":"c0018","hand":"yes","side":"unsure","shape":"open","facing":"palm","movement":"translate","conf":2,"note":"spread hand on dark patterned mat","hands":1}
+{"id":"c0017","hand":"yes","side":"unsure","shape":"point","facing":"unsure","movement":"translate","conf":2,"note":"pointing hand over photo mat","hands":1}
+{"id":"c0016","hand":"yes","side":"both","shape":"open","facing":"back","movement":"translate","conf":2,"note":"two hands over round mat, pen","hands":2}
+{"id":"c0015","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"translate","conf":1,"note":"hand over electronics, dim","hands":1}
+{"id":"c0014","hand":"yes","side":"unsure","shape":"point","facing":"side_on","movement":"translate","conf":2,"note":"pointing hand with watch on carpet","hands":1}
+{"id":"c0013","hand":"yes","side":"unsure","shape":"open","facing":"back","movement":"wave","conf":1,"note":"hand waving near cables and objects","hands":1}
+{"id":"c0012","hand":"yes","side":"both","shape":"open","facing":"back","movement":"translate","conf":2,"note":"two hands on round blob mat","hands":2}
+{"id":"c0011","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"translate","conf":1,"note":"dim hand on dark patterned mat","hands":1}
+{"id":"c0010","hand":"unsure","side":"unsure","shape":"unsure","facing":"unsure","movement":"unsure","conf":1,"note":"very dim, hand unclear","hands":1}
+{"id":"c0009","hand":"yes","side":"both","shape":"open","facing":"back","movement":"translate","conf":2,"note":"two hands on round mat with blob","hands":2}
+{"id":"c0008","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"translate","conf":1,"note":"one hand on patterned mat","hands":1}
+{"id":"c0007","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"translate","conf":2,"note":"one hand on blob mat","hands":1}
+{"id":"c0006","hand":"yes","side":"both","shape":"open","facing":"back","movement":"translate","conf":2,"note":"two hands, one on blob","hands":2}
+{"id":"c0005","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"translate","conf":2,"note":"spread hand over patterned mat","hands":1}
+{"id":"c0004","hand":"yes","side":"unsure","shape":"point","facing":"side_on","movement":"translate","conf":2,"note":"pointing hand on dark mat","hands":1}
+{"id":"c0003","hand":"yes","side":"unsure","shape":"point","facing":"side_on","movement":"translate","conf":2,"note":"index pointing down at mat","hands":1}
+{"id":"c0002","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"translate","conf":1,"note":"hand near cable and objects","hands":1}
+{"id":"c0001","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"translate","conf":1,"note":"dim hand on blob mat","hands":1}
+{"id":"c0000","hand":"yes","side":"unsure","shape":"point","facing":"side_on","movement":"translate","conf":1,"note":"pointing hand on dark pattern mat","hands":1}

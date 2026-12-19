@@ -1,0 +1,29 @@
+{"id":"c0058","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"translate","conf":2,"hands":1,"note":"open hand sweeping across tiles, side unclear"}
+{"id":"c0057","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"other","conf":1,"hands":2,"note":"blown-out tile 1, hands low and overlapping"}
+{"id":"c0056","hand":"yes","side":"unsure","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":1,"note":"open hand reaching, palm-down in places"}
+{"id":"c0055","hand":"yes","side":"both","shape":"open","facing":"unsure","movement":"translate","conf":2,"hands":2,"note":"two arms visible in tile 1"}
+{"id":"c0054","hand":"yes","side":"unsure","shape":"open","facing":"palm","movement":"translate","conf":1,"hands":1,"note":"hand near device, dim frames"}
+{"id":"c0053","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"other","conf":1,"hands":1,"note":"hand gestures near device, low clarity"}
+{"id":"c0052","hand":"yes","side":"unsure","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":2,"note":"open hands reaching, second arm tile 4"}
+{"id":"c0051","hand":"yes","side":"unsure","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":1,"note":"single open palm moving across frames"}
+{"id":"c0050","hand":"yes","side":"unsure","shape":"unsure","facing":"unsure","movement":"other","conf":1,"hands":2,"note":"curled fingers, possible pinch on small object"}
+{"id":"c0049","hand":"yes","side":"unsure","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":1,"note":"open palm and pinch near bright object"}
+{"id":"c0048","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"translate","conf":1,"hands":1,"note":"hand over bright object, dim tiles"}
+{"id":"c0047","hand":"yes","side":"unsure","shape":"open","facing":"palm","movement":"translate","conf":1,"hands":1,"note":"flat hand, low detail"}
+{"id":"c0046","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"translate","conf":1,"hands":1,"note":"hand moving, low-contrast frames"}
+{"id":"c0045","hand":"yes","side":"both","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":2,"note":"flat palm plus second hand bottom-right"}
+{"id":"c0044","hand":"yes","side":"unsure","shape":"point","facing":"unsure","movement":"translate","conf":2,"hands":1,"note":"index finger extended in several tiles"}
+{"id":"c0043","hand":"yes","side":"unsure","shape":"point","facing":"unsure","movement":"wave","conf":2,"hands":1,"note":"pointing gestures, sweeping motion"}
+{"id":"c0042","hand":"yes","side":"unsure","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":2,"note":"flat palm, second hand in tile 1"}
+{"id":"c0041","hand":"yes","side":"unsure","shape":"point","facing":"unsure","movement":"translate","conf":1,"hands":1,"note":"finger pointing down, low detail"}
+{"id":"c0040","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"other","conf":1,"hands":1,"note":"spread fingers, varied poses"}
+{"id":"c0039","hand":"yes","side":"both","shape":"open","facing":"back","movement":"translate","conf":2,"hands":2,"note":"two flat hands, dark nails visible"}
+{"id":"c0038","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"other","conf":1,"hands":2,"note":"hand near phone object, second arm"}
+{"id":"c0037","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"translate","conf":1,"hands":2,"note":"spread fingers near device"}
+{"id":"c0036","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"translate","conf":1,"hands":1,"note":"hand near object, low clarity"}
+{"id":"c0035","hand":"yes","side":"unsure","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":1,"note":"open palm moving across frames"}
+{"id":"c0034","hand":"yes","side":"unsure","shape":"point","facing":"unsure","movement":"other","conf":1,"hands":1,"note":"blurred, fingertip pointing"}
+{"id":"c0033","hand":"yes","side":"both","shape":"open","facing":"unsure","movement":"translate","conf":1,"hands":2,"note":"two hands near table, dim"}
+{"id":"c0032","hand":"yes","side":"unsure","shape":"open","facing":"unsure","movement":"translate","conf":1,"hands":2,"note":"flat hands, low contrast"}
+{"id":"c0031","hand":"yes","side":"unsure","shape":"open","facing":"palm","movement":"translate","conf":1,"hands":1,"note":"open hand over device, noisy"}
+{"id":"c0030","hand":"yes","side":"unsure","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":1,"note":"open palm reaching across frames"}

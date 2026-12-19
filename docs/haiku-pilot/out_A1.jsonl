@@ -1,0 +1,30 @@
+{"id":"c0000","hand":"yes","side":"unsure","shape":"point","facing":"unsure","movement":"translate","conf":2,"hands":1,"note":"one hand reaches onto mat, index out"}
+{"id":"c0001","hand":"yes","side":"both","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":2,"note":"two hands on round patterned object"}
+{"id":"c0002","hand":"yes","side":"unsure","shape":"other","facing":"unsure","movement":"other","conf":1,"hands":1,"note":"motion-blurred hand near objects"}
+{"id":"c0003","hand":"yes","side":"both","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":2,"note":"one hand at mat, then two on object"}
+{"id":"c0004","hand":"yes","side":"both","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":2,"note":"hand on mat, later two hands on object"}
+{"id":"c0005","hand":"yes","side":"both","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":2,"note":"splayed hands moving over object"}
+{"id":"c0006","hand":"yes","side":"unsure","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":1,"note":"open hand moves across object edge"}
+{"id":"c0007","hand":"yes","side":"unsure","shape":"point","facing":"unsure","movement":"translate","conf":2,"hands":1,"note":"index finger pointing at mat"}
+{"id":"c0008","hand":"yes","side":"both","shape":"open","facing":"unsure","movement":"translate","conf":2,"hands":2,"note":"two hands spread on object"}
+{"id":"c0009","hand":"yes","side":"unsure","shape":"point","facing":"side_on","movement":"translate","conf":2,"hands":1,"note":"index pointing at floor and shelves"}
+{"id":"c0010","hand":"yes","side":"both","shape":"point","facing":"unsure","movement":"translate","conf":2,"hands":2,"note":"two hands pointing at floor"}
+{"id":"c0011","hand":"yes","side":"both","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":2,"note":"two open hands on bowl"}
+{"id":"c0012","hand":"yes","side":"unsure","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":1,"note":"open hand over mat, moving"}
+{"id":"c0013","hand":"yes","side":"both","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":2,"note":"two hands with dark nails on bowl"}
+{"id":"c0014","hand":"yes","side":"unsure","shape":"point","facing":"side_on","movement":"translate","conf":2,"hands":1,"note":"index pointing at mat"}
+{"id":"c0015","hand":"yes","side":"unsure","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":1,"note":"open hand sweeping across surface"}
+{"id":"c0016","hand":"yes","side":"both","shape":"open","facing":"palm","movement":"translate","conf":1,"hands":2,"note":"two open hands drift on bowl"}
+{"id":"c0017","hand":"yes","side":"unsure","shape":"point","facing":"unsure","movement":"translate","conf":2,"hands":1,"note":"pointing finger moves over mat"}
+{"id":"c0018","hand":"yes","side":"both","shape":"point","facing":"unsure","movement":"translate","conf":1,"hands":2,"note":"pointing hands on dark mat, unclear"}
+{"id":"c0019","hand":"yes","side":"both","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":2,"note":"two hands on bowl object"}
+{"id":"c0020","hand":"yes","side":"both","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":2,"note":"open hand and second hand on bowl"}
+{"id":"c0021","hand":"yes","side":"unsure","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":1,"note":"open hand on mat, then toward room"}
+{"id":"c0022","hand":"yes","side":"unsure","shape":"other","facing":"unsure","movement":"other","conf":1,"hands":1,"note":"hand blurred, near camera, unclear"}
+{"id":"c0023","hand":"yes","side":"both","shape":"point","facing":"unsure","movement":"translate","conf":1,"hands":2,"note":"pointing hands on mat, partly out of frame"}
+{"id":"c0024","hand":"yes","side":"unsure","shape":"other","facing":"unsure","movement":"translate","conf":1,"hands":2,"note":"hands over bowl and mat, dim"}
+{"id":"c0025","hand":"yes","side":"unsure","shape":"point","facing":"side_on","movement":"translate","conf":2,"hands":1,"note":"index pointing at objects on desk"}
+{"id":"c0026","hand":"yes","side":"unsure","shape":"open","facing":"back","movement":"translate","conf":1,"hands":1,"note":"fingers reach toward objects, unclear"}
+{"id":"c0027","hand":"yes","side":"unsure","shape":"open","facing":"palm","movement":"translate","conf":2,"hands":1,"note":"open hand on bowl then mat"}
+{"id":"c0028","hand":"yes","side":"both","shape":"other","facing":"unsure","movement":"translate","conf":1,"hands":2,"note":"hands near object, partly cropped"}
+{"id":"c0029","hand":"yes","side":"unsure","shape":"point","facing":"side_on","movement":"translate","conf":2,"hands":1,"note":"index pointing toward desk objects"}
