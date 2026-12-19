@@ -86,6 +86,19 @@ def build(a):
                     cands.append((session, take, key, win, fr))
     random.Random(a.seed).shuffle(cands)
     cands = cands[:a.count]
+    if a.like:
+        # re-cut the clips of an earlier manifest (same take/camera/track and first frame), possibly denser
+        old = {m["id"]: m for m in json.load(open(a.like))}
+        cands = []
+        for m in old.values():
+            if a.ids and m["id"] not in a.ids:
+                continue
+            fn = os.path.join(a.boxes, m["session"], m["take"] + ".jsonl")
+            fr = tracks_of(fn).get((m["node"], m["camera"], m["teacher_role"], m["track"]), {})
+            ids = sorted(f for f in fr if f >= m["frames"][0])[:a.n * a.step]
+            win = ids[::a.step][:a.n]
+            if len(win) == a.n:
+                cands.append((m["session"], m["take"], (m["node"], m["camera"], m["teacher_role"], m["track"]), win, fr))
     os.makedirs(a.out, exist_ok=True)
     manifest = []
     for session, take, key, win, fr in sorted(cands, key=lambda c: c[:2]):
@@ -106,10 +119,12 @@ def build(a):
             _, _, fw, fh, off = rows[i]
             im = clip.frame(fw, fh, off)
             t = cv2.resize(im[Y:Y + s, X:X + s], (TILE, TILE), interpolation=cv2.INTER_AREA)
+            if a.rotate:
+                t = cv2.rotate(t, cv2.ROTATE_180)
             cv2.putText(t, str(k + 1), (6, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.7, 255, 2)
             tiles.append(t)
         clip.close()
-        cols = 3
+        cols = 4 if len(tiles) > 6 else 3
         grid = np.vstack([np.hstack(tiles[r:r + cols]) for r in range(0, len(tiles), cols)])
         cid = f"c{len(manifest):04d}"
         cv2.imwrite(os.path.join(a.out, cid + ".jpg"), grid, [cv2.IMWRITE_JPEG_QUALITY, 85])
@@ -128,6 +143,8 @@ def main(argv=None):
     p.add_argument("--session", nargs="*"); p.add_argument("--out", required=True)
     p.add_argument("--count", type=int, default=250); p.add_argument("--n", type=int, default=6)
     p.add_argument("--step", type=int, default=2, help="labelled frames between tiles")
+    p.add_argument("--rotate", action="store_true", help="turn tiles 180 deg (lower cameras are mounted turned)")
+    p.add_argument("--like", help="manifest.json of an earlier cut: re-cut those clips"); p.add_argument("--ids", nargs="*")
     p.add_argument("--hop", type=int, default=4); p.add_argument("--per-track", type=int, default=4); p.add_argument("--seed", type=int, default=1)
     build(p.parse_args(argv))
 
