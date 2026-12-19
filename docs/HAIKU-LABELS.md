@@ -60,3 +60,14 @@ reconstructing some answers from memory (A2), a sign that 60 images per Haiku ag
 Token cost: 72-93k tokens per 60-image Haiku agent, about 125k per 100 images per pass.
 Verdict: Haiku-as-checker is too noisy to refine boxes or accept labels on its own. Next: Trolli's by-eye check of the clips decides
 whether a Sonnet judge on only the low-confidence cases (a few hundred images, not tens of thousands) is worth it.
+
+## Trolli's by-eye check of 20 disputed clips (Dec 19, 17:17 UTC)
+Scored leniently (a shape counts if it occurs anywhere in the clip, movement accepted from a set he implied):
+| | hands count right | shape ok | movement ok |
+|---|---|---|---|
+| Haiku A | 12/20 | 11/20 | 12/20 |
+| Haiku B | 7/20 | 16/20 | 11/20 |
+Findings: (1) Haiku said "translate" for almost everything; Trolli saw waves, heart drawing, fist-open-fist, claw, C shapes, so movement
+is weak. (2) Hands count often wrong (B said 1 for most two-hand clips). (3) Real clips change shape inside the 6 tiles
+(open -> point -> C -> fist): one label per clip is the wrong unit, per-tile shape would be needed. (4) Crops were upside down
+(lower cameras are mounted turned): rotate before showing an agent. (5) His spoken descriptions are good per-tile truth for these 20.
