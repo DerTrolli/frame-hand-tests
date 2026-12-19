@@ -386,6 +386,45 @@ class VoiceCommands(unittest.TestCase):
         lis._run()
         self.assertEqual(skips, [])
 
+    def test_german_voice_never_stops_itself(self):
+        """Trolli, Dec 19: with German, the app's own voice was heard as "stopp" during the brief every time. While a
+        German line plays (and a short tail), stop and pause wait; "weiter" (next) still skips the brief."""
+        import voicecmd
+        old = os.environ.get("HANDREC_LANG")
+        os.environ["HANDREC_LANG"] = "de"
+        try:
+            sess = rs.Session(tempfile.mkdtemp(), "C", [shot("r_palm")], None, None, {}, quiet=True)
+            got = []
+
+            class Lis:
+                def speaking(self, on, guard=False):
+                    got.append((on, guard))
+            sess.listener = Lis()
+            orig = rs.rp.speak
+            rs.rp.speak = lambda text: None
+            try:
+                sess.speak(rs.BRIEF_MAIN)
+            finally:
+                rs.rp.speak = orig
+            self.assertTrue(got and {"stop", "pause"} <= set(got[0][1]) and "next" not in got[0][1], got)
+            for word, want in (("stopp", []), ("weiter", [1])):
+                hits = []
+                lis = voicecmd.Listener(recognizer=lambda d, w=word: (w, ""), audio=io.BytesIO(b"x" * 4000))
+                lis.on_stop = lis.on_pause = lambda: hits.append(1)
+                lis.on_next = lambda: hits.append(1)
+                lis.speaking(True, guard=got[0][1])
+                lis._run()
+                self.assertEqual(hits, want, word)
+            lis = voicecmd.Listener(recognizer=lambda d: ("stopp", ""), audio=io.BytesIO(b""))
+            lis.speaking(True, guard=got[0][1])
+            lis.speaking(False, guard=got[0][1])
+            self.assertGreater(lis.guard_until - time.monotonic(), voicecmd.ECHO_S)    # the tail is longer
+        finally:
+            if old is None:
+                os.environ.pop("HANDREC_LANG", None)
+            else:
+                os.environ["HANDREC_LANG"] = old
+
     def test_brief_skipped_by_next_from_the_fifo_and_the_voice_comes_back(self):
         """Dec 17: after "next" skipped the practice, no voice line played for the rest of the run (the skip used
         stop's mute). A simulated brief with "next" written to HANDREC_HEAR_FIFO; later prompts must not be muted."""

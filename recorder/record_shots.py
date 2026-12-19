@@ -1221,6 +1221,8 @@ class Session:
         """Our own voice; a voice-command listener ignores words meanwhile (its "Say yes" must not count)."""
         lis = getattr(self, "listener", None)
         guard = spoken_commands(text)      # "Say stop or pause any time.": only those words wait (Dec 17)
+        if lang.current() != "en":         # Trolli, Dec 19: the German voice set off "stopp" by itself every time
+            guard = tuple(sorted(set(guard) | {"stop", "pause"}))   # (limited Vosk-de grammar); "weiter" still works
         if lis:
             lis.speaking(True, guard=guard)
         try:
