@@ -958,6 +958,8 @@ def evaluate_run(a):
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
     ck = torch.load(os.path.join(a.run, "best.pt"), map_location=device)
     size, items = load_cache(a.cache, a.sessions, None, allow_benchmark=True)
+    if getattr(a, "val_only", False):                          # the pictures a training run kept for its check (every fifth take)
+        items = [it for it in items if it["val"]]
     if not items:
         print("no pictures match", file=sys.stderr)
         return 1
@@ -1067,6 +1069,7 @@ def main(argv=None):
     e.add_argument("cache", nargs="+")
     e.add_argument("--out", required=True, help="json file to write")
     e.add_argument("--sessions", nargs="*", help="only sessions whose name contains one of these")
+    e.add_argument("--val-only", action="store_true", help="only the check takes of a normal run (every fifth take by name hash), so two models are scored on the same pictures")
     e.add_argument("--sheets", help="file name start for pictures with the model's boxes, e.g. <folder>/check")
     e.add_argument("--device", default=None)
     e.set_defaults(fn=evaluate_run)
