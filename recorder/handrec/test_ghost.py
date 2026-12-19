@@ -11,6 +11,7 @@ sys.path.insert(0, REC)
 import ghost as gh  # noqa: E402
 import handrec  # noqa: E402
 import record_shots as rs  # noqa: E402
+import anatomy  # noqa: E402
 import test_handrec as th  # noqa: E402
 
 S = gh.SHAPES
@@ -158,6 +159,9 @@ class Facings(unittest.TestCase):
                [0.67, 0.5, 2.0], [0.67, 1.06], [0.5, 0.98], [0.67, 1.08], [0.67, -0.08], [1.05, 0.5]]
 
     def test_each_facing_is_that_facing(self):
+        """Each facing looks like what the words say, as far as a real arm allows (anatomy pass, Dec 19): the palm
+        within 45 deg of the wish (50 for flat hands), never fingers pointing outwards, never thumb down, and every
+        pose inside the comfortable wrist and forearm range (anatomy.check)."""
         for side in gh.SIDES:
             for target in self.TARGETS:
                 for facing in gh.FACINGS:
@@ -167,40 +171,36 @@ class Facings(unittest.TestCase):
                     d = gh.unit(palm)
                     n, f = normal_of(j, side), fingers_of(g)
                     thumb_side = gh.unit(gh.sub(j[5], j[1]))
+                    out = (1, 0, 0) if side == "right" else (-1, 0, 0)
                     msg = (side, target, facing)
+                    c = anatomy.check(g, side)
+                    if facing != "side_up":
+                        self.assertTrue(c["comfy"], (msg, c))
                     if facing == "hang" and target[1] < gh.MAP["hang_y"]:
                         facing = "side"             # lifted from hanging: palm in, fingers forward (a judgement call)
                     lvl = gh.unit((d[0], 0, d[2]))
-                    if facing == "palm":        # the palm faces the eyes, the fingers up
-                        self.assertLess(angle(n, gh.mul(d, -1)), 1.0, msg)
-                        self.assertGreater(gh.dot(f, UP), 0.25, msg)      # up as far as d allows (d is steep at the hips)
-                        self.assertAlmostEqual(gh.dot(f, d), 0.0, delta=0.05)
+                    if facing == "palm":        # the palm faces the eyes
+                        self.assertLess(angle(n, gh.mul(d, -1)), 45.0, msg)
                     elif facing == "back":
-                        self.assertLess(angle(n, d), 1.0, msg)
-                        self.assertGreater(gh.dot(f, UP), 0.25, msg)      # up as far as d allows (d is steep at the hips)
+                        self.assertLess(angle(n, d), 45.0, msg)
                     elif facing in ("down", "up"):
-                        # flat, turned MAP flat_tilt towards the eyes in the view (edge-on was unreadable), flat in
-                        # the body frame (thighs); the fingers stay forward, in the plane of d and up
                         tilt = gh.MAP["flat_tilt"] if g.frame == "v" else 0.0
                         lean = gh.add(gh.mul(UP, math.cos(math.radians(tilt))), gh.mul(lvl, -math.sin(math.radians(tilt))))
                         want = gh.mul(lean, -1) if facing == "down" else lean       # where the palm faces
-                        self.assertLess(angle(n, want), 1.0, msg)
-                        self.assertLess(angle(gh.unit((f[0], 0, f[2])), lvl), 1.0, msg)
-                        if g.frame == "v" and d[1] < -0.1:   # below the eyes the back (down) or the palm (up) faces them
-                            self.assertGreater(gh.dot(n, gh.mul(d, -1)) if facing == "up" else gh.dot(n, d), 0.3, msg)
-                    elif facing == "side":      # palm in (the back outward), fists forward, thumb up
-                        out = (1, 0, 0) if side == "right" else (-1, 0, 0)
-                        self.assertGreater(gh.dot(gh.mul(n, -1), out), 0.99, msg)
-                        self.assertLess(angle(f, (0, 0, -1)), 1.0, msg)
-                        self.assertGreater(thumb_side[1], 0.2, msg)
+                        self.assertLess(angle(n, want), 55.0, msg)
+                        fl = gh.unit((f[0], 0, f[2]))
+                        self.assertLess(gh.dot(fl, out), math.sin(math.radians(20)), msg)   # never fingers outwards
+                    elif facing == "side":      # palm in (the back outward), thumb up
+                        self.assertGreater(gh.dot(gh.mul(n, -1), out), 0.7, msg)
+                        if target[1] < gh.MAP["hang_y"]:                      # a hanging arm: thumb forward
+                            self.assertGreater(thumb_side[1], 0.0, msg)
+                        self.assertLess(gh.dot(f, (0, 0, 1)), 0.2, msg)            # fingers never back at you
                     elif facing == "side_up":   # palms towards each other, fingers up, thumbs towards you
-                        out = (1, 0, 0) if side == "right" else (-1, 0, 0)
                         self.assertLess(angle(gh.mul(n, -1), out), 1.0, msg)
                         self.assertLess(angle(f, UP), 1.0, msg)
                     elif facing == "hang":
-                        out = (1, 0, 0) if side == "right" else (-1, 0, 0)
-                        self.assertLess(angle(gh.mul(n, -1), out), 1.0, msg)
-                        self.assertLess(angle(f, DOWN), 1.0, msg)
+                        self.assertLess(angle(gh.mul(n, -1), out), 45.0, msg)
+                        self.assertGreater(gh.dot(f, DOWN), 0.7, msg)
 
     def test_quaternions_are_unit_and_proper(self):
         for facing in gh.FACINGS:
@@ -316,6 +316,10 @@ class EveryStep(unittest.TestCase):
                             self.assertGreater(abs(got[0]), abs(gh.palm_place(side, t, posture)[1][0]), msg)
                             continue
                         self.assertEqual(goal.frame, fr, msg)
+                        top = gh.crossed(tg)
+                        if top:             # crossed: the top hand further out, the other closer (the same direction)
+                            base = gh.palm_places(tg, posture)[side][1]
+                            want = gh.add(base, gh.mul(gh.unit(base), gh.cross_push(tg, posture, top)[side]))
                         if fr == "b" and gh.lap_depth(gh.said_of(st)):
                             continue        # slid forward/back on the thighs (LowAndLapLines checks it)
                         # the same direction; only pulled in when the arm could not reach (the stretched top edge)
@@ -328,8 +332,13 @@ class EveryStep(unittest.TestCase):
                             az, el = az_el(palm)
                             self.assertAlmostEqual(az, (t[0] - 0.5) * gh.MAP["az_per_x"], places=4, msg=msg)
                             self.assertAlmostEqual(el, gh.elevation(y, posture), places=4, msg=msg)
-                            d1 = 0.34 if posture == "standing" else 0.38
-                            self.assertLessEqual(gh.norm(palm), d1 / (t[2] if len(t) > 2 else 1.0) + 1e-9, msg)
+                            k = t[2] if len(t) > 2 else 1.0
+                            out = max(0.0, gh.cross_push(tg, posture, top)[side]) if top else 0.0   # crossed: further
+                            if posture == "standing":   # standing: front_m in front of the shoulders (Dec 19)
+                                f = gh.MAP["standing"]["front_m"] / k - 0.08
+                                self.assertLessEqual(-palm[2], f + out + 1e-9, msg)
+                            else:
+                                self.assertLessEqual(gh.norm(palm), 0.38 / k + out + 1e-9, msg)
                         shoulder = (0.18 if side == "right" else -0.18, -0.22, 0.08)
                         self.assertLessEqual(gh.dist(palm, shoulder), gh.REACH_M + 1e-9, msg)
 
@@ -492,17 +501,16 @@ class GhostSender(unittest.TestCase):
         l, r = mk("both_clap", "left"), mk("both_clap", "right")
         self.assertAlmostEqual(gh.dist(l[0], r[0]), 0.12, delta=0.002)
         self.assertLess(angle(normal_of(r, "right"), gh.sub(l[0], r[0])), 5.0)
-        # cover: the left palm to you, the right hand 3 cm nearer you with its back to you, on it
-        l, r = mk("both_cover_left", "left"), mk("both_cover_left", "right")
-        d = gh.unit(l[0])
-        self.assertLess(angle(normal_of(l, "left"), gh.mul(d, -1)), 1.0)
-        self.assertLess(angle(normal_of(r, "right"), d), 1.0)              # the right palm faces away from you, on the left palm
-        self.assertAlmostEqual(gh.dist(l[0], r[0]), gh.COVER_M, places=4)
-        self.assertLess(gh.norm(r[0]), gh.norm(l[0]))
-        l, r = mk("both_cover_right", "left"), mk("both_cover_right", "right")
-        self.assertLess(angle(normal_of(r, "right"), gh.mul(gh.unit(r[0]), -1)), 1.0)
-        self.assertLess(angle(normal_of(l, "left"), gh.unit(l[0])), 1.0)
-        self.assertLess(gh.norm(l[0]), gh.norm(r[0]))
+        # cover: the left palm to you (as far as the arm allows), the right hand 3 cm nearer you, palm on palm
+        for shot, under, over in (("both_cover_left", "left", "right"), ("both_cover_right", "right", "left")):
+            u, o = mk(shot, under), mk(shot, over)
+            d = gh.unit(u[0])
+            self.assertLess(angle(normal_of(u, under), gh.mul(d, -1)), 30.0)
+            self.assertLess(angle(normal_of(o, over), gh.mul(normal_of(u, under), -1)), 35.0)  # palm onto palm
+            self.assertAlmostEqual(gh.dist(u[0], o[0]), gh.COVER_M, places=4)
+            self.assertLess(gh.norm(o[0]), gh.norm(u[0]))
+            for side in gh.SIDES:
+                self.assertTrue(anatomy.check(gh.hold_goals(shot)[side], side)["ok"], (shot, side))
 
 
 class ReviewFixes(unittest.TestCase):
@@ -579,7 +587,8 @@ class LowAndLapLines(unittest.TestCase):
 
     def test_sliding_on_the_thighs(self):
         z = [hands["right"][0].pos[2] for _, hands in self.steps("both_lap_rest_1")]
-        self.assertLess(z[2], z[1] - 0.08)                       # forward, away from the body
+        self.assertLess(z[2], z[1] - 0.04)                       # forward, away from the body (as far as the arm
+        self.assertGreater(z[2], z[1] - 0.07)                    # goes without locking the elbow: anatomy pass)
         self.assertGreater(z[3], z[1] + 0.06)                    # back, close to the body
         self.assertAlmostEqual(z[4], z[3], delta=0.01)                  # turning the palms up keeps the place
         z2 = [hands["right"][0].pos[2] for _, hands in self.steps("both_lap_rest_2")]
@@ -640,8 +649,12 @@ class HeadsetGroup2(unittest.TestCase):
         self.assertLess(self.roll("right", [0.94, 0.92]), -20)          # bottom right: tips lean left, to the middle
         self.assertGreater(self.roll("left", [0.06, 0.92]), 20)
         self.assertAlmostEqual(self.roll("right", [0.94, 0.92]), -self.roll("left", [0.06, 0.92]), places=3)
-        self.assertLess(abs(self.roll("right", [0.67, 0.5])), 3)        # at the middle's height: straight up
-        self.assertLess(abs(self.roll("right", [0.94, 0.08])), 3)       # and above it
+        # anywhere on the hand's own side: the tips never lean outwards (anatomy pass, Dec 19: a real forearm can't)
+        for x in (0.5, 0.67, 0.94):
+            for y in (0.08, 0.3, 0.5, 0.72, 0.92):
+                r = self.roll("right", [x, y])
+                self.assertLess(r, 2.0, (x, y))
+                self.assertGreater(r, -35.0, (x, y))
 
 
 # UmeFrame's own loader and KB4 model (src/common/frame_calibration.cpp, camera_model.h at 622600e) on
@@ -1148,6 +1161,21 @@ class StandingLiveCheck(unittest.TestCase):
         self.assertTrue(all(a > b for a, b in zip(els, els[1:])))              # lower y = higher, always
         self.assertLess(max(abs(a - b) for a, b in zip(els, els[1:])), 1.0)    # no jumps (0.005 steps)
 
+    def test_standing_depth_is_the_same_everywhere(self):
+        """Trolli (Dec 19): standing, the ghost was sometimes too close, sometimes too far. Every dot in the view puts
+        the palm the same depth in front of the shoulders (only a stretch past reach pulls it in)."""
+        depths = []
+        for x in (0.08, 0.3, 0.5, 0.7, 0.92):
+            for y in (0.08, 0.2, 0.35, 0.5, 0.65, 0.8, 0.92):
+                for side in gh.SIDES:
+                    p = gh.palm_place(side, [x, y], "standing")[1]
+                    sh = (0.18 if side == "right" else -0.18, -0.22, 0.08)
+                    if gh.dist(p, sh) < gh.REACH_M - 1e-6:
+                        depths.append(0.08 - p[2])
+                    self.assertGreater(0.08 - p[2], 0.25, (x, y, side))       # never cramped (reach caps far corners)
+        self.assertGreater(len(depths), 50)
+        self.assertLess(max(depths) - min(depths), 1e-6)
+
     def test_sitting_is_unchanged(self):
         p = self.palm([0.67, 0.5], "sitting")
         self.assertAlmostEqual(gh.norm(p), 0.38, places=9)
@@ -1162,8 +1190,8 @@ class StandingLiveCheck(unittest.TestCase):
     def test_fingers_straight_up_at_the_standing_middle(self):
         g = gh.goal_at("right", "open", "palm", [0.67, 0.5], "standing")
         f = gh.fingers_dir(g.rot)
-        d = gh.unit(gh.palm_place("right", [0.67, 0.5], "standing")[1])
-        self.assertTrue(close(f, gh.perp(gh.UP, d), 1e-6))              # plain "up" (facing the eyes), no lean to a middle
+        self.assertGreater(f[1], 0.5)                                   # fingers up (a real forearm decides how far)
+        self.assertLess(f[0], 0.05)                                     # and never outwards
 
     def test_holds_standing_use_the_standing_middle(self):
         g = gh.hold_goals("both_cover_left", "standing")["left"]
@@ -1190,3 +1218,131 @@ class PreviewWalk(unittest.TestCase):
         g.update(dict(base, targets={"right": [0.67, 0.5]}))                # hand 1 in again: appears, no glide
         self.assertEqual(len(sent) - n, 1)
         self.assertTrue(sent[-1].startswith("ghost R 0 "), sent[-1])
+
+
+def staged_moves():
+    """Every hand glide of every staged take, as the Ghost sends it: (take, posture, text, side, prev, goal, via)."""
+    for g, posture, tid in STAGED:
+        prev, top = {}, None
+        for sh in parts_of(tid):
+            for text, tg, st in steps(sh):
+                said = handrec.App.said(st)
+                now = gh.crossed(tg)
+                for side in gh.SIDES:
+                    goal = gh.goal_for(st, side, posture, said)
+                    if goal and prev.get(side) and prev[side].key() != goal.key():
+                        yield tid, posture, text, side, prev[side], goal, gh.move_via(prev[side], goal, side, top, now)
+                    prev[side] = goal
+                top = now
+
+
+class Anatomy(unittest.TestCase):
+    """Trolli (Dec 19): ghost poses a real arm can't match. Every pose and every glide is checked against a two-bone
+    arm with sourced wrist and forearm ranges (anatomy.py; docs/GHOST-HAND.md "Anatomy pass")."""
+
+    def test_angles_read_back_what_the_hand_was_built_from(self):
+        e, w = (0.2, -0.45, -0.05), (0.15, -0.30, -0.28)
+        a = gh.unit(gh.sub(w, e))
+        t0 = gh.perp(gh.sub(anatomy.SHOULDER, e), a, (0.0, 1.0, 0.0))
+        for n in ((0, -1, 0), (0, 1, 0), (-1, 0, 0), (0.3, 0.2, 0.9), (-0.5, -0.5, 0.2)):
+            r, th, dv, f, p, t = anatomy._hand_for(a, t0, gh.unit(n), (0, 0, -1), 0.3)
+            q = anatomy._quat(f, gh.mul(p, -1.0))
+            got = anatomy.angles(w, q, e)
+            for k, v in (("roll", r), ("flex", th), ("dev", dv)):
+                self.assertAlmostEqual(got[k], v, places=6, msg=(n, k))
+
+    def test_every_staged_pose_is_comfortable(self):
+        n = 0
+        for g, posture, tid in STAGED:
+            for sh in parts_of(tid):
+                for text, tg, st in steps(sh):
+                    for side in tg:
+                        goal = gh.goal_for(st, side, posture, handrec.App.said(st))
+                        c = anatomy.check(goal, side)
+                        self.assertTrue(c["comfy"], (tid, posture, text, side, c))
+                        n += 1
+        self.assertGreater(n, 500)
+
+    def test_every_glide_stays_possible(self):
+        n = 0
+        for tid, posture, text, side, prev, goal, via in staged_moves():
+            c = anatomy.move_check(prev, goal, side, via)
+            self.assertTrue(c["ok"], (tid, posture, text, side, c))
+            n += 1
+        self.assertGreater(n, 300)
+
+    def test_lap_palms_up_to_down_turns_through_thumb_up(self):
+        """Trolli: in the lap, palms up -> palms down -> fists, the right hand turned the impossible way (through
+        thumb down). The forearm turns palm up to palm down through thumb-up, never through thumb-down."""
+        for side in gh.SIDES:
+            t = [0.67, 1.06] if side == "right" else [0.33, 1.06]
+            up, down = gh.goal_at(side, "open", "up", t), gh.goal_at(side, "fist", "down", t)
+            for a, b in ((up, down), (down, up)):
+                rolls = [anatomy.check(anatomy.path_goal(a, b, None, i / 8), side)["roll"] for i in range(9)]
+                self.assertTrue(all(abs(r) <= 85 for r in rolls), (side, rolls))
+                self.assertLess(abs(rolls[4]), 25, (side, rolls))                      # halfway: about thumb-up
+                mid = anatomy.path_goal(a, b, None, 0.5).rot
+                thumb = gh.thumb_dir(mid) if side == "right" else gh.mirror_pos(gh.thumb_dir(gh.mirror_rot(mid)))
+                self.assertGreater(thumb[1], 0.7, side)                              # the thumb points up
+
+    def test_fingers_never_point_outwards(self):
+        """Trolli: fingers pointing outwards at half an arm's length, which no arm can do."""
+        for side in gh.SIDES:
+            out = 1.0 if side == "right" else -1.0
+            for facing in ("palm", "back", "down", "up", "side"):
+                for x in (0.5, 0.67, 0.8, 0.94):
+                    for y in (0.08, 0.3, 0.5, 0.72, 0.92, 0.98):
+                        t = [x if side == "right" else 1 - x, y]
+                        f = gh.fingers_dir(gh.goal_at(side, "open", facing, t).rot)
+                        h = math.hypot(f[0], f[2])
+                        if h > 0.3:                                                  # pointing forward rather than up
+                            self.assertLess(out * f[0] / h, math.sin(math.radians(22)), (side, facing, t, f))
+
+
+class Crossing(unittest.TestCase):
+    """Trolli (Dec 19): crossed, the higher hand is further out and the lower one closer to the body, and a hand
+    crosses by sweeping out and across, not through the other hand."""
+    TG = {"left": [0.67, 0.42], "right": [0.33, 0.58]}            # left hand higher, crossed over
+    UN = {"left": [0.33, 0.5], "right": [0.67, 0.5]}
+
+    def st(self, tg, text="Cross your hands. Palms facing you. Left hand higher."):
+        sh = next(s for s in rs.SHOTS if s["id"].startswith("both_cross"))
+        return dict(shot=sh["id"], phase="recording", hands=sh["hands"], instruction=text, cues=[text], cue=0,
+                    targets=tg, staged=True)
+
+    def test_higher_hand_is_further_out(self):
+        self.assertEqual(gh.crossed(self.TG), "left")
+        self.assertIsNone(gh.crossed(self.UN))
+        l, r = [gh.palm_of(gh.goal_for(self.st(self.TG), s), s) for s in gh.SIDES]
+        self.assertGreater(gh.norm(l) - gh.norm(r), 0.08)
+        self.assertGreater(l[1], r[1])                                                # and higher
+
+    def test_crossing_sweeps_out_and_around(self):
+        a = {s: gh.goal_for(self.st(self.UN, "Hold still."), s) for s in gh.SIDES}
+        b = {s: gh.goal_for(self.st(self.TG), s) for s in gh.SIDES}
+        via = {s: gh.move_via(a[s], b[s], s, None, "left") for s in gh.SIDES}
+        self.assertIsNotNone(via["left"])
+        self.assertIsNotNone(via["right"])
+        mid_l = gh.palm_of(via["left"], "left")
+        straight = gh.mul(gh.add(gh.palm_of(a["left"], "left"), gh.palm_of(b["left"], "left")), 0.5)
+        self.assertGreater(gh.norm(mid_l), gh.norm(straight) + 0.02)                  # bows out (as far as it reaches)
+        gap = min(gh.dist(gh.palm_of(anatomy.path_goal(a["left"], b["left"], via["left"], i / 20), "left"),
+                          gh.palm_of(anatomy.path_goal(a["right"], b["right"], via["right"], i / 20), "right"))
+                  for i in range(21))
+        straight = min(gh.dist(gh.palm_of(anatomy.path_goal(a["left"], b["left"], None, i / 20), "left"),
+                               gh.palm_of(anatomy.path_goal(a["right"], b["right"], None, i / 20), "right"))
+                       for i in range(21))
+        self.assertGreater(gap, 0.09)                                                 # they pass each other
+        self.assertGreater(gap, straight + 0.03)
+        for s in gh.SIDES:                                                            # and the sweep is reachable
+            self.assertTrue(anatomy.move_check(a[s], b[s], s, via[s])["ok"], s)
+
+    def test_lines_carry_the_via(self):
+        sent = []
+        g = gh.Ghost(sent.append)
+        g.on()
+        g.update(self.st(self.UN, "Hold still."))
+        n = len(sent)
+        g.update(self.st(self.TG))
+        self.assertTrue(all(" via " in x for x in sent[n:]), sent[n:])
+        self.assertTrue(all(len(x.split()) == 20 for x in sent[n:]))

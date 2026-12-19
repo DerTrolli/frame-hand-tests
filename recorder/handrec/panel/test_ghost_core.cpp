@@ -404,6 +404,10 @@ static void test_parse() {
         "ghost L 1 open v 0 0 0 1 0 0 0x",              // trailing junk in a number
         "ghost L hide now",                             // hide with arguments
         "ghost X hide",                                 // not a side
+        "ghost L 1 open v 0 0 0 1 0 0 0 via 0 0 0 1 0 0",      // via one short
+        "ghost L 1 open v 0 0 0 1 0 0 0 via 0 0 9 1 0 0 0",    // via too far
+        "ghost L 1 open v 0 0 0 1 0 0 0 via 0 0 0 0 0 0 0",    // via zero quaternion
+        "ghost L 1 open v 0 0 0 1 0 0 0 vía 0 0 0 1 0 0 0",    // not "via"
         "ghost L ok",                                   // ok without 1|0
         "ghost L ok 2",                                 // ok not 1|0
         "ghost L ok yes",                               // ok not 1|0
@@ -918,6 +922,34 @@ static void test_ok() {
     CHECK(p.flags == 1);
 }
 
+// "... via <pose>": the glide passes through the via pose at its middle, on one curve, and ends at the goal.
+static void test_via() {
+    Cmd c = parse_command("ghost R 1 open v 0.1 0 -0.4 1 0 0 0 via 0.0 0.05 -0.55 0.7071 0 0.7071 0");
+    CHECK(c.verb == Verb::Set && c.has_via && near(c.via_pos, {0.0, 0.05, -0.55}) && near(c.via_rot.y, std::sqrt(0.5), 1e-4));
+    CHECK(!parse_command("ghost R 1 open v 0.1 0 -0.4 1 0 0 0").has_via);
+    Rig r;
+    r.cmd("ghost on");
+    r.cmd("ghost R 0 open v -0.1 0 -0.4 1 0 0 0");
+    r.run(0.1);
+    r.cmd("ghost R 1 open v 0.1 0 -0.4 1 0 0 0 via 0 0.05 -0.55 0.7071068 0 0.7071068 0");
+    const Hand& h = r.g.hand[1];
+    CHECK(h.has_via);
+    r.run(0.5, 0.001);                                           // halfway (smoothstep(0.5) = 0.5)
+    CHECK(near(h.cur.pos, {0, 0.05, -0.55}, 1e-6));
+    CHECK(std::fabs(std::fabs(qdot(h.cur.rot, normalized({0.7071068, 0, 0.7071068, 0}))) - 1) < 1e-6);
+    double far = 0;                                               // the path bows out towards the via (depth), smoothly
+    Hand probe = h;
+    for (int i = 0; i < 10; ++i) {
+        probe.advance(0.02);
+        far = std::min(far, probe.cur.pos.z);
+    }
+    CHECK(far < -0.5 && far > -0.56);
+    r.run(1.0);
+    CHECK(!h.gliding && near(h.cur.pos, {0.1, 0, -0.4}, 1e-9) && near(h.cur.rot.w, 1, 1e-9));
+    r.cmd("ghost R 0.5 open v 0.2 0 -0.4 1 0 0 0");               // the next plain line is a straight glide again
+    CHECK(!h.has_via);
+}
+
 int main() {
     test_math();
     test_shapes();
@@ -927,6 +959,7 @@ int main() {
     test_parse();
     test_ghost();
     test_ok();
+    test_via();
     test_review();
     if (g_fail) {
         std::printf("ghost_core: %d of %d checks FAILED\n", g_fail, g_checks);

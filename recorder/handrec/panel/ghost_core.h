@@ -300,13 +300,16 @@ inline HandPose blend(const HandPose& a, const HandPose& b, double s) {
 // over its own duration with smoothstep, starting from wherever the hand is right now (also in mid-glide).
 struct Hand {
     bool visible = false, gliding = false;
+    bool has_via = false;   // the glide curves through `via` at its middle (anatomy pass, Dec 19: crossings sweep out)
+    HandPose via;
     bool ok = false;   // "in place": the user's hand is where this one is (the viewer tints it green)
     char frame = 'v';
     HandPose from, to, cur;
     double t = 0, dur = 0;
 
     // pitch: the anchor's, to carry a hand over when its frame changes (b = v turned down by the pitch).
-    void set(const HandPose& goal, char new_frame, double glide_s, double pitch) {
+    void set(const HandPose& goal, char new_frame, double glide_s, double pitch, const HandPose* through = nullptr) {
+        has_via = false;
         if (!visible || !(glide_s > 0)) {
             cur = from = to = goal;
             gliding = false;
@@ -323,6 +326,10 @@ struct Hand {
         }
         from = cur;
         to = goal;
+        if (through) {
+            via = *through;
+            has_via = true;
+        }
         ok = false;   // a new goal: the app checks again and says ok again
         t = 0;
         dur = glide_s;
@@ -337,7 +344,16 @@ struct Hand {
             gliding = false;
             return;
         }
-        cur = blend(from, to, smoothstep(t / dur));
+        const double s = smoothstep(t / dur);
+        if (!has_via) {
+            cur = blend(from, to, s);
+            return;
+        }
+        // position: the quadratic Bezier that passes through via at s = 0.5 (one sweep, no corner); rotation and shape:
+        // from -> via over the first half, via -> to over the second
+        const Vec3 c = via.pos * 2.0 - (from.pos + to.pos) * 0.5;
+        cur = s < 0.5 ? blend(from, via, 2 * s) : blend(via, to, 2 * s - 1);
+        cur.pos = from.pos * ((1 - s) * (1 - s)) + c * (2 * s * (1 - s)) + to.pos * (s * s);
     }
     // The 26 joints in the world: the anchor's frame is where the hand's frame is.
     void world(const Anchor& a, Vec3 out[kJoints]) const {
@@ -401,6 +417,9 @@ struct Cmd {
     char frame = 'v';
     Vec3 pos;
     Quat rot;
+    bool has_via = false;     // Set: "... via <px> <py> <pz> <qw> <qx> <qy> <qz>"
+    Vec3 via_pos;
+    Quat via_rot;
 };
 inline Cmd err(const std::string& why) {
     Cmd c;
@@ -444,7 +463,7 @@ inline Cmd parse_command(const std::string& line) {
         c.ok = t[3] == "1";
         return c;
     }
-    if (t.size() != 12) {
+    if (t.size() != 12 && !(t.size() == 20 && t[12] == "via")) {
         return err("ghost " + t[1] + " needs 'hide', 'ok 1|0' or '<glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz>' (" +
                    std::to_string(t.size() - 2) + " arguments given)");
     }
@@ -463,6 +482,19 @@ inline Cmd parse_command(const std::string& line) {
     c.pos = {v[0], v[1], v[2]};
     if (!(std::sqrt(v[3] * v[3] + v[4] * v[4] + v[5] * v[5] + v[6] * v[6]) >= 0.5)) return err("the rotation quaternion is (nearly) zero");
     c.rot = normalized({v[3], v[4], v[5], v[6]});
+    if (t.size() == 20) {   // a via pose: the glide curves through it (same frame, same checks)
+        double w[7];
+        for (int i = 0; i < 7; ++i)
+            if (!to_number(t[13 + size_t(i)], w[i])) return err("via: '" + t[13 + size_t(i)] + "' is not a finite number");
+        for (int i = 0; i < 3; ++i)
+            if (!(std::fabs(w[i]) <= 5.0)) return err("via positions must be within 5 m, got '" + t[13 + size_t(i)] + "'");
+        for (int i = 3; i < 7; ++i)
+            if (!(std::fabs(w[i]) <= 2.0)) return err("via quaternion components must be within 2, got '" + t[13 + size_t(i)] + "'");
+        if (!(std::sqrt(w[3] * w[3] + w[4] * w[4] + w[5] * w[5] + w[6] * w[6]) >= 0.5)) return err("the via quaternion is (nearly) zero");
+        c.has_via = true;
+        c.via_pos = {w[0], w[1], w[2]};
+        c.via_rot = normalized({w[3], w[4], w[5], w[6]});
+    }
     c.verb = Verb::Set;
     return c;
 }
@@ -630,7 +662,15 @@ struct Ghost {
                 goal.pos = c.pos;
                 goal.rot = c.rot;
                 goal.joints = c.side == 0 ? sh->left : sh->right;
-                hand[c.side].set(goal, c.frame, c.glide_s, anchor.placed ? anchor.pitch : 0.0);
+                HandPose through;
+                if (c.has_via) {   // halfway the shape is halfway too
+                    const Hand& h = hand[c.side];
+                    through.pos = c.via_pos;
+                    through.rot = c.via_rot;
+                    for (int i = 0; i < kJoints; ++i)
+                        through.joints[size_t(i)] = lerp(h.visible ? h.cur.joints[size_t(i)] : goal.joints[size_t(i)], goal.joints[size_t(i)], 0.5);
+                }
+                hand[c.side].set(goal, c.frame, c.glide_s, anchor.placed ? anchor.pitch : 0.0, c.has_via ? &through : nullptr);
                 zero[c.side] = false;   // it is back: the packet that follows says so
                 dirty = true;
                 break;

@@ -9,7 +9,7 @@ Conventions: joints in OpenXR order (0 palm, 1 wrist, 2-5 thumb, 6-10 index, 11-
 Hand frame of a shape: a RIGHT hand, wrist at the origin, fingers -Z, back of the hand +Y, thumb -X. Anchor frame of a
 goal: origin between the eyes, -Z forward, +Y up, +X right. A goal's joints are pos + rot * joint (the left hand's
 shape mirrored in x); for the left hand `pos` and `rot` come out already mirrored (M p, M R M, M = diag(-1, 1, 1))."""
-import collections, threading
+import collections, functools, threading
 import json
 import math
 import os
@@ -249,7 +249,11 @@ MAP = dict(
     # head looks level, so "elbow bent, a forearm away" is a hand in front of the chest: the middle goes down to -30 deg
     # (0.18 m below the eyes) and in to 0.34 m (0.38 m from the shoulder, ~58 %). The edges stay at the display's
     # edges (the words say "top edge" / "bottom edge"); between them the elevation is piecewise linear.
-    standing=dict(dist_m=0.34, el_mid=-30.0, edges=(0.08, 0.92)),
+    # Standing depth (Trolli, Dec 19: "sometimes a bit too close or too far, especially standing, and inconsistent"):
+    # 0.34 m from the eyes put a hand 0.27-0.42 m in front of the shoulders depending on the dot (bottom corners
+    # cramped, top edge stretched). Now every hand in the view is front_m in front of the shoulders (the agreed middle
+    # of Dec 18 was 0.37), along its dot's eye ray; reach still caps it. A dot's size > 1 brings it in (front_m / size).
+    standing=dict(dist_m=0.34, front_m=0.36, el_mid=-30.0, edges=(0.08, 0.92)),
 )
 
 
@@ -274,10 +278,12 @@ def place(target, posture="sitting"):
     size = float(target[2]) if len(target) > 2 else 1.0
     lo, hi = MAP["view_y"]
     if lo <= y < hi:
-        d = (MAP["standing"]["dist_m"] if posture == "standing" else MAP["dist_m"]) / size
         az = math.radians((x - 0.5) * MAP["az_per_x"])
         el = math.radians(elevation(y, posture))
-        return "v", (d * math.sin(az) * math.cos(el), d * math.sin(el), -d * math.cos(az) * math.cos(el))
+        u = (math.sin(az) * math.cos(el), math.sin(el), -math.cos(az) * math.cos(el))
+        if posture == "standing":       # the same depth in front of the body wherever the dot is
+            return "v", mul(u, (MAP["standing"]["front_m"] / size - SHOULDER[2]) / -u[2])
+        return "v", mul(u, MAP["dist_m"] / size)
     if y < lo:
         m = MAP["above"]
         return "b", ((x - 0.5) * m["xs"], m["up"], -m["fwd"])
@@ -337,8 +343,27 @@ def orient(facing, pos, tilt=0.0, posture="sitting"):
         b = (1.0, 0.0, 0.0)
     else:
         raise ValueError("unknown facing " + repr(facing))
+    if facing in ARM_FACINGS:
+        # The wish above (palm normal -b, fingers f) as a real arm holds it (Trolli, Dec 19: fingers pointing outwards
+        # at half an arm, a right hand rolled past what a forearm turns): anatomy.natural keeps forearm roll, wrist bend
+        # and deviation inside comfortable limits and gets the palm as close to the wish as that allows.
+        pref = f if facing in ("palm", "back", "hang") else (0.0, 0.0, -1.0)
+        got = _natural(facing, tuple(round(v, 4) for v in pos), tuple(round(v, 6) for v in mul(b, -1.0)),
+                       tuple(round(v, 6) for v in pref))
+        if got:
+            f, b = got
     # columns: x_h = f x b (the thumb is -x_h), y_h = b (the back), z_h = -f
     return quat_from_mat(mat_from_cols(cross(f, b), b, mul(f, -1.0)))
+
+
+ARM_FACINGS = ("palm", "back", "down", "up", "side", "hang")
+FINGER_PREF_W = dict(palm=0.3, back=0.3, down=0.15, up=0.15, side=0.3, hang=0.5)
+
+
+@functools.lru_cache(maxsize=4096)
+def _natural(facing, pos, palm_n, pref):
+    import anatomy
+    return anatomy.natural(pos, palm_n, pref, FINGER_PREF_W[facing])
 
 
 def palm_normal(q):
@@ -461,9 +486,13 @@ def said_of(st):
 # --------------------------------------------------------------------------------------------------------------
 class Goal(collections.namedtuple("Goal", "shape frame pos rot")):
     """shape name, anchor frame 'v' | 'b', the WRIST's position and the rotation (w, x, y, z), left already mirrored."""
-    def line(self, side, glide):
-        return ("ghost %s %g %s %s " % ("L" if side == "left" else "R", glide, self.shape, self.frame)
-                + " ".join(f"{v:.4f}" for v in self.pos) + " " + " ".join(f"{v:.5f}" for v in self.rot))
+    def line(self, side, glide, via=None):
+        """The panel line; `via` (a Goal in the same frame): the glide curves through it at its middle."""
+        out = ("ghost %s %g %s %s " % ("L" if side == "left" else "R", glide, self.shape, self.frame)
+               + " ".join(f"{v:.4f}" for v in self.pos) + " " + " ".join(f"{v:.5f}" for v in self.rot))
+        if via is not None and glide > 0:
+            out += " via " + " ".join(f"{v:.4f}" for v in via.pos) + " " + " ".join(f"{v:.5f}" for v in via.rot)
+        return out
 
     def key(self):
         return (self.shape, self.frame, tuple(round(v, 4) for v in self.pos), tuple(round(v, 4) for v in self.rot))
@@ -535,6 +564,16 @@ def hold_center(posture="sitting"):
     return place((0.5, 0.5), posture)[1]
 
 
+def goal_world(side, shape, frame, palm_pos, fingers, back):
+    """A hand's goal from its palm place and its fingers' and back's directions, all in the anchor frame."""
+    if side == "left":
+        return mirrored(goal_world("right", shape, frame, mirror_pos(palm_pos), mirror_pos(fingers), mirror_pos(back)))
+    b = unit(back)
+    f = perp(fingers, b)
+    q = quat_from_mat(mat_from_cols(cross(f, b), b, mul(f, -1.0)))
+    return Goal(shape, frame, sub(palm_pos, rotate(q, PALM)), q)
+
+
 def goal_side(side, shape, facing, frame, palm_pos, tilt=0.0, posture="sitting"):
     """A hand's goal with its palm joint on `palm_pos` (the hand's own place): the left hand is the right hand at the
     mirrored place, mirrored back."""
@@ -551,9 +590,23 @@ def hold_goals(shot, posture="sitting"):
         return {"right": goal_side("right", "open", "side_up", "v", add(c, (half, 0.0, 0.0)), tilt, posture),
                 "left": goal_side("left", "open", "side_up", "v", add(c, (-half, 0.0, 0.0)), tilt, posture)}
     if shot in ("both_cover_left", "both_cover_right"):
+        # the under hand's palm faces you as far as its arm allows; the over hand lies on it, COVER_M nearer you, its
+        # palm turned onto the under palm as far as ITS arm allows (fingers wherever that puts them: with both sets of
+        # fingers up the over forearm would have to roll ~110 deg, anatomy pass Dec 19)
         under, over = ("left", "right") if shot == "both_cover_left" else ("right", "left")
-        return {under: goal_side(under, "open", "palm", "v", c, posture=posture),
-                over: goal_side(over, "open", "back", "v", add(c, mul(unit(c), -COVER_M)), posture=posture)}   # towards you, palm on palm
+        gu = goal_side(under, "open", "palm", "v", c, posture=posture)
+        n = palm_normal(gu.rot)                      # the under palm faces this way (anchor frame)
+        pos = add(c, mul(n, COVER_M))
+        want_n, pref = mul(n, -1.0), fingers_dir(gu.rot)
+        if over == "left":
+            pos_r, want_r, pref_r = mirror_pos(pos), mirror_pos(want_n), mirror_pos(pref)
+        else:
+            pos_r, want_r, pref_r = pos, want_n, pref
+        import anatomy
+        got = anatomy.natural(pos_r, want_r, pref_r, 0.1)
+        f, b = got if got else (pref_r, mul(want_r, -1.0))
+        g = goal_world("right", "open", "v", pos_r, f, b)
+        return {under: gu, over: mirrored(g) if over == "left" else g}   # towards you, palm on palm
     return {}
 
 
@@ -577,6 +630,59 @@ def lap_depth(said):
     return 0.0
 
 
+def slide_room(palm, side, d):
+    """How far (m) a palm on the thighs slides forward for a wish of `d` (+ forward): back slides as wished, forward
+    ones stop where the elbow would have to lock (LAP_REACH_M from the shoulder; Dec 19 anatomy review)."""
+    if d <= 0:
+        return d
+    sh = SHOULDER if side == "right" else mirror_pos(SHOULDER)
+    rel = sub(palm, sh)
+    lat2 = rel[0] * rel[0] + rel[1] * rel[1]
+    if lat2 >= LAP_REACH_M * LAP_REACH_M:
+        return 0.0
+    zmax = math.sqrt(LAP_REACH_M * LAP_REACH_M - lat2)    # the furthest forward (-z) the palm may be
+    return max(0.0, min(d, zmax + rel[2]))
+
+
+def crossed(targets):
+    """'left' or 'right': the hand that is higher (and so further out) when the two cross in the view; else None."""
+    if not targets or "left" not in targets or "right" not in targets:
+        return None
+    (lx, ly), (rx, ry) = [(float(targets[s][0]), float(targets[s][1])) for s in SIDES]
+    lo, hi = MAP["view_y"]
+    if not (lo <= ly < hi and lo <= ry < hi) or lx <= rx:
+        return None
+    return "left" if ly < ry else "right"
+
+
+# Crossed hands can't share a depth: the forearms are in the way. The higher hand is further out, the lower one closer
+# to the body (Trolli, Dec 19: "if I have my right hand higher, the right hand has to be further outwards"; forearm
+# thickness ~8-10 cm, an estimate).
+CROSS_DEPTH_M = 0.10
+
+
+# Where a stretch is a choice (a crossing's top hand, a slide on the thighs) the arm keeps its elbow bent: the palm stays
+# within this of the shoulder (the Dec 19 anatomy review found crossing wrists 0.54 m out, elbow locked, on an arm of
+# 0.56 m).
+EASY_REACH_M = 0.52
+LAP_REACH_M = 0.56   # sliding forward on the thighs: the arm may straighten more (hands towards the knees), not lock
+
+
+def _reach(palm, side, reach=REACH_M):
+    if side == "right":
+        return within_reach(palm, reach=reach)
+    return mirror_pos(within_reach(mirror_pos(palm), reach=reach))
+
+
+def cross_push(targets, posture, top):
+    """{side: metres along the line of sight}: the top hand out by half of CROSS_DEPTH_M as far as its arm reaches,
+    the other in by the rest."""
+    palm = palm_places(targets, posture)[top][1]
+    out = norm(_reach(add(palm, mul(unit(palm), CROSS_DEPTH_M / 2)), top, EASY_REACH_M)) - norm(palm)   # may be < 0
+    other = "left" if top == "right" else "right"
+    return {top: out, other: -(CROSS_DEPTH_M - out)}
+
+
 def goal_for(state, side, posture="sitting", said=None):
     """The goal of one hand for the effective card state (what the dots are drawn from), or None = hidden."""
     targets = state.get("targets") or {}
@@ -586,7 +692,10 @@ def goal_for(state, side, posture="sitting", said=None):
         frame, palm = palm_places(targets, posture)[side]
         y = float(targets[side][1])
         if frame == "b" and posture != "standing" and MAP["lap_y"] <= y < MAP["hang_y"]:
-            palm = add(palm, (0.0, 0.0, -lap_depth(said)))     # the dots can't show forward/back on the thighs
+            palm = add(palm, (0.0, 0.0, -slide_room(palm, side, lap_depth(said))))   # the dots can't show it
+        top = crossed(targets)
+        if top:
+            palm = add(palm, mul(unit(palm), cross_push(targets, posture, top)[side]))
         return goal_at(side, shape, facing, targets[side], posture, (frame, palm))
     if (not targets and state.get("hands") and state.get("shot") in HOLD_SHOTS and state.get("phase") in HOLD_PHASES
             and not state.get("alert")):
@@ -595,6 +704,51 @@ def goal_for(state, side, posture="sitting", said=None):
 
 
 HOLD_SHOTS = ("both_pray", "both_clap", "both_cover_left", "both_cover_right")
+
+
+def palm_of(goal, side):
+    """Where a goal's palm joint is (anchor frame)."""
+    if side in ("left", 0):
+        return mirror_pos(palm_of(mirrored(goal), "right"))
+    return add(goal.pos, rotate(goal.rot, PALM))
+
+
+def _via_at(palm, rot, g, side):
+    """A via Goal with its palm at `palm` and rotation `rot` (side's own, as goals carry it)."""
+    if side in ("left", 0):
+        return mirrored(_via_at(mirror_pos(palm), mirror_rot(rot), mirrored(g), "right"))
+    return Goal(g.shape, g.frame, sub(palm, rotate(rot, PALM)), rot)
+
+
+CROSS_SWEEP_M = (0.10, 0.07)   # crossing or uncrossing: the top hand bows this far out, the other this far in
+
+
+def move_via(prev, g, side, top_before, top_now):
+    """The via pose for a glide from `prev` to `g`, or None for a straight one.
+    - The hands cross or uncross: the top hand sweeps out and across in one arc, the other in and across, so they pass
+      each other instead of through each other (Trolli, Dec 19).
+    - Otherwise, when the straight glide would turn the wrist past what it can do halfway: through a reachable pose."""
+    import anatomy
+    p1, p2 = palm_of(prev, side), palm_of(g, side)
+    mid = mul(add(p1, p2), 0.5)
+    rot = anatomy.slerp(prev.rot, g.rot, 0.5)
+    if (top_before or top_now) and top_before != top_now:
+        out, inn = CROSS_SWEEP_M
+        top = top_now or top_before
+        sh = SHOULDER if side not in ("left", 0) else mirror_pos(SHOULDER)
+        lim = min(REACH_M, max(EASY_REACH_M, dist(p1, sh), dist(p2, sh)))     # never in closer than the ends are
+        return _via_at(_reach(add(mid, mul(unit(mid), out if side == top else -inn)), side, lim), rot, g, side)
+    if anatomy.move_check(prev, g, side)["ok"]:
+        return None
+    r = rot if side not in ("left", 0) else mirror_rot(rot)
+    m = mid if side not in ("left", 0) else mirror_pos(mid)
+    got = anatomy.natural(m, palm_normal(r), fingers_dir(r), 0.5)
+    if not got:
+        return None
+    f, b = got
+    q = quat_from_mat(mat_from_cols(cross(f, b), b, mul(f, -1.0)))
+    via = _via_at(mid, q if side not in ("left", 0) else mirror_rot(q), g, side)
+    return via if anatomy.move_check(prev, g, side, via)["hard"] < anatomy.move_check(prev, g, side)["hard"] else None
 
 
 def world_joints(goal, side, shapes=None):
@@ -747,13 +901,14 @@ class Ghost:
         self.active = False
         self.last = {}
         self.lines = 0          # hand lines sent since on(): the app logs it (Dec 18: the journal said nothing)
+        self.goals, self.top = {}, None   # the last goal per hand and which hand was on top: for curved moves
         # on/off/recenter come from the run thread, update() from the card (run thread and dashboard events): one lock,
         # so no hand line can follow "ghost off" (review, Dec 17)
         self.lock = threading.Lock()
 
     def on(self):
         with self.lock:
-            self.last = {}
+            self.last, self.goals, self.top = {}, {}, None
             self.active = True
             self.lines = 0
             self.send("ghost on")
@@ -762,7 +917,7 @@ class Ghost:
         with self.lock:
             if self.active:
                 self.send("ghost off")
-            self.active, self.last = False, {}
+            self.active, self.last, self.goals = False, {}, {}
 
     def recenter(self):
         with self.lock:
@@ -778,9 +933,10 @@ class Ghost:
             except Exception as e:      # a guide is never worth a recording: hide it, say why, go on without it
                 print(f"ghost: {type(e).__name__}: {e}; guide hands off for this run", file=sys.stderr, flush=True)
                 self.send("ghost off")
-                self.active, self.last = False, {}
+                self.active, self.last, self.goals = False, {}, {}
 
     def _update(self, st, said):
+        top = crossed(st.get("targets"))
         for side in SIDES:
             g = goal_for(st, side, self.posture(), said)
             key = g.key() if g else None
@@ -788,11 +944,15 @@ class Ghost:
                 continue
             had = self.last.get(side) is not None
             self.last[side] = key
+            prev = self.goals.get(side)
+            self.goals[side] = g
             if g is None:
                 self.send("ghost %s hide" % ("L" if side == "left" else "R"))
             else:
-                self.send(g.line(side, GLIDE_S if had else 0))
+                via = move_via(prev, g, side, self.top, top) if had and prev is not None else None
+                self.send(g.line(side, GLIDE_S if had else 0, via))
                 self.lines += 1
+        self.top = top
 
 
 # --------------------------------------------------------------------------------------------------------------
