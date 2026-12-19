@@ -172,6 +172,7 @@
  "Cameras stopped": "Kameras gestoppt",
  "Cameras stopped: waiting for them": "Kameras gestoppt: warte auf sie",
  "Cancel naming": "Benennen abbrechen",
+ "Check": "Prüfen",
  "Check passed.": "Alles in Ordnung.",
  "Check take": "Durchgang prüfen",
  "Check take # of #": "Durchgang # von # prüfen",
@@ -303,6 +304,7 @@
  "Gaze select": "Blickauswahl",
  "General": "Allgemein",
  "Getting ready": "Vorbereitung",
+ "Ghost hands": "Geisterhände",
  "Give a name": "Name vergeben",
  "Go.": "Los.",
  "Good.": "Gut.",
@@ -1132,6 +1134,7 @@
  "tap to switch on": "tippen zum Einschalten",
  "then left": "dann links",
  "this visit": "dieser Besuch",
+ "turns green": "wird grün",
  "type its name": "Namen eingeben",
  "while we record": "während wir aufnehmen"
 }

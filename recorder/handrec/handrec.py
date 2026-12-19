@@ -518,18 +518,7 @@ class App:
         self.tracker = tracker or rp.systemctl
         self.rt = runtime_dir()
         self.ghost = None
-        try:
-            if self.settings["ghost"] and ghost.viewer_ok():     # the guide hands (Trolli, Dec 17), only where the viewer can show them
-                shapes = ghost.write_shapes(os.path.join(self.rt, "ghost-shapes.txt"))
-                self.ghost = ghost.Ghost(self.panel.send, lambda: self.position)
-                self.panel.send("ghost-shapes " + shapes)
-                log("ghost: guide hands on for runs (viewer can draw them)")
-            elif self.settings["ghost"]:
-                log("ghost: setting on, but the hand viewer can't draw guide hands (driver.txt hand_model off, or "
-                    "an unpatched viewer): no guide")
-        except Exception as e:      # e.g. a full runtime dir: the app runs on without the guide
-            log(f"ghost: off ({type(e).__name__}: {e})")
-            self.ghost = None
+        self.setup_ghost()
         self.seq = 0
         for f in os.listdir(self.rt):                    # pictures of an earlier run
             if f.endswith((".png", ".rgba")) and f.split("-")[0] in ("menu", "card", "cams"):
@@ -826,9 +815,17 @@ class App:
             out.append((bid, x, yy, w, h, t, sub, "on" if self.settings["start"] == k else "normal"))
         y += 170
         cv.text(f, 60, y, "Time to get into position")
-        for bid, x, yy, w, h in row([f"set:pause:{v}" for v in (1, 2, 4, 6)], 60, y + 34, 760, 90):
+        for bid, x, yy, w, h in row([f"set:pause:{v}" for v in (1, 2, 4, 6)], 60, y + 34, 560, 90):
             v = float(bid.rsplit(":", 1)[1])
             out.append((bid, x, yy, w, h, f"{v:.0f} s", "", "on" if self.settings["pause"] == v else "normal"))
+        # Trolli (Dec 19): ghost hands and the hand check were only switchable over SSH. One row: the check needs the
+        # ghost's places to score (Stars), so "On + check" turns both on.
+        cv.text(f, 660, y, "Ghost hands")
+        now = "off" if not self.settings["ghost"] else "check" if self.settings["check"] else "on"
+        for bid, x, yy, w, h in row(["set:guide:off", "set:guide:on", "set:guide:check"], 660, y + 34, 560, 90):
+            k = bid.rsplit(":", 1)[1]
+            out.append((bid, x, yy, w, h, {"off": "Off", "on": "On", "check": "Check"}[k],
+                        "turns green" if k == "check" else "", "on" if now == k else "normal"))
         y += 150
         cv.text(f, 60, y, "Voice")
         for bid, x, yy, w, h in row(["set:voice:on", "set:voice:off"], 60, y + 34, 560, 90):
@@ -851,6 +848,24 @@ class App:
             out.append((bid, x, yy, w, h, "Once a visit" if on else "Skip", "" if on else "I know the rules",
                         "on" if bool(self.settings["intro"]) == on else "normal"))
         return out
+
+    def setup_ghost(self):
+        """The guide hands for runs, from the "ghost" setting (start, and the Settings row since Dec 19)."""
+        gst, self.ghost = self.ghost, None
+        if gst:
+            gst.off()
+        try:
+            if self.settings["ghost"] and ghost.viewer_ok():     # the guide hands (Trolli, Dec 17), only where the viewer can show them
+                shapes = ghost.write_shapes(os.path.join(self.rt, "ghost-shapes.txt"))
+                self.ghost = ghost.Ghost(self.panel.send, lambda: self.position)
+                self.panel.send("ghost-shapes " + shapes)
+                log("ghost: guide hands on for runs (viewer can draw them)")
+            elif self.settings["ghost"]:
+                log("ghost: setting on, but the hand viewer can't draw guide hands (driver.txt hand_model off, or "
+                    "an unpatched viewer): no guide")
+        except Exception as e:      # e.g. a full runtime dir: the app runs on without the guide
+            log(f"ghost: off ({type(e).__name__}: {e})")
+            self.ghost = None
 
     def screen_person(self, cv):
         # Trolli (Dec 16): "P" was unclear; names help to tell people apart. Names stay in this headset's settings;
@@ -1923,10 +1938,15 @@ class App:
             self.go("settings")
         elif kind == "set":
             key, _, val = arg.partition(":")
-            self.settings.set(key, {"start": val, "pause": float(val) if key == "pause" else val,
-                                    "voice": val == "on", "card": val, "upper": val == "on",
-                                    "intro": val == "on", "game": val if val in gamemodes.CHOICES else "off",
-                                    "sounds": val == "on"}[key])
+            if key == "guide":      # Ghost hands: off / on / on + hand check
+                self.settings.set("ghost", val != "off")
+                self.settings.set("check", val == "check")
+                self.setup_ghost()
+            else:
+                self.settings.set(key, {"start": val, "pause": float(val) if key == "pause" else val,
+                                        "voice": val == "on", "card": val, "upper": val == "on",
+                                        "intro": val == "on", "game": val if val in gamemodes.CHOICES else "off",
+                                        "sounds": val == "on"}[key])
             self.show()
         elif bid == "games":
             self.go("games")

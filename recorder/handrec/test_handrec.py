@@ -216,6 +216,31 @@ class Flow(unittest.TestCase):
         click_id(a, "set:intro:on")
         self.assertIn("--brief", a.recorder_cmd("1", "/x", "/c"))
 
+    def test_ghost_hands_row_switches_ghost_and_check(self):
+        """Trolli, Dec 19: the ghost hands and the hand check could only be switched over SSH. Settings row "Ghost
+        hands": Off / On / Check (both); the guide comes and goes without an app restart."""
+        a = self.app
+        a.go("settings")
+        orig = handrec.ghost.viewer_ok
+        handrec.ghost.viewer_ok = lambda: True
+        try:
+            click_id(a, "set:guide:check")
+            s = handrec.Settings(self.settings.path)
+            self.assertEqual((s["ghost"], s["check"]), (True, True))
+            self.assertIsNotNone(a.ghost)
+            self.assertIn("--live-check", a.recorder_cmd("1", "/x", "/c"))
+            click_id(a, "set:guide:on")
+            s = handrec.Settings(self.settings.path)
+            self.assertEqual((s["ghost"], s["check"]), (True, False))
+            self.assertIsNotNone(a.ghost)
+            self.assertNotIn("--live-check", a.recorder_cmd("1", "/x", "/c"))
+            click_id(a, "set:guide:off")
+            s = handrec.Settings(self.settings.path)
+            self.assertEqual((s["ghost"], s["check"]), (False, False))
+            self.assertIsNone(a.ghost)
+        finally:
+            handrec.ghost.viewer_ok = orig
+
     def test_group_screen_offers_what_is_still_missing_here(self):
         """Trolli, Dec 18: pick who, where and which light; the app picks the groups still missing for that."""
         os.environ["HANDREC_PRIVATE"] = os.path.join(self.td, "private")       # no PC list: the headset's own runs
