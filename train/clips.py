@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import random
+import re
 import sys
 
 import numpy as np
@@ -79,6 +80,8 @@ def build(a):
             if not fn.endswith(".jsonl"):
                 continue
             take = fn[:-6]
+            if a.takes and not re.search(a.takes, take):
+                continue
             for key, fr in tracks_of(os.path.join(a.boxes, session, fn)).items():
                 ws = windows(sorted(fr), a.n, a.step, a.hop)
                 random.Random(a.seed).shuffle(ws)
@@ -143,6 +146,7 @@ def main(argv=None):
     p.add_argument("--session", nargs="*"); p.add_argument("--out", required=True)
     p.add_argument("--count", type=int, default=250); p.add_argument("--n", type=int, default=6)
     p.add_argument("--step", type=int, default=2, help="labelled frames between tiles")
+    p.add_argument("--takes", help="regex on the take name (scripted takes: fist_back, pinch, point ...)")
     p.add_argument("--rotate", action="store_true", help="turn tiles 180 deg (lower cameras are mounted turned)")
     p.add_argument("--like", help="manifest.json of an earlier cut: re-cut those clips"); p.add_argument("--ids", nargs="*")
     p.add_argument("--hop", type=int, default=4); p.add_argument("--per-track", type=int, default=4); p.add_argument("--seed", type=int, default=1)
