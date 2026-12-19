@@ -511,6 +511,25 @@ class VoiceCommands(unittest.TestCase):
             s.listener = Lis(words)
             self.assertEqual(s.ask_ready(), want)
 
+
+class IrLogTest(unittest.TestCase):
+    """Trolli, Dec 19: the headset's IR light switches on and off by itself in dim window light; ir.csv logs it."""
+
+    def test_changes_only_and_nothing_without_led(self):
+        td = tempfile.mkdtemp()
+        vals = iter([0, 0, 0, 1279, 1279, 0])
+        t = iter(range(100, 200))
+        log = rs.IrLog(td, read=lambda: next(vals), clock=lambda: next(t))
+        for _ in range(6):
+            log.sample()
+        log.close()
+        rows = open(os.path.join(td, "ir.csv")).read().splitlines()
+        self.assertEqual(rows, ["monotonic_ns,ir_brightness", "100,0", "101,1279", "102,0"])
+        td2 = tempfile.mkdtemp()
+        log = rs.IrLog(td2, read=lambda: None).start()
+        log.close()
+        self.assertFalse(os.path.exists(os.path.join(td2, "ir.csv")))
+
 if __name__ == "__main__":
     unittest.main()
 

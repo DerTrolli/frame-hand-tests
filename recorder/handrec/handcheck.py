@@ -108,7 +108,10 @@ class HandCheck:
             try:
                 with open(self.trace_path, "a") as f:
                     f.write(json.dumps(dict(t=round(seen.get("time") or 0, 2), shot=st.get("shot"), cue=st.get("cue"),
-                                            ok={k: bool(v) for k, v in judged.items()}, checks=self.last_trace)) + "\n")
+                                            ok={k: bool(v) for k, v in judged.items()}, checks=self.last_trace,
+                                            head=self.head and dict(q=[round(v, 4) for v in self.head["level_from_head"]],
+                                                                    pos=[round(v, 3) for v in self.head["head_pos"]]))
+                                       ) + "\n")     # head: to replay the dots later (Dec 19)
             except OSError:
                 self.trace_path = None
         for side in ("left", "right"):

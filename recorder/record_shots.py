@@ -1943,6 +1943,49 @@ def guest_nodes(roles):
     return nodes if len(nodes) == 2 else list(GUEST_NODES)
 
 
+class IrLog:
+    """The headset's infrared light over the whole run (Trolli, Dec 19: in dim window light it switches on and off by
+    itself, and hand tracking dies while it is off). Reads the LED's sysfs brightness 5 times a second (a tiny file
+    read) and writes ir.csv in the session folder: CLOCK_MONOTONIC ns (the clock of frames.csv's timestamp_ns) and the
+    brightness, one row per change. measured.ir in the manifest keeps the one reading at each take's end."""
+    PERIOD_S = 0.2
+
+    def __init__(self, sdir, read=None, clock=None):
+        self.path = os.path.join(sdir, "ir.csv")
+        self.read = read or read_ir
+        self.clock = clock or time.monotonic_ns
+        self.stop_ev = threading.Event()
+        self.rows, self.last = [], object()
+        self.th = None
+
+    def sample(self):
+        v = self.read()
+        if v != self.last:
+            self.last = v
+            self.rows.append((self.clock(), "" if v is None else v))
+
+    def start(self):
+        if self.read() is None:         # no such LED (PC, tests): nothing to log
+            return self
+        self.th = threading.Thread(target=self._run, daemon=True)
+        self.th.start()
+        return self
+
+    def _run(self):
+        while not self.stop_ev.is_set():
+            self.sample()
+            self.stop_ev.wait(self.PERIOD_S)
+
+    def close(self):
+        self.stop_ev.set()
+        if self.th:
+            self.th.join(timeout=2)
+            self.sample()
+        if self.rows:
+            with open(self.path, "w") as f:
+                f.write("monotonic_ns,ir_brightness\n" + "".join(f"{t},{v}\n" for t, v in self.rows))
+
+
 def start_live_check(sdir, recv, roles):
     """findcheck.Watcher for this run, or None. Without the helper there is no check, but the upper-camera pictures
     still work. Camera names come from the tracker's roles (slam_left ... upper_right), the names xrservice.json uses."""
@@ -2159,6 +2202,7 @@ def run(args):
         sess.lower_nodes = [int(n) for n in guest_nodes(roles)] if args.guest else None
         sess.min_fps = {"lit15": 12, "lit30": 24}.get(frames, 20)
         sess.start_mode, sess.ready_timeout, sess.watch = args.start, args.ready_timeout, nodes
+        sess.ir_log = IrLog(sdir).start()
         if args.live_check:
             sess.live = start_live_check(sdir, recv, roles)
         if args.start == "voice":
@@ -2248,6 +2292,11 @@ def run(args):
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         if sess is not None and getattr(sess, "listener", None):
             sess.listener.stop()                 # the microphone program ends with the run
+        if sess is not None and getattr(sess, "ir_log", None):
+            try:
+                sess.ir_log.close()
+            except OSError as e:
+                print(f"warning: ir.csv: {e}", file=sys.stderr)
         if sess is not None and getattr(sess, "live", None):
             sess.live.close()                    # before the cameras close: it reads their buffers
             sess.live = None
