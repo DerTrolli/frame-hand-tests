@@ -54,3 +54,7 @@ Decision rule: ship HW encode in the recording app only if B passes, D shows < 1
 ## Open questions the probe/test will close
 
 Kernel version; node names; allowed rate-control modes; whether ffmpeg or GStreamer or direct V4L2 (`v4l2-ctl --stream-*`, the upstream test method) is the right integration for the app; how many instances can run at once (4 cameras = 4 sessions; iris supports several instances but the firmware has a macroblocks-per-second budget); whether the compositor's use of the video block conflicts.
+
+## Before HW takes reach labelling (from the Dec 19 consistency review, D7)
+
+The crop for padded streams is only in `codec_test.py` and `codec_files.py`. `train/autolabel.py` and `recorder/encode_session.py` read takes their own way and would reject or mis-read padded hardware-encoded takes. If step B passes and HW encode is adopted, first add one shared decode helper (decode, crop to the take's width/height, check frame count) and use it in all four places. Not done yet, because nothing hardware-encoded exists to feed them.
