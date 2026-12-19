@@ -1,0 +1,60 @@
+# Using the Frame's hardware video encoder for recording
+
+Status: research + untested kit (Dec 19 2026). Nothing here has been run on the headset yet. Goal: compress the hand-recording
+camera frames (8-bit grey, 4 cameras, today raw, AV1 on the PC afterwards) on the headset without the CPU load that knocked head
+tracking to IMU-only on Dec 17 (software AV1: 112-134 % CPU, worn).
+
+## What we know (with sources)
+
+| Fact | Evidence |
+|---|---|
+| Frame = Snapdragon 8 Gen 3 (SM8650); mainline device tree arrives in Linux 7.4 | [Phoronix](https://phoronix.com/news/Steam-Frame-FR-Linux-7.4) |
+| Its video block is driven by the mainline **iris** V4L2 driver. SM8650 decode is tested upstream; `/dev/video-dec0` is visible on the SteamOS host | [iris 10-bit series, SM8550/SM8650](https://ratatoskr.run/linux-arm-msm/2026/06/17076781/t), [Valve Lepton decoder item](https://mixed-news.com/en/valve-steam-frame-lepton-hardware-video-decoder-work-item/) |
+| iris **encoder** (H.264 + H.265, NV12 in, MMAP, no USERPTR) was added upstream in 2025; v4l2-compliance 54/54 on SM8250 and SM8550. Upstream tests used `v4l2-ctl` and GStreamer `v4l2h264enc`/`v4l2h265enc`, not ffmpeg | [LWN cover letter](https://lwn.net/Articles/1034939/) |
+| Encoder control batch 2 (intra refresh, LTR, B-frames, layers) tested on SM8650-HDK in places; no AV1 encode, no lossless, no 10-bit encode in any of it | [iris encoder batch2 v7](https://ratatoskr.run/linux-arm-msm/2026/05/8998395/t) |
+| **Input alignment**: the driver rounds the NV12 input to width x128 and height x32 (`iris_venc_s_fmt_input`, `bytesperline = ALIGN(width,128)`); Qualcomm's NV12 layout is stride align 128, scanlines align 32 (Y), 16 (UV) | [iris_venc.c](https://codebrowser.dev/linux/linux/drivers/media/platform/qcom/iris/iris_venc.c.html), [msm_media_info.h](https://android.googlesource.com/kernel/msm/+/android-wear-7.1.1_r0.20/include/media/msm_media_info.h) |
+| iris maps min/max QP and I/P/B QP controls and `V4L2_CID_MPEG_VIDEO_BITRATE_MODE`; which modes are allowed is per-platform (not confirmed from source for SM8650) | [iris_ctrls.c](https://codebrowser.dev/linux/linux/drivers/media/platform/qcom/iris/iris_ctrls.c.html) |
+
+Not found on the web (the probe answers these): the SteamOS kernel version on the Frame, whether the encoder node is
+`/dev/video-enc0`, the allowed rate-control modes on SM8650. Valve's kernel is not public in a way I could confirm; do not guess.
+
+## What we measured on the Frame already (project files, Dec 14-16)
+
+- ffmpeg n8.0.1 on the Frame has `h264_v4l2m2m`/`hevc_v4l2m2m`, libx265, libsvtav1, rav1e, libaom, vulkan; no VAAPI driver; GStreamer 1.28.1 installed ([frame-ffmpeg-bench.txt](/mnt/project-files/frame-ffmpeg-bench.txt), [frame-encoder-raw.txt](/mnt/project-files/frame-encoder-raw.txt)).
+- Frame Cord's H.264 path **works and is cheap**: 1280x720 NV12 from `scale_vulkan`, `h264_v4l2m2m -b:v 2500000`, ~11 % of one core while streaming ([frame-cord-hw-golive.md](/mnt/project-files/frame-cord-hw-golive.md)). Output decodes as normal High profile. Caveats there: no extradata, so SPS/PPS only once; "driver does not permit changing the time per frame".
+- On our camera frames (width 1056, grey -> `format=nv12`) the same encoders **produced decodable but wrong pictures (PSNR 12.5 dB)**, HEVC size stayed 3.25x whatever `-qmin/-qmax`, H.264 12.3x, CPU 140-350 % of a core ([codec run 3 log](/mnt/project-files/hand-tests/codec/run3_encode_hw.log)). The 140-350 % is suspicious for hardware: it probably includes ffmpeg's own gray->NV12 conversion and copies, which the new test separates from the encoder.
+
+## Working theory (to be proved by step B)
+
+1. **Stride bug, not a broken encoder.** 1280 is a multiple of 128 (Frame Cord works); 1056 is not (driver stride 1152). ffmpeg's `v4l2m2m` wrapper writes rows at the frame width, the driver reads rows at 1152, so rows shear: PSNR ~12 dB. The earlier "pad to 64" try (RUN2b step d) was not enough: it needs **128 wide, 32 high**. Fix: `pad=ceil(w/128)*128:ceil(h/32)*32` before the encoder, and `crop=w:h:0:0` after decoding (the decoder side of `codec_test.py` now does this, a no-op for unpadded files).
+2. **QP ignored**: ffmpeg only passes `-qmin/-qmax` as min/max QP limits; in bitrate-controlled VBR/CBR the rate controller can ignore them. A constant-QP or constant-quality mode, if iris exposes one, has to be set as `video_bitrate_mode` (ffmpeg cannot set it) or via GStreamer `extra-controls`. If no such mode exists, use CBR at a high bitrate (still ~3-12x smaller) or give up on quality control.
+3. **CPU**: the encode itself should be near zero; the conversion `gray -> nv12` costs CPU unless done as a plain pad (chroma plane constant 128). The recorder can write NV12 directly: Y plane = camera frame, UV = constant, no conversion.
+
+## Risks and rules
+
+- Hardware HEVC on SM8650 is reported flaky ("HEVC issues reported on 8 Gen 3", from the Dec 19 hand-off; not re-verified): prefer H.264 first, HEVC second. H.264 Main/High only supports 8-bit 4:2:0, fine for grey.
+- Lossless is not possible: NV12 + 8-bit H.264/H.265 lossy only. Our PC checks show the finder matches raw up to HEVC QP30 / AV1 crf35, so lossy is acceptable ([COMPRESSION-DECISION.md](COMPRESSION-DECISION.md)), but this must be re-checked on HW output (step 4 below).
+- All tests unworn, headset on the desk and awake, one job at a time, `nice 19`. A bare stream only (no `.mkv`: no extradata, the muxer hangs; always kill after a timeout).
+- Do not run on the headset while a recording or SteamVR session is active (encoder is shared with the compositor's video use? unknown: probe shows who holds the node).
+
+## Test order (one conversation, about 10 minutes of Frame time)
+
+Files: `tools/hwenc/probe.sh` (read-only), `tools/hwenc/hwtest.sh` (steps A-E). Each prints `RESULT ...` lines.
+
+1. **Probe** (read-only, 5 s): `bash probe.sh | tee hwenc-probe.txt`. Answers kernel, nodes, iris module, formats, all rate-control controls, ffmpeg/GStreamer elements, who has the node open.
+2. **A** (1 min): 1280x720 testsrc, H.264 + HEVC round trip. Pass = PSNR above 35 dB. If A fails, the encoder is not usable at all right now and we stop.
+3. **B** (2 min): the stride test on our own take, padded 1152 wide, with and without padding the height. Pass = PSNR above 35 dB and the unpadded control stays near 12 dB. This is the key test.
+4. **C** (3 min): bitrate sweep 1/4/16/60 M and qmin=qmax 16/28/40, both codecs. Shows whether size/PSNR respond. If sizes are identical, QP is ignored; go to E.
+5. **E** (3 min, only if C shows no control, and the probe lists the controls): GStreamer with explicit `video_bitrate_mode` (0 VBR, 1 CBR, 2 CQ if offered).
+6. **D** (about 1 min): full take at the best setting for CPU %, fps, size; compare with software AV1 lp2 (119 fps, 280 % CPU) and the Dec 17 incident.
+7. **PC side**: copy `hwtest-out` back; import with the existing tool: `codec_test.py import hwtest-out/<setting> RUN --codec frame_hw_<setting>` (the file names `<stream>.h264|hevc`, `times.tsv` optional), then the label-agreement check from the AV1 test (finder raw vs compressed, `compare_labels.py`, same sessions as `COMPRESSED-VS-RAW-GUEST.md`; the "Fix labelling of hands in the lap" thread owns the labeller). Target: agreement within the ~5 % flicker floor (AV1 crf25 was 95.2/94.2 %).
+
+Decision rule: ship HW encode in the recording app only if B passes, D shows < 15 % of one core while written to disk with the headset worn-equivalent load, and the agreement check matches AV1 crf25 within noise. Otherwise stay on raw + PC compression.
+
+## Open questions the probe/test will close
+
+Kernel version; node names; allowed rate-control modes; whether ffmpeg or GStreamer or direct V4L2 (`v4l2-ctl --stream-*`, the upstream test method) is the right integration for the app; how many instances can run at once (4 cameras = 4 sessions; iris supports several instances but the firmware has a macroblocks-per-second budget); whether the compositor's use of the video block conflicts.
+
+## Before HW takes reach labelling (from the Dec 19 consistency review, D7)
+
+The crop for padded streams is only in `codec_test.py` and `codec_files.py`. `train/autolabel.py` and `recorder/encode_session.py` read takes their own way and would reject or mis-read padded hardware-encoded takes. If step B passes and HW encode is adopted, first add one shared decode helper (decode, crop to the take's width/height, check frame count) and use it in all four places. Not done yet, because nothing hardware-encoded exists to feed them.
