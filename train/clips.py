@@ -42,15 +42,26 @@ def crop_box(boxes, w, h, margin=0.35):
     return X, Y, side
 
 
-def tracks_of(jsonl):
-    """(node, role, track) -> {frame: (box, score)} from one take's jsonl."""
+def tracks_of(jsonl, floor=0.2):
+    """(node, camera, role, track) -> {frame: (box, score, side, w, h)} from one take's jsonl.
+    Uses the kept boxes; when a take has none (free-play takes are labelled with hands = none) it links the raw
+    teacher boxes above `floor` by overlap into tracks (role "raw", side None)."""
+    import owl_label as ol
+    rows = [json.loads(line) for line in open(jsonl)]
     out = {}
-    with open(jsonl) as f:
-        for line in f:
-            r = json.loads(line)
-            for d in r["boxes"]:
-                key = (r["node"], r["role"], d["role"], d["track"])
-                out.setdefault(key, {})[r["frame"]] = (d["box"], d["score"], d.get("side"), r["width"], r["height"])
+    for r in rows:
+        for d in r["boxes"]:
+            key = (r["node"], r["role"], d["role"], d["track"])
+            out.setdefault(key, {})[r["frame"]] = (d["box"], d["score"], d.get("side"), r["width"], r["height"])
+    if out:
+        return out
+    for node in sorted({r["node"] for r in rows}):
+        rs = [r for r in rows if r["node"] == node]
+        raw = [[b for b in r["raw"] if b[4] >= floor] for r in rs]
+        for k, tr in enumerate(ol.link(raw)):
+            for t, b in tr:
+                r = rs[t]
+                out.setdefault((node, r["role"], "raw", k), {})[r["frame"]] = (b[:4], b[4], None, r["width"], r["height"])
     return out
 
 

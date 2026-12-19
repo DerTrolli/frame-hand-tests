@@ -12,3 +12,14 @@ def test_crop_inside_picture():
     assert X >= 0 and Y >= 0 and X + s <= 640 and Y + s <= 480 and s >= 64
     X, Y, s = clips.crop_box([(600, 440, 640, 480)], 640, 480)
     assert X + s <= 640 and Y + s <= 480
+
+
+def test_raw_fallback(tmp_path):
+    import json
+    p = tmp_path / "t.jsonl"
+    with open(p, "w") as f:
+        for i in range(8):
+            f.write(json.dumps(dict(node=1, role="slam_left", frame=i, width=640, height=480, boxes=[],
+                                    raw=[[100 + i, 100, 200 + i, 200, 0.6], [5, 5, 20, 20, 0.05]])) + "\n")
+    tr = clips.tracks_of(str(p))
+    assert len(tr) == 1 and len(next(iter(tr.values()))) == 8
