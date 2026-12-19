@@ -78,6 +78,15 @@ hand is, 2x a second; design hand-tests/handrec/research-dec18/LIVE-POSITION-CHE
   (lscpu: 0-1 A520 2.27 GHz, 2-6 A720, 7 X4). 2 cams x 2 Hz on cpu0-1 = ~190 ms per second = ~10% of the two little
   cores. The binary must sit in ~/.local/share/frame-hand-tracking/bin/ (rpath ../onnxruntime/lib).
 
+## Comparing models on the same frames (Dec 19)
+The Dec 19 worn test ran each model in its own 30 s steps, so the hands moved differently in each step. Totals:
+r3_full_shards2 added 68 hands, r3_all 43; boxes in an empty room 17 vs 42; 0 false hands for both. Side:
+MediaPipe's own side was wrong on 23 of 61 new hands, the final side (ours when sure) on 6. Rules tried on that log
+(side_min 0.9, a vote over 2-4 searches) left 5-8 wrong, so no rule change: the rest are model errors on hands moving
+in fast. For a fair pick, `bench/compare_finders.py SESSION --model a=A.onnx --model b=B.onnx` runs both models on
+identical recorded frames at the tracker's search pace with the tracker's gate (no tracker, no MediaPipe) and writes
+compare.md/compare.json: gated boxes, side split, side flips, false boxes on the ref shot, agreement, ms per picture.
+
 ## Open
 
 - Before assist is used: the hand-finder thread asks that a box must persist over a few looks before it acts (r3_all at 0.4 had 10/321 false alarms on unseen empty guest pictures, all 10 one static pale object at the left rim of a single guest take, 0 on the other 311). DONE Dec 18 evening (finder_core.h `Gate`, settings `trolli_finder_need_seen` / `_still_px` / `_still_s`): an assist-only extra find needs our box in that camera's previous search too (centres within half a box, at most 1.5 s apart) and is skipped while it sits within 2 px of where it first showed for more than 5 s (hand-finder thread's still-object rule). Shadow logs the flags (7th value of each box) but changes nothing. On the Dec 18 shadow log the gate keeps 144 of 175 left-hand boxes and 34 of 52 right-hand boxes (the first box of each appearance waits one search) and drops the one false box of the "none" step. Fallback knob: threshold 0.5 in finder.json.
