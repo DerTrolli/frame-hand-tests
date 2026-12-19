@@ -217,6 +217,7 @@ def main(argv=None, det=None):
     if a.takes:
         jobs = [j for j in jobs if any(t in j[2] for t in a.takes)]
     part_file = None
+    total_jobs = len(jobs)
     if a.part:
         try:
             k, n = (int(x) for x in a.part.split("/"))
@@ -229,7 +230,8 @@ def main(argv=None, det=None):
         part_file = os.path.join(a.out, "parts", f"{tag}_{k}of{n}.json")
     if not jobs:
         print("no takes found under " + a.root, file=sys.stderr)
-        return 1
+        # a part of a split run can be empty when the session has fewer takes than parts: that is done, not a failure
+        return 0 if part_file and total_jobs else 1
     if det is None:
         import torch
         import teacher_probe as tp

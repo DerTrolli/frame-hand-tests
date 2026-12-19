@@ -353,6 +353,11 @@ def prepare(a):
             print(f"[{n}/{len(rows)}] missing files for {r['session']} {r['take']}", flush=True)
             continue
         idx = al.read_index(tdir)
+        # free play (benchmark group 16, "free_*" takes): any number of hands, sides unknown. Treated like a sweep with
+        # two unnamed hands: up to two strongest separate boxes per frame, side -1 (open), never a negative.
+        free = r["take"].split("/")[-1].startswith("free_") and not r["hands"]
+        if free:
+            r = dict(r, hands=["?", "??"])
         want = len(r["hands"])
         imgs, labels, clips = [], [], {}
         spans = exclude.get(r["session"], {}).get(r["take"])
@@ -363,17 +368,17 @@ def prepare(a):
                 st = r.get("cameras", {}).get(role, {})
                 # A no-hands shot in which the teacher sees something in many frames but nothing lasting: hands or
                 # clutter it cannot pin down. It must not teach "this is not a hand", so it is left out.
-                if skip_empty_take(r, st, getattr(a, "keep_empty", None)):
+                if not free and skip_empty_take(r, st, getattr(a, "keep_empty", None)):
                     skipped += len(lines)
                     continue
-                sweep = want >= 1 and any(x in r["session"] for x in (getattr(a, "sweep", None) or ["sweep"]))
+                sweep = free or (want >= 1 and any(x in r["session"] for x in (getattr(a, "sweep", None) or ["sweep"])))
                 if sweep:
-                    labs = sweep_labels(lines, r["hands"], first_hand(a.shots, r["session"], r["take"]) if want == 2 else None)
+                    labs = sweep_labels(lines, r["hands"], first_hand(a.shots, r["session"], r["take"]) if want == 2 and not free else None)
                     known = sum(1 for lb in labs if lb and any(p[4] in (0, 1) for p in lb[0]))
                     stats["sweep_frames"] += sum(1 for lb in labs if lb)
                     stats["sweep_side_frames"] += known
                 plan, must = take_plan(lines, r["hands"], rest.get((r["session"], role), []),
-                                       first_hand(a.shots, r["session"], r["take"]) if want == 2 else None)
+                                       first_hand(a.shots, r["session"], r["take"]) if want == 2 and not free else None)
                 cut = side_cutoff(lines) if want == 2 and any(s in (0, 1) for s in plan.values()) else None
                 if want == 2 and not sweep:
                     stats["two_side_known" if any(s in (0, 1) for s in plan.values()) else "two_side_open"] += 1
@@ -861,6 +866,12 @@ def train(a):
         return 1
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
     model = build_model(a.width).to(device)
+    if getattr(a, "init", None):                              # fine-tune from a finished run (use a small --lr)
+        ck = torch.load(os.path.join(a.init, "best.pt"), map_location=device)
+        if ck["width"] != a.width:
+            print(f"--init run has width {ck['width']}, this run {a.width}", file=sys.stderr)
+            return 1
+        model.load_state_dict(ck["model"])
     params = sum(p.numel() for p in model.parameters())
     print(f"{len(tr)} training pictures, {len(va)} check pictures (takes never trained on), picture {size} px, "
           f"{params / 1e3:.0f}k weights, {device}", flush=True)
@@ -952,6 +963,8 @@ def evaluate_run(a):
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
     ck = torch.load(os.path.join(a.run, "best.pt"), map_location=device)
     size, items = load_cache(a.cache, a.sessions, None, allow_benchmark=True)
+    if getattr(a, "val_only", False):                          # the pictures a training run kept for its check (every fifth take)
+        items = [it for it in items if it["val"]]
     if not items:
         print("no pictures match", file=sys.stderr)
         return 1
@@ -1051,6 +1064,7 @@ def main(argv=None):
     t.add_argument("--workers", type=int, default=8)
     t.add_argument("--every", type=int, default=0, help="keep every n-th picture of each take (0 = automatic, only when the pictures exceed --mem-gb)")
     t.add_argument("--mem-gb", type=float, default=12.0, help="most GB of pictures to hold in memory (loader workers and the driver need the rest)")
+    t.add_argument("--init", help="start from this finished run folder (best.pt) instead of from scratch; use with a small --lr")
     t.add_argument("--eval-every", type=int, default=5)
     t.add_argument("--seed", type=int, default=1)
     t.add_argument("--device", default=None)
@@ -1060,6 +1074,7 @@ def main(argv=None):
     e.add_argument("cache", nargs="+")
     e.add_argument("--out", required=True, help="json file to write")
     e.add_argument("--sessions", nargs="*", help="only sessions whose name contains one of these")
+    e.add_argument("--val-only", action="store_true", help="only the check takes of a normal run (every fifth take by name hash), so two models are scored on the same pictures")
     e.add_argument("--sheets", help="file name start for pictures with the model's boxes, e.g. <folder>/check")
     e.add_argument("--device", default=None)
     e.set_defaults(fn=evaluate_run)
