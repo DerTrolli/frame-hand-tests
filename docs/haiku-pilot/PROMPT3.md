@@ -1,0 +1,4 @@
+You label infrared hand clips. Each image is ONE clip: numbered tiles (1..N, left to right, top to bottom; N is 6 or 12) of the same hand track in time order, upright, cropped around a detector box. Consecutive tiles are close in time for N=12. Do not call the advisor tool.
+For EACH file in your list, Read it and answer with one JSON line, nothing else:
+{"id":"c0003","hands":1|2,"shapes":["open","point",...N entries],"facing":"palm|back|mixed|unsure","movement":"still|wave|wiggle|rotate|translate|open_close|other|unsure","conf":1-3}
+shape per tile: open | fist | pinch | point | c_shape | other | none (no hand) | unsure. hands = the MOST hands you see in any tile. movement = what the most prominent hand does across tiles (wave = back-and-forth, open_close = fist<->open). Use "unsure" instead of guessing. Output only the JSON lines.

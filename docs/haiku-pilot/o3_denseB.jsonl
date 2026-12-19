@@ -1,0 +1,17 @@
+{"id":"c0016","hands":1,"shapes":["other","open","open","other","unsure","c_shape","open","open","unsure","other","unsure","open"],"facing":"unsure","movement":"other","conf":1}
+{"id":"c0015","hands":2,"shapes":["open","point","open","open","open","open","open","open","open","unsure","open","open"],"facing":"unsure","movement":"unsure","conf":2}
+{"id":"c0014","hands":2,"shapes":["open","open","open","open","open","open","open","open","open","unsure","unsure","unsure"],"facing":"unsure","movement":"other","conf":1}
+{"id":"c0013","hands":2,"shapes":["open","open","open","open","open","open","open","open","open","open","open","unsure"],"facing":"unsure","movement":"unsure","conf":1}
+{"id":"c0012","hands":1,"shapes":["open","open","open","open","open","open","open","unsure","open","open","unsure","open"],"facing":"unsure","movement":"translate","conf":1}
+{"id":"c0011","hands":2,"shapes":["open","open","open","unsure","open","open","open","open","open","open","open","open"],"facing":"unsure","movement":"unsure","conf":1}
+{"id":"c0010","hands":2,"shapes":["open","open","open","open","open","open","open","open","open","open","open","open"],"facing":"unsure","movement":"wave","conf":1}
+{"id":"c0009","hands":1,"shapes":["unsure","point","point","point","open","open","point","point","unsure","open","open","open"],"facing":"unsure","movement":"other","conf":1}
+{"id":"c0008","hands":2,"shapes":["unsure","open","open","open","open","open","open","open","open","open","open","open"],"facing":"unsure","movement":"unsure","conf":1}
+{"id":"c0007","hands":2,"shapes":["open","open","open","unsure","open","open","open","open","open","open","open","open"],"facing":"unsure","movement":"translate","conf":2}
+{"id":"c0006","hands":2,"shapes":["open","open","open","open","open","open","open","open","open","unsure","unsure","unsure"],"facing":"unsure","movement":"other","conf":1}
+{"id":"c0005","hands":2,"shapes":["point","point","point","point","point","point","point","point","point","point","point","point"],"facing":"unsure","movement":"other","conf":2}
+{"id":"c0004","hands":1,"shapes":["open","open","open","unsure","open","open","open","open","unsure","open","open","open"],"facing":"unsure","movement":"unsure","conf":1}
+{"id":"c0003","hands":2,"shapes":["open","open","open","open","open","open","open","open","open","open","open","open"],"facing":"palm","movement":"wave","conf":2}
+{"id":"c0002","hands":1,"shapes":["point","point","point","point","point","point","point","point","point","point","point","point"],"facing":"unsure","movement":"other","conf":2}
+{"id":"c0001","hands":1,"shapes":["open","open","open","open","open","open","open","open","open","open","open","open"],"facing":"unsure","movement":"wave","conf":2}
+{"id":"c0000","hands":1,"shapes":["open","open","open","open","open","open","open","open","open","open","open","open"],"facing":"unsure","movement":"translate","conf":1}

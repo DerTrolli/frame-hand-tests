@@ -71,3 +71,18 @@ Findings: (1) Haiku said "translate" for almost everything; Trolli saw waves, he
 is weak. (2) Hands count often wrong (B said 1 for most two-hand clips). (3) Real clips change shape inside the 6 tiles
 (open -> point -> C -> fist): one label per clip is the wrong unit, per-tile shape would be needed. (4) Crops were upside down
 (lower cameras are mounted turned): rotate before showing an agent. (5) His spoken descriptions are good per-tile truth for these 20.
+
+## Pilot 3: upright (rotated 180) crops, per-tile shapes, same 20 clips scored against Trolli's descriptions (Dec 19)
+Prompt `docs/haiku-pilot/PROMPT3.md` (per-tile shape list, hands, facing, movement). `clips.py --rotate`, `--like`, `--n 12 --step 1` (dense).
+| run | hands right | shape (majority of tiles in accepted set) | movement ok | movement "unsure" |
+|---|---|---|---|---|
+| Haiku A, 6 tiles | 13/20 | 17/20 | 5/20 | 12 |
+| Haiku B, 6 tiles | 15/20 | 15/20 | 0/20 | 20 |
+| Haiku A, 12 dense tiles (17 clips) | 9/17 | 14/17 | 5/17 | 9 |
+| Haiku B, 12 dense tiles (17 clips) | 7/17 | 14/17 | 6/17 | 5 |
+| Sonnet, 6 tiles, one pass | 19/20 | 20/20 | 11/20 | 1 |
+Caveats: truth = Trolli's prose, scored leniently (a clip's shape counts if it is among those he named, so "open" often passes);
+20 clips, one session, one person. Dense 12-tile sheets did not help Haiku (tiles smaller). Rotation helped hand counts.
+Cost: about 60k tokens per 20 Haiku clips, 56k per 20 Sonnet clips (agent overhead dominates; batches of 20).
+Verdict: Haiku not usable for movement or hand count; fair for coarse shape. Sonnet one pass looks usable for hands + shape on
+upright crops (needs a larger check before trusting). Movement stays weak for both: try finder-joint motion instead.
