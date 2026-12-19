@@ -3,18 +3,22 @@
 # (default 10), with gaze_aim = both. Afterwards everything stops on its own and
 # gaze_aim goes back to off. Nothing is enabled at login.
 set -euo pipefail
+TT_TAG="gaze"
+# shellcheck source=lib/style.sh
+. "$(dirname "$0")/../../lib/style.sh"
 # shellcheck source=components/hand-driver/lib.sh
 . "$(dirname "$0")/../hand-driver/lib.sh"
 # shellcheck source=components/gaze/check.sh
 . "$(dirname "$0")/check.sh"
 min="${1:-10}"
-case "$min" in ''|*[!0-9]*) echo "minutes must be a number" >&2; exit 1 ;; esac
-[ "$min" -ge 1 ] && [ "$min" -le 60 ] || { echo "pick 1 to 60 minutes" >&2; exit 1; }
+case "$min" in ''|*[!0-9]*) tt_die "Minutes must be a number." ;; esac
+[ "$min" -ge 1 ] && [ "$min" -le 60 ] || { tt_die "Pick 1 to 60 minutes."; }
 DEST="$HOME/.local/share/trolli-tools/gaze"
-[ -x "$DEST/tab/trolli-tools" ] || { echo "Gaze select is not installed" >&2; exit 1; }
+[ -x "$DEST/tab/trolli-tools" ] || { tt_die "Gaze select is not installed. Run: trolli-tools install gaze"; }
 if ! miss="$(gaze_missing)"; then
-  { echo "Gaze select cannot start a trial yet: it has nothing to aim with. Still missing:"; printf '%s\n' "$miss"; echo "Then run: trolli-tools try gaze"; } >&2
-  exit 1
+  tt_warn "Gaze select cannot start a trial yet: it has nothing to aim with. Still missing:"
+  printf '%s\n' "$miss" >&2
+  tt_die "Fix that, then run: trolli-tools try gaze"
 fi
 R=${SYSTEMD_RUN:-systemd-run}
 sec=$((min * 60))
@@ -24,5 +28,5 @@ set_key gaze_aim both
 "$R" --user --quiet --collect --unit=tt-try-gazehit -p RuntimeMaxSec="$sec" "$DEST/bin/gazehit" --minutes "$min"
 "$R" --user --quiet --collect --unit=tt-try-tab -p RuntimeMaxSec="$((sec + 30))" "$DEST/tab/trolli-tools" --minutes "$min"
 "$R" --user --quiet --collect --unit=tt-try-reset --on-active="${sec}s" /bin/bash "$(cd "$(dirname "$0")" && pwd)/stop.sh"
-echo "Gaze select is on for $min minutes. Open the SteamVR dashboard: the Trolli Tools tab switches modes."
-echo "It all stops by itself after that. Stop it early with: trolli-tools stop gaze"
+tt_ok "Gaze select is on for $min minutes. Open the SteamVR dashboard: the Trolli Tools tab switches modes."
+tt_dim "It all stops by itself after that. Stop it early with: trolli-tools stop gaze"
