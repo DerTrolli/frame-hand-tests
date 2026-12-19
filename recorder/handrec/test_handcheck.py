@@ -130,6 +130,35 @@ class Check(unittest.TestCase):
         self.assertEqual(v["where"], "below")
         self.assertEqual([t["cam"] for t in v["tiles"]], ["slam_left", "slam_right"])
 
+    def test_dots_follow_the_head(self):
+        """Trolli, Dec 19: "if I move my head, the dots have to move too". The panel's head (relative to the ghost's
+        anchor) turns the goal's direction and its place in the cameras."""
+        st = state({"right": [0.5, 0.72]})
+        a0 = self.hc.goal_angles("right", st)
+        self.hc.head = hck.head_pose(math.radians(30), 0.0, (0, 0, 0))       # head turned 30 deg left
+        a1 = self.hc.goal_angles("right", st)
+        self.assertAlmostEqual(a1[0], a0[0] - 30, delta=1.5)
+        self.hc.head = hck.head_pose(0.0, math.radians(-40), (0, 0, 0))      # looking down 40 deg
+        a2 = self.hc.goal_angles("right", st)
+        self.assertGreater(a2[1], a0[1] + 25)                                 # the goal is higher in the view
+        self.hc.head = hck.head_pose(0.0, 0.0, (0, 0.2, 0))                  # standing up 20 cm: the goal is lower
+        self.assertLess(self.hc.goal_angles("right", st)[1], a0[1] - 5)
+        self.hc.head = None
+        self.assertEqual(self.hc.goal_angles("right", st), a0)
+
+    def test_side_window_for_hands_past_the_left_or_right(self):
+        for cam, (w, h) in (("upper_left", (640, 480)), ("upper_right", (640, 480)), ("slam_left", (1280, 1024)),
+                            ("slam_right", (1280, 1024))):
+            findcheck.write_pgm(os.path.join(self.td, f"inset_{cam}.pgm"), *findcheck.downscale(w, h, bytes(w * h)))
+        st = state({"left": [0.3, 0.6]})
+        self.assertIsNone(self.hc.views(st))                                  # in view: no window
+        self.hc.head = hck.head_pose(math.radians(-70), 0.0, (0, 0, 0))      # head turned far right: hand off left
+        v = self.hc.views(st)
+        self.assertEqual(v["where"], "left")
+        self.assertEqual([t["cam"] for t in v["tiles"]], ["upper_left", "slam_left"])
+        self.hc.head = hck.head_pose(0.0, math.radians(60), (0, 0, 0))       # looking up: the hand is below
+        self.assertEqual(self.hc.views(st)["where"], "below")
+
     def test_turning_puts_the_wearers_up_on_top(self):
         for cam in ("upper_left", "upper_right", "slam_left", "slam_right"):
             ang = self.hc.up_angle(cam)
@@ -181,7 +210,7 @@ class Check(unittest.TestCase):
             R, t = c["head_from_camera"]
             w, h = 80, 60
             half = 30.0             # the fake calibration's cameras look less far out than the Frame's
-            m = hck.seen_part(c, w, h, where, half=half, step=1)
+            m = hck.seen_part(c, w, h, where, cut=(half, half), step=1)
             pts = [((0.0, 0.0, -2.0), 1)]                                  # straight ahead: seen in the display
             for ax, ay in ((0.0, 0.0), (0.3, 0.0), (-0.3, 0.0), (0.0, 1.0), (0.0, -1.0), (0.0, 2.0), (0.0, -2.0)):
                 d = tuple(R[i][2] + ax * R[i][0] + ay * R[i][1] for i in range(3))

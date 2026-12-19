@@ -557,6 +557,17 @@ struct Ghost {
         for (const auto& e : errors) say.push_back("error ghost shapes " + path + " " + e);
         return say;
     }
+    // The head relative to the anchor's level (body) frame, for the app's camera window and hand check (Trolli, Dec 19:
+    // "if I move my head, the dots have to move too"): yaw and pitch in radians (no roll: HeadPose has none), position
+    // in the body frame. False while off, unplaced or without a head pose.
+    bool head_rel(double& yaw, double& pitch, Vec3& pos) const {
+        if (!on || !anchor.placed || !have_head || !usable(head)) return false;
+        const double n = length(head.fwd);
+        yaw = wrap_pi(Anchor::yaw_of(head.fwd) - anchor.yaw);
+        pitch = std::asin(std::max(-1.0, std::min(1.0, head.fwd.y / n)));
+        pos = rotate(conj(anchor.rot_b()), head.pos - anchor.pos);
+        return true;
+    }
     // The head from the main loop (the sender thread's way in). Not a pose (non-finite, no direction) is no pose; while
     // the ghost is off nothing is kept, so the anchor is only ever placed from a pose given after "ghost on".
     // True when the sender should wake now: the first usable pose since "ghost on" (it places the anchor). Later poses

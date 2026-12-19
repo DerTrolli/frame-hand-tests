@@ -155,24 +155,23 @@ class WatcherRuns(unittest.TestCase):
 
 
 class RecorderHook(unittest.TestCase):
-    """Session.live_update: the check runs while dots show; the inset while a dot is above the view."""
+    """Session.live_update: the check and every camera's small picture while dots show (Dec 19: the app picks the
+    cameras from where the head looks now)."""
 
     class FakeLive:
         upper = {"upper_left": "9", "upper_right": "13"}
+        lower = {"slam_left": "0", "slam_right": "3"}
 
         def set(self, check=False, inset=()):
             self.got = (check, list(inset))
 
-    def test_phases_and_above(self):
+    def test_phases(self):
         s = rs.Session.__new__(rs.Session)
         s.live = self.FakeLive()
-        s.live_update(dict(phase="recording", targets={"right": [0.5, 0.5]}))
-        self.assertEqual(s.live.got, (True, []))
-        s.live_update(dict(phase="recording", targets={"right": [0.5, -0.2]}))
-        self.assertEqual(s.live.got, (True, ["upper_left", "upper_right"]))
-        s.live.lower = {"slam_left": "0", "slam_right": "3"}
-        s.live_update(dict(phase="recording", targets={"right": [0.5, 1.3]}))
-        self.assertEqual(s.live.got, (True, ["slam_left", "slam_right"]))
+        every = ["upper_left", "upper_right", "slam_left", "slam_right"]
+        for tg in ({"right": [0.5, 0.5]}, {"right": [0.5, -0.2]}, {"right": [0.5, 1.3]}):
+            s.live_update(dict(phase="recording", targets=tg))
+            self.assertEqual(s.live.got, (True, every))
         s.live_update(dict(phase="saving", targets={"right": [0.5, -0.2]}))
         self.assertEqual(s.live.got, (False, []))
         s.live_update(dict(phase="recording", targets=None))

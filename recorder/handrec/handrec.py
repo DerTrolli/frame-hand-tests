@@ -1373,14 +1373,18 @@ class App:
         finder sees (white frame = counted)."""
         cv = Canvas(self.CAMS_W, self.CAMS_H, theme.BG)
         f = self.a.font("dim")
-        head = ("Cameras above you. The top of each picture is up." if views["where"] == "above" else
-                "Cameras below your view. The top of each picture is up.")
+        head = {"above": "Cameras above you. The top of each picture is up.",
+                "below": "Cameras below your view. The top of each picture is up.",
+                "left": "Cameras on your left. The top of each picture is up.",
+                "right": "Cameras on your right. The top of each picture is up."}[views["where"]]
         cv.text(f, self.CAMS_W // 2, 18, head, anchor="c", max_w=self.CAMS_W - 40)
         tw, th = self.CAMS_TILE
         cache = self.__dict__.setdefault("_turn_cache", {})
-        for tile in views["tiles"]:
+        side_view = views["where"] in ("left", "right")
+        for i, tile in enumerate(views["tiles"]):
             left = tile["cam"].endswith("left")
-            x0, y0 = (20 if left else self.CAMS_W - 20 - tw), 110
+            first = i == 0 if side_view else left       # side views: the upper camera on the left, the lower right
+            x0, y0 = (20 if first else self.CAMS_W - 20 - tw), 110
             key = (tile["cam"], tile["w"], tile["h"], round(tile["angle"], 3), views["where"], "calib" in tile)
             if key not in cache:    # only what the display does not show (Trolli's pick, Dec 18), fitted whole
                 drop = (handcheck.seen_part(tile["calib"], tile["w"], tile["h"], views["where"])
@@ -1401,7 +1405,7 @@ class App:
             img = Image.__new__(Image)
             img.w, img.h, img.data = tw, th, bytes(rgb)
             cv.image(img, x0, y0)
-            cv.text(self.a.font("pic"), x0 + tw // 2, y0 - 36, "Left camera" if left else "Right camera", anchor="c")
+            cv.text(self.a.font("pic"), x0 + tw // 2, y0 - 36, self.CAM_NAMES.get(tile["cam"], tile["cam"]) if side_view else "Left camera" if left else "Right camera", anchor="c")
 
             def at(px, py):
                 u, v = turn.point(px, py)
@@ -1425,11 +1429,15 @@ class App:
                 cv.rect(px - 11, py - 11, 22, 22, col, radius=11)
         return cv
 
+    CAM_NAMES = {"upper_left": "Upper left camera", "slam_left": "Lower left camera",
+                 "upper_right": "Upper right camera", "slam_right": "Lower right camera"}
+
     def cams_offset(self, where):
-        """Metres from the card's centre to the camera window's centre (above: +), both 1 m wide."""
+        """(up, right) metres from the card's centre to the camera window's centre, both 1 m wide: above or below
+        the card, or beside it for hands out of view to the left or right (Dec 19)."""
         card_h, cams_h = theme.CARD_H / theme.CARD_W, self.CAMS_H / self.CAMS_W
         d = card_h / 2 + cams_h / 2 + 0.03
-        return d if where == "above" else -d
+        return {"above": (d, 0.0), "below": (-d, 0.0), "left": (0.0, -1.03), "right": (0.0, 1.03)}[where]
 
     def take_pos(self, g, shot):
         """(k, n): the shot's take is the k-th of the group's n takes for this person and posture; (0, n) if none."""
@@ -1782,6 +1790,8 @@ class App:
 
     INSET_S = 0.3
 
+    HEAD_FRESH_S = 1.0
+
     def live_tick(self, now=None):
         """The live hand check (handcheck.py): True when the card must be drawn again (a dot turned green or back, a
         new top-camera picture). Errors switch the check off for the run, never the run itself."""
@@ -1790,6 +1800,8 @@ class App:
             return False
         now = time.time() if now is None else now
         try:
+            hn = getattr(self, "head_now", None)      # dots and checks follow the head (Trolli, Dec 19)
+            hc.head = hn[1] if hn and now - hn[0] < self.HEAD_FRESH_S else None
             gs = self.guide_state(self.card_state or {}, now)
             eff = dict(gs, targets=self.view_targets(gs))
             said = self.said(gs)
@@ -1817,7 +1829,8 @@ class App:
         if digest == getattr(self, "_cams_digest", None):
             return
         self._cams_digest = digest
-        self.panel.send(f"cams {self._png(cv, 'cams')} {self.cams_offset(views['where']):.3f}")
+        up, right = self.cams_offset(views["where"])
+        self.panel.send(f"cams {self._png(cv, 'cams')} {up:.3f} {right:.3f}")
         self.cams_shown = True
 
     def ghost_ok(self, ok):
@@ -2581,6 +2594,12 @@ class App:
                 self.show_card(self.card_state, self.card_pos)
         elif ev[0] == "activity" and len(ev) == 2:
             self.activity = ev[1]
+        elif ev[0] == "head" and len(ev) == 6:      # the head relative to the ghost anchor, ~3 Hz (Dec 19)
+            try:
+                self.head_now = (time.time(), handcheck.head_pose(float(ev[1]), float(ev[2]),
+                                                                  tuple(float(v) for v in ev[3:6])))
+            except ValueError:
+                pass
         elif ev[0] in ("keepawake", "card", "keyboard"):
             log(" ".join(ev))
         elif ev[0] == "error" and len(ev) > 1 and ev[1] == "ghost":

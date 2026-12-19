@@ -68,6 +68,7 @@ class HandCheck:
         self.trace_path = os.path.join(sdir, "handcheck.jsonl") if trace else None
         self.last_trace = []
         self.rot_cache = {}
+        self.head = None        # ghost.head_point's head (head_pose()): the panel's head relative to the ghost anchor
 
     def calibration(self):
         if self.calib is None and not self.calib_failed:
@@ -155,7 +156,7 @@ class HandCheck:
             for cam, c in cams.items():
                 if cam not in calib:
                     continue
-                uv = ghost.project(side, st, calib, cam, posture=self.posture, said=said)
+                uv = ghost.project(side, st, calib, cam, posture=self.posture, head=self.head, said=said)
                 if uv is not None and in_circle(uv, calib[cam]):
                     goals.setdefault(side, []).append((cam, uv, c))
         trace = []
@@ -190,22 +191,42 @@ class HandCheck:
             return None
         j = ghost.world_joints(goal, side)
         mean = tuple(sum(p[i] for p in j) / len(j) for i in range(3))
-        return ghost.project_point(ghost.head_point(mean, goal.frame), calib, cam, inside=False)
+        return ghost.project_point(ghost.head_point(mean, goal.frame, self.head), calib, cam, inside=False)
+
+    def goal_angles(self, side, st, said=None):
+        """(azimuth, elevation) in degrees of the hand's goal seen from the head now (left and up positive), or
+        None. Moves with the head (Trolli, Dec 19: "if I move my head, the dots have to move too")."""
+        goal = ghost.goal_for(st, side, self.posture, said)
+        if goal is None:
+            return None
+        j = ghost.world_joints(goal, side)
+        mean = tuple(sum(p[i] for p in j) / len(j) for i in range(3))
+        x, y, z = ghost.head_point(mean, goal.frame, self.head)
+        return math.degrees(math.atan2(-x, -z)), math.degrees(math.atan2(y, math.hypot(x, z)))
 
     def views(self, st, said=None, read=None):
-        """The camera window for a step whose dots are above or below the view (Trolli, Dec 18): both upper or both
-        lower cameras, each turned so the wearer's up is up. None when no dot is outside the view.
+        """The camera window for a step whose dots are outside the view (Trolli, Dec 18; Dec 19: also left and right,
+        and from where the head looks now): two cameras on that side, each turned so the wearer's up is up. None when
+        no dot is outside the view.
         -> dict(where="above"|"below", tiles=[dict(cam, w, h, grey, angle, dots={side: (x, y)}, boxes=[(x0, y0, x1, y1,
         usable)])]) with dots and boxes in the small picture's pixels (before turning)."""
         tg = st.get("targets") or {}
-        above = [s for s, t in tg.items() if len(t) > 1 and t[1] < 0.0]
-        below = [s for s, t in tg.items() if len(t) > 1 and t[1] > 1.0]
         calib = self.calibration()
-        if not (above or below) or not calib:
+        if not tg or not calib:
             return None
-        where, sides, cams = ("above", above, UPPER) if above else ("below", below, LOWER)
+        where, sides = None, []
+        angles = {sd: self.goal_angles(sd, st, said) for sd in tg}
+        for w in ("above", "below", "left", "right"):        # the first way out that any hand goes
+            sides = [sd for sd, a in angles.items() if a and out_of_view(a, w)]
+            if sides:
+                where = w
+                break
+        if where is None:
+            return None
+        cams = {"above": UPPER, "below": LOWER, "left": ("upper_left", "slam_left"),
+                "right": ("upper_right", "slam_right")}[where]
         read = read or (findcheck.read_pgm if findcheck else (lambda p: None))
-        seen = (self.read_seen() or {}).get("cams") or {} if where == "below" else {}
+        seen = (self.read_seen() or {}).get("cams") or {}
         tiles, edge = [], {}       # edge: side -> (overflow, tile index, point) for dots just past a picture's edge
         for cam in cams:
             if cam not in calib:
@@ -258,6 +279,16 @@ class HandCheck:
 # measured). The camera window shows only what lies past the view's bottom (or top) edge (Trolli, Dec 18: "cut out
 # the areas that are seen completely and only display the areas that are unseen").
 VIEW_HALF_DEG = (55.0, 55.0)
+# Dec 19 (Trolli): what he sees depends on the face spacer and how he looks, and the 55 deg cut hid lap hands and most
+# of the view over the head. The window keeps everything past CUT_DEG and opens once a goal is past OUT_DEG.
+CUT_DEG = (30.0, 25.0)      # (sideways, up/down): the window shows what lies past this
+OUT_DEG = (48.0, 42.0)      # a goal this far out (from where the head looks now) opens the window
+
+
+def out_of_view(angles, where):
+    az, el = angles
+    return {"above": el > OUT_DEG[1], "below": el < -OUT_DEG[1], "left": az > OUT_DEG[0],
+            "right": az < -OUT_DEG[0]}[where]
 
 
 def kb4_unproject(kb, u, v):
@@ -278,25 +309,35 @@ def kb4_unproject(kb, u, v):
     return s * mx / d, s * my / d, math.cos(th)
 
 
-def seen_part(cam, w, h, where, half=VIEW_HALF_DEG[1], step=4):
+def seen_part(cam, w, h, where, cut=None, step=4):
     """bytes, 1 per pixel of a w x h copy of camera `cam` (calibration dict): 1 = leave it out of the camera window,
-    because it is not past the display's bottom edge (where="below") or top edge ("above"). Trolli, Dec 18: the
-    lower cameras only need the part below the view; sideways and the ceiling only distract. Worked out every `step`
-    pixels (the border is a smooth curve: ~15 ms on a PC); built once per camera, size and side."""
+    because it does not lie past `cut` degrees (sideways, up/down; CUT_DEG) towards `where` (above, below, left,
+    right) from straight ahead. Worked out every `step` pixels (the border is a smooth curve: ~15 ms on a PC);
+    built once per camera, size and side."""
+    cut = cut or CUT_DEG
     R = cam["head_from_camera"][0]
     W, H = cam["width"], cam["height"]
-    edge = math.sin(math.radians(half))
     out = bytearray(b"\x01" * (w * h))
     for y0 in range(0, h, step):
         for x0 in range(0, w, step):
             x, y = min(x0 + step / 2.0, w), min(y0 + step / 2.0, h)
             p = kb4_unproject(cam["kb"], x * W / w - 0.5, y * H / h - 0.5)
-            up = R[1][0] * p[0] + R[1][1] * p[1] + R[1][2] * p[2]           # sine of the ray's elevation (head y up)
-            if (up < -edge) if where == "below" else (up > edge):
+            hx, hy, hz = (R[i][0] * p[0] + R[i][1] * p[1] + R[i][2] * p[2] for i in range(3))
+            az, el = math.degrees(math.atan2(-hx, -hz)), math.degrees(math.atan2(hy, math.hypot(hx, hz)))
+            keep = {"below": el < -cut[1], "above": el > cut[1], "left": az > cut[0], "right": az < -cut[0]}[where]
+            if keep:
                 x1 = min(x0 + step, w)
                 for yy in range(y0, min(y0 + step, h)):
                     out[yy * w + x0:yy * w + x1] = bytes(x1 - x0)
     return bytes(out)
+
+
+def head_pose(yaw, pitch, pos):
+    """ghost.head_point's head from the panel's "head <yaw> <pitch> <x> <y> <z>" (radians, metres; relative to the
+    ghost's anchor, whose frame is level: PR 33)."""
+    cy, sy, cp, sp = math.cos(yaw / 2), math.sin(yaw / 2), math.cos(pitch / 2), math.sin(pitch / 2)
+    q = (cy * cp, cy * sp, sy * cp, -sy * sp)          # yaw about +y, then pitch about the turned +x
+    return dict(level_from_head=q, head_pos=tuple(pos))
 
 
 class Turn:

@@ -670,6 +670,20 @@ static void test_ghost() {
         CHECK(r.g.lib.find("a") && !r.g.lib.find("open"));
         std::remove(path);
     }
+    {   // Dec 19: the head relative to the anchor for the app's camera window ("head" line): yaw, pitch, body-frame pos
+        Rig r;
+        double y = 1, p = 1;
+        Vec3 pos;
+        CHECK(!r.g.head_rel(y, p, pos));                                   // off: nothing
+        r.cmd("ghost on");
+        r.cmd("ghost L 0 open v 0 -0.05 -0.38 1 0 0 0");
+        r.run(0.05);
+        CHECK(r.g.head_rel(y, p, pos) && near(y, 0, 1e-9) && near(p, 0, 1e-9) && near(pos, Vec3{0, 0, 0}, 1e-9));
+        r.head = head_from_angles({0.1, 1.5, 0}, 30 * kDeg, -20 * kDeg);   // small turn: the anchor stays
+        r.run(0.05);
+        CHECK(r.g.head_rel(y, p, pos) && near(y, 30 * kDeg, 1e-6) && near(p, -20 * kDeg, 1e-6));
+        CHECK(near(pos, Vec3{0.1, -0.1, 0}, 1e-6));
+    }
     {   // Trolli (Dec 18 demo): looking up at "ghost on" must not raise the hands; the level eye line is the reference
         Rig r;
         r.head = head_from_angles({0, 1.6, 0}, 0, 25 * kDeg);

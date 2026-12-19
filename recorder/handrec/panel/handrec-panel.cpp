@@ -2,7 +2,7 @@
 //   - the dashboard tab "Trolli Tools" (menus; clicked with the hand laser while the tracker runs),
 //   - a floating card in front of the head (the current shot while recording, when there is no hand laser).
 // The app draws every picture as a PNG and sends one command per line on stdin; this helper answers on stdout.
-//   stdin:  menu <png> | card <png> | card-hide | cams <png> <metres above the card, - below> | cams-hide | place | distance <m> | keyboard <pN|room> [name] | open | keepawake on|off |
+//   stdin:  menu <png> | card <png> | card-hide | cams <png> <metres above the card, - below> [<metres right, - left>] | cams-hide | place | distance <m> | keyboard <pN|room> [name] | open | keepawake on|off |
 //           ghost-shapes <file> | ghost on|off | ghost-recenter | ghost <L|R> hide |
 //           ghost <L|R> <glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz> | quit
 //   stdout: ready | click <x> <y> (pixels, origin top left) | dashboard 1|0 | worn 1|0 | standby 1|0 |
@@ -297,6 +297,10 @@ public:
     bool on() {
         std::lock_guard<std::mutex> lk(m_);
         return g_.on;
+    }
+    bool head_rel(double& yaw, double& pitch, ghost::Vec3& pos) {
+        std::lock_guard<std::mutex> lk(m_);
+        return g_.head_rel(yaw, pitch, pos);
     }
     void set_head(const float m[3][4]) {
         bool wake;
@@ -610,6 +614,7 @@ int main(int argc, char** argv) {
         ov->SetOverlayFromFile(dash, path);
     };
     auto is_raw = [&](const std::string& p) { return use_gl && p.size() > 5 && p.compare(p.size() - 5, 5, ".rgba") == 0; };
+    long head_ticks = 0;
     GhostSender ghost_tx;   // after the overlays: its destructor runs first on any return, and hides the hands
     say("ready");
     if (use_gl) say("gl 1");
@@ -623,7 +628,7 @@ int main(int argc, char** argv) {
     int activity_was = -1, card_report_was = -1, ticks = 0, front = 0, hide_old_in = -1;
     std::string card_file, cams_file;
     bool cams_new = false, card_at_ok = false;
-    float cams_off = 0.f, card_at[3][4] = {};
+    float cams_off = 0.f, cams_side = 0.f, card_at[3][4] = {};
     float head_was[3] = {0.f, 0.f, 0.f}, look_was[3] = {0.f, 0.f, -1.f};
     bool have_head = false;
     handrec::CardPlacer placer;
@@ -671,11 +676,23 @@ int main(int argc, char** argv) {
                 card_file = c.arg;
                 card_wanted = true;
             } else if (c.verb == "cams" && !c.arg.empty() && cams != vr::k_ulOverlayHandleInvalid) {
-                // "cams <picture> <metres above the card's centre, - = below>"
+                // "cams <picture> <metres above the card's centre, - = below> [metres right of it, - = left]"
                 const size_t sp = c.arg.rfind(' ');
                 if (sp != std::string::npos) {
                     cams_file = c.arg.substr(0, sp);
                     cams_off = std::strtof(c.arg.c_str() + sp + 1, nullptr);
+                    cams_side = 0.f;
+                    const size_t sp0 = cams_file.rfind(' ');      // two numbers: up, then right (Dec 19: side views)
+                    if (sp0 != std::string::npos) {
+                        char* end = nullptr;
+                        const char* num = cams_file.c_str() + sp0 + 1;
+                        const float up = std::strtof(num, &end);
+                        if (end && end != num && *end == '\0') {
+                            cams_side = cams_off;
+                            cams_off = up;
+                            cams_file.resize(sp0);
+                        }
+                    }
                     cams_new = true;
                 }
             } else if (c.verb == "cams-hide" && cams != vr::k_ulOverlayHandleInvalid) {
@@ -793,7 +810,8 @@ int main(int argc, char** argv) {
                 if (cams != vr::k_ulOverlayHandleInvalid && cams_new && card_at_ok && placer.placed) {
                     vr::HmdMatrix34_t t{};
                     std::memcpy(t.m, card_at, sizeof card_at);
-                    for (int k = 0; k < 3; ++k) t.m[k][3] += card_at[k][1] * cams_off;   // along the card's up
+                    for (int k = 0; k < 3; ++k)                                        // along the card's up and right
+                        t.m[k][3] += card_at[k][1] * cams_off + card_at[k][0] * cams_side;
                     ov->SetOverlayTransformAbsolute(cams, vr::TrackingUniverseStanding, &t);
                     const bool ok = is_raw(cams_file) ? gl_show(cams, cams_tex, cams_k, cams_file)
                                                       : ov->SetOverlayFromFile(cams, cams_file.c_str()) == vr::VROverlayError_None;
@@ -880,6 +898,12 @@ int main(int argc, char** argv) {
             }
         }
         if (ghost_tx.on()) feed_head(ghost_tx);
+        if (++head_ticks % 10 == 0) {      // ~3 Hz: the app moves the camera window's dots with the head (Dec 19)
+            double hy, hp;
+            ghost::Vec3 hpos;
+            if (ghost_tx.head_rel(hy, hp, hpos))
+                say("head %.4f %.4f %.3f %.3f %.3f", hy, hp, hpos.x, hpos.y, hpos.z);
+        }
         if (!card_wanted) ++ticks;
         const int act = int(vr::VRSystem()->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd));
         if (act != activity_was) {

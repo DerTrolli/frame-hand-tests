@@ -1278,16 +1278,17 @@ class Session:
     LIVE_PHASES = ("practice", "asking", "ready", "waiting", "countdown", "recording")
 
     def live_update(self, st):
-        """The live hand check (findcheck.py, Trolli Dec 18): the lower cameras while dots are shown, the upper ones'
-        small pictures while a dot is above the view, the lower ones' while one is below it. Info only; it never changes what is recorded."""
+        """The live hand check (findcheck.py, Trolli Dec 18): the lower cameras through the finder while dots are
+        shown, and small pictures of all four cameras for the app's camera window. Since Dec 19 the app picks the
+        cameras from where the head looks now (the dots follow the head; left and right too), so every camera's
+        picture is kept fresh (a cheap every-k-th-pixel copy, 3 a second). Info only; it never changes what is
+        recorded."""
         live = getattr(self, "live", None)
         if live is None:
             return
         tg = st.get("targets") or {}
         on = st.get("phase") in self.LIVE_PHASES and bool(tg) and not getattr(self, "resting", False)
-        above = on and any(len(t) > 1 and t[1] < 0.0 for t in tg.values())
-        below = on and not above and any(len(t) > 1 and t[1] > 1.0 for t in tg.values())
-        live.set(check=on, inset=list(live.upper) if above else list(live.lower) if below else ())
+        live.set(check=on, inset=(list(live.upper) + list(live.lower)) if on else ())
 
     def practice(self, pause_s=2.5):
         """The practice after the brief: voice + card dots, nothing recorded; "stop" ends it at once."""
