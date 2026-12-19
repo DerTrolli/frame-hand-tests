@@ -353,6 +353,11 @@ def prepare(a):
             print(f"[{n}/{len(rows)}] missing files for {r['session']} {r['take']}", flush=True)
             continue
         idx = al.read_index(tdir)
+        # free play (benchmark group 16, "free_*" takes): any number of hands, sides unknown. Treated like a sweep with
+        # two unnamed hands: up to two strongest separate boxes per frame, side -1 (open), never a negative.
+        free = r["take"].split("/")[-1].startswith("free_") and not r["hands"]
+        if free:
+            r = dict(r, hands=["?", "??"])
         want = len(r["hands"])
         imgs, labels, clips = [], [], {}
         spans = exclude.get(r["session"], {}).get(r["take"])
@@ -363,17 +368,17 @@ def prepare(a):
                 st = r.get("cameras", {}).get(role, {})
                 # A no-hands shot in which the teacher sees something in many frames but nothing lasting: hands or
                 # clutter it cannot pin down. It must not teach "this is not a hand", so it is left out.
-                if skip_empty_take(r, st, getattr(a, "keep_empty", None)):
+                if not free and skip_empty_take(r, st, getattr(a, "keep_empty", None)):
                     skipped += len(lines)
                     continue
-                sweep = want >= 1 and any(x in r["session"] for x in (getattr(a, "sweep", None) or ["sweep"]))
+                sweep = free or (want >= 1 and any(x in r["session"] for x in (getattr(a, "sweep", None) or ["sweep"])))
                 if sweep:
-                    labs = sweep_labels(lines, r["hands"], first_hand(a.shots, r["session"], r["take"]) if want == 2 else None)
+                    labs = sweep_labels(lines, r["hands"], first_hand(a.shots, r["session"], r["take"]) if want == 2 and not free else None)
                     known = sum(1 for lb in labs if lb and any(p[4] in (0, 1) for p in lb[0]))
                     stats["sweep_frames"] += sum(1 for lb in labs if lb)
                     stats["sweep_side_frames"] += known
                 plan, must = take_plan(lines, r["hands"], rest.get((r["session"], role), []),
-                                       first_hand(a.shots, r["session"], r["take"]) if want == 2 else None)
+                                       first_hand(a.shots, r["session"], r["take"]) if want == 2 and not free else None)
                 cut = side_cutoff(lines) if want == 2 and any(s in (0, 1) for s in plan.values()) else None
                 if want == 2 and not sweep:
                     stats["two_side_known" if any(s in (0, 1) for s in plan.values()) else "two_side_open"] += 1
