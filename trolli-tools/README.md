@@ -39,12 +39,14 @@ Everything lives in your home folder; nothing outside it is touched.
 | Trolli Tools itself | `~/.local/share/trolli-tools/` (menu, saved originals, log) and the command `~/.local/bin/trolli-tools` | delete both |
 | UmeFrame's `driver_fht.so` | in UmeFrame's own folder; the original is saved in `~/.local/share/trolli-tools/state/hand-driver/backup/` | `trolli-tools uninstall hand-driver` puts it back |
 | UmeFrame's `fht_handview` | same idea, backup in `.../state/hand-view/backup/` | `trolli-tools uninstall hand-view` |
-| Gaze select | `~/.local/share/trolli-tools/gaze/`, services `gazed` and `gazehit` in `~/.config/systemd/user/`, key `gaze_aim` in `~/.config/frame-hand-tracking/driver.txt` | `trolli-tools uninstall gaze` (your eye calibration in `~/.config/gazepinch/` stays) |
+| Gaze select | `~/.local/share/trolli-tools/gaze/`, services `gazed` and `gazehit` in `~/.config/systemd/user/`, key `gaze_aim` in `~/.config/frame-hand-tracking/driver.txt` | `trolli-tools uninstall gaze` (your eye calibration in `~/.config/trolli-tools/` stays) |
 | Touch | `~/.local/bin/touchd`, its service in `~/.config/systemd/user/`, key `touch` in `driver.txt` | `trolli-tools uninstall touch` |
 | Trolli Tools tab | `~/.local/share/trolli-tools/handrec/` | `trolli-tools uninstall trolli-tab` |
 | Frame Cord | `~/.local/share/frame-cord/` and a Steam shortcut | `trolli-tools uninstall frame-cord` |
 
 When you remove the last tool that needs the Hand driver, Trolli Tools offers to remove the driver too and put your original UmeFrame file back (with `--yes` it does so without asking). If UmeFrame is updated later, it puts its own files back over ours; the menu then shows the tool as not installed and you can install it again.
+
+Settings of our tools live in `~/.config/trolli-tools/` (`TT_CONFIG` moves it). Old locations and `TROLLI_`/`GAZEPINCH_` variables are still read; see [SETTINGS](../docs/SETTINGS.md).
 
 The Hand driver is built for UmeFrame 1.1.4. If your UmeFrame is a different version, installing it stops and changes nothing; please report it at <https://github.com/DerTrolli/frame-hand-tests/issues> with the fingerprint it prints. To install anyway at your own risk: `TT_FORCE_DRIVER=1 trolli-tools install hand-driver`.
 

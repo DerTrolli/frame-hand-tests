@@ -193,6 +193,7 @@ are (they keep settings, bindings and upstream merges working) and never appear 
 - A tool that is not finished carries its state as a word after the name: "Touch (beta)". States: stable, beta, soon.
 - Upstream names appear where they give credit or tell a person what to install: "Needs UmeFrame".
 - Versions shown to a person are short ("1.1.4"). Build ids go in logs and `list --long`.
+- Settings folders, file names and variable prefixes: see [SETTINGS](SETTINGS.md).
 
 ## 14. Terminal (installers and scripts)
 The terminal follows the same tokens, through one helper: `trolli-tools/lib/style.sh` (copied by marker block into

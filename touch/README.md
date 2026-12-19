@@ -38,7 +38,7 @@ Known limits:
     a desktop window's or the bar's edge only a pinch works; after any click the laser stays at the click for 0.15 s
     (SteamVR may see the laser move before the button-up; a parked laser then dragged the resize). A grab follows the
     pinch in the panel's plane only, so Steam's push/pull acceleration is never triggered.
-  - `pinch_only = key[@u0/v0/u1/v1]` in touchd.conf marks spots where a pinch may grab but a finger may not press.
+  - `pinch_only = key[@u0/v0/u1/v1]` in `touch.conf` marks spots where a pinch may grab but a finger may not press.
   - More panels: Steam's gamepadui overlays (main, floatingfooter = the bar under a window, keyboard, ...), Full Keyboard
     (`org.framekeyboard.panel`), and Steam's menus (`valve.steam.gamepadui.barpopup.<N>0001`, `.frame.menu.<N>0005`),
     whose session id <N> touchd reads from the floatingfooter's overlay name (no handle scanning).

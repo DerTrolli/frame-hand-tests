@@ -14,7 +14,7 @@ Goal: look at something and pinch to select it, as a toggle next to UmeFrame's h
 - `gazefit.py`: the per-user calibration fit. It takes 5 to 9 dots with a pinch on each and fits
   offset, gain and tilt, with a leave-one-out error estimate.
 - `gazecal.py`: the dot calibration on the headset. Look at each dot and pinch. It saves
-  `~/.config/gazepinch/calibration.json` for Gaze select. It no longer touches Babble Frame Runtime:
+  `~/.config/trolli-tools/gaze-calibration.json` for Gaze select (the old `~/.config/gazepinch/calibration.json` is still read; see [SETTINGS](../docs/SETTINGS.md)). It no longer touches Babble Frame Runtime:
   Babble's own Eye calibration page (our Babble fork) owns Babble's settings (Dec 19). `--clear-babble`
   removes offsets older versions wrote there. `--check` measures the error with the saved calibration.
 - `gazedot/`: a tiny OpenVR overlay helper (C++, arm64) that shows the dot (a PNG, loaded once:
@@ -81,7 +81,7 @@ Never run this during a hand test-kit `--live` run (`local_driver=0` leaves Stea
 - A **middle pinch** (thumb to middle finger) locks the cursor where you looked and lets the hand nudge it,
   without clicking. On release the driver writes a lesson (`/dev/shm/gazepinch-lesson`: where the cursor
   was and where you moved it, head-relative). The nudged spot is held 1.5 s so an index pinch clicks there.
-- `gazed.py` keeps the lessons (`~/.config/gazepinch/lessons.jsonl`) as a correction field over the view:
+- `gazed.py` keeps the lessons (`~/.config/trolli-tools/gaze-lessons.jsonl`; the old `lessons.jsonl` is copied over at the first start) as a correction field over the view:
   near a lesson the gaze moves by sum(w·d)/(1+sum(w)), with w falling off over 12° and halving every hour.
   Newer lessons win, since SteamVR restarts its eye model on every restart. Moves over 10° don't count.
 - **No beam:** the beam is hidden per mode by starting the laser just before its hit (`gazehit`, above). A global
