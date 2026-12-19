@@ -58,7 +58,7 @@ class T(unittest.TestCase):
             self.assertEqual((a["left"], a["right"], a["flips"]), (3, 2, 2))
             self.assertEqual(hands["agree"], dict(both=0, only_first=5, only_second=0, neither=1))
             md = cf.markdown(root, res, ["a", "b"], 0.4, 0.1, 1)
-            self.assertIn("No-hands shot", md)
+            self.assertIn("No-hands takes", md)
 
     def test_still_spot_ignored_after_5_s(self):
         with tempfile.TemporaryDirectory() as root:
@@ -68,6 +68,25 @@ class T(unittest.TestCase):
             a = res[0]["models"]["a"]
             self.assertEqual(a["boxed"], 70)
             self.assertLess(a["gated"], 55)  # searches after 5 s don't count
+
+    def test_wider_gate_keeps_a_fast_hand(self):
+        # a box about 2 cells wide that moves one cell per search
+        with tempfile.TemporaryDirectory() as root:
+            make_session(root, {"hands": [10, 30, 50, 70, 90, 110], "none_look_1": [10] * 3})
+            def fast(img):
+                out = np.full((6, G, G), -10.0, np.float32)
+                out[2:4] = 0.7  # box ~2 cells wide
+                x = int((float(img.mean()) - 10) / 20)  # moves one cell per search
+                out[0, 4, min(x, G - 1)] = 5.0
+                return out
+            res = cf.compare(root, {"m": fast}, 0.4, ["slam_left"], 0.1, log=lambda *x, **k: None,
+                             gates=[(0.3, 1), (1.0, 1), (0.3, 2)])
+            hands = [r for r in res if r["take"] == "hands"][0]["models"]
+            self.assertEqual(hands["m@0.3x1"]["gated"], 0)   # a step of one cell is more than 0.3 x the box
+            self.assertEqual(hands["m@1x1"]["gated"], 5)
+            self.assertEqual(hands["m@0.3x2"]["gated"], 0)
+            none = [r for r in res if r["take"] == "none_look_1"][0]
+            self.assertTrue(none["no_hands"])
 
     def test_search_pace(self):
         rows = [(i, int(i * 0.05e9), 1, 1, 0) for i in range(20)]
