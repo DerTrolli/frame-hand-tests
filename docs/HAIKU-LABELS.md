@@ -86,3 +86,20 @@ Caveats: truth = Trolli's prose, scored leniently (a clip's shape counts if it i
 Cost: about 60k tokens per 20 Haiku clips, 56k per 20 Sonnet clips (agent overhead dominates; batches of 20).
 Verdict: Haiku not usable for movement or hand count; fair for coarse shape. Sonnet one pass looks usable for hands + shape on
 upright crops (needs a larger check before trusting). Movement stays weak for both: try finder-joint motion instead.
+
+## Pilot 4: Sonnet vs the recording script (no human dictation), Dec 19
+Trolli will not hand-describe clips, so ground truth = the shape the script asked for (take names, `train/score_shapes.py`).
+120 rotated clips from the Dec 14 shot sessions (hand-boxes-large), one Sonnet pass, 40 clips per agent (65k tokens each).
+Per tile, expected shape -> Sonnet said:
+| script asked | tiles | agree | Sonnet answered |
+|---|---|---|---|
+| open (palm, back, relaxed, cross, turn...) | 432 | 91% | open 396, fist 12, other 12, unsure 6, none 6 |
+| fist (fist_back, fist_face) | 66 | 72% | fist 48, open 18 |
+| pinch (pinch, pinch_back) | 72 | 0% | open 60, other 12 |
+| point | 30 | 0% (5 clips only) | unsure 18, fist 12 |
+| hook, half, thumb_up, middle, two, three ("other") | 120 | n/a, not in vocabulary | point 42, fist 42, open 24, unsure 12 |
+Clip majority shape right: 74/120 (palm 41/44, back 15/15, fist_back 4/7, pinch 0/12).
+Caveats: script truth includes the first moments of each take (hand still arriving); lower cameras, Dec 14 recordings, one person.
+Verdict: usable tag for open vs fist; NOT for pinch (thumb-index contact is not visible at this resolution), not for point on these
+crops, and not for finer shapes. Movement and hand count: see pilot 3. So a vision-agent labeller adds little beyond the boxes today;
+the useful, cheap output is "open/fist + hands count" flags to filter and balance training data, not new classes.
