@@ -25,7 +25,40 @@ def gaze_on(mode: int) -> bool:
 
 def touch_on(mode: int) -> bool:
     return 0 <= mode <= 3 and bool(mode & TOUCH)
-PERSIST = os.path.join(os.environ.get("TROLLI_CONFIG", os.path.expanduser("~/.config/trolli-tools")), "mode")
+
+
+def env(new: str, *old: str, default: str = "") -> str:
+    """An environment setting under its TT_ name, then under the old names, then the default."""
+    for name in (new, *old):
+        if os.environ.get(name):
+            return os.environ[name]
+    return default
+
+
+def config_dir(*old_env: str) -> str:
+    """Our settings folder: $TT_CONFIG, then the old variables (TROLLI_CONFIG, plus any in old_env), then the default."""
+    for name in ("TT_CONFIG", "TROLLI_CONFIG", *old_env):
+        if os.environ.get(name):
+            return os.environ[name]
+    return os.path.expanduser("~/.config/trolli-tools")
+
+
+def overridden(*old_env: str) -> bool:
+    """True when some variable moves the settings folder (then the old default folders are not looked at)."""
+    return any(os.environ.get(n) for n in ("TT_CONFIG", "TROLLI_CONFIG", *old_env))
+
+
+def find_setting(new_name: str, old_name: str, old_default_dir: str, *old_env: str) -> str:
+    """The file to read for a setting. New name in the settings folder first, then the old name in the same
+    folder (a folder set by an old variable), then the old default folder. None there: the new path, to write."""
+    d = config_dir(*old_env)
+    cands = [os.path.join(d, new_name), os.path.join(d, old_name)]
+    if not overridden(*old_env):
+        cands.append(os.path.join(os.path.expanduser(old_default_dir), old_name))
+    return next((c for c in cands if os.path.exists(c)), cands[0])
+
+
+PERSIST = os.path.join(config_dir(), "mode")
 
 
 class TrolliMode:

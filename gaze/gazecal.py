@@ -3,7 +3,7 @@
 
 Run on the headset while wearing it (SteamVR running):
 
-  python3 -I gazecal.py                    # 13 dots out to ~30 deg; saves ~/.config/gazepinch/calibration.json
+  python3 -I gazecal.py                    # 13 dots out to ~30 deg; saves ~/.config/trolli-tools/gaze-calibration.json
   python3 -I gazecal.py --dots 5 --dwell   # 5 dots; holding your gaze still also confirms
 
 Close the Steam menu first: SteamVR may draw it over the dots.
@@ -40,9 +40,13 @@ import zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import eyemmap  # noqa: E402
 import gazefit  # noqa: E402
+import trollimode  # noqa: E402
 
-CONFIG_DIR = os.environ.get("GAZEPINCH_CONFIG", os.path.expanduser("~/.config/gazepinch"))
-CALIB_PATH = os.path.join(CONFIG_DIR, "calibration.json")
+# Settings: ~/.config/trolli-tools/gaze-calibration.json (TT_CONFIG); the old ~/.config/gazepinch/calibration.json
+# (GAZEPINCH_CONFIG) is still read, never written. See docs/SETTINGS.md.
+CONFIG_DIR = trollimode.config_dir("GAZEPINCH_CONFIG")
+CALIB_PATH = os.path.join(CONFIG_DIR, "gaze-calibration.json")  # where it is saved
+CALIB_READ = trollimode.find_setting("gaze-calibration.json", "calibration.json", "~/.config/gazepinch", "GAZEPINCH_CONFIG")
 BABBLE_SETTINGS = os.path.expanduser("~/.config/babble-frame-runtime/settings.json")
 
 SETTLE_S = 0.45  # after a dot appears, eyes need this long to land on it
@@ -235,8 +239,8 @@ class Dot:
 
 
 def find_gazedot() -> str:
-    if os.environ.get("GAZEPINCH_GAZEDOT"):
-        return os.environ["GAZEPINCH_GAZEDOT"]
+    if trollimode.env("TT_GAZEDOT", "GAZEPINCH_GAZEDOT"):
+        return trollimode.env("TT_GAZEDOT", "GAZEPINCH_GAZEDOT")
     here = os.path.dirname(os.path.abspath(__file__))
     for c in (os.path.join(here, "gazedot", "build", "gazedot"), os.path.join(here, "gazedot"),
               os.path.join(here, "..", "bin", "gazedot")):  # installed payload: lib/ + bin/
@@ -314,7 +318,7 @@ def main() -> int:
         print("Note: --apply-babble is retired. Babble's own Eye calibration page sets Babble; this run calibrates "
               "Gaze select only.")
 
-    ef = eyemmap.EyeFile(os.environ.get("GAZEPINCH_EYE_FILE", eyemmap.EYE_SERVER))
+    ef = eyemmap.EyeFile(trollimode.env("TT_EYE_FILE", "GAZEPINCH_EYE_FILE", default=eyemmap.EYE_SERVER))
     if ef.detect(timeout=1.5) is None:
         print("The eye tracker isn't sending (headset not on your head?), or its layout changed.")
         return 1
@@ -360,8 +364,8 @@ def main() -> int:
 
     pairs = {k: [(g[k], t) for t, g in samples if g.get(k)] for k in ("comb", "left", "right")}
     result = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "dots": len(samples), "layout_shift": ef.shift}
-    if a.check and os.path.exists(CALIB_PATH):
-        with open(CALIB_PATH) as f:
+    if a.check and os.path.exists(CALIB_READ):
+        with open(CALIB_READ) as f:
             saved = json.load(f)
         corr = gazefit.Correction(**saved["comb"]["correction"])  # identity when the model was "none"
         errs = gazefit.errors_deg(corr, pairs["comb"])
