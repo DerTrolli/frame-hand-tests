@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """record_shots.py: the checks on synthetic pictures, and a whole session against the fake camera feed."""
-import io, json, os, queue, subprocess, sys, tempfile, time, unittest, zlib
+import io, json, os, queue, subprocess, sys, tempfile, time, types, unittest, zlib
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -513,21 +514,80 @@ class VoiceCommands(unittest.TestCase):
 
 
 class IrLogTest(unittest.TestCase):
-    """Trolli, Dec 19: the headset's IR light switches on and off by itself in dim window light; ir.csv logs it."""
+    """Trolli, Dec 19: the headset's IR light switches on and off by itself in dim window light. The LED's sysfs
+    brightness never shows it (1279 all day); XRService's journal lines do, so ir.csv and ir_light come from those."""
 
-    def test_changes_only_and_nothing_without_led(self):
+    LINES = [  # journalctl -o json, as XRService writes them (Dec 19 probe)
+        dict(MESSAGE="SLAMConsole: [IREmitters] IR emitters mode changed to Auto", __REALTIME_TIMESTAMP="1000",
+             __MONOTONIC_TIMESTAMP="1", _BOOT_ID="old"),
+        dict(MESSAGE="SLAMConsole: [IREmitters] IR Emitters Turned On", __REALTIME_TIMESTAMP="2000",
+             __MONOTONIC_TIMESTAMP="10000000", _BOOT_ID="b"),
+        dict(MESSAGE="something else", __REALTIME_TIMESTAMP="2500", __MONOTONIC_TIMESTAMP="15000000", _BOOT_ID="b"),
+        dict(MESSAGE="SLAMConsole: [IREmitters] IR Emitters Turned Off", __REALTIME_TIMESTAMP="3000",
+             __MONOTONIC_TIMESTAMP="20000000", _BOOT_ID="b"),
+        dict(MESSAGE="SLAMConsole: [IREmitters] IR Emitters Turned On", __REALTIME_TIMESTAMP="4000",
+             __MONOTONIC_TIMESTAMP="26000000", _BOOT_ID="b"),
+    ]
+
+    def fake_run(self, rc=0, err="", grep_ok=True):
+        calls = []
+
+        def run(args, **kw):
+            calls.append(args)
+            if "--grep" in args and not grep_ok:
+                return types.SimpleNamespace(returncode=1, stdout="", stderr="Compiled without pattern matching support (grep)")
+            return types.SimpleNamespace(returncode=rc, stdout="\n".join(json.dumps(l) for l in self.LINES), stderr=err)
+        return run, calls
+
+    def test_journal_lines_and_boots(self):
+        run, calls = self.fake_run()
+        with mock.patch.object(rs, "boot_id", return_value="b"):
+            ev = rs.ir_journal(100, 200, run=run)
+        self.assertEqual(ev, [(1000, None, "mode Auto"), (2000, 10000000, "on"), (3000, 20000000, "off"),
+                              (4000, 26000000, "on")])
+        self.assertIn("SYSLOG_IDENTIFIER=XRService", calls[0])
+        self.assertIn("@100", calls[0])
+        run, calls = self.fake_run(grep_ok=False)        # journalctl without pcre2: filter here instead
+        with mock.patch.object(rs, "boot_id", return_value="b"):
+            self.assertEqual(len(rs.ir_journal(100, 200, run=run)), 4)
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("--grep", calls[1])
+        run, _ = self.fake_run(rc=1, err="Failed to open journal: permission denied")
+        self.assertIsNone(rs.ir_journal(100, 200, run=run))
+
+    def test_spans_per_take(self):
+        ev = [(2000, 10_000_000, "on"), (3000, 20_000_000, "off"), (4000, 26_000_000, "on")]
+        s = 1_000_000_000
+        self.assertEqual(rs.ir_spans(ev, 12 * s, 18 * s), dict(at_start="on", on_s=6.0, off_s=0.0, changes=0))
+        self.assertEqual(rs.ir_spans(ev, 15 * s, 30 * s), dict(at_start="on", on_s=9.0, off_s=6.0, changes=2))
+        self.assertEqual(rs.ir_spans(ev, 21 * s, 24 * s), dict(at_start="off", on_s=0.0, off_s=3.0, changes=0))
+        self.assertIsNone(rs.ir_spans(ev, 1 * s, 5 * s))      # nothing known before or in the take
+
+    def test_close_writes_csv_and_manifest(self):
         td = tempfile.mkdtemp()
-        vals = iter([0, 0, 0, 1279, 1279, 0])
-        t = iter(range(100, 200))
-        log = rs.IrLog(td, read=lambda: next(vals), clock=lambda: next(t))
-        for _ in range(6):
-            log.sample()
-        log.close()
+        ev = [(1000, None, "mode Auto"), (2000, 10_000_000, "on"), (3000, 20_000_000, "off")]
+        log = rs.IrLog(td, journal=lambda a, b: ev, clock=lambda: 50_000).start()
+        man = dict(poses=[dict(id="a", start_timestamp_ns=12 * 10**9, end_timestamp_ns=22 * 10**9), dict(id="b")],
+                   rejected=[dict(id="c", start_timestamp_ns=21 * 10**9, end_timestamp_ns=23 * 10**9)])
+        self.assertEqual(log.close(man, now=60_000), 2)
         rows = open(os.path.join(td, "ir.csv")).read().splitlines()
-        self.assertEqual(rows, ["monotonic_ns,ir_brightness", "100,0", "101,1279", "102,0"])
-        td2 = tempfile.mkdtemp()
-        log = rs.IrLog(td2, read=lambda: None).start()
-        log.close()
+        self.assertEqual(rows, ["monotonic_ns,realtime_us,ir_light", ",1000,mode Auto", "10000000000,2000,on",
+                                "20000000000,3000,off"])
+        self.assertEqual(man["poses"][0]["ir_light"], dict(at_start="on", on_s=8.0, off_s=2.0, changes=1))
+        self.assertNotIn("ir_light", man["poses"][1])
+        self.assertEqual(man["rejected"][0]["ir_light"]["off_s"], 2.0)
+        td3 = tempfile.mkdtemp()                              # backfill of an old session from a journal export
+        json.dump(dict(poses=[dict(id="a", start_timestamp_ns=12 * 10**9, end_timestamp_ns=22 * 10**9)]),
+                  open(os.path.join(td3, "manifest.json"), "w"))
+        jf = os.path.join(td3, "j.json")
+        open(jf, "w").write("\n".join(json.dumps(l) for l in self.LINES))
+        import ir_backfill
+        with mock.patch("sys.stdout", io.StringIO()):
+            ir_backfill.main(["--journal", jf, td3])
+        got = json.load(open(os.path.join(td3, "manifest.json")))["poses"][0]["ir_light"]
+        self.assertEqual(got, dict(at_start="on", on_s=8.0, off_s=2.0, changes=1))
+        td2 = tempfile.mkdtemp()                              # no journal (PC, tests): no file, manifest untouched
+        self.assertIsNone(rs.IrLog(td2, journal=lambda a, b: None).close(dict(poses=[])))
         self.assertFalse(os.path.exists(os.path.join(td2, "ir.csv")))
 
 if __name__ == "__main__":

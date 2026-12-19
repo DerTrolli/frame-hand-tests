@@ -176,11 +176,12 @@ class HandCheck:
                     # failed only on gate 1, at 2 frames a second a hand that just arrived; most scored 0.8-0.97).
                     usable = (bool(int(b[6]) & 1) or b[4] >= FIRST_SURE) and (crossed or side_ok(b, side))
                     if near is None or r < near[0]:
-                        near = (r, int(b[6]), b[5], usable)
+                        near = (r, int(b[6]), b[5], usable, [round(x) for x in b[:4]])
                     if usable and r <= 1.0:
                         hit = True
+                # near[4]: the box itself (Dec 19: to tune the ghost's depth and offsets from where hands really were)
                 trace.append(dict(side=side, cam=cam, goal=[round(u), round(v)], near=near and [round(near[0], 2),
-                                  near[1], near[2], near[3]]))
+                                  near[1], near[2], near[3], near[4]]))
                 if hit:
                     break
             out[side] = hit

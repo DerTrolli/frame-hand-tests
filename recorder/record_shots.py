@@ -17,7 +17,7 @@ Output: ~/hand-shots/<time>_<light>/ with manifest.json (record_poses.py layout,
 one folder per shot, preview/<shot>.png (all cameras, quarter size) for a human check, status.json.
 Needs record_poses.py next to this file. Env as record_poses.py (FHT_CAMTAP_SOCK, FHT_NO_SYSTEMCTL, FHT_VOICE_DIR).
 """
-import argparse, csv, json, os, queue, re, shutil, signal, struct, sys, threading, time, zlib
+import argparse, csv, json, os, queue, re, shutil, signal, struct, subprocess, sys, threading, time, zlib
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1943,47 +1943,133 @@ def guest_nodes(roles):
     return nodes if len(nodes) == 2 else list(GUEST_NODES)
 
 
+IR_JOURNAL_ID = "XRService"      # it switches the IR light and says so: "[IREmitters] IR Emitters Turned On|Off"
+IR_LOOKBACK_S = 12 * 3600         # how far back to look for the state the light was in when the run started
+
+
+def boot_id():
+    try:
+        return open("/proc/sys/kernel/random/boot_id").read().strip().replace("-", "")
+    except OSError:
+        return ""
+
+
+def ir_journal(since_s, until_s, run=None):
+    """XRService's IR light lines between two wall-clock times: [(realtime_us, monotonic_us or None, state)], state
+    "on" | "off" | "mode <X>"; None when the journal can't be read. monotonic_us is None for lines of an earlier boot.
+    The LED's sysfs brightness does NOT show this (Dec 19: 1279 in every take, also all through 14:45-14:59 when
+    XRService had the light off), so the journal is the only record."""
+    run = run or subprocess.run
+    base = ["journalctl", "--user", "--no-pager", "-o", "json", f"SYSLOG_IDENTIFIER={IR_JOURNAL_ID}",
+            "--since", f"@{int(since_s)}", "--until", f"@{int(until_s) + 1}"]
+    p = None
+    for args in (base + ["--grep", "IREmitters"], base):      # --grep needs journalctl built with pcre2
+        try:
+            p = run(args, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        err = (p.stderr or "").lower()
+        if p.returncode == 0 or (not p.stdout.strip() and ("no entries" in err or not err.strip())):
+            break
+        if "grep" not in err and "pcre" not in err:
+            return None
+    else:
+        return None
+    return ir_parse(p.stdout, boot_id())
+
+
+def ir_parse(text, boot=None):
+    """journalctl -o json lines -> [(realtime_us, monotonic_us or None, state)] for XRService's IR light lines.
+    monotonic_us only for lines of boot `boot` (None: every line keeps it; the backfill trusts its own export)."""
+    out = []
+    for line in text.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        m = e.get("MESSAGE") if isinstance(e, dict) else None
+        if not isinstance(m, str) or "IREmitters" not in m:
+            continue
+        low = m.lower()
+        if "turned on" in low:
+            st = "on"
+        elif "turned off" in low:
+            st = "off"
+        elif "mode changed to" in low:
+            st = "mode " + m.rsplit(" ", 1)[-1].strip()
+        else:
+            continue
+        try:
+            rt = int(e.get("__REALTIME_TIMESTAMP"))
+            mono = int(e.get("__MONOTONIC_TIMESTAMP")) if boot is None or e.get("_BOOT_ID", boot) == boot else None
+        except (TypeError, ValueError):
+            continue
+        out.append((rt, mono, st))
+    return out
+
+
+def ir_spans(events, t0_ns, t1_ns):
+    """How long the IR light was on and off between two CLOCK_MONOTONIC times (a take's start/end_timestamp_ns):
+    dict(at_start, on_s, off_s, changes) or None when the journal says nothing about the light's state before t1."""
+    state, t, on, off, changes, at_start = None, t0_ns, 0, 0, 0, None
+    for _rt, mono, st in sorted(e for e in events if e[1] is not None):
+        if st not in ("on", "off"):
+            continue
+        tn = mono * 1000
+        if tn <= t0_ns:
+            state = at_start = st
+            continue
+        if tn >= t1_ns:
+            break
+        if state == "on":
+            on += tn - t
+        elif state == "off":
+            off += tn - t
+        changes += state is not None and state != st
+        state, t = st, tn
+    if state is None:
+        return None
+    if state == "on":
+        on += t1_ns - t
+    else:
+        off += t1_ns - t
+    return dict(at_start=at_start, on_s=round(on / 1e9, 1), off_s=round(off / 1e9, 1), changes=changes)
+
+
 class IrLog:
     """The headset's infrared light over the whole run (Trolli, Dec 19: in dim window light it switches on and off by
-    itself, and hand tracking dies while it is off). Reads the LED's sysfs brightness 5 times a second (a tiny file
-    read) and writes ir.csv in the session folder: CLOCK_MONOTONIC ns (the clock of frames.csv's timestamp_ns) and the
-    brightness, one row per change. measured.ir in the manifest keeps the one reading at each take's end."""
-    PERIOD_S = 0.2
+    itself, and hand tracking dies while it is off). XRService switches it and logs each switch in the journal; at the
+    end of the run one journalctl call reads those lines (no polling while recording) and writes ir.csv in the session
+    folder: CLOCK_MONOTONIC ns (the clock of frames.csv's timestamp_ns; empty for an earlier boot), wall clock in us,
+    state. Every take in the manifest gets ir_light = dict(at_start, on_s, off_s, changes)."""
 
-    def __init__(self, sdir, read=None, clock=None):
+    def __init__(self, sdir, journal=None, clock=None):
+        self.sdir = sdir
         self.path = os.path.join(sdir, "ir.csv")
-        self.read = read or read_ir
-        self.clock = clock or time.monotonic_ns
-        self.stop_ev = threading.Event()
-        self.rows, self.last = [], object()
-        self.th = None
-
-    def sample(self):
-        v = self.read()
-        if v != self.last:
-            self.last = v
-            self.rows.append((self.clock(), "" if v is None else v))
+        self.journal = journal or ir_journal
+        self.t0 = (clock or time.time)()
+        self.events = None
 
     def start(self):
-        if self.read() is None:         # no such LED (PC, tests): nothing to log
-            return self
-        self.th = threading.Thread(target=self._run, daemon=True)
-        self.th.start()
         return self
 
-    def _run(self):
-        while not self.stop_ev.is_set():
-            self.sample()
-            self.stop_ev.wait(self.PERIOD_S)
-
-    def close(self):
-        self.stop_ev.set()
-        if self.th:
-            self.th.join(timeout=2)
-            self.sample()
-        if self.rows:
-            with open(self.path, "w") as f:
-                f.write("monotonic_ns,ir_brightness\n" + "".join(f"{t},{v}\n" for t, v in self.rows))
+    def close(self, manifest=None, now=None):
+        self.events = self.journal(self.t0 - IR_LOOKBACK_S, now or time.time())
+        if not self.events:
+            return None
+        with open(self.path, "w") as f:
+            f.write("monotonic_ns,realtime_us,ir_light\n" + "".join(
+                f"{'' if m is None else m * 1000},{rt},{st}\n" for rt, m, st in self.events))
+        n = 0
+        for key in ("poses", "rejected"):
+            for p in (manifest or {}).get(key) or ():
+                t0, t1 = p.get("start_timestamp_ns"), p.get("end_timestamp_ns")
+                if t0 and t1:
+                    sp = ir_spans(self.events, int(t0), int(t1))
+                    if sp:
+                        p["ir_light"] = sp
+                        n += 1
+        return n
 
 
 def start_live_check(sdir, recv, roles):
@@ -2294,7 +2380,7 @@ def run(args):
             sess.listener.stop()                 # the microphone program ends with the run
         if sess is not None and getattr(sess, "ir_log", None):
             try:
-                sess.ir_log.close()
+                sess.ir_log.close(sess.manifest)    # before the manifest below is written: adds ir_light per take
             except OSError as e:
                 print(f"warning: ir.csv: {e}", file=sys.stderr)
         if sess is not None and getattr(sess, "live", None):
