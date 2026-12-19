@@ -79,5 +79,24 @@ int main() {
         float h3[3][4] = {{1, 0, 0, 0.8f}, {0, 1, 0, 1.6f}, {0, 0, 1, 0}};  // walked 0.8 m: glide along
         assert(cp.step(h3, o) && cp.gliding);
     }
+    {   // Looking down at the hands (Trolli, Dec 18): small tilts and turns there never move the card.
+        CardPlacer cp;
+        float h0[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 1.6f}, {0, 0, 1, 0}};
+        float o[3][4];
+        cp.step(h0, o);
+        const float p = -1.2f;                                         // ~69 degrees down, turned 60 deg left
+        const float cy = std::cos(1.05f), sy = std::sin(1.05f), cp_ = std::cos(p), sp = std::sin(p);
+        // head = yaw(60) * pitch(-69): columns x, y, z
+        float hd[3][4] = {{cy, sy * -sp * -1.f, sy * cp_, 0}, {0, cp_, -sp, 1.6f}, {-sy, cy * sp, cy * cp_, 0}};
+        assert(CardPlacer::head_pitch(hd) < -60.f);
+        for (int i = 0; i < 50; ++i) assert(!cp.step(hd, o));           // stays put while looking down
+        cp.recenter(hd);
+        assert(!cp.gliding);
+        const float a = 0.6f;                                          // 34 degrees left, level: below 45, stays
+        float h1[3][4] = {{std::cos(a), 0, std::sin(a), 0}, {0, 1, 0, 1.6f}, {-std::sin(a), 0, std::cos(a), 0}};
+        assert(!cp.step(h1, o));
+        cp.recenter(h1);                                               // a new take past 30 degrees: glides back
+        assert(cp.gliding);
+    }
     return 0;
 }

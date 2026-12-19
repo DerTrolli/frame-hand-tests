@@ -23,6 +23,7 @@ WORDS = ("yes", "next", "again", "stop", "pause")
 ANYTIME = ("stop", "pause")     # heard at any moment, also during a take and while our voice plays
 RATE = 16000
 ECHO_S = 0.3        # after our own speech ends, ignore this long (B6: "yes" 1 s after the prompt was missed)
+GUARD_TAIL_S = 0.8  # guarded any-time words wait this long after our speech in another language (room echo, Dec 19)
 
 
 def default_model(code=None):
@@ -232,7 +233,8 @@ class Listener:
         if guard or self.guard_until == float("inf"):
             if on:
                 self.guard_words = set(ANYTIME + ("next",)) if guard is True else set(guard)
-            self.guard_until = float("inf") if on else time.monotonic() + ECHO_S
+            tail = ECHO_S if lang.current() == "en" else GUARD_TAIL_S
+            self.guard_until = float("inf") if on else time.monotonic() + tail
 
     def ask(self):
         """Start listening for an answer; earlier words are dropped."""

@@ -2,7 +2,7 @@
 //   - the dashboard tab "Trolli Tools" (menus; clicked with the hand laser while the tracker runs),
 //   - a floating card in front of the head (the current shot while recording, when there is no hand laser).
 // The app draws every picture as a PNG and sends one command per line on stdin; this helper answers on stdout.
-//   stdin:  menu <png> | card <png> | card-hide | place | distance <m> | keyboard <pN|room> [name] | open | keepawake on|off |
+//   stdin:  menu <png> | card <png> | card-hide | cams <png> <metres above the card, - below> [<metres right, - left>] | cams-hide | place | distance <m> | keyboard <pN|room> [name] | open | keepawake on|off |
 //           ghost-shapes <file> | ghost on|off | ghost-recenter | ghost <L|R> hide |
 //           ghost <L|R> <glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz> | quit
 //   stdout: ready | click <x> <y> (pixels, origin top left) | dashboard 1|0 | worn 1|0 | standby 1|0 |
@@ -104,7 +104,7 @@ bool restore_awake() {
 
 // Raises the standby timeout; returns {before, now} (before < 0: could not read, nothing changed). The old value is
 // saved first; if it cannot be saved, nothing is changed (the restore must always be possible).
-std::pair<float, float> keep_awake() {
+std::pair<float, float> keep_awake(float seconds = kAwakeS) {
     const float before = screens_timeout();
     if (before < 0) return {-1.f, -1.f};
     if (access(orig_path().c_str(), F_OK) != 0) {          // never overwrite a saved original
@@ -117,7 +117,7 @@ std::pair<float, float> keep_awake() {
         std::fclose(f);
     }
     vr::EVRSettingsError e = vr::VRSettingsError_None;
-    vr::VRSettings()->SetFloat(vr::k_pch_Power_Section, vr::k_pch_Power_TurnOffScreensTimeout_Float, kAwakeS, &e);
+    vr::VRSettings()->SetFloat(vr::k_pch_Power_Section, vr::k_pch_Power_TurnOffScreensTimeout_Float, seconds, &e);
     return {before, screens_timeout()};
 }
 
@@ -134,6 +134,27 @@ int restore_only() {
                 screens_timeout());
     vr::VR_Shutdown();
     return 0;
+}
+
+// --keep-awake SECONDS: raise the screen-off timeout outside a run (installs on the desk, Dec 18), saved like a run's
+// raise, so --restore-awake (or the panel's next start) puts it back. 60..3600 s.
+int raise_only(const char* arg) {
+    const float s = std::strtof(arg, nullptr);
+    if (!(s >= 60.f && s <= 3600.f)) {
+        std::printf("keepawake raise: give 60 to 3600 seconds\n");
+        return 2;
+    }
+    vr::EVRInitError err = vr::VRInitError_None;
+    vr::VR_Init(&err, vr::VRApplication_Utility);
+    if (err != vr::VRInitError_None) {
+        std::printf("keepawake raise: SteamVR not reachable (%s)\n", vr::VR_GetVRInitErrorAsEnglishDescription(err));
+        return 1;
+    }
+    const auto r = keep_awake(s);
+    std::printf("keepawake raise: screen-off timeout %g s -> %g s%s\n", r.first, r.second,
+                r.second < 0 ? " (NOT changed: the original could not be saved)" : "");
+    vr::VR_Shutdown();
+    return r.second < 0 ? 1 : 0;
 }
 
 constexpr const char* kKey = "trolli.tools";
@@ -276,6 +297,10 @@ public:
     bool on() {
         std::lock_guard<std::mutex> lk(m_);
         return g_.on;
+    }
+    bool head_rel(double& yaw, double& pitch, ghost::Vec3& pos) {
+        std::lock_guard<std::mutex> lk(m_);
+        return g_.head_rel(yaw, pitch, pos);
     }
     void set_head(const float m[3][4]) {
         bool wake;
@@ -463,6 +488,7 @@ int main(int argc, char** argv) {
     if (argc >= 3 && !std::strcmp(argv[1], "--install")) return install(argv[2]);
     if (argc >= 2 && !std::strcmp(argv[1], "--uninstall")) return install(nullptr);
     if (argc >= 2 && !std::strcmp(argv[1], "--restore-awake")) return restore_only();
+    if (argc >= 3 && !std::strcmp(argv[1], "--keep-awake")) return raise_only(argv[2]);
     struct sigaction sa {};
     sa.sa_handler = on_signal;
     sigaction(SIGTERM, &sa, nullptr);
@@ -534,12 +560,25 @@ int main(int argc, char** argv) {
         }
     }
     const bool have_card = cards[0] != vr::k_ulOverlayHandleInvalid && cards[1] != vr::k_ulOverlayHandleInvalid;
+    // The camera window (live hand check, Trolli Dec 18): its own overlay right above or below the card.
+    vr::VROverlayHandle_t cams = vr::k_ulOverlayHandleInvalid;
+    {
+        char key[64];
+        std::snprintf(key, sizeof key, "trolli.tools.cams.%d", int(::getpid()));
+        if (ov->CreateOverlay(key, "Trolli Tools cameras", &cams) == vr::VROverlayError_None) {
+            ov->SetOverlayWidthInMeters(cams, kCardWidthM);
+            ov->SetOverlaySortOrder(cams, 9);
+            ov->SetOverlayAlpha(cams, kCardAlpha);          // the same card look (STYLE.md, Dec 19)
+        } else {
+            cams = vr::k_ulOverlayHandleInvalid;
+        }
+    }
     glt::Gl gl;
     const bool use_gl = !std::getenv("HANDREC_NO_GL") && gl.start();
-    glt::GLuint dash_tex[2] = {0, 0}, card_tex[2] = {0, 0};
-    int dash_k = 0, card_k = 0;
+    glt::GLuint dash_tex[2] = {0, 0}, card_tex[2] = {0, 0}, cams_tex[2] = {0, 0};
+    int dash_k = 0, card_k = 0, cams_k = 0;
     if (use_gl) {
-        for (int i = 0; i < 2; ++i) dash_tex[i] = gl.texture(), card_tex[i] = gl.texture();
+        for (int i = 0; i < 2; ++i) dash_tex[i] = gl.texture(), card_tex[i] = gl.texture(), cams_tex[i] = gl.texture();
     }
     // GL textures start at the bottom row; the app's pictures start at the top: flip with the texture bounds
     // (HANDREC_GL_FLIP=0 turns that off if a picture shows upside down).
@@ -575,6 +614,7 @@ int main(int argc, char** argv) {
         ov->SetOverlayFromFile(dash, path);
     };
     auto is_raw = [&](const std::string& p) { return use_gl && p.size() > 5 && p.compare(p.size() - 5, 5, ".rgba") == 0; };
+    long head_ticks = 0;
     GhostSender ghost_tx;   // after the overlays: its destructor runs first on any return, and hides the hands
     say("ready");
     if (use_gl) say("gl 1");
@@ -586,7 +626,9 @@ int main(int argc, char** argv) {
     std::string buf, line;
     bool card_wanted = false, card_new = false, recenter = false, dash_was = false, quit = false, awake_on = false;
     int activity_was = -1, card_report_was = -1, ticks = 0, front = 0, hide_old_in = -1;
-    std::string card_file;
+    std::string card_file, cams_file;
+    bool cams_new = false, card_at_ok = false;
+    float cams_off = 0.f, cams_side = 0.f, card_at[3][4] = {};
     float head_was[3] = {0.f, 0.f, 0.f}, look_was[3] = {0.f, 0.f, -1.f};
     bool have_head = false;
     handrec::CardPlacer placer;
@@ -633,11 +675,38 @@ int main(int argc, char** argv) {
                 if (c.arg != card_file) card_new = true;     // the same picture again: nothing to do
                 card_file = c.arg;
                 card_wanted = true;
+            } else if (c.verb == "cams" && !c.arg.empty() && cams != vr::k_ulOverlayHandleInvalid) {
+                // "cams <picture> <metres above the card's centre, - = below> [metres right of it, - = left]"
+                const size_t sp = c.arg.rfind(' ');
+                if (sp != std::string::npos) {
+                    cams_file = c.arg.substr(0, sp);
+                    cams_off = std::strtof(c.arg.c_str() + sp + 1, nullptr);
+                    cams_side = 0.f;
+                    const size_t sp0 = cams_file.rfind(' ');      // two numbers: up, then right (Dec 19: side views)
+                    if (sp0 != std::string::npos) {
+                        char* end = nullptr;
+                        const char* num = cams_file.c_str() + sp0 + 1;
+                        const float up = std::strtof(num, &end);
+                        if (end && end != num && *end == '\0') {
+                            cams_side = cams_off;
+                            cams_off = up;
+                            cams_file.resize(sp0);
+                        }
+                    }
+                    cams_new = true;
+                }
+            } else if (c.verb == "cams-hide" && cams != vr::k_ulOverlayHandleInvalid) {
+                cams_file.clear();
+                cams_new = false;
+                ov->HideOverlay(cams);
             } else if (c.verb == "card-hide" && have_card) {
                 card_wanted = card_new = false;
                 card_file.clear();
                 placer.placed = false;                       // the next card starts in front of the head again
                 for (auto h : cards) ov->HideOverlay(h);
+                if (cams != vr::k_ulOverlayHandleInvalid) ov->HideOverlay(cams);
+                cams_file.clear();
+                card_at_ok = false;
             } else if (c.verb == "keyboard" && !c.arg.empty()) {
                 // "keyboard <pN|room> [current name]": SteamVR's keyboard for a person's or room's name; answer
                 // "name <pN|room> <text>".
@@ -710,6 +779,9 @@ int main(int argc, char** argv) {
                         vr::HmdMatrix34_t t{};
                         std::memcpy(t.m, m, sizeof m);
                         for (auto h : cards) ov->SetOverlayTransformAbsolute(h, vr::TrackingUniverseStanding, &t);
+                        std::memcpy(card_at, m, sizeof m);
+                        card_at_ok = true;
+                        cams_new = cams_new || !cams_file.empty();        // moves with the card
                     }
                 }
                 if (placer.placed && card_new && is_raw(card_file)) {
@@ -735,7 +807,22 @@ int main(int argc, char** argv) {
                 if (placer.placed && !ov->IsOverlayVisible(cards[front]) && !card_file.empty())
                     ov->ShowOverlay(cards[front]);                  // e.g. back from the dashboard
                 if (hide_old_in >= 0 && hide_old_in-- == 0) ov->HideOverlay(cards[1 - front]);
+                if (cams != vr::k_ulOverlayHandleInvalid && cams_new && card_at_ok && placer.placed) {
+                    vr::HmdMatrix34_t t{};
+                    std::memcpy(t.m, card_at, sizeof card_at);
+                    for (int k = 0; k < 3; ++k)                                        // along the card's up and right
+                        t.m[k][3] += card_at[k][1] * cams_off + card_at[k][0] * cams_side;
+                    ov->SetOverlayTransformAbsolute(cams, vr::TrackingUniverseStanding, &t);
+                    const bool ok = is_raw(cams_file) ? gl_show(cams, cams_tex, cams_k, cams_file)
+                                                      : ov->SetOverlayFromFile(cams, cams_file.c_str()) == vr::VROverlayError_None;
+                    if (ok && !ov->IsOverlayVisible(cams)) ov->ShowOverlay(cams);
+                    cams_new = false;
+                }
             } else {
+                if (cams != vr::k_ulOverlayHandleInvalid && ov->IsOverlayVisible(cams)) {
+                    ov->HideOverlay(cams);
+                    if (!cams_file.empty()) cams_new = true;          // shown again with the card
+                }
                 for (auto h : cards)
                     if (ov->IsOverlayVisible(h)) ov->HideOverlay(h);
                 hide_old_in = -1;
@@ -811,6 +898,12 @@ int main(int argc, char** argv) {
             }
         }
         if (ghost_tx.on()) feed_head(ghost_tx);
+        if (++head_ticks % 10 == 0) {      // ~3 Hz: the app moves the camera window's dots with the head (Dec 19)
+            double hy, hp;
+            ghost::Vec3 hpos;
+            if (ghost_tx.head_rel(hy, hp, hpos))
+                say("head %.4f %.4f %.3f %.3f %.3f", hy, hp, hpos.x, hpos.y, hpos.z);
+        }
         if (!card_wanted) ++ticks;
         const int act = int(vr::VRSystem()->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd));
         if (act != activity_was) {
@@ -828,6 +921,10 @@ int main(int argc, char** argv) {
         for (auto h : cards) ov->HideOverlay(h);
         sleep_ms(100);
         for (auto h : cards) ov->DestroyOverlay(h);
+    }
+    if (cams != vr::k_ulOverlayHandleInvalid) {
+        ov->HideOverlay(cams);
+        ov->DestroyOverlay(cams);
     }
     if (cover != vr::k_ulOverlayHandleInvalid) {
         ov->HideOverlay(cover);

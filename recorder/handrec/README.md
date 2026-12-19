@@ -28,8 +28,10 @@ hand tracker is off while recording, so the cameras' picture against the no-hand
    dark with the headset's infrared light) and sitting or standing.
 4. **Before we start.** The consent text is shown and spoken; *I agree* stores the text and the time in every session's
    manifest.
-5. **Pick the groups.** Groups 1 to 5 are the short set (about 20 shots, 5 minutes); 6 to 8 hold the rest of the shot
-   sheet. Any subset is fine.
+5. **Pick the groups.** 18 small groups in three families: General, Focus and Hand shapes. *Quick session* picks
+   1 to 3 (palms, backs, crossing); *Still missing here* suggests what this person has not recorded in this room and
+   light. Every family always lists the same groups; one that can't run here is greyed out with the reason (sitting
+   only, standing only, test set rooms only). The installed list: `handrec.py groups`.
 6. **Recording**, hands-free. The tracker stops; a card in front of the head shows a picture of the pose, the
    instruction and the phase (get into position, 3-2-1, recording, kept). The voice says every instruction. A failed
    check is retaken once, then kept with its failed checks. A moved head gets a new no-hands shot first. Two shots in a
@@ -37,11 +39,11 @@ hand tracker is off while recording, so the cameras' picture against the no-hand
 7. **Saved.** Every finished group is already on disk. *Record more groups*, *Save and finish*, or *Delete my
    recording* (everything of this visit).
 
-Storage: *Storage and SD card* shows the free space (about 8 GB per person for groups 1 to 5) and moves finished
+Storage: *Storage and SD card* shows the free space and moves finished
 sessions to the SD card: copy, sha256 check of every file, then delete on the headset. It waits while the headset is
 worn (proximity sensor), so press *Move* and take the headset off.
 
-## Takes, pieces and the card (0.4.0)
+## Takes, pieces and the card (since 0.4.0)
 
 - A take's setup is said before its recording starts; the recording holds only short cues and the moves.
 - Each take is cut into pieces, one file each (for example palms near, then palms far). Between pieces the hands stay

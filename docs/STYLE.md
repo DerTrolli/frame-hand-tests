@@ -221,3 +221,19 @@ single-file installers; `TT_STYLE_VERSION` says which copy).
 - Game intro card (Dec 18): the "note" card without the view box (wide text): meta "Game mode", head "<Mode> mode", three
   short sentences, bar "Best to beat · N" or "First run · set a score". Group-done card adds "Group bonus: 20 points."
   and "N points in all."; its bar says "Group done · +20".
+
+## Dec 19 additions (camera window, live hand check; style audit)
+- The camera window is a card: BG, 36 px corners (transparent outside), 85% opaque, 1 m wide, 40 px margin. It stands
+  0.03 m above the card (hands over the head) or below it (hands below the view), or 1.03 m to the left or right of
+  the card's centre (hands out of view to that side).
+- Heading: card_small (28 px), one line: "Cameras above you. The top of each picture is up." (below your view / on
+  your left / on your right).
+- Each camera sits in a PANEL frame, radius 12. What the camera does not show (cut part, turned-away corners) is PANEL,
+  never black. Camera names above the frame in card_meta (28 px, DIM): "Left camera" / "Right camera", or in side
+  windows "Upper left camera", "Lower left camera" and so on.
+- Camera dots are small hand dots: 40 px, 3 px PANEL ring, letter L (TEXT on BLUE) or R (INK on ACCENT). In place: the
+  same 8 px GREEN ring as on the card. A dot past the picture's edge sits on the edge.
+- Finder boxes: a 3 px outline, GREEN when the hand counts for the check, FRAME when it does not. Never red.
+- A card dot outside the view box (lap, over the head) is dimmed one third towards PANEL; it still keeps its letter.
+- Take bar: 10 px high, radius 5, 12 px under the status bar.
+- Tab buttons use the card radius for buttons: 16 (outline 3 px LINE, inner 13 for "can't be picked now").

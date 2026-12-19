@@ -17,7 +17,7 @@ Output: ~/hand-shots/<time>_<light>/ with manifest.json (record_poses.py layout,
 one folder per shot, preview/<shot>.png (all cameras, quarter size) for a human check, status.json.
 Needs record_poses.py next to this file. Env as record_poses.py (FHT_CAMTAP_SOCK, FHT_NO_SYSTEMCTL, FHT_VOICE_DIR).
 """
-import argparse, csv, json, os, queue, re, shutil, signal, struct, sys, threading, time, zlib
+import argparse, csv, json, os, queue, re, shutil, signal, struct, subprocess, sys, threading, time, zlib
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -198,15 +198,16 @@ STOPPED_KEPT = "Okay, stopped. Your finished takes are kept."
 STOP_ASK = "I stopped this take. Your finished takes are kept. Say stop again to end, or yes to go on."
 # A short practice after the brief, nothing recorded (Alex's first run, Dec 16: unsure when to lift the hands, and
 # started with the arms stretched). (line, dots) with the dots as in step_targets.
+# Dots at y 0.72 = chest height (Trolli, Dec 18: "chest height" showed at eye height with y 0.5).
 PRACTICE = (("Let's practise once. Nothing is recorded.", {}),
             # palm, fingers, height and distance named (fresh-reader check, Dec 17: practice gave none of them)
             ("Right hand in, at chest height. Palm facing you, fingers up. Elbow bent, about a forearm away.",
-             {"right": [0.67, 0.5]}),
-            ("Left hand in, palm facing you. Same height, same distance.", {"left": [0.33, 0.5], "right": [0.67, 0.5]}),
+             {"right": [0.67, 0.72]}),
+            ("Left hand in, palm facing you. Same height, same distance.", {"left": [0.33, 0.72], "right": [0.67, 0.72]}),
             ("Now stretch your arms out in front, almost straight. Palms still facing you.",
-             {"left": [0.33, 0.5, 0.6], "right": [0.67, 0.5, 0.6]}),
+             {"left": [0.33, 0.72, 0.6], "right": [0.67, 0.72, 0.6]}),
             ("Elbows bent again, a forearm away. That is the normal distance.",
-             {"left": [0.33, 0.5], "right": [0.67, 0.5]}),
+             {"left": [0.33, 0.72], "right": [0.67, 0.72]}),
             ("Good. Hands behind your back. Now we record.", {}))
 # User (Dec 15 20:39-20:41): "relaxed" and "to the sides" were unclear (read as beside the head), and the loose-hand
 # takes were too long. Short, simple moves; "outside your view" only where the hands really leave it.
@@ -714,6 +715,50 @@ def standing_twins():
 SWEEPS += standing_twins()
 SWEEPS += LOOK_SHOTS
 SWEEPS += FREE_SHOTS
+
+# Fast movements (Trolli, Dec 19): the ghost hands loop a move at a steady pace (handrec/moves.py, panel "path") and
+# the person follows. Free play showed the finder losing fast hands, and fast moves were never recorded on purpose.
+# Each move: a slow loop to learn it (tempo 0.6), then full speed. The card shows no dots and the live hand check
+# skips these steps (moving targets).
+FASTER = "Faster now."
+MOVE_LEARN_S, MOVE_FAST_S = 4.0, 6.0
+
+
+def move_script(steps):
+    """Steps (line, move) -> the staged script and, per spoken line, [move, tempo] or None."""
+    script, moves = [("wait", 1.0), ("beep",)], []
+    for line, mv in steps:
+        script += [("say", line), ("wait", MOVE_LEARN_S), ("say", FASTER), ("wait", MOVE_FAST_S)]
+        moves += [[mv, 0.6], [mv, 1.0]]
+    script += [("say", "Hands down. Rest your arms for a moment."), ("wait", 1.0)]
+    return script, moves + [None]
+
+
+MOVE_TAKES = [  # (id, title, hands, said before the clip, steps); the moves are the ghost thread's (moves.py)
+    ("fast_waves_up", "Waves up high", {"left": "away", "right": "away"}, "Fast moves. Follow the ghost hands.",
+     [("Right hand up above your head. Wave, follow the ghost.", "wave_up_right"),
+      ("Now your left hand.", "wave_up_left"),
+      ("Both hands.", "wave_up_both")]),
+    ("fast_waves_low", "Waves lower", {"left": "away", "right": "away"}, "More fast moves. Follow the ghost hands.",
+     [("Both hands at chest height. Wave.", "wave_chest_both"),
+      ("Lower. Keep waving.", "wave_low_both")]),
+    ("fast_shapes", "Shake, circles, punch", {"left": "sideways", "right": "sideways"},
+     "More fast moves. Follow the ghost hands.",
+     [("Make fists. Shake them up and down.", "shake_both"),
+      ("Open hands. Draw circles.", "circles_both"),
+      ("Fists. Punch forward, take turns.", "punch_both")]),
+    ("wall_circles", "Circles on a wall", {"left": "away", "right": "away"},
+     "Face a wall, about an arm away. Touch it with your fingertips, elbows slightly bent.",
+     [("Point with your right index finger. Draw a circle on the wall.", "wall_circle_right"),
+      ("Now your left index finger.", "wall_circle_left")]),
+    ("wall_shapes", "Shapes on a wall", {"left": "away", "right": "away"},
+     "Face the wall again. Fingertips on it, elbows slightly bent.",
+     [("Both hands. Draw squares.", "wall_square_both"),
+      ("Draw figure eights.", "wall_eight_both")]),
+]
+for _id, _title, _hands, _intro, _steps in MOVE_TAKES:
+    _sc, _mv = move_script(_steps)
+    SWEEPS.append((_id, _title, 0, _hands, None, _intro, _sc, {"motion": "sweep_fast_moves", "moves": _mv}))
 SWEEP_MIN_SEEN = 0.30   # a sweep passes "hand seen" when one slam camera sees a hand in 30% of its sampled frames
 
 
@@ -783,12 +828,14 @@ GROUPS = [       # small focused groups, 1-3 min each, picked by family (Trolli,
     ("14", "Using hands", ("both_sweep_use",)),
     ("15", "No hands", tuple(x[0] for x in LOOK_SHOTS)),       # general family, shown after group 4 (Trolli's list, Dec 17)
     ("16", "Free play", tuple(x[0] for x in FREE_SHOTS)),      # benchmark rooms only (TEST_ONLY_GROUPS)
+    ("17", "Fast moves", ("fast_waves_up", "fast_waves_low", "fast_shapes")),         # ghost hands loop the moves (Trolli, Dec 19)
+    ("18", "Draw on a wall", ("wall_circles", "wall_shapes")),                     # standing, facing a wall
 ]
 TEST_ONLY_GROUPS = ("16",)      # free play: only for the frozen test set (test-only rooms), never training data
 BENCH_TAG = "bench"             # session name part / room slug prefix the trainer refuses (benchmark contract, Dec 18)
 BENCHMARK_VERSION = "v1"
 FAMILIES = (("general", "General"), ("focus", "Focus"), ("shapes", "Hand shapes"))   # menu headings, in this order
-GROUP_FAMILY = {**{g: "general" for g in ("1", "2", "3", "4", "15", "16")}, **{g: "focus" for g in ("5", "6", "7", "8", "9", "10", "11")},
+GROUP_FAMILY = {**{g: "general" for g in ("1", "2", "3", "4", "15", "16")}, **{g: "focus" for g in ("5", "6", "7", "8", "9", "10", "11", "17", "18")},
                 **{g: "shapes" for g in ("12", "13", "14")}}
 SHORT_SET = ("1", "2", "3")     # the quick session: palms, backs, crossing (with the lap taps when sitting)
 GUEST_ROLES = ("slam_left", "slam_right")   # the two lower cameras; the upper ones see the room and people
@@ -837,6 +884,8 @@ def build_shots():
         if prev and not script_texts(script):
             start = None
         tg = step_targets(script, first or next(iter(hands)), len(hands) == 1, start) if script else None
+        if script and "moves" in ex:        # fast moves: the ghost carries the step, the card shows no dots
+            tg = [{} for _ in script_texts(script)]
         if start:
             ex_start = {k: list(v) for k, v in start.items()}
         shots.append(dict(id=key, title=title, seconds=sec, hands=hands, text=text, side_check=False, extra=ex,
@@ -1220,6 +1269,8 @@ class Session:
         """Our own voice; a voice-command listener ignores words meanwhile (its "Say yes" must not count)."""
         lis = getattr(self, "listener", None)
         guard = spoken_commands(text)      # "Say stop or pause any time.": only those words wait (Dec 17)
+        if lang.current() != "en":         # Trolli, Dec 19: the German voice set off "stopp" by itself every time
+            guard = tuple(sorted(set(guard) | {"stop", "pause"}))   # (limited Vosk-de grammar); "weiter" still works
         if lis:
             lis.speaking(True, guard=guard)
         try:
@@ -1260,7 +1311,8 @@ class Session:
                   text=text, step=getattr(self, "step", None),
                   part=s and s.get("extra", {}).get("part"), parts=s and s.get("extra", {}).get("parts"),
                   piece=bool(s and continues(s)), says=len(script_texts(s.get("script") or [])) if s else 0,
-                  more=bool(s and more_follow(s)), targets=self.targets_now(s), rest=getattr(self, "resting", False))
+                  more=bool(s and more_follow(s)), targets=self.targets_now(s), rest=getattr(self, "resting", False),
+                  **self.move_now(s))
         if self.phase == "practice":    # the card draws the practice's dots; both hands named, so a missing one is
             st.update(shot="practice", title="Practice", instruction=text,      # "behind your back"
                       hands={"left": "practice", "right": "practice"}, targets=getattr(self, "practice_targets", None),
@@ -1275,15 +1327,17 @@ class Session:
     LIVE_PHASES = ("practice", "asking", "ready", "waiting", "countdown", "recording")
 
     def live_update(self, st):
-        """The live hand check (findcheck.py, Trolli Dec 18): the lower cameras while dots are shown, the upper ones'
-        small pictures while a dot is above the view. Info only; it never changes what is recorded."""
+        """The live hand check (findcheck.py, Trolli Dec 18): the lower cameras through the finder while dots are
+        shown, and small pictures of all four cameras for the app's camera window. Since Dec 19 the app picks the
+        cameras from where the head looks now (the dots follow the head; left and right too), so every camera's
+        picture is kept fresh (a cheap every-k-th-pixel copy, 3 a second). Info only; it never changes what is
+        recorded."""
         live = getattr(self, "live", None)
         if live is None:
             return
         tg = st.get("targets") or {}
         on = st.get("phase") in self.LIVE_PHASES and bool(tg) and not getattr(self, "resting", False)
-        above = on and any(len(t) > 1 and t[1] < 0.0 for t in tg.values())
-        live.set(check=on, inset=list(live.upper) if above else ())
+        live.set(check=on, inset=(list(live.upper) + list(live.lower)) if on else ())
 
     def practice(self, pause_s=2.5):
         """The practice after the brief: voice + card dots, nothing recorded; "stop" ends it at once."""
@@ -1306,6 +1360,13 @@ class Session:
             return not self.abort
         finally:
             self.practice_targets = None
+
+    def move_now(self, s):
+        """The fast move the current cue plays: dict(move, move_tempo) for the ghost hands (moves.py), else {}."""
+        mv = (s or {}).get("extra", {}).get("moves") if s else None
+        if not mv or self.cue is None or self.cue >= len(mv) or not mv[self.cue] or self.phase == "practice":
+            return {}
+        return dict(move=mv[self.cue][0], move_tempo=mv[self.cue][1])
 
     def targets_now(self, s):
         """Where the card's dots are: the current cue's, the last one while saving, the hands' place before a later
@@ -1901,10 +1962,18 @@ SWAP_FIRST = {"both_cross_right_first": "both_cross_left_first", "both_cross_lef
 
 
 # Which posture each group is for (Trolli, Dec 16): the lap group needs a chair, arms hanging need standing.
-GROUP_POSTURE = {"4": "standing", "5": "sitting", "6": "sitting"}
+GROUP_POSTURE = {"4": "standing", "5": "sitting", "6": "sitting", "18": "standing"}
 # Standing, palms are the standing twin and crossing runs without the lap taps (research thread, Dec 16); every take
 # with a lap stop becomes its "_st" twin (in front of the hips) in group_takes.
 STANDING_TAKES = {"1": ("stand_palms", "both_overhead"), "3": ("both_cross_right_first",)}
+
+
+def group_note(key):
+    """Why a group may not run everywhere ("" = runs in any posture and room). Menu and `handrec.py groups`."""
+    k = str(key)
+    if k in TEST_ONLY_GROUPS:
+        return "Test set rooms only"
+    return {"sitting": "Sitting only", "standing": "Standing only"}.get(GROUP_POSTURE.get(k), "")
 
 
 def group_available(key, posture=None):
@@ -1936,6 +2005,135 @@ def guest_nodes(roles):
     """The lower (slam) cameras' nodes, by the tracker's role names, else the Frame's known nodes."""
     nodes = sorted((n for n, r in roles.items() if r in GUEST_ROLES), key=int)
     return nodes if len(nodes) == 2 else list(GUEST_NODES)
+
+
+IR_JOURNAL_ID = "XRService"      # it switches the IR light and says so: "[IREmitters] IR Emitters Turned On|Off"
+IR_LOOKBACK_S = 12 * 3600         # how far back to look for the state the light was in when the run started
+
+
+def boot_id():
+    try:
+        return open("/proc/sys/kernel/random/boot_id").read().strip().replace("-", "")
+    except OSError:
+        return ""
+
+
+def ir_journal(since_s, until_s, run=None):
+    """XRService's IR light lines between two wall-clock times: [(realtime_us, monotonic_us or None, state)], state
+    "on" | "off" | "mode <X>"; None when the journal can't be read. monotonic_us is None for lines of an earlier boot.
+    The LED's sysfs brightness does NOT show this (Dec 19: 1279 in every take, also all through 14:45-14:59 when
+    XRService had the light off), so the journal is the only record."""
+    run = run or subprocess.run
+    base = ["journalctl", "--user", "--no-pager", "-o", "json", f"SYSLOG_IDENTIFIER={IR_JOURNAL_ID}",
+            "--since", f"@{int(since_s)}", "--until", f"@{int(until_s) + 1}"]
+    p = None
+    for args in (base + ["--grep", "IREmitters"], base):      # --grep needs journalctl built with pcre2
+        try:
+            p = run(args, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        err = (p.stderr or "").lower()
+        if p.returncode == 0 or (not p.stdout.strip() and ("no entries" in err or not err.strip())):
+            break
+        if "grep" not in err and "pcre" not in err:
+            return None
+    else:
+        return None
+    return ir_parse(p.stdout, boot_id())
+
+
+def ir_parse(text, boot=None):
+    """journalctl -o json lines -> [(realtime_us, monotonic_us or None, state)] for XRService's IR light lines.
+    monotonic_us only for lines of boot `boot` (None: every line keeps it; the backfill trusts its own export)."""
+    out = []
+    for line in text.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        m = e.get("MESSAGE") if isinstance(e, dict) else None
+        if not isinstance(m, str) or "IREmitters" not in m:
+            continue
+        low = m.lower()
+        if "turned on" in low:
+            st = "on"
+        elif "turned off" in low:
+            st = "off"
+        elif "mode changed to" in low:
+            st = "mode " + m.rsplit(" ", 1)[-1].strip()
+        else:
+            continue
+        try:
+            rt = int(e.get("__REALTIME_TIMESTAMP"))
+            mono = int(e.get("__MONOTONIC_TIMESTAMP")) if boot is None or e.get("_BOOT_ID", boot) == boot else None
+        except (TypeError, ValueError):
+            continue
+        out.append((rt, mono, st))
+    return out
+
+
+def ir_spans(events, t0_ns, t1_ns):
+    """How long the IR light was on and off between two CLOCK_MONOTONIC times (a take's start/end_timestamp_ns):
+    dict(at_start, on_s, off_s, changes) or None when the journal says nothing about the light's state before t1."""
+    state, t, on, off, changes, at_start = None, t0_ns, 0, 0, 0, None
+    for _rt, mono, st in sorted(e for e in events if e[1] is not None):
+        if st not in ("on", "off"):
+            continue
+        tn = mono * 1000
+        if tn <= t0_ns:
+            state = at_start = st
+            continue
+        if tn >= t1_ns:
+            break
+        if state == "on":
+            on += tn - t
+        elif state == "off":
+            off += tn - t
+        changes += state is not None and state != st
+        state, t = st, tn
+    if state is None:
+        return None
+    if state == "on":
+        on += t1_ns - t
+    else:
+        off += t1_ns - t
+    return dict(at_start=at_start, on_s=round(on / 1e9, 1), off_s=round(off / 1e9, 1), changes=changes)
+
+
+class IrLog:
+    """The headset's infrared light over the whole run (Trolli, Dec 19: in dim window light it switches on and off by
+    itself, and hand tracking dies while it is off). XRService switches it and logs each switch in the journal; at the
+    end of the run one journalctl call reads those lines (no polling while recording) and writes ir.csv in the session
+    folder: CLOCK_MONOTONIC ns (the clock of frames.csv's timestamp_ns; empty for an earlier boot), wall clock in us,
+    state. Every take in the manifest gets ir_light = dict(at_start, on_s, off_s, changes)."""
+
+    def __init__(self, sdir, journal=None, clock=None):
+        self.sdir = sdir
+        self.path = os.path.join(sdir, "ir.csv")
+        self.journal = journal or ir_journal
+        self.t0 = (clock or time.time)()
+        self.events = None
+
+    def start(self):
+        return self
+
+    def close(self, manifest=None, now=None):
+        self.events = self.journal(self.t0 - IR_LOOKBACK_S, now or time.time())
+        if not self.events:
+            return None
+        with open(self.path, "w") as f:
+            f.write("monotonic_ns,realtime_us,ir_light\n" + "".join(
+                f"{'' if m is None else m * 1000},{rt},{st}\n" for rt, m, st in self.events))
+        n = 0
+        for key in ("poses", "rejected"):
+            for p in (manifest or {}).get(key) or ():
+                t0, t1 = p.get("start_timestamp_ns"), p.get("end_timestamp_ns")
+                if t0 and t1:
+                    sp = ir_spans(self.events, int(t0), int(t1))
+                    if sp:
+                        p["ir_light"] = sp
+                        n += 1
+        return n
 
 
 def start_live_check(sdir, recv, roles):
@@ -2154,6 +2352,7 @@ def run(args):
         sess.lower_nodes = [int(n) for n in guest_nodes(roles)] if args.guest else None
         sess.min_fps = {"lit15": 12, "lit30": 24}.get(frames, 20)
         sess.start_mode, sess.ready_timeout, sess.watch = args.start, args.ready_timeout, nodes
+        sess.ir_log = IrLog(sdir).start()
         if args.live_check:
             sess.live = start_live_check(sdir, recv, roles)
         if args.start == "voice":
@@ -2243,6 +2442,11 @@ def run(args):
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         if sess is not None and getattr(sess, "listener", None):
             sess.listener.stop()                 # the microphone program ends with the run
+        if sess is not None and getattr(sess, "ir_log", None):
+            try:
+                sess.ir_log.close(sess.manifest)    # before the manifest below is written: adds ir_light per take
+            except OSError as e:
+                print(f"warning: ir.csv: {e}", file=sys.stderr)
         if sess is not None and getattr(sess, "live", None):
             sess.live.close()                    # before the cameras close: it reads their buffers
             sess.live = None

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """The hand recording app: pictures, the guest-mode frame filter, the menu flow, and whole recordings against the fake
 camera feed (no SteamVR: the panel is faked, clicks go to the same handler the dashboard's clicks go to)."""
+import contextlib
+import io
 import json, os, re, shutil, struct, subprocess, sys, tempfile, threading, time, unittest, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -216,6 +218,31 @@ class Flow(unittest.TestCase):
         click_id(a, "set:intro:on")
         self.assertIn("--brief", a.recorder_cmd("1", "/x", "/c"))
 
+    def test_ghost_hands_row_switches_ghost_and_check(self):
+        """Trolli, Dec 19: the ghost hands and the hand check could only be switched over SSH. Settings row "Ghost
+        hands": Off / On / Check (both); the guide comes and goes without an app restart."""
+        a = self.app
+        a.go("settings")
+        orig = handrec.ghost.viewer_ok
+        handrec.ghost.viewer_ok = lambda: True
+        try:
+            click_id(a, "set:guide:check")
+            s = handrec.Settings(self.settings.path)
+            self.assertEqual((s["ghost"], s["check"]), (True, True))
+            self.assertIsNotNone(a.ghost)
+            self.assertIn("--live-check", a.recorder_cmd("1", "/x", "/c"))
+            click_id(a, "set:guide:on")
+            s = handrec.Settings(self.settings.path)
+            self.assertEqual((s["ghost"], s["check"]), (True, False))
+            self.assertIsNotNone(a.ghost)
+            self.assertNotIn("--live-check", a.recorder_cmd("1", "/x", "/c"))
+            click_id(a, "set:guide:off")
+            s = handrec.Settings(self.settings.path)
+            self.assertEqual((s["ghost"], s["check"]), (False, False))
+            self.assertIsNone(a.ghost)
+        finally:
+            handrec.ghost.viewer_ok = orig
+
     def test_group_screen_offers_what_is_still_missing_here(self):
         """Trolli, Dec 18: pick who, where and which light; the app picks the groups still missing for that."""
         os.environ["HANDREC_PRIVATE"] = os.path.join(self.td, "private")       # no PC list: the headset's own runs
@@ -392,6 +419,33 @@ class Flow(unittest.TestCase):
         self.assertFalse(a.is_test())
         self.assertNotIn("16", a.selected)
         self.assertNotIn("--purpose", a.recorder_cmd("1", "/x", "/c"))
+
+    def test_same_groups_everywhere(self):
+        """Trolli, Dec 19: the same groups and families in every build and setting. A group that can't run here is
+        greyed out with its reason (Free play outside a test set room), never hidden; `groups` prints the list."""
+        a = self.app
+        a.go("home")
+        click_id(a, "start")
+        click_id(a, "person:p4")
+        click_id(a, "sun:no")
+        click_id(a, "lamps:yes")
+        click_id(a, "use:train")
+        self.assertFalse(a.is_test())
+        a.go("groups")
+        click_id(a, "fam:general")
+        tiles = {b.id: b for b in a.buttons if b.id.startswith("group:")}
+        self.assertEqual(sorted(tiles, key=lambda x: int(x[6:])),
+                         ["group:1", "group:2", "group:3", "group:4", "group:15", "group:16"])
+        click_id(a, "group:16")
+        self.assertNotIn("16", a.selected)
+        self.assertIn("test set room", a.group_note)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            handrec.main(["groups"])
+        text = out.getvalue()
+        for line in ("General:", "16. Free play  (Test set rooms only)", "4. Arms hang, up  (Standing only)",
+                     "Focus:", "5. Hands in lap  (Sitting only)", "Hand shapes:", "14. Using hands"):
+            self.assertIn(line, text)
 
     def test_free_play_in_a_test_room_end_to_end(self):
         a = self.app
@@ -650,7 +704,7 @@ class Focus(unittest.TestCase):
             app.screen = "groups"
             app.draw_screen()
             b = {x.id: x for x in app.buttons}
-            self.assertEqual(b["fam:focus"].sub, "7 groups · none picked")       # families first (Trolli, Dec 16 18:10 CET)
+            self.assertEqual(b["fam:focus"].sub, "9 groups · none picked")       # families first (Trolli, Dec 16 18:10 CET)
             app.act("fam:focus")
             app.draw_screen()
             b = {x.id: x for x in app.buttons}
@@ -974,6 +1028,26 @@ class MovingPose(unittest.TestCase):
             app.gl = False          # file pictures: one still picture (each change reloads the card: flicker)
             pics = {bytes(app.draw_card(st, None, now=t * handrec.App.FRAME_S).px) for t in range(3)}
             self.assertEqual(len(pics), 1)
+
+
+class KeepAwakeCommand(unittest.TestCase):
+    """handrec.py keepawake --raise N / --restore hand the panel helper the right flag (finder installs, Dec 18)."""
+
+    def test_raise_and_restore(self):
+        with tempfile.TemporaryDirectory() as td:
+            exe, out = os.path.join(td, "panel"), os.path.join(td, "args")
+            with open(exe, "w") as f:
+                f.write(f"#!/bin/sh\necho \"$@\" >> {out}\n")
+            os.chmod(exe, 0o755)
+            env = dict(os.environ, HANDREC_PANEL=exe)
+            for argv in (["--raise", "900"], ["--restore"]):
+                r = subprocess.run([sys.executable, os.path.join(HERE, "handrec.py"), "keepawake", *argv], env=env,
+                                   capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(open(out).read().split("\n")[:2], ["--keep-awake 900", "--restore-awake"])
+            r = subprocess.run([sys.executable, os.path.join(HERE, "handrec.py"), "keepawake"], env=env,
+                               capture_output=True, text=True, timeout=60)
+            self.assertNotEqual(r.returncode, 0)            # one of the two is required
 
 if __name__ == "__main__":
     unittest.main()
@@ -1407,7 +1481,10 @@ class Kit(unittest.TestCase):
         """A module the app imports but package.sh leaves out crashes the tab on a clean kit (review.py, Dec 16)."""
         import ast
         pkg = open(os.path.join(HERE, "package.sh")).read()
-        for name in ("handrec.py", "review.py", "compress.py", "canvas.py", "texts.py", "theme.py", "trollimode.py"):
+        # every packed module, also lazy imports inside functions (Dec 19: ghost.py's "import anatomy" was missed)
+        names = sorted(set(re.findall(r'"\$here"/(\w+\.py)', pkg)) - {"make_assets.py"})
+        self.assertIn("ghost.py", names)
+        for name in names:
             tree = ast.parse(open(os.path.join(HERE, name)).read())
             mods = {n.name.split(".")[0] for x in ast.walk(tree) if isinstance(x, ast.Import) for n in x.names}
             mods |= {x.module.split(".")[0] for x in ast.walk(tree) if isinstance(x, ast.ImportFrom) and x.module}

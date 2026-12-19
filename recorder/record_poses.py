@@ -301,6 +301,8 @@ class Receiver(threading.Thread):
 
     def _on_frame(self, m):
         node, index, seq, ts = m[2], m[3], m[4], m[6]
+        extra = (m[5],) + tuple(m[7:11])    # the camtap FrameMsg fields we don't use yet, saved for the IR-light
+        # question (Trolli, Dec 19: the headset's IR lights switch on and off by themselves in dim window light)
         self.last_frame_t = time.monotonic()      # camera-loss check (record_shots Session.cams_problem)
         r3 = self.recent.setdefault(node, [])
         r3.append(index)
@@ -345,7 +347,7 @@ class Receiver(threading.Thread):
             off = rec_now["off"][node]
             f.write(img)
             rec_now["off"][node] = off + len(img)
-            rec_now["rows"].append((node, seq, ts, w, h, off))
+            rec_now["rows"].append((node, seq, ts, w, h, off) + extra)
             c = rec_now["counts"]
             c[node] = c.get(node, 0) + 1
             tr = rec_now["ts"]
@@ -426,7 +428,7 @@ class Receiver(threading.Thread):
             f.close()
         with open(os.path.join(r["dir"], "frames.csv"), "w", newline="") as f:
             wr = csv.writer(f)
-            wr.writerow(["node", "seq", "timestamp_ns", "width", "height", "file_offset"])
+            wr.writerow(["node", "seq", "timestamp_ns", "width", "height", "file_offset", "f5", "f7", "f8", "f9", "f10"])
             wr.writerows(r["rows"])
         return dict(counts={str(k): v for k, v in sorted(r["counts"].items())},
                     start_ts_ns=r["ts"][0], end_ts_ns=r["ts"][1], dropped=dict(sorted(r.get("dropped", {}).items())))
