@@ -18,9 +18,10 @@ One folder and one prefix for our tools (decided 2026-12-19, [DECISIONS](DECISIO
 |---|---|---|---|---|
 | Settings folder | `~/.config/trolli-tools/` | `TT_CONFIG` | `TROLLI_CONFIG`, `GAZEPINCH_CONFIG` (Gaze select only) | all tools |
 | Input mode | `mode` | `TT_MODE_FILE` (the `/dev/shm` file) | `TROLLI_MODE_FILE` | Trolli Tools menu, `trollimode.py` |
-| Hand recorder | `handrec.json` | `HANDREC_CONFIG` (to move to `TT_`) | none | recorder |
-| Game modes | `handrec-games.json` | `HANDREC_GAMES` (to move to `TT_`) | none | recorder |
-| Eye calibration (Gaze select) | `gaze-calibration.json` | `TT_CONFIG` | `calibration.json` in the same folder; `~/.config/gazepinch/calibration.json` | `gazecal.py`, `gazed.py` |
+| Hand Recording | `handrec.json` | `TT_HANDREC_CONFIG` (the file) | `HANDREC_CONFIG` | recording app |
+| Game modes | `handrec-games.json` | `TT_HANDREC_GAMES` (the file) | `HANDREC_GAMES` | recording app |
+| Recording outbox | `~/.local/state/trolli-tools/handrec/outbox` | `TT_HANDREC_OUTBOX` | `HANDREC_OUTBOX`; `~/.local/state/handrec/outbox` (renamed once) | recording app |
+| Gaze select calibration | `gaze-calibration.json` | `TT_CONFIG` | `calibration.json` in the same folder; `~/.config/gazepinch/calibration.json` | `gazecal.py`, `gazed.py` |
 | Gaze lessons | `gaze-lessons.jsonl` | `TT_CONFIG` | `lessons.jsonl`; `~/.config/gazepinch/lessons.jsonl` (copied over once at the first start) | `gazed.py` |
 | Touch config | `touch.conf` | `TT_CONFIG` | `~/.config/fht-touch/touchd.conf` | `touchd` |
 | Eye tracking data file | `/dev/shm/eye-server.mmap` | `TT_EYE_FILE` | `GAZEPINCH_EYE_FILE` | Babble (read only) |
@@ -33,5 +34,5 @@ projects and stay where they are.
 
 ## Still to move
 
-The recorder still uses `HANDREC_CONFIG`, `HANDREC_GAMES`, `TROLLI_MODE_FILE` and `TROLLI_CONFIG` in its own code, the outbox
-in `~/.local/state/handrec`, and the old `~/gazepinch` style folders in the home folder. They work as before.
+The recording app moves with its next update (app branch of PR 28, Dec 19). Left as they are: the old `~/gazepinch`
+style work folders in the home folder; they hold no settings.
