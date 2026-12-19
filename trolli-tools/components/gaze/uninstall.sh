@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stops and removes Gaze select and its services; gaze_aim goes back to off.
-# Your calibration and lessons in ~/.config/gazepinch stay.
+# Your calibration and lessons in ~/.config/trolli-tools (and the old ~/.config/gazepinch) stay.
 set -uo pipefail
 TT_TAG="gaze"
 # shellcheck source=lib/style.sh
@@ -13,4 +13,4 @@ bash "$(dirname "$0")/stop.sh" >/dev/null
 rm -f "$HOME/.config/systemd/user/gazed.service" "$HOME/.config/systemd/user/gazehit.service"
 "$S" --user daemon-reload >/dev/null 2>&1 || true
 rm -rf "$HOME/.local/share/trolli-tools/gaze"
-tt_ok "Gaze select removed. Your eye calibration is kept in ~/.config/gazepinch."
+tt_ok "Gaze select removed. Your eye calibration is kept in ~/.config/trolli-tools."

@@ -10,7 +10,7 @@ TAB="$HOME/.local/share/trolli-tools/gaze/tab/trolli-tools"
 NEWTAB="$HOME/.local/share/trolli-tools/handrec/trolli-tab"
 # The Trolli Tools tab has `mode MODE`; Gaze select's older tab has `--set MODE`.
 set_mode() { if [ -x "$NEWTAB" ]; then "$NEWTAB" mode "$1"; else "$TAB" --set "$1"; fi; }
-MODEF="${TROLLI_CONFIG:-$HOME/.config/trolli-tools}/mode"
+MODEF="${TT_CONFIG:-${TROLLI_CONFIG:-$HOME/.config/trolli-tools}}/mode"
 prev="$(head -n1 "$MODEF" 2>/dev/null || true)"
 case "$prev" in hand|gaze|touch|gaze+touch) ;; *) prev=hand ;; esac
 case "$prev" in gaze|gaze+touch) new=gaze+touch ;; *) new="touch" ;; esac

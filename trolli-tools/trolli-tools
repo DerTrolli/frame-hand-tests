@@ -384,7 +384,7 @@ do_stop() {
 TAB="$HOME/.local/share/trolli-tools/gaze/tab/trolli-tools"
 NEWTAB="$HOME/.local/share/trolli-tools/handrec/trolli-tab"
 do_mode() {
-  local f="${TROLLI_CONFIG:-$HOME/.config/trolli-tools}/mode"
+  local f="${TT_CONFIG:-${TROLLI_CONFIG:-$HOME/.config/trolli-tools}}/mode"
   if [ $# -eq 0 ]; then
     if [ -s "$f" ]; then say "mode: $(head -n1 "$f")"; else say "mode: hand (never switched)"; fi
     return 0

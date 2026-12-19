@@ -36,8 +36,8 @@ setup() {
   for d in "umeframe original" "umeframe 1.2"; do printf '%s  fake %s (original)\n' "$(printf '%s\n' "$d" | sha256sum | cut -d' ' -f1)" "$d" >>"$KD"; done
   for d in "gaze beta build" "touch beta1" "touch beta2"; do printf '%s  fake %s (our build)\n' "$(printf '%s\n' "$d" | sha256sum | cut -d' ' -f1)" "$d" >>"$KD"; done
   # Gaze select's eye tracking data and calibration are present unless a test removes them.
-  export GAZEPINCH_EYE_FILE="$T/eye-server.mmap" GAZEPINCH_CONFIG="$T/gcfg"
-  mkdir -p "$GAZEPINCH_CONFIG"; : >"$GAZEPINCH_EYE_FILE"; echo '{}' >"$GAZEPINCH_CONFIG/calibration.json"
+  export TT_EYE_FILE="$T/eye-server.mmap" TT_CONFIG="$HOME/.config/trolli-tools"
+  mkdir -p "$TT_CONFIG"; : >"$TT_EYE_FILE"; echo '{}' >"$TT_CONFIG/gaze-calibration.json"
   mkdir -p "$T/p/hd" "$T/p/touch"
   echo "combined driver v1" >"$T/p/hd/driver_fht.so"
   cp "$T/p/hd/driver_fht.so" "$T/p/touch/"
@@ -504,15 +504,15 @@ teardown
 
 # 11. gaze preflight: eye tracking data and calibration
 setup
-rm -f "$GAZEPINCH_EYE_FILE" "$GAZEPINCH_CONFIG/calibration.json"
+rm -f "$TT_EYE_FILE" "$TT_CONFIG/gaze-calibration.json"
 tt install gaze
-check "gaze install without eye data: succeeds (files only) and says what is missing" '[ "$RC" = 0 ] && [ -x "$HOME/.local/share/trolli-tools/gaze/tab/trolli-tools" ] && echo "$OUT" | grep -q "Eye tracking data ($GAZEPINCH_EYE_FILE) is missing" && echo "$OUT" | grep -q "Eye calibration ($GAZEPINCH_CONFIG/calibration.json) is missing" && echo "$OUT" | grep -q "gazecal.py"'
+check "gaze install without eye data: succeeds (files only) and says what is missing" '[ "$RC" = 0 ] && [ -x "$HOME/.local/share/trolli-tools/gaze/tab/trolli-tools" ] && echo "$OUT" | grep -q "Eye tracking data ($TT_EYE_FILE) is missing" && echo "$OUT" | grep -q "Eye calibration ($TT_CONFIG/gaze-calibration.json) is missing" && echo "$OUT" | grep -q "gazecal.py"'
 tt try gaze 5
 check "try gaze refuses with the same explanation, starts nothing" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "Eye tracking data" && echo "$OUT" | grep -q "Eye calibration" && [ ! -s "$FAKE_NET/systemd-run.log" ] && ! grep -qs gaze_aim "$HOME/.config/frame-hand-tracking/driver.txt"'
-: >"$GAZEPINCH_EYE_FILE"
+: >"$TT_EYE_FILE"
 tt try gaze 5
 check "try gaze: only the calibration missing is named" '[ "$RC" != 0 ] && ! echo "$OUT" | grep -q "Eye tracking data" && echo "$OUT" | grep -q "Eye calibration"'
-echo '{}' >"$GAZEPINCH_CONFIG/calibration.json"
+echo '{}' >"$TT_CONFIG/gaze-calibration.json"
 tt try gaze 5
 check "try gaze: starts when both are there" '[ "$RC" = 0 ] && grep -q RuntimeMaxSec "$FAKE_NET/systemd-run.log"'
 rm -rf "$HOME/.local/share/trolli-tools/gaze"
@@ -523,6 +523,29 @@ mkdir -p "$HOME/gazepinch"; echo "# old" >"$HOME/gazepinch/gazed.py"
 rm -rf "$HOME/.local/share/trolli-tools/gaze"
 tt install gaze
 check "migration notes appear when ~/gazepinch exists" 'echo "$OUT" | grep -q "old beta files in ~/gazepinch"'
+teardown
+
+# 11b. settings: new variable, old variable, old file (docs/SETTINGS.md)
+setup
+rm -f "$TT_CONFIG/gaze-calibration.json"
+S="$(mktemp -d)"
+cf() { env -u TT_CONFIG -u TROLLI_CONFIG -u GAZEPINCH_CONFIG "$@" bash -c '. "$1/components/gaze/check.sh"; gaze_calib_file' _ "$REPO"; }
+check "calibration: nothing there gives the new default path to save to" '[ "$(cf)" = "$HOME/.config/trolli-tools/gaze-calibration.json" ]'
+mkdir -p "$HOME/.config/gazepinch"; echo '{}' >"$HOME/.config/gazepinch/calibration.json"
+check "calibration: the old file in ~/.config/gazepinch is still read" '[ "$(cf)" = "$HOME/.config/gazepinch/calibration.json" ]'
+mkdir -p "$S/old" "$S/new"; echo '{}' >"$S/old/calibration.json"
+check "calibration: the old variable GAZEPINCH_CONFIG with the old file name is read" '[ "$(cf GAZEPINCH_CONFIG="$S/old")" = "$S/old/calibration.json" ]'
+check "calibration: the old variable beats the old default folder" '[ "$(cf GAZEPINCH_CONFIG="$S/new")" = "$S/new/gaze-calibration.json" ]'
+echo '{}' >"$S/new/gaze-calibration.json"; echo '{}' >"$S/new/calibration.json"
+check "calibration: the new file name wins over the old one in the same folder" '[ "$(cf TT_CONFIG="$S/new")" = "$S/new/gaze-calibration.json" ]'
+check "calibration: TT_CONFIG wins over TROLLI_CONFIG and GAZEPINCH_CONFIG" '[ "$(cf TT_CONFIG="$S/new" TROLLI_CONFIG="$S/old" GAZEPINCH_CONFIG="$S/old")" = "$S/new/gaze-calibration.json" ]'
+check "calibration: the old files are never removed" '[ -e "$HOME/.config/gazepinch/calibration.json" ] && [ -e "$S/old/calibration.json" ]'
+ef() { env -u TT_EYE_FILE -u GAZEPINCH_EYE_FILE "$@" bash -c '. "$1/components/gaze/check.sh"; gaze_eye_file' _ "$REPO"; }
+check "eye file: TT_EYE_FILE, then GAZEPINCH_EYE_FILE, then the default" '[ "$(ef TT_EYE_FILE=/a GAZEPINCH_EYE_FILE=/b)" = /a ] && [ "$(ef GAZEPINCH_EYE_FILE=/b)" = /b ] && [ "$(ef)" = /dev/shm/eye-server.mmap ]'
+echo gaze >"$S/new/mode"; mkdir -p "$S/trolli"; echo touch >"$S/trolli/mode"
+export TT_NO_COLOR=1
+check "mode: TT_CONFIG, then the old TROLLI_CONFIG" '[ "$(env -u TT_CONFIG TROLLI_CONFIG="$S/trolli" bash "$REPO/trolli-tools" mode 2>&1)" = "mode: touch" ] && [ "$(env TT_CONFIG="$S/new" TROLLI_CONFIG="$S/trolli" bash "$REPO/trolli-tools" mode 2>&1)" = "mode: gaze" ]'
+rm -rf "$S"
 teardown
 
 # 12. touch: either tab will do
