@@ -568,7 +568,7 @@ int main(int argc, char** argv) {
         if (ov->CreateOverlay(key, "Trolli Tools cameras", &cams) == vr::VROverlayError_None) {
             ov->SetOverlayWidthInMeters(cams, kCardWidthM);
             ov->SetOverlaySortOrder(cams, 9);
-            ov->SetOverlayAlpha(cams, 0.95f);
+            ov->SetOverlayAlpha(cams, kCardAlpha);          // the same card look (STYLE.md, Dec 19)
         } else {
             cams = vr::k_ulOverlayHandleInvalid;
         }

@@ -416,10 +416,10 @@ class Button:
     def draw(self, cv, assets):
         st, sub_st, fill = self.KINDS[self.kind]
         if self.kind == "off":
-            cv.rect(self.x, self.y, self.w, self.h, theme.LINE, radius=18)
-            cv.rect(self.x + 3, self.y + 3, self.w - 6, self.h - 6, fill, radius=15)
+            cv.rect(self.x, self.y, self.w, self.h, theme.LINE, radius=16)     # STYLE.md: buttons 16 (audit Dec 19)
+            cv.rect(self.x + 3, self.y + 3, self.w - 6, self.h - 6, fill, radius=13)
         else:
-            cv.rect(self.x, self.y, self.w, self.h, fill, radius=18)
+            cv.rect(self.x, self.y, self.w, self.h, fill, radius=16)
         f, fs = assets.font(st), assets.font(sub_st)
         if self.sub:
             top = self.y + (self.h - f.h - fs.h - 4) // 2
@@ -707,7 +707,7 @@ class App:
                     pass
         path = os.path.join(self.rt, f"{kind}-{self.seq}.{ext}")
         made.append(path)
-        radius = self.CARD_RADIUS if kind == "card" else 0
+        radius = self.CARD_RADIUS if kind in ("card", "cams") else 0     # the camera window is a card too (Dec 19)
         return cv.rgba(path, radius) if ext == "rgba" else cv.png(path, radius=radius)
 
     def show(self):
@@ -1365,14 +1365,14 @@ class App:
             cv.text(pf, x + size // 2, y + (m - pf.h) // 2 - 2 if not above else y + size - 26, cap, anchor="c")
 
     CAMS_W, CAMS_H = 1120, 530         # the camera window under or over the card (Trolli, Dec 18)
-    CAMS_TILE = (530, 400)
+    CAMS_TILE = (500, 380)             # STYLE.md: 40 px card margin, 40 px between the two pictures
 
     def draw_cams(self, views, ok):
         """Both cameras side by side, each turned so the wearer's up is up and cut to what the display does not
         show, with a dot where each hand goes (green ring once it is there) and, below the view, the hands the
         finder sees (white frame = counted)."""
         cv = Canvas(self.CAMS_W, self.CAMS_H, theme.BG)
-        f = self.a.font("dim")
+        f = self.a.font("card_small")          # read while moving: 28 px (STYLE.md, audit Dec 19)
         head = {"above": "Cameras above you. The top of each picture is up.",
                 "below": "Cameras below your view. The top of each picture is up.",
                 "left": "Cameras on your left. The top of each picture is up.",
@@ -1384,7 +1384,7 @@ class App:
         for i, tile in enumerate(views["tiles"]):
             left = tile["cam"].endswith("left")
             first = i == 0 if side_view else left       # side views: the upper camera on the left, the lower right
-            x0, y0 = (20 if first else self.CAMS_W - 20 - tw), 110
+            x0, y0 = (40 if first else self.CAMS_W - 40 - tw), 110
             key = (tile["cam"], tile["w"], tile["h"], round(tile["angle"], 3), views["where"], "calib" in tile)
             if key not in cache:    # only what the display does not show (Trolli's pick, Dec 18), fitted whole
                 drop = (handcheck.seen_part(tile["calib"], tile["w"], tile["h"], views["where"])
@@ -1392,20 +1392,26 @@ class App:
                 cache[key] = handcheck.Turn(tile["w"], tile["h"], tile["angle"], tw, th, drop)
             turn = cache[key]
             idx = turn.table
-            src = bytes(tile["grey"][:tile["w"] * tile["h"]]) + b"\x00"
+            lift = bytes([1]) + bytes(range(1, 256))      # real black -> 1: 0 marks "not shown" (PANEL below)
+            src = bytes(tile["grey"][:tile["w"] * tile["h"]]).translate(lift) + b"\x00"
             g = bytes(map(src.__getitem__, idx))
             if not hasattr(turn, "sample"):   # every 16th tile pixel that shows the camera: for the brightness
                 turn.sample = [j for j in range(0, len(idx), 16) if idx[j] < tile["w"] * tile["h"]]
             if turn.sample:     # brighten what is shown (the picture was brightened whole; the cut part is often dark)
                 vals = sorted(g[j] for j in turn.sample)
                 top = max(vals[int(len(vals) * 0.98) - 1 if len(vals) > 1 else 0], 150)   # at most 1.7x: noise
-                g = g.translate(bytes(min(255, v * 255 // top) for v in range(256)))
+                g = g.translate(bytes(min(255, v * 255 // top) for v in range(256)))   # 0 stays 0, 1+ stays 1+
+            # The picture sits in a PANEL frame like the card's view box: what the camera doesn't show is PANEL, not
+            # black (the table's "outside" reads the 0 after the picture; real pixels are 1 or more).
             rgb = bytearray(tw * th * 3)
-            rgb[0::3], rgb[1::3], rgb[2::3] = g, g, g
+            for ch in range(3):
+                rgb[ch::3] = g.translate(bytes([theme.PANEL[ch]]) + bytes(range(1, 256)))
             img = Image.__new__(Image)
             img.w, img.h, img.data = tw, th, bytes(rgb)
+            cv.rect(x0 - 6, y0 - 6, tw + 12, th + 12, theme.PANEL, radius=12)
             cv.image(img, x0, y0)
-            cv.text(self.a.font("pic"), x0 + tw // 2, y0 - 36, self.CAM_NAMES.get(tile["cam"], tile["cam"]) if side_view else "Left camera" if left else "Right camera", anchor="c")
+            name = self.CAM_NAMES.get(tile["cam"], tile["cam"]) if side_view else "Left camera" if left else "Right camera"
+            cv.text(self.a.font("card_meta"), x0 + tw // 2, y0 - 44, name, anchor="c")
 
             def at(px, py):
                 u, v = turn.point(px, py)
@@ -1413,7 +1419,7 @@ class App:
             for b in tile.get("boxes") or ():
                 pts = [at(b[0], b[1]), at(b[2], b[1]), at(b[2], b[3]), at(b[0], b[3])]
                 xs, ys = [q[0] for q in pts], [q[1] for q in pts]
-                col = theme.TEXT if b[4] else theme.DIM
+                col = theme.GREEN if b[4] else theme.FRAME      # counted / not (STYLE.md: finder boxes)
                 bx0, by0, bx1, by1 = max(min(xs), x0), max(min(ys), y0), min(max(xs), x0 + tw), min(max(ys), y0 + th)
                 for rx, ry, rw, rh in ((bx0, by0, bx1 - bx0, 3), (bx0, by1 - 3, bx1 - bx0, 3), (bx0, by0, 3, by1 - by0),
                                        (bx1 - 3, by0, 3, by1 - by0)):
@@ -1421,12 +1427,15 @@ class App:
                         cv.rect(rx, ry, rw, rh, col)
             for hand, (u, v) in tile["dots"].items():
                 px, py = at(u, v)
-                px, py = min(max(px, x0 + 14), x0 + tw - 14), min(max(py, y0 + 14), y0 + th - 14)
-                col = theme.BLUE if hand == "left" else theme.ACCENT
-                if ok.get(hand):
-                    cv.rect(px - 20, py - 20, 40, 40, theme.GREEN, radius=20)
-                cv.rect(px - 14, py - 14, 28, 28, theme.PANEL, radius=14)
-                cv.rect(px - 11, py - 11, 22, 22, col, radius=11)
+                d = 40                                  # a small hand dot with its letter (STYLE.md §5, audit Dec 19)
+                px, py = min(max(px, x0 + d // 2), x0 + tw - d // 2), min(max(py, y0 + d // 2), y0 + th - d // 2)
+                col, style = (theme.BLUE, "dot_l_s") if hand == "left" else (theme.ACCENT, "dot_r_s")
+                if ok.get(hand):                        # the same 8 px green ring as on the card
+                    cv.rect(px - d // 2 - 8, py - d // 2 - 8, d + 16, d + 16, theme.GREEN, radius=d // 2 + 8)
+                cv.rect(px - d // 2 - 3, py - d // 2 - 3, d + 6, d + 6, theme.PANEL, radius=d // 2 + 3)
+                cv.rect(px - d // 2, py - d // 2, d, d, col, radius=d // 2)
+                lf = self.a.font(style)
+                cv.text(lf, px, py - lf.h // 2, "L" if hand == "left" else "R", anchor="c")
         return cv
 
     CAM_NAMES = {"upper_left": "Upper left camera", "slam_left": "Lower left camera",
@@ -3098,7 +3107,7 @@ def cmd_render(args):
                                                                 (w * 0.5, h * 0.3)},
                                                    [(w * 0.35, h * 0.2, w * 0.6, h * 0.45, True)] if where == "below" else ())
                                          for c, a in zip(cams, ang)])
-        app.draw_cams(views, {"left": True}).png(os.path.join(args.out, f"cams_{where}.png"), level=6)
+        app.draw_cams(views, {"left": True}).png(os.path.join(args.out, f"cams_{where}.png"), level=6, radius=App.CARD_RADIUS)
     ids = rs.group_ids("2")
     app.draw_card(dict(group="2", phase="intro", shot=ids[1], total=len(ids), index=0, kept=0, hands={},
                        instruction=texts.group_intro("2", GROUP_TITLE["2"], len(GROUP_IDS["2"]), True)), (2, 5)).png(
