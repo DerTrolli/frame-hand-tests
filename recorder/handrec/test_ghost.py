@@ -12,6 +12,7 @@ import ghost as gh  # noqa: E402
 import handrec  # noqa: E402
 import record_shots as rs  # noqa: E402
 import anatomy  # noqa: E402
+import moves  # noqa: E402
 import test_handrec as th  # noqa: E402
 
 S = gh.SHAPES
@@ -1297,6 +1298,92 @@ class Anatomy(unittest.TestCase):
                         h = math.hypot(f[0], f[2])
                         if h > 0.3:                                                  # pointing forward rather than up
                             self.assertLess(out * f[0] / h, math.sin(math.radians(22)), (side, facing, t, f))
+
+
+class FastMoves(unittest.TestCase):
+    """Trolli (Dec 19): a group of fast movements the ghost hands show at a steady pace (moves.py, panel 'path')."""
+
+    def all_paths(self):
+        for name in moves.MOVES:
+            for posture in ("sitting", "standing"):
+                for side, (period, shape, frame, goals) in moves.paths(name, posture).items():
+                    yield name, posture, side, period, shape, frame, goals
+
+    def test_every_keyframe_and_segment_is_possible(self):
+        n = 0
+        for name, posture, side, period, shape, frame, goals in self.all_paths():
+            for i, g in enumerate(goals):
+                self.assertTrue(anatomy.check(g, side)["comfy"], (name, posture, side, i))
+                c = anatomy.move_check(g, goals[(i + 1) % len(goals)], side)        # the loop closes on itself
+                self.assertTrue(c["ok"], (name, posture, side, i, c))
+                n += 1
+        self.assertGreater(n, 100)
+
+    def test_fast_but_followable(self):
+        for name, posture, side, period, shape, frame, goals in self.all_paths():
+            palms = [gh.palm_of(g, side) for g in goals]
+            length = sum(gh.dist(palms[i], palms[(i + 1) % len(palms)]) for i in range(len(palms)))
+            self.assertGreater(length / period, 0.25, (name, posture))           # m/s: clearly faster than the takes
+            self.assertLess(length / period, 1.0, (name, posture))
+            self.assertGreaterEqual(period, 0.5)
+
+    def test_wall_moves_touch_the_wall_with_the_index_pointing_at_it(self):
+        wall_z = gh.SHOULDER[2] - moves.WALL_M
+        for name, posture, side, period, shape, frame, goals in self.all_paths():
+            if not moves.MOVES[name].get("wall"):
+                continue
+            self.assertEqual((posture, shape), ("standing", "point"))
+            for g in goals:
+                self.assertAlmostEqual(gh.world_joints(g, side)[moves.INDEX_TIP][2], wall_z, delta=0.005)
+                f = gh.fingers_dir(g.rot if side == "right" else gh.mirror_rot(g.rot))
+                self.assertLess(f[2], -0.85, name)                                   # fingers towards the wall (< 32 deg off)
+            for i, g in enumerate(goals):                                            # never through the wall
+                for k in range(1, 8):
+                    mid = anatomy.path_goal(g, goals[(i + 1) % len(goals)], None, k / 8)
+                    self.assertGreater(gh.world_joints(mid, side)[moves.INDEX_TIP][2], wall_z - 0.01, name)
+        self.assertEqual(moves.paths("wall_circle_right", "sitting"), {})           # standing only
+
+    def test_both_hands_keep_step_and_punches_take_turns(self):
+        p = moves.paths("punch_both", "sitting")
+        self.assertEqual(p["left"][0], p["right"][0])
+        r0, l0 = gh.palm_of(p["right"][3][0], "right"), gh.palm_of(p["left"][3][0], "left")
+        self.assertGreater(gh.norm(l0) - gh.norm(r0), 0.1)                          # left starts out, right in
+        w = moves.paths("wave_up_both", "standing")
+        self.assertEqual(w["left"][0], w["right"][0])
+
+    def test_tempo(self):
+        base = moves.paths("circles_both", "sitting")["right"][0]
+        self.assertAlmostEqual(moves.paths("circles_both", "sitting", 2.0)["right"][0], round(base / 1.5, 3))   # capped
+        self.assertAlmostEqual(moves.paths("circles_both", "sitting", 0.5)["right"][0], base * 2)
+
+    def test_panel_lines(self):
+        for name, posture, side, period, shape, frame, goals in self.all_paths():
+            t = moves.path_line(side, period, shape, frame, goals).split()
+            self.assertEqual(t[:3], ["ghost", "L" if side == "left" else "R", "path"])
+            n = int(t[6])
+            self.assertTrue(2 <= n <= 24)
+            self.assertEqual(len(t), 7 + 7 * n)
+            self.assertIn(shape, gh.SHAPE_NAMES)
+
+    def test_ghost_sends_a_loop_once_then_goes_back_to_goals(self):
+        sent = []
+        g = gh.Ghost(sent.append, lambda: "standing")
+        g.on()
+        g.update(dict(shot="x", phase="recording", move="wave_up_right", targets={}))
+        self.assertEqual(len(sent), 2)
+        self.assertTrue(sent[1].startswith("ghost R path 0.8 open b 2 "))
+        g.update(dict(shot="x", phase="recording", move="wave_up_right", targets={}))
+        self.assertEqual(len(sent), 2)                                               # no repeat
+        g.update(dict(shot="x", phase="recording", move="wave_up_both", targets={}))
+        self.assertEqual([s.split()[:3] for s in sent[2:]], [["ghost", "L", "path"], ["ghost", "R", "path"]])
+        g.update(dict(shot="x", phase="recording", move="wall_circle_left", targets={}))
+        self.assertEqual(sent[-2].split()[:3], ["ghost", "L", "path"])
+        self.assertEqual(sent[-1], "ghost R hide")
+        sh = next(s for s in rs.SHOTS if s["id"].startswith("both_cross"))
+        g.update(dict(shot=sh["id"], phase="recording", hands=sh["hands"], instruction="Palms facing you.",
+                      cues=["Palms facing you."], cue=0, targets={"left": [0.33, 0.5], "right": [0.67, 0.5]}, staged=True))
+        lines = sent[-2:]
+        self.assertTrue(all(re.match(r"ghost [LR] [0-9.]+ open v( -?[0-9.]+){7}$", l) for l in lines), lines)   # a glide, no via
 
 
 class Crossing(unittest.TestCase):

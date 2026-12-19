@@ -175,6 +175,13 @@ ghost <L|R> ok 1|0         in place (live position check): the viewer tints that
                            hidden; a repeat does nothing; cleared by hide, off and every new hand line (send again)
 ghost <L|R> <glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz> [via <px> <py> <pz> <qw> <qx> <qy> <qz>]
 ```
+`ghost <L|R> path <period_s> <shape> <v|b> <n> <n poses of px py pz qw qx qy qz>` (fast movements, Dec 19): a
+loop through n = 2..24 wrist poses, at a steady speed (time per segment in proportion to its length, 0.05 m per radian
+turned), `period_s` (0.2..60) per loop, round and round until the next hand line, `hide` or `off`. A shown hand glides
+into the loop over 0.4 s; a hidden one appears on it. A loop that starts while the other hand runs one with the same
+period takes over its clock, so both keep step (reverse a hand's keys to put it half a loop off: punches). Sent at
+60 Hz while a loop runs. Moves and their checks: `recorder/handrec/moves.py`, docs/FAST-MOVES.md.
+
 `via` (anatomy pass, Dec 19): the glide passes through this wrist pose at its middle. Position: the quadratic Bezier
 through it at s = 0.5; rotation: two slerps (from -> via, via -> to), shape joints halfway. Sent for crossings (sweep
 out and across) and for turns the straight slerp would take the impossible way (palms up <-> down through thumb-up).

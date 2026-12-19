@@ -936,6 +936,23 @@ class Ghost:
                 self.active, self.last, self.goals = False, {}, {}
 
     def _update(self, st, said):
+        if st.get("move"):          # a fast-movement step: both hands loop (moves.py), the panel keeps them going
+            import moves
+            posture, tempo = self.posture(), st.get("move_tempo", 1.0)
+            loops = moves.paths(st["move"], posture, tempo)
+            for side in SIDES:
+                key = ("move", st["move"], posture, tempo) if side in loops else None
+                if key == self.last.get(side):
+                    continue
+                self.last[side] = key
+                self.goals[side] = None     # where a loop is when it ends isn't known here: the next goal glides straight
+                if side in loops:
+                    self.send(moves.path_line(side, *loops[side]))
+                    self.lines += 1
+                else:
+                    self.send("ghost %s hide" % ("L" if side == "left" else "R"))
+            self.top = None
+            return
         top = crossed(st.get("targets"))
         for side in SIDES:
             g = goal_for(st, side, self.posture(), said)

@@ -950,6 +950,70 @@ static void test_via() {
     CHECK(!h.has_via);
 }
 
+static std::string path_line(const char* side, double period, const std::vector<Vec3>& pts) {
+    std::string l = std::string("ghost ") + side + " path " + std::to_string(period) + " open v " + std::to_string(pts.size());
+    for (auto& p : pts) l += " " + std::to_string(p.x) + " " + std::to_string(p.y) + " " + std::to_string(p.z) + " 1 0 0 0";
+    return l;
+}
+
+static void test_path() {
+    // parsing
+    Cmd c = parse_command(path_line("R", 1.0, {{0, 0, -0.4}, {0.2, 0, -0.4}}));
+    CHECK(c.verb == Verb::Path && c.side == 1 && c.path_pos.size() == 2 && near(c.period_s, 1.0, 1e-9));
+    CHECK(parse_command("ghost R path 1 open v 1 0 0 -0.4 1 0 0 0").verb == Verb::Error);          // one pose: no loop
+    CHECK(parse_command("ghost R path 0.1 open v 2 0 0 -0.4 1 0 0 0 0.1 0 -0.4 1 0 0 0").verb == Verb::Error);   // too fast
+    CHECK(parse_command("ghost R path 1 open v 2 0 0 -0.4 1 0 0 0 0.1 0 -0.4 1 0 0").verb == Verb::Error);       // short
+    CHECK(parse_command("ghost R path 1 open v 2 0 0 -0.4 1 0 0 0 0.1 0 -0.4 0 0 0 0").verb == Verb::Error);     // zero quat
+    CHECK(parse_command("ghost R path 1 open v 2.5 0 0 -0.4 1 0 0 0 0.1 0 -0.4 1 0 0 0").verb == Verb::Error);   // n not whole
+    CHECK(parse_command("ghost R path 1 open x 2 0 0 -0.4 1 0 0 0 0.1 0 -0.4 1 0 0 0").verb == Verb::Error);
+    // a square, 0.2 m a side, 2 s a loop: steady speed (0.4 m/s), back where it started after each loop, keeps going
+    Rig r;
+    r.cmd("ghost on");
+    r.run(0.05);
+    r.cmd(path_line("R", 2.0, {{0, 0, -0.4}, {0.2, 0, -0.4}, {0.2, 0.2, -0.4}, {0, 0.2, -0.4}}));
+    const Hand& h = r.g.hand[1];
+    CHECK(h.visible && h.has_path);
+    CHECK(near(h.cur.pos, {0, 0, -0.4}, 1e-9));                     // appears at the start (nothing to glide from)
+    r.run(0.25, 0.001);
+    CHECK(near(h.cur.pos, {0.1, 0, -0.4}, 1e-6));                   // 0.25 s at 0.4 m/s along the first side
+    r.run(0.5, 0.001);
+    CHECK(near(h.cur.pos, {0.2, 0.1, -0.4}, 1e-6));                // round the corner at the same speed
+    r.run(1.25, 0.001);
+    CHECK(near(h.cur.pos, {0, 0, -0.4}, 1e-6));                     // one loop: back at the start
+    const size_t before = r.sent.size();
+    r.run(1.0, 0.001);
+    CHECK(r.sent.size() - before > 55);                             // sent at 60 Hz while it loops
+    // the other hand joins with the same period: in step with the first
+    r.cmd(path_line("L", 2.0, {{0, 0, -0.4}, {-0.2, 0, -0.4}, {-0.2, 0.2, -0.4}, {0, 0.2, -0.4}}));
+    const Hand& l = r.g.hand[0];
+    CHECK(std::fabs(l.pt - h.pt) < 1e-9);
+    r.run(0.6);
+    CHECK(near(l.cur.pos, {-h.cur.pos.x, h.cur.pos.y, h.cur.pos.z}, 1e-6));   // mirror images all along
+    // a plain goal ends the loop and glides from where the hand is
+    const Vec3 at = h.cur.pos;
+    r.cmd("ghost R 0.5 open v 0.1 0.1 -0.3 1 0 0 0");
+    CHECK(!h.has_path && h.gliding && near(h.from.pos, at, 1e-9));
+    r.run(1.0);
+    CHECK(!h.gliding && near(h.cur.pos, {0.1, 0.1, -0.3}, 1e-9));
+    // a path started on a shown hand glides in (no jump), then follows the loop
+    r.cmd(path_line("R", 1.0, {{0.3, 0, -0.4}, {0.4, 0, -0.4}}));
+    CHECK(near(h.cur.pos, {0.1, 0.1, -0.3}, 1e-9));
+    r.run(0.02, 0.001);
+    CHECK(length(h.cur.pos - Vec3{0.1, 0.1, -0.3}) < 0.02);
+    r.run(0.5);
+    CHECK(h.cur.pos.x > 0.29 && h.cur.pos.x < 0.41);
+    // hide and off end it
+    r.cmd("ghost R hide");
+    CHECK(!h.has_path && !h.visible);
+    r.cmd(path_line("R", 1.0, {{0.3, 0, -0.4}, {0.4, 0, -0.4}}));
+    r.cmd("ghost off");
+    CHECK(!h.has_path);
+    r.run(0.1);
+    CHECK(r.g.wait() == std::numeric_limits<double>::infinity());
+    r.cmd(path_line("R", 1.0, {{0.3, 0, -0.4}, {0.4, 0, -0.4}}));   // ignored while off
+    CHECK(!h.visible);
+}
+
 int main() {
     test_math();
     test_shapes();
@@ -960,6 +1024,7 @@ int main() {
     test_ghost();
     test_ok();
     test_via();
+    test_path();
     test_review();
     if (g_fail) {
         std::printf("ghost_core: %d of %d checks FAILED\n", g_fail, g_checks);

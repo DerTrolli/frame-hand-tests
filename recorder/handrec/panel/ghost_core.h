@@ -306,10 +306,19 @@ struct Hand {
     char frame = 'v';
     HandPose from, to, cur;
     double t = 0, dur = 0;
+    // A looping path (fast movements, Dec 19): keyframes visited at a steady speed (time per segment in proportion to
+    // its length), round and round with `period` seconds per loop, until the next set, path or hide. `pt` is the path
+    // clock (seconds into the loops); the first kPathEnterS glide in from wherever the hand was.
+    bool has_path = false;
+    std::vector<HandPose> keys;
+    std::vector<double> cum;   // cum[i]: the share of the loop at which keys[i] is reached (cum[0] = 0, cum[n] = 1)
+    double period = 1, pt = 0, enter = 0;
+    static constexpr double kPathEnterS = 0.4;
 
     // pitch: the anchor's, to carry a hand over when its frame changes (b = v turned down by the pitch).
     void set(const HandPose& goal, char new_frame, double glide_s, double pitch, const HandPose* through = nullptr) {
         has_via = false;
+        has_path = false;
         if (!visible || !(glide_s > 0)) {
             cur = from = to = goal;
             gliding = false;
@@ -335,8 +344,57 @@ struct Hand {
         dur = glide_s;
         gliding = true;
     }
-    void hide() { visible = gliding = ok = false; }
+    void hide() { visible = gliding = ok = has_path = false; }
+    // Start a loop. `clock`: the path clock to start from (the other hand's, so both hands keep step), or 0.
+    void set_path(const std::vector<HandPose>& k, char new_frame, double period_s, double pitch, double clock) {
+        if (visible && new_frame != frame) {
+            const Quat q = frame == 'v' ? q_pitch(pitch) : conj(q_pitch(pitch));
+            cur.pos = rotate(q, cur.pos);
+            cur.rot = q * cur.rot;
+        }
+        frame = new_frame;
+        keys = k;
+        const size_t n = keys.size();
+        cum.assign(n + 1, 0.0);
+        double total = 0;
+        for (size_t i = 0; i < n; ++i) {   // a closed loop: the last key leads back to the first
+            const HandPose& a = keys[i];
+            const HandPose& b = keys[(i + 1) % n];
+            const double d = std::fabs(qdot(a.rot, b.rot));
+            total += length(b.pos - a.pos) + 0.05 * 2.0 * std::acos(std::min(1.0, d));   // 0.05 m per radian turned
+            cum[i + 1] = total;
+        }
+        for (auto& c : cum) c = total > 1e-9 ? c / total : 0.0;
+        if (!(total > 1e-9))
+            for (size_t i = 0; i <= n; ++i) cum[i] = double(i) / double(n);
+        period = period_s;
+        pt = clock;
+        from = visible ? cur : path_pose(pt);
+        enter = visible ? 0.0 : kPathEnterS;
+        if (!visible) cur = from;
+        has_path = true;
+        has_via = false;
+        gliding = true;
+        visible = true;
+        ok = false;
+    }
+    HandPose path_pose(double clock) const {
+        const size_t n = keys.size();
+        double u = std::fmod(clock / period, 1.0);
+        if (u < 0) u += 1.0;
+        size_t i = 0;
+        while (i + 1 < n && cum[i + 1] <= u) ++i;
+        const double span = cum[i + 1] - cum[i];
+        return blend(keys[i], keys[(i + 1) % n], span > 1e-12 ? (u - cum[i]) / span : 0.0);
+    }
     void advance(double dt) {
+        if (visible && has_path) {
+            pt += dt;
+            enter += dt;
+            const HandPose p = path_pose(pt);
+            cur = enter >= kPathEnterS ? p : blend(from, p, smoothstep(enter / kPathEnterS));
+            return;
+        }
         if (!visible || !gliding) return;
         t += dt;
         if (t >= dur) {
@@ -406,7 +464,8 @@ inline HandPacket make_packet(int side, bool valid, const Vec3* joints, int64_t 
 }
 
 // ---------------------------------------------------------------------------------------------------- commands
-enum class Verb { None, Shapes, On, Off, Recenter, Hide, Set, Ok, Error };
+enum class Verb { None, Shapes, On, Off, Recenter, Hide, Set, Ok, Path, Error };
+constexpr int kPathMaxKeys = 24;
 struct Cmd {
     Verb verb = Verb::None;   // None: not a ghost line at all (the panel handles it)
     std::string text;         // Shapes: the file; Error: why
@@ -420,7 +479,24 @@ struct Cmd {
     bool has_via = false;     // Set: "... via <px> <py> <pz> <qw> <qx> <qy> <qz>"
     Vec3 via_pos;
     Quat via_rot;
+    double period_s = 0;      // Path: seconds per loop
+    std::vector<Vec3> path_pos;
+    std::vector<Quat> path_rot;
 };
+// 7 numbers of a pose (px py pz qw qx qy qz) from t[at..], checked like a goal's; "" when fine, else why not.
+inline std::string read_pose(const std::vector<std::string>& t, size_t at, Vec3& pos, Quat& rot) {
+    double v[7];
+    for (int i = 0; i < 7; ++i)
+        if (!to_number(t[at + size_t(i)], v[i])) return "'" + t[at + size_t(i)] + "' is not a finite number";
+    for (int i = 0; i < 3; ++i)
+        if (!(std::fabs(v[i]) <= 5.0)) return "positions must be within 5 m, got '" + t[at + size_t(i)] + "'";
+    for (int i = 3; i < 7; ++i)
+        if (!(std::fabs(v[i]) <= 2.0)) return "quaternion components must be within 2, got '" + t[at + size_t(i)] + "'";
+    if (!(std::sqrt(v[3] * v[3] + v[4] * v[4] + v[5] * v[5] + v[6] * v[6]) >= 0.5)) return "a quaternion is (nearly) zero";
+    pos = {v[0], v[1], v[2]};
+    rot = normalized({v[3], v[4], v[5], v[6]});
+    return "";
+}
 inline Cmd err(const std::string& why) {
     Cmd c;
     c.verb = Verb::Error;
@@ -461,6 +537,28 @@ inline Cmd parse_command(const std::string& line) {
         if (t.size() != 4 || (t[3] != "1" && t[3] != "0")) return err("ghost " + t[1] + " ok needs 1 or 0");
         c.verb = Verb::Ok;
         c.ok = t[3] == "1";
+        return c;
+    }
+    if (t.size() >= 3 && t[2] == "path") {   // ghost L|R path <period_s> <shape> <v|b> <n> n x (px py pz qw qx qy qz)
+        if (t.size() < 7) return err("ghost " + t[1] + " path needs <period_s> <shape> <v|b> <n> and n poses");
+        if (!to_number(t[3], c.period_s) || !(c.period_s >= 0.2) || c.period_s > 60) return err("path period must be 0.2..60 s, got '" + t[3] + "'");
+        if (!valid_name(t[4])) return err("bad shape name '" + t[4] + "'");
+        c.shape = t[4];
+        if (t[5] != "v" && t[5] != "b") return err("frame must be v or b, got '" + t[5] + "'");
+        c.frame = t[5][0];
+        double n = 0;
+        if (!to_number(t[6], n) || n != std::floor(n) || n < 2 || n > kPathMaxKeys)
+            return err("path needs 2.." + std::to_string(kPathMaxKeys) + " poses, got '" + t[6] + "'");
+        if (t.size() != 7 + size_t(n) * 7) return err("path of " + t[6] + " poses needs " + std::to_string(size_t(n) * 7) + " numbers");
+        for (size_t k = 0; k < size_t(n); ++k) {
+            Vec3 p;
+            Quat q;
+            const std::string why = read_pose(t, 7 + k * 7, p, q);
+            if (!why.empty()) return err("path pose " + std::to_string(k + 1) + ": " + why);
+            c.path_pos.push_back(p);
+            c.path_rot.push_back(q);
+        }
+        c.verb = Verb::Path;
         return c;
     }
     if (t.size() != 12 && !(t.size() == 20 && t[12] == "via")) {
@@ -675,6 +773,26 @@ struct Ghost {
                 dirty = true;
                 break;
             }
+            case Verb::Path: {
+                if (!on) break;
+                const Shape* sh = lib.find(c.shape);
+                if (!sh) {
+                    say.push_back("error ghost unknown shape '" + c.shape + "'");
+                    break;
+                }
+                std::vector<HandPose> keys(c.path_pos.size());
+                for (size_t k = 0; k < keys.size(); ++k) {
+                    keys[k].pos = c.path_pos[k];
+                    keys[k].rot = c.path_rot[k];
+                    keys[k].joints = c.side == 0 ? sh->left : sh->right;
+                }
+                const Hand& other = hand[1 - c.side];   // the same period as the other hand's loop: keep step with it
+                const double clock = other.visible && other.has_path && std::fabs(other.period - c.period_s) < 1e-9 ? other.pt : 0.0;
+                hand[c.side].set_path(keys, c.frame, c.period_s, anchor.placed ? anchor.pitch : 0.0, clock);
+                zero[c.side] = false;
+                dirty = true;
+                break;
+            }
             case Verb::Ok:
                 // Ignored while off or while that hand is hidden; a change goes out at once, a repeat wakes nothing.
                 if (!on || !hand[c.side].visible || hand[c.side].ok == c.ok) break;
@@ -692,10 +810,10 @@ struct Ghost {
         have_now = true;
         if (h && on) set_head(*h);
         const bool was_placed = anchor.placed;
-        const bool was_active = anchor.gliding || hand[0].gliding || hand[1].gliding;
+        const bool was_active = glides();
         if (on && have_head) anchor.update(head, dt);
         for (auto& hd : hand) hd.advance(dt);
-        const bool active = anchor.gliding || hand[0].gliding || hand[1].gliding;
+        const bool active = glides();
         const int64_t ns = int64_t(t * 1e9);
         for (int s = 0; s < 2; ++s)
             if (zero[s]) {
@@ -728,7 +846,10 @@ struct Ghost {
         if (!on || !anchor.placed || !(hand[0].visible || hand[1].visible)) return std::numeric_limits<double>::infinity();
         return sched.wait(now, glides());
     }
-    bool glides() const { return anchor.gliding || hand[0].gliding || hand[1].gliding; }
+    bool glides() const {
+        return anchor.gliding || hand[0].gliding || hand[1].gliding || (hand[0].visible && hand[0].has_path) ||
+               (hand[1].visible && hand[1].has_path);
+    }
     // The world joints of a hand, false if it is not shown now.
     bool world(int side, Vec3 out[kJoints]) const {
         if (!on || !anchor.placed || !hand[side].visible) return false;
