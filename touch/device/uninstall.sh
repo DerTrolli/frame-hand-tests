@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2329  # inlined shared style block: not every helper is used here
 # Rolls the hand-touch beta back (run as the user "steamos", no sudo):
 #   - restores the newest driver_fht.so backup in ~/handtouch/backup (a backup that is not itself a touch build is
 #     preferred, so a second install doesn't make the first beta the "original"),
@@ -10,7 +11,7 @@
 #   --dry-run           print what would be done, change nothing
 # Environment (tests): FHT_SEARCH_DIRS, SYSTEMCTL.
 set -euo pipefail
-TT_TAG=touch
+TT_TAG="touch"
 # shellcheck disable=SC2034
 # >>> trolli-tools style v1
 TT_STYLE_VERSION=1

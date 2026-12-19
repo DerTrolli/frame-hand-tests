@@ -5,7 +5,7 @@
 # Idempotent: the same kit twice gives the same folder. Afterwards the installed folder must
 # hold exactly the kit's files (SHA256SUMS checked, same file count); otherwise it fails loudly.
 set -euo pipefail
-TT_TAG=trolli-tools
+TT_TAG="trolli-tools"
 # shellcheck source=lib/style.sh
 . "$(dirname "$0")/../../lib/style.sh"
 cd / # never inside the folder that is replaced (a shell sitting in it keeps working)

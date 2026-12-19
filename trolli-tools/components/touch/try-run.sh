@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs inside the tt-try-touch unit (see try.sh): mode bit on, try-touch.sh, previous mode back.
 set -uo pipefail
-TT_TAG=touch
+TT_TAG="touch"
 # shellcheck source=lib/style.sh
 . "$(dirname "$0")/../../lib/style.sh"
 secs="$1"; how="$2"

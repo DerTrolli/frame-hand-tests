@@ -2,7 +2,7 @@
 # Installs Gaze select files and its user services. Nothing is switched on:
 # the services stay disabled until you try it (trolli-tools try gaze).
 set -euo pipefail
-TT_TAG=gaze
+TT_TAG="gaze"
 # shellcheck source=lib/style.sh
 . "$(dirname "$0")/../../lib/style.sh"
 # shellcheck source=components/gaze/check.sh

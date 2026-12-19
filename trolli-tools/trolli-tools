@@ -47,7 +47,7 @@ LONG=0
 OFFLINE_FLAG="${TMPDIR:-/tmp}/.trolli-tools-offline.$$"
 
 # One terminal style for everything (lib/style.sh): ACCENT for problems and questions, GREEN for done, no red.
-TT_TAG=trolli-tools
+TT_TAG="trolli-tools"
 # shellcheck source=lib/style.sh
 . "$(dirname "$SELF")/lib/style.sh" 2>/dev/null || { echo "[trolli-tools] Problem: lib/style.sh is missing; reinstall Trolli Tools." >&2; exit 1; }
 B=$TT_B; D=$TT_D; G=$TT_G; Y=$TT_A; N=$TT_N

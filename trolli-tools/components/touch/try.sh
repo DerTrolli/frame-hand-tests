@@ -5,7 +5,7 @@
 # try-touch.sh (touch = both, touchd for SECONDS, touch = off again in every case),
 # then puts the previous mode back. `trolli-tools stop touch` ends it early.
 set -euo pipefail
-TT_TAG=touch
+TT_TAG="touch"
 # shellcheck source=lib/style.sh
 . "$(dirname "$0")/../../lib/style.sh"
 secs="${1:-30}"; how="${2:-live}"

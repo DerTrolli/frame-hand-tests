@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Puts UmeFrame's original driver back.
 set -euo pipefail
-TT_TAG=hand-driver
+TT_TAG="hand-driver"
 # shellcheck source=lib/style.sh
 . "$(dirname "$0")/../../lib/style.sh"
 # shellcheck source=components/hand-driver/lib.sh

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Closes the tab, runs the kit's uninstall.sh (it keeps recordings and calibration), removes the files.
 set -uo pipefail
-TT_TAG=trolli-tools
+TT_TAG="trolli-tools"
 # shellcheck source=lib/style.sh
 . "$(dirname "$0")/../../lib/style.sh"
 DEST="$HOME/.local/share/trolli-tools/handrec"

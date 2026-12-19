@@ -2,7 +2,7 @@
 # Stops and removes Gaze select and its services; gaze_aim goes back to off.
 # Your calibration and lessons in ~/.config/gazepinch stay.
 set -uo pipefail
-TT_TAG=gaze
+TT_TAG="gaze"
 # shellcheck source=lib/style.sh
 . "$(dirname "$0")/../../lib/style.sh"
 # shellcheck source=components/hand-driver/lib.sh

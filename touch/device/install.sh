@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2329  # inlined shared style block: not every helper is used here
 # Installs the hand-touch beta on the Frame (run as the user "steamos", no sudo):
 #   - the combined driver_fht.so (UmeFrame + gaze + touch) over UmeFrame's, after backing the current one up,
 #   - touchd (the overlay helper) and its systemd user unit,
@@ -15,7 +16,7 @@
 #   --dry-run           print what would be done, change nothing
 # Environment (tests): FHT_SEARCH_DIRS (colon separated, replaces the default search dirs), SYSTEMCTL.
 set -euo pipefail
-TT_TAG=touch
+TT_TAG="touch"
 # shellcheck disable=SC2034
 # >>> trolli-tools style v1
 TT_STYLE_VERSION=1

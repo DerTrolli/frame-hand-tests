@@ -7,7 +7,7 @@
 #
 # Records to ~/handtouch/try-<mode>-<time>.csv (touchd --record) and copies the driver's touch log lines next to it.
 set -euo pipefail
-TT_TAG=touch
+TT_TAG="touch"
 # shellcheck disable=SC2034
 # >>> trolli-tools style v1
 TT_STYLE_VERSION=1

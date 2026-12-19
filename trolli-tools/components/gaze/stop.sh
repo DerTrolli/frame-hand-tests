@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Ends a trial early and turns gaze aim off.
 set -uo pipefail
-TT_TAG=gaze
+TT_TAG="gaze"
 # shellcheck source=lib/style.sh
 . "$(dirname "$0")/../../lib/style.sh"
 # shellcheck source=components/hand-driver/lib.sh

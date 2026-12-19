@@ -3,7 +3,7 @@
 # place (same file), touchd and its unit are copied, nothing is enabled and
 # driver.txt is not changed (touch stays off).
 set -euo pipefail
-TT_TAG=touch
+TT_TAG="touch"
 # shellcheck source=lib/style.sh
 . "$(dirname "$0")/../../lib/style.sh"
 [ -f "$TT_PAYLOAD/install.sh" ] || tt_die "The Touch files are incomplete. Run the install again."

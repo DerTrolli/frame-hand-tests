@@ -4,7 +4,7 @@
 # known-drivers.txt, unless TT_FORCE_DRIVER=1. If the gaze or touch betas already replaced it,
 # their backup of the original (~/gazepinch, ~/handtouch/backup) is used instead.
 set -euo pipefail
-TT_TAG=hand-driver
+TT_TAG="hand-driver"
 # shellcheck source=lib/style.sh
 . "$(dirname "$0")/../../lib/style.sh"
 # shellcheck source=components/hand-driver/lib.sh

@@ -2,7 +2,7 @@
 # Removes touchd and turns touch off. The driver stays (Hand driver owns it),
 # which is why this does not call Touch's own uninstall.sh.
 set -uo pipefail
-TT_TAG=touch
+TT_TAG="touch"
 # shellcheck source=lib/style.sh
 . "$(dirname "$0")/../../lib/style.sh"
 # shellcheck source=components/hand-driver/lib.sh

@@ -3,7 +3,7 @@
 # (default 10), with gaze_aim = both. Afterwards everything stops on its own and
 # gaze_aim goes back to off. Nothing is enabled at login.
 set -euo pipefail
-TT_TAG=gaze
+TT_TAG="gaze"
 # shellcheck source=lib/style.sh
 . "$(dirname "$0")/../../lib/style.sh"
 # shellcheck source=components/hand-driver/lib.sh

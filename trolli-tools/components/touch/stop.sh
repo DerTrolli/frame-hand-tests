@@ -2,7 +2,7 @@
 # Ends a touch test early. try-touch.sh and try-run.sh put touch = off and the mode back
 # on the stop signal; touch = off is set here again in case they could not.
 set -uo pipefail
-TT_TAG=touch
+TT_TAG="touch"
 # shellcheck source=lib/style.sh
 . "$(dirname "$0")/../../lib/style.sh"
 # shellcheck source=components/hand-driver/lib.sh
