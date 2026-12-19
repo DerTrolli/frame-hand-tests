@@ -63,8 +63,8 @@ def decode_ffmpeg(path, w, h):
     f = _tmp(".raw")
     f.close()
     try:
-        cmd = ct.FFMPEG + ["-hide_banner", "-v", "error", "-y", "-i", ct.frames_pattern(path), "-f", "rawvideo",
-                           "-pix_fmt", "gray", f.name]
+        cmd = ct.FFMPEG + ["-hide_banner", "-v", "error", "-y", "-i", ct.frames_pattern(path), "-vf", f"crop={w}:{h}:0:0",
+                           "-f", "rawvideo", "-pix_fmt", "gray", f.name]   # crop: HW encodes are padded to iris alignment (docs/HW-ENCODER.md)
         try:
             subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=LIMIT)
         except subprocess.TimeoutExpired:
