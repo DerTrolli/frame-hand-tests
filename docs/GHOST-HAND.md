@@ -126,6 +126,44 @@ that appears is placed at once. Hiding is at once (`valid = 0`).
 The ghost is on only during a run (the tracker is stopped then) and the setting `ghost` (default off until the first announced headset check passes; then the app thread flips it on and adds a Settings row). The panel turns
 it off on `ghost off`, on quit and when its input closes; the viewer hides a hand 300 ms after its last packet anyway.
 
+## Anatomy pass (Dec 19)
+
+Trolli's sitting run (Dec 19): fingers pointing outwards at half an arm, the right hand turning palms up -> down the
+impossible way in the lap, crossed hands at the same depth moving through each other. Old code: 314 of 604 staged
+hand poses were outside a real arm's range, 259 glides too.
+
+- `recorder/handrec/anatomy.py`: a two-bone arm (upper arm 0.31 m, forearm 0.25 m; estimates near the ANSUR II
+  medians) and the wrist's/forearm's range of motion. Angles in the order a real arm builds them: forearm roll from
+  thumb-up, then flexion/extension, then radial/ulnar deviation. Limits comfortable/hard: flexion and extension
+  40/60, radial 12/20, ulnar 25/35, pronation and supination 70/85 (+ up to 25 from the shoulder at a nearly
+  straight elbow, an estimate). `check()` finds the best elbow; `move_check()` samples a glide with an elbow that may
+  only swing 25 deg per sample (a free elbow hid turn-overs through thumb-down) and counts fingers sweeping outwards
+  past 25 deg as a failure.
+- `ghost.orient()` sends every arm facing (palm, back, down, up, side, hang) through `anatomy.natural()`: the pose
+  closest to the wished palm direction that stays 2 deg inside the comfortable limits, never fingers > 10 deg outwards.
+- Crossed hands (`crossed()`): the higher hand 10 cm further out than the lower one (Trolli: "if I have my right hand
+  higher, the right hand has to be further outwards"; forearm thickness, estimate), within an easy reach of 0.52 m
+  from the shoulder (elbow bent). Crossing and uncrossing glide through a via that bows the top hand out and the
+  other in: closest palm-to-palm pass 15 cm (was 10 cm before the review, through each other before the pass).
+- Slides forward on the thighs stop at 0.56 m from the shoulder (no locked elbow).
+- Standing depth (Trolli, Dec 19: "sometimes a bit too close or too far, especially standing, inconsistent"): a fixed
+  0.34 m from the eyes put the palm 0.27-0.42 m in front of the shoulders depending on the dot. Now every standing dot
+  in the view is `MAP standing front_m` = 0.36 m in front of the shoulders along its eye ray (reach still caps far
+  corners). Sitting is unchanged.
+- Tests: `test_ghost.Anatomy` (every staged pose comfortable, every glide possible, lap turn through thumb-up, fingers
+  never outwards), `Crossing`, `StandingLiveCheck.test_standing_depth_is_the_same_everywhere`. Now 0 of 604 poses and
+  0 glides outside the limits.
+- Review: an independent Sonnet pass (Dec 19) checked the sign conventions with worked examples and flagged the
+  turn-over flips, an outward finger sweep in "Arms down", 10 cm crossing clearance, locked elbows and the old 50 deg
+  shoulder roll allowance; all fixed above.
+
+Sources: Physio-pedia, "Range of Motion Normative Values" (pronation/supination 80-90, wrist flexion/extension
+60-80/60-70, radial/ulnar 20/30), https://www.physio-pedia.com/Range_of_Motion_Normative_Values ; Gates DH et al.
+2016, "Range of motion requirements for upper-limb activities of daily living", Am J Occup Ther,
+https://pmc.ncbi.nlm.nih.gov/articles/PMC4690598 ; Ryu J et al. 1991, "Functional ranges of motion of the wrist
+joint", J Hand Surg Am 16(3):409-419 ; ANSUR II (Gordon et al. 2014, NATICK/TR-15/007) for segment lengths.
+Estimates (not sourced): elbow swivel range, crossing depth, the shoulder roll allowance, the reach caps.
+
 ## Panel protocol (stdin, one line each)
 
 ```
@@ -135,8 +173,11 @@ ghost-recenter             a new take: glide the anchor back in front of the hea
 ghost <L|R> hide
 ghost <L|R> ok 1|0         in place (live position check): the viewer tints that guide green; ignored while off or
                            hidden; a repeat does nothing; cleared by hide, off and every new hand line (send again)
-ghost <L|R> <glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz>
+ghost <L|R> <glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz> [via <px> <py> <pz> <qw> <qx> <qy> <qz>]
 ```
+`via` (anatomy pass, Dec 19): the glide passes through this wrist pose at its middle. Position: the quadratic Bezier
+through it at s = 0.5; rotation: two slerps (from -> via, via -> to), shape joints halfway. Sent for crossings (sweep
+out and across) and for turns the straight slerp would take the impossible way (palms up <-> down through thumb-up).
 stdout: `ghost <n> shapes` after loading, `error ghost ...` on a bad line.
 
 Anchor: placed at `ghost on`, then it stays at that pose. It glides (time constant 0.15 s) only when the head's YAW
