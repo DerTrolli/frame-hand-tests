@@ -67,8 +67,8 @@ cannot be merged into an MIT program.
 
 ## Steps
 
-1. **Fork.** Trolli creates the public GitHub fork of `Minty245/UmeFrame` (name proposed on Dec 15:
-   `trolli-hand-tracking`) and adds it to the project. A cloud session cannot create a fork.
+1. **Fork.** Done Dec 18: [DerTrolli/trolli-hand-tracking](https://github.com/DerTrolli/trolli-hand-tracking), with
+   feature branches and the combined `trolli/integrated` build ([PROMOTION-RULES](PROMOTION-RULES.md)).
 2. **Bring our patches onto today's upstream**, one commit each, with their tests: for each patch decide "still
    needed", "upstream fixed it" or "rework". Order: 0005 and 0006 (hand view, self-contained), 0001-0004 (tracker),
    touch, gaze aim, then 0007 (our hand finder) when its headset test is done. Add the weekly upstream sync workflow
@@ -116,8 +116,8 @@ hand-based; Frame Cord separate; name "Trolli Hand Tools".
 fixer (planned), Gaze select, Touch, Hand Recording. Gaze select also needs eye tracking (the Babble runtime, GPL-3.0,
 stays a separate install that the menu checks for).
 
-**Our UmeFrame changes.** None has been tried on today's UmeFrame yet; each must be ported first, and upstream's own
-Dec 12-18 work may already cover some.
+**Our UmeFrame changes.** (Written Dec 18; since then 0004-0007 are ported and in headset testing, see
+[STATUS](STATUS.md#fork-features-hand-tracking).)
 
 | Change | What it fixes | Proposal |
 |---|---|---|

@@ -61,7 +61,7 @@ Trolli Tools would not exist without:
 
 - **[UmeFrame](https://github.com/Minty245/UmeFrame)** by Minty and Lumince (MIT): the hand tracking our add-ons patch.
 - **[Vesktop](https://github.com/Vencord/Vesktop)** by Vendicated and contributors (GPL-3.0-or-later): the Discord client Frame Cord is built from.
-- **[Babble Frame Runtime](https://github.com/Project-Babble/Babble-Frame-Runtime)** by Project Babble (GPL-3.0): the eye tracking runtime our calibration fork extends.
+- **[Babble Frame Runtime](https://github.com/Project-Babble/Babble-Frame-Runtime)** by Project Babble (GPL-3.0): the eye tracking runtime our [calibration fork](https://github.com/DerTrolli/Babble-Frame-Runtime) extends.
 - **[Frametop](https://github.com/DeeJanuz/frametop)** by DeeJanuz (MIT): how to read the Frame's eye tracker.
 - **[UmeTrack](https://github.com/facebookresearch/UmeTrack)** by Meta (CC BY-NC 4.0): the hand pose models UmeFrame uses. Never redistributed by us.
 

@@ -4,7 +4,7 @@ A menu that installs, updates and removes Trolli's homebrew tools on the Valve S
 
 ## Install
 
-Paste this into Konsole on the Frame (or run it over SSH). It works once this folder is on the `main` branch:
+Paste this into Konsole on the Frame (or run it over SSH):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/DerTrolli/frame-hand-tests/main/trolli-tools/get.sh | bash

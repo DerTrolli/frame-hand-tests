@@ -3,6 +3,12 @@
 Changes to UmeFrame (MIT, by Minty and Lumince), applied on top of the commit in `UPSTREAM`; CI (`.github/workflows/build-tracker.yml`) builds the Frame
 binary with them. Meant to be offered upstream to UmeFrame once tested on a Frame.
 
+> **Moved to the fork (Dec 18-19).** The live versions of 0004, 0005, 0006 and 0007 are feature branches in
+> [DerTrolli/trolli-hand-tracking](https://github.com/DerTrolli/trolli-hand-tracking) on today's UmeFrame, and the
+> headset runs `trolli/integrated` built from them (see [STATUS](../docs/STATUS.md#fork-features-hand-tracking)).
+> The patches here are frozen on the old pinned commit and kept as history and for this repository's CI checks;
+> 0001-0003 were not ported. Change the fork, not these files.
+
 ## 0001: left/right test for new hands
 
 **Problem.** A new hand gets its side from MediaPipe's left/right guess, which is unreliable on the Frame's grayscale
@@ -52,9 +58,6 @@ new hands".
 - Replay of UmeTrack's sample (one hand): within run-to-run noise (all 67.5-70.1% vs 68.8% before); the new rules
   never fired. UmeFrame's tests pass.
 
-First headset shadow test Dec 18 (docs/FINDER-LIVE.md): ours found the left hand MediaPipe never confirmed, 11.5 ms
-per search.
-
 ## 0003: left/right test off by default
 
 The uncertainty test from 0001 favours the right-hand model on the Frame's IR cameras (see above), unlike on
@@ -86,9 +89,6 @@ The gesture itself, its angle (35 deg), openness and hold time are unchanged.
   the palm turned at most 7.4 degrees between frames (99th percentile 4.9), so the 100-degree flip rule has a wide
   margin and doesn't block genuine turns.
 - Cost: a little more deliberate: turn the palm, then pinch about a third of a second later.
-
-First headset shadow test Dec 18 (docs/FINDER-LIVE.md): ours found the left hand MediaPipe never confirmed, 11.5 ms
-per search.
 
 ## 0005: both hands in one picture where they meet (hand model view)
 
@@ -178,7 +178,7 @@ off` still stops the viewer: no guide then.
   body limited to 0-1). The marks check: right and left guide hand, open / fist / pinch, back and palm to the eye, at 0.38 m and 0.63 m, normal and 1.3x size (48 renders, four sheets `guide_marks_038m[_big].png` / `_063m[_big].png`): when the back faces the eye there is a ring (about 1100 near-white opaque pixels at 0.38 m, 360 at 0.63 m, hollow centre) and no dot, when the palm does a dot (180-260 px at 0.38 m, 58-85 at 0.63 m, filled centre) and no ring; a normal hand shows neither; merged back-facing and palm-facing pairs have each hand's own mark. A guide in front of a real hand in one picture keeps 100% of the real hand's opaque pixels, in either draw order (`guide_over_real_merged.png`), a guide behind it is hidden by it. It writes 12 PNGs; CI uploads them (`handview-render-check`).
 - `umeframe/tests/ghost_storyboard.cpp` renders the wearer's view of guide hands from a JSON file with the same code
   (`storyboard_sheet.py` tiles it per take; CI renders the committed `storyboard_sample.json`).
-- All six patches apply in order to a clean clone of the pinned commit; `fht_handview` and the driver build with no
+- All seven patches apply in order to a clean clone of the pinned commit; `fht_handview` and the driver build with no
   warnings (`-Wall -Wextra` for the tests).
 
 **Facing cues: ring on the back, dot on the palm.** A see-through hand looks nearly the same palm-on and back-on (only
@@ -213,9 +213,6 @@ away, and bent fingertips seen from the palm side let nails peek out at the rim.
   while the first guide is drawn). Guide hands follow `hand_model_when` like your own hands: with the default `auto` they
   are hidden while a game is running (only drawn with the dashboard open or no game), `always` shows them in games,
   `dashboard` only on the dashboard. `hand_model = off` shows none.
-
-First headset shadow test Dec 18 (docs/FINDER-LIVE.md): ours found the left hand MediaPipe never confirmed, 11.5 ms
-per search.
 
 ## 0007: Trolli hand finder next to the palm detector
 
