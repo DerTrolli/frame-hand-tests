@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """The hand recording app: pictures, the guest-mode frame filter, the menu flow, and whole recordings against the fake
 camera feed (no SteamVR: the panel is faked, clicks go to the same handler the dashboard's clicks go to)."""
+import contextlib
+import io
 import json, os, re, shutil, struct, subprocess, sys, tempfile, threading, time, unittest, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -417,6 +419,33 @@ class Flow(unittest.TestCase):
         self.assertFalse(a.is_test())
         self.assertNotIn("16", a.selected)
         self.assertNotIn("--purpose", a.recorder_cmd("1", "/x", "/c"))
+
+    def test_same_groups_everywhere(self):
+        """Trolli, Dec 19: the same groups and families in every build and setting. A group that can't run here is
+        greyed out with its reason (Free play outside a test set room), never hidden; `groups` prints the list."""
+        a = self.app
+        a.go("home")
+        click_id(a, "start")
+        click_id(a, "person:p4")
+        click_id(a, "sun:no")
+        click_id(a, "lamps:yes")
+        click_id(a, "use:train")
+        self.assertFalse(a.is_test())
+        a.go("groups")
+        click_id(a, "fam:general")
+        tiles = {b.id: b for b in a.buttons if b.id.startswith("group:")}
+        self.assertEqual(sorted(tiles, key=lambda x: int(x[6:])),
+                         ["group:1", "group:2", "group:3", "group:4", "group:15", "group:16"])
+        click_id(a, "group:16")
+        self.assertNotIn("16", a.selected)
+        self.assertIn("test set room", a.group_note)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            handrec.main(["groups"])
+        text = out.getvalue()
+        for line in ("General:", "16. Free play  (Test set rooms only)", "4. Arms hang, up  (Standing only)",
+                     "Focus:", "5. Hands in lap  (Sitting only)", "Hand shapes:", "14. Using hands"):
+            self.assertIn(line, text)
 
     def test_free_play_in_a_test_room_end_to_end(self):
         a = self.app
@@ -1452,7 +1481,10 @@ class Kit(unittest.TestCase):
         """A module the app imports but package.sh leaves out crashes the tab on a clean kit (review.py, Dec 16)."""
         import ast
         pkg = open(os.path.join(HERE, "package.sh")).read()
-        for name in ("handrec.py", "review.py", "compress.py", "canvas.py", "texts.py", "theme.py", "trollimode.py"):
+        # every packed module, also lazy imports inside functions (Dec 19: ghost.py's "import anatomy" was missed)
+        names = sorted(set(re.findall(r'"\$here"/(\w+\.py)', pkg)) - {"make_assets.py"})
+        self.assertIn("ghost.py", names)
+        for name in names:
             tree = ast.parse(open(os.path.join(HERE, name)).read())
             mods = {n.name.split(".")[0] for x in ast.walk(tree) if isinstance(x, ast.Import) for n in x.names}
             mods |= {x.module.split(".")[0] for x in ast.walk(tree) if isinstance(x, ast.ImportFrom) and x.module}

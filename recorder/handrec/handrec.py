@@ -589,7 +589,9 @@ class App:
         return rs.group_available(g, posture or self.position) and (g not in rs.TEST_ONLY_GROUPS or self.is_test())
 
     def shown(self, g):
-        return g not in rs.TEST_ONLY_GROUPS or self.is_test()
+        """Every group shows in every build and setting (Trolli, Dec 19: the same groups and families everywhere);
+        one that can't run here is greyed out with the reason (rs.group_note)."""
+        return True
 
     def session_place(self):
         p = self.place or ""
@@ -1019,7 +1021,7 @@ class App:
                 gs = [g for g, _, _ in rs.GROUPS if rs.GROUP_FAMILY.get(g) == key and self.shown(g)]
                 ok = [g for g in gs if self.avail(g)]
                 picked = [g for g in gs if g in self.selected]
-                sub = f"{len(ok)} groups · {len(picked) or 'none'} picked"      # same form on every family
+                sub = f"{len(gs)} groups · {len(picked) or 'none'} picked"      # same form, same count everywhere
                 out.append((f"fam:{key}", x, yy, 360, th, head, sub))      # orange = picked groups only
             if sel:
                 out.append(("sel:none", 60, 600, 270, 70, "None"))
@@ -1047,7 +1049,7 @@ class App:
                         sub = f"done · {res[0]} of {res[1]} kept"
                     off = not self.avail(g)
                     if off and not res:                 # Trolli, Dec 16: no lap takes while standing
-                        sub = "Sitting only" if rs.GROUP_POSTURE.get(g) == "sitting" else "Standing only"
+                        sub = rs.group_note(g)
                     kind = "on" if g in self.selected else "done" if res else "off" if off else "normal"
                     label = f"{g}. {title}"
                     if self.a.font("btn").width(label) > 275 - 24:
@@ -2071,6 +2073,8 @@ class App:
             self.group_note = None
             if self.avail(arg):
                 self.selected ^= {arg}
+            elif arg in rs.TEST_ONLY_GROUPS and rs.group_available(arg, self.position):
+                self.group_note = f'Group {arg} only runs in a test set room (screen "Where are you?": This room is for).'
             else:       # visible too, not only said: "Group 3 needs you to sit down."
                 self.group_note = f"Group {arg} {(texts.NEEDS_SIT if rs.GROUP_POSTURE.get(arg) == 'sitting' else texts.NEEDS_STAND)[11:]}"
                 self.hush()
@@ -2951,6 +2955,37 @@ def cmd_ghost_demo(args):
             rp.systemctl("start")
 
 
+def build_id():
+    """The commit the kit was built from (BUILD, written by package.sh), else the source tree's, else "unknown"."""
+    for p in (os.path.join(HERE, "BUILD"), os.path.join(os.path.dirname(HERE), "BUILD")):
+        try:
+            return open(p).read().strip() or "unknown"
+        except OSError:
+            pass
+    try:
+        return subprocess.run(["git", "-C", HERE, "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+                              timeout=5).stdout.strip() or "unknown"
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+
+
+def cmd_groups(args):
+    """Prints the installed build's groups by family as the menu shows them (Trolli, Dec 19: group names were quoted
+    from an older build). Same list in every build; the notes say where a group can't run."""
+    fams = [dict(family=key, title=head, groups=[dict(number=g, name=title, note=rs.group_note(g) or "")
+                                                  for g, title, _ in rs.GROUPS if rs.GROUP_FAMILY.get(g) == key])
+            for key, head in rs.FAMILIES]
+    if args.json:
+        print(json.dumps(dict(build=build_id(), version=VERSION, families=fams), indent=1))
+        return 0
+    print(f"Hand Recording {VERSION}, build {build_id()}")
+    for f in fams:
+        print(f"{f['title']}:")
+        for g in f["groups"]:
+            print(f"  {g['number']:>2}. {g['name']}" + (f"  ({g['note']})" if g["note"] else ""))
+    return 0
+
+
 def cmd_keepawake(args):
     """--restore: puts SteamVR's screen-off timeout back after a run (for ExecStopPost: a hard stop of the app can skip
     it). Safe to call any time: it changes nothing unless a run of ours left it raised.
@@ -3187,6 +3222,8 @@ def main(argv=None):
     gd.add_argument("--position", choices=POSITIONS, default="sitting")
     gd.add_argument("--force", action="store_true", help="show it even if the viewer cannot draw the guide look")
     gd.add_argument("--keep-tracker", action="store_true", help="leave hand tracking on (hands must stay out of view)")
+    gp = sub.add_parser("groups", help="this build's groups by family (quote these, not memory)")
+    gp.add_argument("--json", action="store_true")
     ka = sub.add_parser("keepawake", help="SteamVR's screen-off timeout: --restore puts it back, --raise N raises it")
     kg = ka.add_mutually_exclusive_group(required=True)
     kg.add_argument("--restore", action="store_true")
@@ -3199,7 +3236,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     return {"run": cmd_run, "stop": cmd_stop, "render": cmd_render, "outbox": cmd_outbox, "move-to-sd": cmd_move, "mode": cmd_mode,
             "selftest": cmd_selftest, "record": cmd_record, "ghost-demo": cmd_ghost_demo,
-            "keepawake": cmd_keepawake}[a.what](a)
+            "keepawake": cmd_keepawake, "groups": cmd_groups}[a.what](a)
 
 
 if __name__ == "__main__":

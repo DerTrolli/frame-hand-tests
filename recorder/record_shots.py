@@ -1912,6 +1912,14 @@ GROUP_POSTURE = {"4": "standing", "5": "sitting", "6": "sitting"}
 STANDING_TAKES = {"1": ("stand_palms", "both_overhead"), "3": ("both_cross_right_first",)}
 
 
+def group_note(key):
+    """Why a group may not run everywhere ("" = runs in any posture and room). Menu and `handrec.py groups`."""
+    k = str(key)
+    if k in TEST_ONLY_GROUPS:
+        return "Test set rooms only"
+    return {"sitting": "Sitting only", "standing": "Standing only"}.get(GROUP_POSTURE.get(k), "")
+
+
 def group_available(key, posture=None):
     need = GROUP_POSTURE.get(str(key))
     return need is None or posture is None or need == posture
