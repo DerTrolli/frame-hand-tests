@@ -44,3 +44,15 @@ status document has the detail; this page is the overview a newcomer reads first
 ## Open pull requests and how they reach main
 
 See [PACKAGE-PLAN](PACKAGE-PLAN.md), section "Getting to main".
+
+## Headset test log (fork features)
+
+Rule: every headset test of a fork feature is written here ([PROMOTION-RULES](PROMOTION-RULES.md)). Newest first.
+
+| Date | Build | What was tested | Result |
+|---|---|---|---|
+| 2026-12-18 | `trolli/integrated` dev-cf3b68f (driver, trackerd, viewer; finder in assist) | Install on the Frame, then ghost-hand demo | Installed 22:15 CET, ghost demo OK. Follow-up: anchor from level head, pitch removed (ghost thread). |
+| 2026-12-18 | Finder shadow test | Finder in shadow mode during a run | Done; report: `hand-tests/finder-live/SHADOW-TEST-DEC18.md` in the project files. |
+| 2026-12-18 | Fork PR 1 viewer on older driver | 3D hands, `hand_model = glove`, palm to palm, folded, interlocked | Hands hide each other as 3D models; tracking unchanged. |
+
+Not yet recorded (add when tested): menu false-pinch (PR 3), gaze select (PR 6), touch (PR 7) on the integrated build.
