@@ -370,7 +370,7 @@ echo extra >"$(dirname "$0")/extra.txt"
 (cd "$K" && sha256sum VERSION trolli-tab install.sh uninstall.sh >SHA256SUMS)
 tar -czf "$T/kitbad.tar.gz" -C "$T/p/tab" hand-rec-kit-0.3
 tt install trolli-tab --from "$T/kitbad.tar.gz"
-check "tab: install that does not match the kit fails loudly" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "INSTALL CHECK FAILED: 5 files installed, the kit has 4"'
+check "tab: install that does not match the kit fails loudly" '[ "$RC" != 0 ] && echo "$OUT" | grep -q "Problem: Install check failed: 5 files installed, the kit has 4"'
 tt uninstall trolli-tab
 check "tab: uninstall closes it, runs the kit uninstall, removes files" '[ "$RC" = 0 ] && grep -q "^trolli-tab stop$" "$FAKE_NET/tab.log" && grep -q "^kit-uninstall" "$FAKE_NET/tab.log" && [ ! -e "$H" ]'
 teardown
@@ -495,7 +495,7 @@ tt uninstall hand-driver
 check "forced install can still be undone" '[ "$RC" = 0 ] && [ "$(cat "$DRV_DIR/driver_fht.so")" = "some other umeframe" ]'
 echo "gaze beta build" >"$DRV_DIR/driver_fht.so"
 tt install hand-driver
-check "earlier build of ours and no original found: installs, records no original" '[ "$RC" = 0 ] && [ ! -e "$TT_HOME/state/hand-driver/backup/original.sha256" ] && echo "$OUT" | grep -q "could not find your original"'
+check "earlier build of ours and no original found: installs, records no original" '[ "$RC" = 0 ] && [ ! -e "$TT_HOME/state/hand-driver/backup/original.sha256" ] && echo "$OUT" | grep -q "Could not find your original"'
 teardown
 setup
 h="$(sha256sum "$HERE/../components/hand-driver/known-drivers.txt" | cut -d" " -f1)"
