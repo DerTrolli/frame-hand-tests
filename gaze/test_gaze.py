@@ -650,3 +650,15 @@ def test_trolli_tools_file_matches_python(tmp_path, monkeypatch):
     assert open(persist).read().strip() == "gaze+touch"
     m.toggle_gaze()
     assert m.read() == (trollimode.TOUCH, trollimode.GAZE_TOUCH)
+
+
+def test_trollimode_copies_match():
+    """gaze/trollimode.py and recorder/handrec/trollimode.py stay in step (only the '# Copy of' comment differs)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+
+    def body(path):
+        with open(path, encoding="utf-8") as f:
+            return [ln for ln in f.read().splitlines() if not ln.startswith("# Copy of")]
+    a = body(os.path.join(here, "trollimode.py"))
+    b = body(os.path.join(here, "..", "recorder", "handrec", "trollimode.py"))
+    assert a == b
