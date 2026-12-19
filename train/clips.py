@@ -58,7 +58,7 @@ def tracks_of(jsonl, floor=0.2):
     for node in sorted({r["node"] for r in rows}):
         rs = [r for r in rows if r["node"] == node]
         raw = [[b for b in r["raw"] if b[4] >= floor] for r in rs]
-        for k, tr in enumerate(ol.link(raw)):
+        for k, tr in enumerate(ol.link(raw, min_iou=0.15, max_gap=8)):
             for t, b in tr:
                 r = rs[t]
                 out.setdefault((node, r["role"], "raw", k), {})[r["frame"]] = (b[:4], b[4], None, r["width"], r["height"])
@@ -80,7 +80,9 @@ def build(a):
                 continue
             take = fn[:-6]
             for key, fr in tracks_of(os.path.join(a.boxes, session, fn)).items():
-                for win in windows(sorted(fr), a.n, a.step, a.hop):
+                ws = windows(sorted(fr), a.n, a.step, a.hop)
+                random.Random(a.seed).shuffle(ws)
+                for win in ws[:a.per_track]:
                     cands.append((session, take, key, win, fr))
     random.Random(a.seed).shuffle(cands)
     cands = cands[:a.count]
@@ -125,8 +127,8 @@ def main(argv=None):
     p.add_argument("shots"); p.add_argument("boxes")
     p.add_argument("--session", nargs="*"); p.add_argument("--out", required=True)
     p.add_argument("--count", type=int, default=250); p.add_argument("--n", type=int, default=6)
-    p.add_argument("--step", type=int, default=3, help="labelled frames between tiles")
-    p.add_argument("--hop", type=int, default=None); p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--step", type=int, default=2, help="labelled frames between tiles")
+    p.add_argument("--hop", type=int, default=4); p.add_argument("--per-track", type=int, default=4); p.add_argument("--seed", type=int, default=1)
     build(p.parse_args(argv))
 
 
