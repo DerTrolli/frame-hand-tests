@@ -44,3 +44,19 @@ up before Trolli's by-eye check of 20 disputed clips shows how often either pass
 hand (box, not a union of two), larger tiles, 3 tiles instead of 6 for shape, a shape-only question per call.
 Token cost: each 30-clip Haiku agent used about 70k tokens (cumulative context over 30 image reads), so about 230k per 100 clips
 per pass, about 460k for two passes. Fixed overhead of an agent is about 40-50k (12 clips cost 55k), so batches of 30+ are cheaper per clip.
+
+## Pilot 2: single-crop "hand here?" check (Dec 19, 120 crops: 40 confident / 40 low-confidence / 40 random no-detection, 2 passes)
+Tool: `train/checks.py` (crops with 3x3 grid; truth manifest kept away from agents). Prompt `docs/haiku-pilot/PROMPT2.md`.
+| crop kind | pass A yes/unsure/no | pass B yes/unsure/no | A,B agree |
+|---|---|---|---|
+| confident teacher box (expect yes) | 28/6/6 | 36/3/1 | 27/40 |
+| low-confidence box 0.12-0.35 | 16/18/6 | 15/19/6 | 22/40 |
+| random empty crop (mostly no) | 6/11/23 | 15/4/21 | 16/40 |
+Overall A/B agree on hand yes/no 65/120 (54%). Recall on confident boxes 70% (A) / 90% (B); "yes" on empty crops 15% / 38% (some may be
+real missed hands, unchecked). Low-confidence boxes: about half "unsure", so it does not settle them.
+Location: NOT measured. Design flaw: crops are centred on the box, so the true cell is 5 almost always (78/80) and the agents
+answered 5 nearly always. Testing localisation needs off-centre crops or whole-frame views. One agent also admitted
+reconstructing some answers from memory (A2), a sign that 60 images per Haiku agent is too many.
+Token cost: 72-93k tokens per 60-image Haiku agent, about 125k per 100 images per pass.
+Verdict: Haiku-as-checker is too noisy to refine boxes or accept labels on its own. Next: Trolli's by-eye check of the clips decides
+whether a Sonnet judge on only the low-confidence cases (a few hundred images, not tens of thousands) is worth it.
