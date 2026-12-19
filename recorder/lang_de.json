@@ -912,7 +912,7 @@
  "Stopped: the cameras did not start.": "Gestoppt: Die Kameras sind nicht gestartet.",
  "Stopped: the cameras went away.": "Gestoppt: Die Kameras sind ausgefallen.",
  "Stopped: the headset is full.": "Gestoppt: Das Headset ist voll.",
- "Stopped: the headset went to standby, so the cameras were off.": "Gestoppt: Das Headset ging in Standby, die Kameras waren aus.",
+ "Stopped: the headset went to sleep, so the cameras were off.": "Gestoppt: Das Headset ist eingeschlafen, die Kameras waren aus.",
  "Stopped: the recorder did not start.": "Gestoppt: Die Aufnahme ist nicht gestartet.",
  "Stopped: {}": "Gestoppt: {}",
  "Storage": "Speicher",
@@ -1170,5 +1170,8 @@
  "Waves up high": "Winken oben",
  "Shake, circles, punch": "Schütteln, Kreise, Boxen",
  "Follow the ghost hands": "Mach den Geisterhänden nach",
- "Follow the voice": "Hör auf die Stimme"
+ "Follow the voice": "Hör auf die Stimme",
+ "not recorded": "keine Aufnahme",
+ "Say \"stop\" or \"yes\"": "Sag „stopp“ oder „ja“",
+ "Restart SteamVR first": "Erst SteamVR neu starten"
 }

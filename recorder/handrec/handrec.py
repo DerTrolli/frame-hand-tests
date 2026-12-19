@@ -404,6 +404,7 @@ class Assets:
 class Button:
     KINDS = {"normal": ("btn", "btn_sub", theme.CARD), "on": ("btn_on", "btn_on_sub", theme.ACCENT),
              "done": ("btn_done", "btn_done_sub", theme.GREEN), "red": ("btn_red", "btn_red_sub", theme.RED),
+             "warn": ("btn_warn", "btn_warn_sub", theme.CARD),   # delete, switch off: ACCENT outline (review Dec 19)
              "off": ("dim", "dim", theme.BG)}     # can't be picked now (e.g. sitting only): outline, grey text
 
     def __init__(self, bid, x, y, w, h, label, sub="", kind="normal"):
@@ -418,6 +419,9 @@ class Button:
         if self.kind == "off":
             cv.rect(self.x, self.y, self.w, self.h, theme.LINE, radius=16)     # STYLE.md: buttons 16 (audit Dec 19)
             cv.rect(self.x + 3, self.y + 3, self.w - 6, self.h - 6, fill, radius=13)
+        elif self.kind == "warn":
+            cv.rect(self.x, self.y, self.w, self.h, theme.ACCENT, radius=16)   # 4 px ACCENT outline on CARD
+            cv.rect(self.x + 4, self.y + 4, self.w - 8, self.h - 8, fill, radius=12)
         else:
             cv.rect(self.x, self.y, self.w, self.h, fill, radius=16)
         f, fs = assets.font(st), assets.font(sub_st)
@@ -786,7 +790,7 @@ class App:
         cv.text(f, 60, 318, "Hand tracking")
         out.append(("tracker", 60, 352, 560, 120, "Hand tracking on" if self.tracker_on else "Hand tracking off",
                     "tap to switch off" if self.tracker_on else "tap to switch on",
-                    "done" if self.tracker_on else "red"))
+                    "done" if self.tracker_on else "warn"))
         out.append(("settings", 660, 352, 270, 120, "Settings", "start, voice"))
         out.append(("games", 950, 352, 270, 120, "Game mode", gamemodes.LABEL.get(self.settings["game"], "Off")))
         cv.text(f, 60, 496, "Training data")
@@ -802,7 +806,7 @@ class App:
                                                      "again: then press the button with a controller, or restart "
                                                      "SteamVR. Recording switches it off and on by itself.")
         return [("home", 60, 560, 560, 140, "Keep it on", "", "done"),
-                ("tracker_off", 660, 560, 560, 140, "Switch off", "hands stop working", "red")]
+                ("tracker_off", 660, 560, 560, 140, "Switch off", "hands stop working", "warn")]
 
     def screen_settings(self, cv):
         y = self.header(cv, "Settings")
@@ -1123,7 +1127,7 @@ class App:
     def screen_done(self, cv):
         kept = sum(r[0] for r in self.results.values())
         why = {"no hands": "Paused: no hands were seen in two shots in a row.",
-               "standby": "Stopped: the headset went to standby, so the cameras were off. Put it on and try again.",
+               "standby": "Stopped: the headset went to sleep, so the cameras were off. Put it on and try again.",
                "cameras off": "Stopped: the cameras did not start. Put the headset on, look around, and try again.",
                "stopped": "Stopped.", "disk full": "Stopped: the headset is full. Move recordings to the SD card.",
                "camera lost": "Stopped: the cameras went away. Try again.",
@@ -1148,12 +1152,12 @@ class App:
             bid += [(b, x, yy, w, 100, t, sub, k) for (b, x, yy, w, _), (t, sub, k) in zip(
                 row(["review", "rate", "delete"], 60, 580, 1160, 100),
                 [("Check the takes", "look through them", "normal"),
-                 ("Rate the game", "and pick a favourite", "normal"), ("Delete mine", "this visit", "red")])]
+                 ("Rate the game", "and pick a favourite", "normal"), ("Delete mine", "this visit", "warn")])]
             return bid
         return [("groups", 60, 420, 560, 130, "Record more groups", "same person and room"),
                 ("finish", 660, 420, 560, 130, "Save and finish", "sent once the headset is set down", "on"),
                 ("review", 660, 640, 560, 110, "Check the takes", "look through them, delete any"),
-                ("delete", 60, 640, 560, 110, "Delete my recording", "everything recorded in this visit", "red")]
+                ("delete", 60, 640, 560, 110, "Delete my recording", "everything recorded in this visit", "warn")]
 
     REVIEW_TILE_H = 250
 
@@ -1189,10 +1193,10 @@ class App:
                 cv.text(self.a.font("pic"), x + tw // 2, top + self.REVIEW_TILE_H // 2 - 12, "no picture", anchor="c")
             bid = f"rv:cam:{node}"
             out.append((bid, x, top + self.REVIEW_TILE_H + 16, tw, 90, "Tap again" if armed == bid else "Delete",
-                        f"camera {k + 1}", "red" if armed == bid else "normal"))
+                        f"camera {k + 1}", "warn" if armed == bid else "normal"))
         bid = "rv:take"
         out.append((bid, 60, 640, 420, 110, "Tap again to delete" if armed == bid else "Delete whole take", "",
-                    "red"))
+                    "warn"))
         out.append(("rv:prev", 520, 640, 220, 110, "Previous", "", "normal"))
         out.append(("rv:next", 760, 640, 220, 110, "Next", "", "normal"))
         out.append(("rv:done", 1000, 640, 220, 110, "Done", "", "on"))
@@ -1202,7 +1206,7 @@ class App:
         self.header(cv, "Delete this recording?", f"All {len(self.visit_sessions)} sessions of {self.who()} recorded "
                                                   "just now are deleted from the headset. This cannot be undone.")
         return [("done", 60, 560, 560, 140, "Keep it"),
-                ("delete_yes", 660, 560, 560, 140, "Delete", "cannot be undone", "red")]
+                ("delete_yes", 660, 560, 560, 140, "Delete", "cannot be undone", "warn")]
 
     def screen_storage(self, cv):
         y = self.header(cv, "Storage")
@@ -1528,7 +1532,7 @@ class App:
         if phase == "camera_lost" and not alert:
             alert = ("Cameras stopped", rs.CAMERA_LOST, "Waiting for the cameras")
         if phase == "head_lost" and not alert:     # Dec 17: SteamVR's head tracking broke (headwatch.py)
-            alert = ("Head tracking stopped", rs.HEAD_LOST, "Restart SteamVR before recording again")
+            alert = ("Head tracking stopped", rs.HEAD_LOST, "Restart SteamVR first")
         piece = st.get("piece") and phase in ("ready", "recording", "saving")
         more = st.get("more") and phase in ("saving", "recorded", "kept")      # another piece follows at once
         preview = self.previewing(st)
@@ -1698,8 +1702,8 @@ class App:
                "paused": ("bar_wait", theme.CARD, "Paused · rest your arms"),
                "intro": ("bar_wait", theme.CARD, "Listen"),
                "brief": ("bar_wait", theme.CARD, "Listen, or say next to skip"),
-               "practice": ("bar_wait", theme.CARD, "Practice · nothing is recorded"),
-               "stopask": ("bar_count", theme.ACCENT, "Say \"stop\" to end · \"yes\" to go on"),
+               "practice": ("bar_wait", theme.CARD, "Practice · not recorded"),
+               "stopask": ("bar_count", theme.ACCENT, "Say \"stop\" or \"yes\""),
                "note": ("bar_wait", theme.CARD, st.get("bar") or "Working…"),
                "waiting": {"show": ("bar_wait", theme.CARD, "Hands down, out of view" if shot == "ref"
                                     else "Copy the picture"),
