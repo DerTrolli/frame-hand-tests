@@ -31,9 +31,8 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "train"))
-sys.path.insert(0, os.path.join(REPO, "umeframe", "finder"))
 import autolabel as al  # noqa: E402
-import reference as ref  # noqa: E402
+import finder_reference as ref  # noqa: E402  (bench/, same dir as this script)
 
 SIDE_MIN = 0.8
 DEFAULT_GATE = (0.5, 1)  # the tracker's gate: half the box, the previous search only

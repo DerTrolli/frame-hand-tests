@@ -88,6 +88,12 @@ class T(unittest.TestCase):
             none = [r for r in res if r["take"] == "none_look_1"][0]
             self.assertTrue(none["no_hands"])
 
+    @unittest.skipUnless(os.environ.get("FHT_FORK"), "set FHT_FORK to a trolli-hand-tracking checkout")
+    def test_reference_matches_fork(self):
+        mine = open(os.path.join(os.path.dirname(HERE), "finder_reference.py")).read().split("\n", 2)[2]
+        fork = open(os.path.join(os.environ["FHT_FORK"], "tools", "finder", "reference.py")).read()
+        self.assertEqual(mine, fork)
+
     def test_search_pace(self):
         rows = [(i, int(i * 0.05e9), 1, 1, 0) for i in range(20)]
         self.assertEqual(cf.search_frames(rows, 0.14), [0, 3, 6, 9, 12, 15, 18])
