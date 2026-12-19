@@ -715,6 +715,50 @@ def standing_twins():
 SWEEPS += standing_twins()
 SWEEPS += LOOK_SHOTS
 SWEEPS += FREE_SHOTS
+
+# Fast movements (Trolli, Dec 19): the ghost hands loop a move at a steady pace (handrec/moves.py, panel "path") and
+# the person follows. Free play showed the finder losing fast hands, and fast moves were never recorded on purpose.
+# Each move: a slow loop to learn it (tempo 0.6), then full speed. The card shows no dots and the live hand check
+# skips these steps (moving targets).
+FASTER = "Faster now."
+MOVE_LEARN_S, MOVE_FAST_S = 4.0, 6.0
+
+
+def move_script(steps):
+    """Steps (line, move) -> the staged script and, per spoken line, [move, tempo] or None."""
+    script, moves = [("wait", 1.0), ("beep",)], []
+    for line, mv in steps:
+        script += [("say", line), ("wait", MOVE_LEARN_S), ("say", FASTER), ("wait", MOVE_FAST_S)]
+        moves += [[mv, 0.6], [mv, 1.0]]
+    script += [("say", "Hands down. Rest your arms for a moment."), ("wait", 1.0)]
+    return script, moves + [None]
+
+
+MOVE_TAKES = [  # (id, title, hands, said before the clip, steps); the moves are the ghost thread's (moves.py)
+    ("fast_waves_up", "Waves up high", {"left": "away", "right": "away"}, "Fast moves. Follow the ghost hands.",
+     [("Right hand up above your head. Wave, follow the ghost.", "wave_up_right"),
+      ("Now your left hand.", "wave_up_left"),
+      ("Both hands.", "wave_up_both")]),
+    ("fast_waves_low", "Waves lower", {"left": "away", "right": "away"}, "More fast moves. Follow the ghost hands.",
+     [("Both hands at chest height. Wave.", "wave_chest_both"),
+      ("Lower. Keep waving.", "wave_low_both")]),
+    ("fast_shapes", "Shake, circles, punch", {"left": "sideways", "right": "sideways"},
+     "More fast moves. Follow the ghost hands.",
+     [("Make fists. Shake them up and down.", "shake_both"),
+      ("Open hands. Draw circles.", "circles_both"),
+      ("Fists. Punch forward, take turns.", "punch_both")]),
+    ("wall_circles", "Circles on a wall", {"left": "away", "right": "away"},
+     "Face a wall, about an arm away. Touch it with your fingertips, elbows slightly bent.",
+     [("Point with your right index finger. Draw a circle on the wall.", "wall_circle_right"),
+      ("Now your left index finger.", "wall_circle_left")]),
+    ("wall_shapes", "Shapes on a wall", {"left": "away", "right": "away"},
+     "Face the wall again. Fingertips on it, elbows slightly bent.",
+     [("Both hands. Draw squares.", "wall_square_both"),
+      ("Draw figure eights.", "wall_eight_both")]),
+]
+for _id, _title, _hands, _intro, _steps in MOVE_TAKES:
+    _sc, _mv = move_script(_steps)
+    SWEEPS.append((_id, _title, 0, _hands, None, _intro, _sc, {"motion": "sweep_fast_moves", "moves": _mv}))
 SWEEP_MIN_SEEN = 0.30   # a sweep passes "hand seen" when one slam camera sees a hand in 30% of its sampled frames
 
 
@@ -784,12 +828,14 @@ GROUPS = [       # small focused groups, 1-3 min each, picked by family (Trolli,
     ("14", "Using hands", ("both_sweep_use",)),
     ("15", "No hands", tuple(x[0] for x in LOOK_SHOTS)),       # general family, shown after group 4 (Trolli's list, Dec 17)
     ("16", "Free play", tuple(x[0] for x in FREE_SHOTS)),      # benchmark rooms only (TEST_ONLY_GROUPS)
+    ("17", "Fast moves", ("fast_waves_up", "fast_waves_low", "fast_shapes")),         # ghost hands loop the moves (Trolli, Dec 19)
+    ("18", "Draw on a wall", ("wall_circles", "wall_shapes")),                     # standing, facing a wall
 ]
 TEST_ONLY_GROUPS = ("16",)      # free play: only for the frozen test set (test-only rooms), never training data
 BENCH_TAG = "bench"             # session name part / room slug prefix the trainer refuses (benchmark contract, Dec 18)
 BENCHMARK_VERSION = "v1"
 FAMILIES = (("general", "General"), ("focus", "Focus"), ("shapes", "Hand shapes"))   # menu headings, in this order
-GROUP_FAMILY = {**{g: "general" for g in ("1", "2", "3", "4", "15", "16")}, **{g: "focus" for g in ("5", "6", "7", "8", "9", "10", "11")},
+GROUP_FAMILY = {**{g: "general" for g in ("1", "2", "3", "4", "15", "16")}, **{g: "focus" for g in ("5", "6", "7", "8", "9", "10", "11", "17", "18")},
                 **{g: "shapes" for g in ("12", "13", "14")}}
 SHORT_SET = ("1", "2", "3")     # the quick session: palms, backs, crossing (with the lap taps when sitting)
 GUEST_ROLES = ("slam_left", "slam_right")   # the two lower cameras; the upper ones see the room and people
@@ -838,6 +884,8 @@ def build_shots():
         if prev and not script_texts(script):
             start = None
         tg = step_targets(script, first or next(iter(hands)), len(hands) == 1, start) if script else None
+        if script and "moves" in ex:        # fast moves: the ghost carries the step, the card shows no dots
+            tg = [{} for _ in script_texts(script)]
         if start:
             ex_start = {k: list(v) for k, v in start.items()}
         shots.append(dict(id=key, title=title, seconds=sec, hands=hands, text=text, side_check=False, extra=ex,
@@ -1263,7 +1311,8 @@ class Session:
                   text=text, step=getattr(self, "step", None),
                   part=s and s.get("extra", {}).get("part"), parts=s and s.get("extra", {}).get("parts"),
                   piece=bool(s and continues(s)), says=len(script_texts(s.get("script") or [])) if s else 0,
-                  more=bool(s and more_follow(s)), targets=self.targets_now(s), rest=getattr(self, "resting", False))
+                  more=bool(s and more_follow(s)), targets=self.targets_now(s), rest=getattr(self, "resting", False),
+                  **self.move_now(s))
         if self.phase == "practice":    # the card draws the practice's dots; both hands named, so a missing one is
             st.update(shot="practice", title="Practice", instruction=text,      # "behind your back"
                       hands={"left": "practice", "right": "practice"}, targets=getattr(self, "practice_targets", None),
@@ -1311,6 +1360,13 @@ class Session:
             return not self.abort
         finally:
             self.practice_targets = None
+
+    def move_now(self, s):
+        """The fast move the current cue plays: dict(move, move_tempo) for the ghost hands (moves.py), else {}."""
+        mv = (s or {}).get("extra", {}).get("moves") if s else None
+        if not mv or self.cue is None or self.cue >= len(mv) or not mv[self.cue] or self.phase == "practice":
+            return {}
+        return dict(move=mv[self.cue][0], move_tempo=mv[self.cue][1])
 
     def targets_now(self, s):
         """Where the card's dots are: the current cue's, the last one while saving, the hands' place before a later
@@ -1906,7 +1962,7 @@ SWAP_FIRST = {"both_cross_right_first": "both_cross_left_first", "both_cross_lef
 
 
 # Which posture each group is for (Trolli, Dec 16): the lap group needs a chair, arms hanging need standing.
-GROUP_POSTURE = {"4": "standing", "5": "sitting", "6": "sitting"}
+GROUP_POSTURE = {"4": "standing", "5": "sitting", "6": "sitting", "18": "standing"}
 # Standing, palms are the standing twin and crossing runs without the lap taps (research thread, Dec 16); every take
 # with a lap stop becomes its "_st" twin (in front of the hips) in group_takes.
 STANDING_TAKES = {"1": ("stand_palms", "both_overhead"), "3": ("both_cross_right_first",)}

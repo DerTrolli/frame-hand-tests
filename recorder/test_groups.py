@@ -32,8 +32,44 @@ def group_takes():
     return out
 
 
-def staged_takes():
-    return [(g, s) for g, s in group_takes() if s.get("script")]
+def staged_takes(moves=False):
+    """Staged takes; fast-move takes (the ghost hands carry them: no dots, no setup line) only with moves=True."""
+    return [(g, s) for g, s in group_takes() if s.get("script") and (moves or "moves" not in s["extra"])]
+
+
+class FastMoves(unittest.TestCase):
+    """Groups 17 and 18 (Trolli, Dec 19): every spoken step names a move the ghost can play in that group's postures,
+    first slow then full speed; no dots on the card; status carries the move for the ghost hands."""
+
+    def test_moves_exist_and_fit_the_posture(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "handrec"))
+        import moves
+        seen = set()
+        for g in ("17", "18"):
+            for pos in ("sitting", "standing"):
+                if not rs.group_available(g, pos):
+                    continue
+                for sid in rs.group_takes(g, pos):
+                    s = next(x for x in rs.SHOTS if x["id"] == sid)
+                    mv = s["extra"]["moves"]
+                    self.assertEqual(len(mv), len(rs.script_texts(s["script"])), sid)
+                    self.assertIsNone(mv[-1], sid)                  # the closing "Hands down" plays nothing
+                    self.assertTrue(all(t == {} for t in s["targets"]), sid)
+                    for m in mv[:-1]:
+                        self.assertIn(m[0], moves.MOVES, sid)
+                        self.assertTrue(moves.available(m[0], pos), (sid, m[0], pos))
+                        seen.add(m[0])
+                    self.assertEqual([m[1] for m in mv[:-1]][:2], [0.6, 1.0], sid)
+        self.assertEqual(seen, set(moves.MOVES))                    # every move the ghost thread made is used
+        self.assertFalse(rs.group_available("18", "sitting"))
+
+    def test_status_carries_the_move(self):
+        s = next(x for x in rs.SHOTS if x["id"] == "fast_shapes")
+        sess = rs.Session.__new__(rs.Session)
+        sess.phase, sess.cue = "recording", 1
+        self.assertEqual(sess.move_now(s), dict(move="shake_both", move_tempo=1.0))
+        sess.cue = len(s["extra"]["moves"]) - 1
+        self.assertEqual(sess.move_now(s), {})
 
 
 def sentences(text):
@@ -68,7 +104,7 @@ class Families(unittest.TestCase):
         self.assertEqual(fams, ["general", "focus", "shapes"])
         for f in fams:
             self.assertIn(f, rs.GROUP_FAMILY.values())
-        self.assertLessEqual(len(keys), 16)
+        self.assertLessEqual(len(keys), 18)     # 17 Fast moves, 18 Draw on a wall (Trolli, Dec 19)
         for g in keys:      # small focused groups (Trolli, Dec 16 18:10 CET): a few minutes each, both postures
             for pos in ("sitting", "standing"):
                 if rs.group_available(g, pos):
@@ -369,7 +405,7 @@ class Breaks(unittest.TestCase):
                 self.assertLessEqual(crossings, 1, s["id"])
 
     def test_no_part_is_longer_than_60_s(self):
-        for g, s in staged_takes():
+        for g, s in staged_takes(moves=True):
             self.assertLessEqual(rs.real_seconds(s["script"]), rs.PIECE_MAX_S, s["id"])
 
 

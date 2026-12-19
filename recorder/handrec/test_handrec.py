@@ -704,7 +704,7 @@ class Focus(unittest.TestCase):
             app.screen = "groups"
             app.draw_screen()
             b = {x.id: x for x in app.buttons}
-            self.assertEqual(b["fam:focus"].sub, "7 groups · none picked")       # families first (Trolli, Dec 16 18:10 CET)
+            self.assertEqual(b["fam:focus"].sub, "9 groups · none picked")       # families first (Trolli, Dec 16 18:10 CET)
             app.act("fam:focus")
             app.draw_screen()
             b = {x.id: x for x in app.buttons}

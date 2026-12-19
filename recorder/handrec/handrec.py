@@ -1314,7 +1314,8 @@ class App:
             self.draw_route(cv, route, fx, fy, fs)
         down = self.is_down(st)
         targets = self.anim_targets(raw, now) if getattr(self, "gl", False) else raw
-        hidden = [h for h in ("left", "right") if h not in targets and h in (st.get("hands") or {})]
+        moving = bool(st.get("move")) and not down      # fast moves: the ghost hands carry the step, no dots
+        hidden = [] if moving else [h for h in ("left", "right") if h not in targets and h in (st.get("hands") or {})]
         pts, dd = {}, {}
         for hand, t in targets.items():
             tx, ty = t[0], t[1]
@@ -1359,7 +1360,8 @@ class App:
         dist = ("Arms stretched out" if zs and max(zs) < 0.9 else "Close to your face" if zs and min(zs) > 1.5 else None)
         if dist and not above:  # the dot size in words too (Alex, Dec 16: big dots alone did not say "bend")
             cv.text(pf, x + size // 2, fy + 12, dist, anchor="c")
-        cap = ("Hands down and rest" if down and st.get("hands") else
+        cap = (("Follow the ghost hands" if getattr(self, "ghost", None) else "Follow the voice") if moving else
+               "Hands down and rest" if down and st.get("hands") else
                "Both hands behind your back" if len(hidden) == 2 else
                f"{hidden[0].capitalize()} hand behind your back" if hidden else
                "No hands in view" if st.get("shot") == "ref" or not st.get("hands") else None)
