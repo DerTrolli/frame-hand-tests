@@ -61,8 +61,9 @@ namespace {
 constexpr float kAwakeS = 1800.0f;
 
 std::string orig_path() {
-    const char* h = std::getenv("TROLLI_CONFIG");
-    std::string d = h ? h : std::string(std::getenv("HOME") ? std::getenv("HOME") : "/tmp") + "/.config/trolli-tools";
+    const char* h = std::getenv("TT_CONFIG");      // docs/SETTINGS.md: TT_ first, old name still read
+    if (!h || !*h) h = std::getenv("TROLLI_CONFIG");
+    std::string d = h && *h ? h : std::string(std::getenv("HOME") ? std::getenv("HOME") : "/tmp") + "/.config/trolli-tools";
     return d + "/keepawake.orig";
 }
 
@@ -196,7 +197,8 @@ bool read_lines(std::string& buf, std::string& line, bool& have) {
 }
 
 std::string config_dir() {
-    if (const char* c = std::getenv("TROLLI_CONFIG")) return c;
+    for (const char* n : {"TT_CONFIG", "TROLLI_CONFIG"})      // docs/SETTINGS.md: TT_ first, old name still read
+        if (const char* c = std::getenv(n); c && *c) return c;
     const char* home = std::getenv("HOME");
     return std::string(home ? home : "/tmp") + "/.config/trolli-tools";
 }

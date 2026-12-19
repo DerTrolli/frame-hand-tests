@@ -10,7 +10,7 @@ How hard it works depends on the headset (compositor crashes Dec 14/15 came from
 Raw files are KEPT by default (Trolli's rule: originals stay until the compressed copies are proven equal and he
 says so); `delete_raw` is a setting, off by default.
 
-Outbox: ~/.local/state/handrec/outbox/  state.json {"mode", "t"}  and  <session>.json per compressed session
+Outbox: ~/.local/state/trolli-tools/handrec/outbox/ (until Dec 19 ~/.local/state/handrec/outbox/, moved once)  state.json {"mode", "t"}  and  <session>.json per compressed session
 ({"path", "ok"}); the PC marks a pulled session with <session>.sent. A session enters the outbox only once its
 visit is over ("Save and finish", or found from an earlier run): "Delete my recording" must still be able to
 remove it before anything leaves the headset.
@@ -30,8 +30,20 @@ THREADS = {"full": 4}           # only set down: never encode while the headset 
 
 
 def outbox_dir():
-    return os.environ.get("HANDREC_OUTBOX") or os.path.join(
-        os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "handrec", "outbox")
+    """TT_HANDREC_OUTBOX (old HANDREC_OUTBOX), else ~/.local/state/trolli-tools/handrec/outbox. An outbox in the old
+    place (~/.local/state/handrec/outbox) is moved there once; if that fails, the old one stays in use."""
+    v = os.environ.get("TT_HANDREC_OUTBOX") or os.environ.get("HANDREC_OUTBOX")
+    if v:
+        return v
+    state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    new, old = os.path.join(state, "trolli-tools", "handrec", "outbox"), os.path.join(state, "handrec", "outbox")
+    if os.path.isdir(old) and not os.path.exists(new):
+        try:
+            os.makedirs(os.path.dirname(new), exist_ok=True)
+            os.rename(old, new)
+        except OSError:
+            return old
+    return new
 
 
 def encoder_path():

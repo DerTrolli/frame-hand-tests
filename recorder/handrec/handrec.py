@@ -74,12 +74,14 @@ BYTES_PER_S = 15 * 2 * rp.EST_BYTES_PER_FRAME               # guest capture at l
 
 
 class Settings:
-    """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
+    """The app's settings, in ~/.config/trolli-tools/handrec.json (TT_HANDREC_CONFIG; old HANDREC_CONFIG still read;
+    the folder follows TT_CONFIG / TROLLI_CONFIG, docs/SETTINGS.md)."""
     DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, consented={}, test_rooms=[], bench_people={}, upper=True, intro=True,
                     compress=True, delete_raw=False, ghost=False, lang="en", game="off", sounds=True, check=False)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
-        self.path = path or os.environ.get("HANDREC_CONFIG") or os.path.expanduser("~/.config/trolli-tools/handrec.json")
+        self.path = path or trollimode.env("TT_HANDREC_CONFIG", "HANDREC_CONFIG") or os.path.join(
+            trollimode.config_dir(), "handrec.json")
         self.v = dict(self.DEFAULTS)
         self.over = {}        # this run only (command line): read first, never written to the file
         try:
@@ -768,7 +770,7 @@ class App:
     def mode(self):
         if self.mode_file is None:
             try:
-                self.mode_file = trollimode.TrolliMode(os.environ.get("TROLLI_MODE_FILE", trollimode.SHM))
+                self.mode_file = trollimode.TrolliMode(trollimode.env("TT_MODE_FILE", "TROLLI_MODE_FILE", default=trollimode.SHM))
             except OSError:
                 return None
         m, _ = self.mode_file.read()
@@ -3034,7 +3036,7 @@ def cmd_selftest(args):
 
 def cmd_mode(args):
     names = {v: k for k, v in trollimode.NAMES.items()}
-    m = trollimode.TrolliMode(os.environ.get("TROLLI_MODE_FILE", trollimode.SHM))
+    m = trollimode.TrolliMode(trollimode.env("TT_MODE_FILE", "TROLLI_MODE_FILE", default=trollimode.SHM))
     m.set(names[args.name])
     print("mode " + args.name)
     return 0

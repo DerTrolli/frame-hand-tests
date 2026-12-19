@@ -1476,6 +1476,41 @@ class SettingsOverride(unittest.TestCase):
             self.assertFalse(handrec.Settings(p)["voice"])
 
 
+class SettingsNames(unittest.TestCase):
+    """One folder, one prefix (Trolli, Dec 19; docs/SETTINGS.md): TT_ names win, old names and files still work."""
+
+    def test_tt_names_first_old_still_read(self):
+        from unittest import mock
+        import gamemodes
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.dict(os.environ, {"TT_CONFIG": td}, clear=False):
+                for k in ("HANDREC_CONFIG", "TT_HANDREC_CONFIG", "HANDREC_GAMES", "TT_HANDREC_GAMES"):
+                    os.environ.pop(k, None)
+                self.assertEqual(handrec.Settings().path, os.path.join(td, "handrec.json"))
+                self.assertEqual(gamemodes.default_path(), os.path.join(td, "handrec-games.json"))
+            with mock.patch.dict(os.environ, {"HANDREC_CONFIG": os.path.join(td, "old.json")}):
+                os.environ.pop("TT_HANDREC_CONFIG", None)
+                self.assertEqual(handrec.Settings().path, os.path.join(td, "old.json"))
+                os.environ["TT_HANDREC_CONFIG"] = os.path.join(td, "new.json")
+                self.assertEqual(handrec.Settings().path, os.path.join(td, "new.json"))
+
+    def test_outbox_moves_once_from_the_old_place(self):
+        from unittest import mock
+        import compress
+        with tempfile.TemporaryDirectory() as td:
+            old = os.path.join(td, "handrec", "outbox")
+            os.makedirs(old)
+            open(os.path.join(old, "s1.json"), "w").write("{}")
+            with mock.patch.dict(os.environ, {"XDG_STATE_HOME": td}):
+                for k in ("TT_HANDREC_OUTBOX", "HANDREC_OUTBOX"):
+                    os.environ.pop(k, None)
+                new = compress.outbox_dir()
+                self.assertEqual(new, os.path.join(td, "trolli-tools", "handrec", "outbox"))
+                self.assertTrue(os.path.exists(os.path.join(new, "s1.json")))
+                self.assertFalse(os.path.exists(old))
+                self.assertEqual(compress.outbox_dir(), new)
+
+
 class Kit(unittest.TestCase):
     def test_every_local_module_is_packed(self):
         """A module the app imports but package.sh leaves out crashes the tab on a clean kit (review.py, Dec 16)."""
