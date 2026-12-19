@@ -63,6 +63,8 @@ def icon(out, fbold):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) < 2 or sys.argv[1].startswith("-"):   # never an output folder named after a flag
+        sys.exit("usage: make_ui.py OUTDIR [FONT.otf]")
     out = sys.argv[1]
     fpath = sys.argv[2] if len(sys.argv) > 2 else "/usr/share/fonts/opentype/inter/Inter-Regular.otf"
     fbold = fpath.replace("Regular", "SemiBold")  # style sheet: SemiBold
