@@ -43,6 +43,21 @@ def compare_item(crop, g, cal, rtm, wilor):
     return out
 
 
+def debug_picture(crop, g, cal, r, scale=2):
+    """Mapping check: raw crop with WiLoR raw (green) and WiLoR straightened mapped back (orange); straightened crop with its own result."""
+    import cv2
+    rect = rc.Rectified(g["img"], cal["kb"], g["box"])
+    k = fp.CROP / g["s"]
+    on_raw = lambda p: (np.asarray(p) - np.array([g["x0"], g["y0"]])) * k
+    a = cv2.cvtColor(cv2.resize(crop, None, fx=scale, fy=scale), cv2.COLOR_GRAY2BGR)
+    b = cv2.cvtColor(cv2.resize(rect.crop, None, fx=scale, fy=scale), cv2.COLOR_GRAY2BGR)
+    for im, pts, col, tr in ((a, r["wilor_raw"], (0, 220, 0), on_raw), (a, r["wilor_rect"], (0, 140, 255), on_raw), (b, r["wilor_rect"], (0, 140, 255), rect.from_source),
+                             (b, r["wilor_raw"], (0, 220, 0), rect.from_source)):
+        for q in tr(pts):
+            cv2.circle(im, (int(q[0] * scale), int(q[1] * scale)), 3, col, -1)
+    return np.hstack([a, b])
+
+
 def summarize(rows):
     res = {}
     for name, lo, hi in BINS + (("all", 0.0, 9.0),):
@@ -66,12 +81,14 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--rtmpose", required=True)
     ap.add_argument("--frames", type=int, default=40)
+    ap.add_argument("--debug", type=int, default=0, help="write this many mapping check pictures (mid/edge crops) to OUT/debug (private)")
     ap.add_argument("--device")
     a = ap.parse_args(argv)
     import wilor_probe as wp
     rtm = fp.RTMPose(a.rtmpose)
     w = wp.WiLoR(device=a.device)
     items = fp.collect(a.root, a.boxes, a.session, a.takes or fp.all_takes(a.boxes, a.session), a.frames, geom=True)
+    dbg = []
     cals, rows, crops, npz = {}, [], [], dict(a=[], b=[], r=[], tid=[], fr=[])
     for tid, fr, crop, g in items:
         cp = os.path.join(os.path.dirname(g["tdir"]), "xrservice.json")
@@ -81,6 +98,8 @@ def main(argv=None):
         if not cal:
             continue
         r = compare_item(crop, g, cal, rtm, w)
+        if a.debug and len(dbg) < a.debug and r['edge'] >= 0.35:
+            dbg.append(debug_picture(crop, g, cal, r))
         rows.append(r)
         back = lambda p: ((p - np.array([g["x0"], g["y0"]])) / g["s"] * fp.CROP).astype(np.float32)
         crops.append(crop)
@@ -91,6 +110,11 @@ def main(argv=None):
         npz["fr"].append(fr)
     res = summarize(rows)
     os.makedirs(a.out, exist_ok=True)
+    if dbg:
+        import cv2
+        os.makedirs(os.path.join(a.out, "debug"), exist_ok=True)
+        for i, im in enumerate(dbg):
+            cv2.imwrite(os.path.join(a.out, "debug", f"{i:02d}.jpg"), im)
     with open(os.path.join(a.out, "metrics.json"), "w") as f:
         json.dump(res, f, indent=1)
     np.savez_compressed(os.path.join(a.out, "points.npz"), crops=np.stack(crops), tid=np.array(npz["tid"]), frame=np.array(npz["fr"]),

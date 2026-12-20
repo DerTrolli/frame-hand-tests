@@ -52,3 +52,13 @@ def test_edge_distance():
     c = cams()["slam_left"]
     assert rc.edge_distance(c["kb"], c["width"], c["height"], (630, 500, 650, 520)) < 0.05
     assert rc.edge_distance(c["kb"], c["width"], c["height"], (0, 0, 40, 40)) > 0.9
+
+
+def test_box_fills_like_raw_crop():
+    c = cams()["slam_left"]
+    img = np.zeros((c["height"], c["width"]), np.uint8)
+    for box in ((600, 480, 700, 580), (900, 500, 1000, 650), (300, 200, 400, 330)):
+        r = rc.Rectified(img, c["kb"], box, pad=0.35)
+        b = r.box()
+        fill = max(b[2] - b[0], b[3] - b[1]) / 256
+        assert 0.45 < fill < 0.7, (box, fill)   # raw crop: 1 / 1.7 = 0.59

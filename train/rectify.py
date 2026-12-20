@@ -78,9 +78,9 @@ class Rectified:
         c = unproject(kb, [[(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]])[0]
         self.kb, self.size, self.R = kb, size, look_at(c)
         rays = unproject(kb, bx) @ self.R                      # box points in the virtual camera
-        ang = np.arctan2(np.hypot(rays[:, 0], rays[:, 1]), rays[:, 2])
-        half = min(max_half_fov, float(np.max(ang)) * (1 + 2 * pad))
-        # pinhole tan(half) must reach the crop corner-to-edge: half-size = f * tan(half) (square crop, edge midpoint)
+        t = float(np.max(np.abs(rays[:, :2] / np.maximum(rays[:, 2:3], 1e-6))))   # widest box extent in pinhole units (tan)
+        # the box fills 1 / (1 + 2 pad) of the crop width, exactly like the raw crop (the earlier corner-angle rule made hands ~30% smaller)
+        half = min(max_half_fov, math.atan(t * (1 + 2 * pad)))
         self.f = (size / 2) / math.tan(max(half, 0.05))
         self.c = (size - 1) / 2.0
         u, v = np.meshgrid(np.arange(size), np.arange(size))
