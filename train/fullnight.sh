@@ -64,19 +64,38 @@ NOTE="Dec 19 TV-edge takes (143536 sweep_beyond_1/2, 142701 cross_right_first_1)
 heavy && { say "a heavy job runs; waiting"; while heavy; do sleep 120; done; }
 rm -rf "$CACHE"; low python3 "$WT/train/finder.py" prepare "$SHOTS" "$BB" --out "$CACHE" --exclude "$EXN" >> "$O/log/r4b_prepare.log" 2>&1 || say "prepare failed"
 low python3 "$WT/train/finder.py" shardify "$CACHE" --out "$SHB" >> "$O/log/r4b_shardify.log" 2>&1 || say "shardify failed"
-# 4 train
-train() { local name=$1 seed=$2 out="$R/$1"; [ -e "$out" ] && { say "skip $name (exists)"; return 0; }
-  say "start $name"; low python3 "$WT/train/finder.py" train "$SH3" "$SH4A" "$SHB" --seed "$seed" --epochs 20 --workers 2 --out "$out" > "$O/log/$name.log" 2>&1 \
+# 4-6 runs. Ranking after every run, so MORNING.md has results even if the night is cut short. HOLD: the finger-teacher GPU
+# trial may `touch $O/HOLD` to get the PC after the CURRENT job; it removes HOLD when done and the chain goes on.
+hold() { [ -f "$O/HOLD" ] && { say "HOLD file: waiting for the GPU trial to finish"; while [ -f "$O/HOLD" ]; do sleep 60; done; }; }
+train() { local name=$1 seed=$2 est=$3 out="$R/$1"; shift 3; [ -e "$out" ] && { say "skip $name (exists)"; return 0; }
+  hold; [ -n "$DEADLINE" ] && [ $(( $(date +%s) + est )) -gt "$DEADLINE" ] && { say "skip $name: would end after DEADLINE"; return 1; }
+  say "start $name"; low python3 "$WT/train/finder.py" train "$SH3" "$SH4A" "$SHB" --seed "$seed" --workers 2 --out "$out" "$@" > "$O/log/$name.log" 2>&1 \
    && say "done $name: $(grep '^done:' "$O/log/$name.log" | tail -1 | cut -c1-200)" || say "FAILED/stopped $name (best.pt, if any, is in $out)"; }
-train r4_full_s1 1
-# 5 evals on the same check takes (new takes are held out of r4 and unseen by the r3 models)
-for run in r4_full_s1 r3_full_shards2_s2 r3_all; do [ -e "$R/$run/best.pt" ] || continue
+evals() { for run in "$@"; do [ -e "$R/$run/best.pt" ] || continue; hold
   low python3 "$WT/train/finder.py" eval "$R/$run" "$SH3" "$SH4A" "$SHB" --val-only --out "$OUT/eval-$run.json" >> "$O/log/r4_eval.log" 2>&1 || say "eval $run failed"
-  [ -d "$BENCHC" ] && low python3 "$WT/train/finder.py" eval "$R/$run" "$BENCHC" --out "$OUT/bench-$run.json" >> "$O/log/r4_eval.log" 2>&1; done
-say "evals done in $OUT"
-python3 "$WT/train/morning_report.py" --out "$H/MORNING.md" >> "$LOG" 2>&1; echo -e "\n## Notes from fullnight.sh\n$NOTE" >> "$H/MORNING.md"
-# 6 second seed only if it fits
-if [ -n "$DEADLINE" ] && [ $(( $(date +%s) + JOB_LIMIT )) -lt "$DEADLINE" ]; then train r4_full_s2 2; python3 "$WT/train/morning_report.py" --out "$H/MORNING.md" >> "$LOG" 2>&1
-else say "no second seed (no DEADLINE or not enough time)"; fi
+  [ -d "$BENCHC" ] && low python3 "$WT/train/finder.py" eval "$R/$run" "$BENCHC" --out "$OUT/bench-$run.json" >> "$O/log/r4_eval.log" 2>&1; done; }
+rank() { python3 - "$OUT" "$H/MORNING.md" "$NOTE" <<'PY'
+import json,glob,os,sys
+out,md,note=sys.argv[1:4]; rows=[]
+for f in sorted(glob.glob(out+"/eval-*.json")):
+    a=json.load(open(f))["all"]; rows.append((os.path.basename(f)[5:-5],a))
+rows.sort(key=lambda r:(-round(r[1]["f1"],3),r[1]["empty_alarm"]))
+L=["","## Full-data runs ranked (same check takes; new Dec 19/20 check takes are unseen by the r3 models)","","| Run | f1 | recall | precision | side | empty alarms |","|---|---|---|---|---|---|"]
+for n,a in rows: L.append(f"| {n} | {a['f1']*100:.1f} | {a['recall']*100:.1f} | {a['precision']*100:.1f} | {a['side_acc']*100:.1f} | {a['empty_alarm']}/{a['empty_frames']} |")
+if rows:
+    top=[r for r in rows if rows[0][1]["f1"]-r[1]["f1"]<0.005]
+    b=min(top,key=lambda r:(r[1]["empty_alarm"],-r[1]["f1"]))
+    L+=["",f"**Pick: {b[0]}**"+(f" (within 0.5 f1 points of the best, so seed noise: {', '.join(n for n,_ in top)}; fewest empty-frame alarms decides)" if len(top)>1 else " (best f1)")+".",
+        "Rule: f1 on the shared check takes; runs inside 0.5 points count as tied and the fewest empty-frame alarms wins. Seed spread is about 1-2 points, so a smaller gap is not a real difference."]
+L+=["","## Notes from fullnight.sh",note]
+t=open(md).read() if os.path.exists(md) else ""
+t=t.split("\n## Full-data runs ranked")[0]
+open(md,"w").write(t+"\n".join(L)+"\n")
+PY
+}
+# s1: all frames 20 epochs (the headset-model recipe); then two cheaper seeds, every 3rd frame 60 epochs (same number of steps, ~1.5 h each)
+train r4_full_s1 1 11000 --epochs 20;                evals r4_full_s1 r3_full_shards2_s2 r3_all; python3 "$WT/train/morning_report.py" --out "$H/MORNING.md" >> "$LOG" 2>&1; rank
+train r4_third_s2 2 6500 --epochs 60 --every 3;      evals r4_third_s2; rank
+train r4_third_s3 3 6500 --epochs 60 --every 3;      evals r4_third_s3; rank
+train r4_full_s2 2 11000 --epochs 20;                evals r4_full_s2; rank
 say "fullnight.sh finished"
-echo -e "\n## Notes from fullnight.sh\n$NOTE" >> "$H/MORNING.md"
