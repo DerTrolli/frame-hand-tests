@@ -179,6 +179,7 @@ class Flow(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.td, ignore_errors=True)
         os.environ.pop("HANDREC_RUNTIME", None)
+        handrec.ghost.set_arm_scale(1.0)     # the preset heights scale the module-wide ghost arm
 
     def test_home_switches(self):
         a = self.app
@@ -992,6 +993,7 @@ class Names(unittest.TestCase):
             self.assertEqual(handrec.Settings(os.path.join(td, "s.json"))["names"], {"p1": "Trolli"})
             a.act("person:p1")
             self.assertEqual((a.person, a.screen), ("p1", "height"))     # asked once per person (Dec 20)
+            self.addCleanup(handrec.ghost.set_arm_scale, 1.0)
             a.act("height:170")
             self.assertEqual((a.person, a.screen), ("p1", "place"))
             self.assertTrue(a.who().startswith("Trolli"))

@@ -74,6 +74,7 @@ class MenuWalk(unittest.TestCase):
         shutil.rmtree(self.td, ignore_errors=True)
         os.environ.pop("HANDREC_RUNTIME", None)
         os.environ.pop("HANDREC_PRIVATE", None)
+        gh.set_arm_scale(1.0)       # a picked height scales the module-wide arm: no other test inherits it
 
     def app_at_groups(self, posture):
         a = handrec.App(handrec.Assets(test_handrec.ASSETS), handrec.FakePanel(), os.path.join(self.td, "shots"),
