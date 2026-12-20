@@ -22,6 +22,7 @@ import handcheck as hck  # noqa: E402
 import handrec  # noqa: E402
 import moves  # noqa: E402
 import record_shots as rs  # noqa: E402
+import texts  # noqa: E402
 import test_handrec  # noqa: E402
 from test_handrec import click_id  # noqa: E402
 
@@ -829,3 +830,90 @@ class PracticeRun(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GuestWords(unittest.TestCase):
+    """Dec 20 first-time walkthrough (menu redesign thread): what a guest hears and reads. Three rules instead of 38 s,
+    no "Hands behind your back. Now we record.", how to stop and that the hands can't tap menus, rounds and minutes
+    left, where the recording lives at the end, no "Good." without a check, and no jargon."""
+
+    JARGON = ("ghost", "take", "takes", "infrared", "Group", "group")
+    setUp, tearDown, app_at_groups = PracticeRun.setUp, PracticeRun.tearDown, PracticeRun.app_at_groups
+
+    def run_mocked(self, groups, recorded_before=False):
+        if recorded_before:
+            self.records = [dict(session="s", person="p1", place="bedroom", light="C", position="sitting",
+                                 group="1", takes=["quick_palms_1"], date="2026-12-19")]
+        a = self.app_at_groups()
+        a.selected = set(groups)
+        said = []
+        a.say = lambda t, *k, **kw: said.append(t)
+
+        def run_one(g, out, cf, pos):
+            a.results[g] = (1, 1)
+            return "finished"
+        a.run_one = run_one
+        click_id(a, "go")
+        if a.screen == "practice":
+            click_id(a, "practice_skip")
+        a.run_thread.join(timeout=60)
+        return a, said
+
+    def test_rounds_and_minutes_between_groups_and_the_end_line(self):
+        a, said = self.run_mocked(["1", "2", "3"])
+        rounds = [s for s in said if s.startswith("Round ")]
+        self.assertEqual(rounds, ["Round one of three.", "Round two of three.", "Round three of three."])
+        mins = [s for s in said if s.endswith("left.")]
+        self.assertEqual(len(mins), 3)
+        self.assertEqual(said[-1], texts.ALL_DONE)
+        for w in ("headset", "OK", "delete"):
+            self.assertIn(w, texts.ALL_DONE)
+        a, said = self.run_mocked(["1"])
+        self.assertFalse([s for s in said if s.startswith("Round ") or s.endswith("left.")])   # one group: no count
+
+    def test_start_says_how_to_stop_and_that_hands_cannot_tap(self):
+        for lines in (texts.START_LINES, texts.FIRST_START_LINES):
+            words = " ".join(lines)
+            self.assertIn("say stop", words)
+            self.assertIn("can't point or tap", words)
+        a, said = self.run_mocked(["1"])
+        self.assertTrue(any("say stop" in s for s in said), said)
+
+    def test_a_guest_hears_no_jargon_and_plain_group_names(self):
+        a, said = self.run_mocked(["1", "2"])
+        for s in said:
+            if s in (texts.ALL_DONE,):
+                continue
+            for w in self.JARGON:
+                self.assertNotRegex(s, rf"\b{w}\b", s)
+        self.assertIn("Palms. Two parts.", said)
+        a, said = self.run_mocked(["1"], recorded_before=True)          # someone who has recorded: group numbers
+        self.assertTrue(any(s.startswith("Group one:") for s in said), said)
+        for s in (texts.HEIGHT_ASK, *texts.CONSENT_POINTS, texts.CONSENT_ASK, *rs.BRIEF_LINES, *texts.START_LINES):
+            for w in self.JARGON:
+                self.assertNotRegex(s, rf"\b{w}\b", s)
+
+    def test_rules_are_three_short_lines_and_the_practice_ends_without_praise(self):
+        self.assertEqual(len(rs.BRIEF_LINES), 4)                        # "Just listen..." + three rules
+        self.assertTrue(all(len(l.split()) <= 14 for l in rs.BRIEF_LINES), rs.BRIEF_LINES)
+        last = rs.PRACTICE[-1][0]
+        self.assertFalse(last.startswith("Good"), last)
+        self.assertNotIn("behind your back. Now we record", last)
+        self.assertNotIn("Hands behind your back. Say yes", " ".join(rs.PHRASES))
+
+    def test_consent_starts_with_the_room_in_short_points(self):
+        first = texts.CONSENT_POINTS[0]
+        self.assertIn("cameras", first)
+        self.assertIn("room", first)
+        self.assertTrue(all(len(p.split()) <= 26 for p in texts.CONSENT_POINTS))
+        self.assertGreaterEqual(texts.CONSENT_VERSION, 5)               # new words: everyone agrees once more
+        for fact in ("No sound", "stop", "delete", "never published", "number", "Trolli's computer"):
+            self.assertIn(fact, texts.CONSENT)
+
+    def test_every_new_line_has_german(self):
+        import lang
+        lang.reset()
+        for t in (*texts.progress_lines(), *texts.START_LINES, texts.NO_POINTING, texts.ALL_DONE, texts.CONSENT,
+                  texts.CONSENT_ASK, *rs.BRIEF_LINES, rs.PRACTICE[-1][0], "Done · practice"):
+            lang.tr(t, "de")
+        self.assertEqual(sorted(lang.MISSES), [])

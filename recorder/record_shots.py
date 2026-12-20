@@ -185,17 +185,19 @@ SHAPE_MOVES = (("Make a fist. Backs facing you.",
                 "Thumbs up.",
                 "Open your hands. Palms facing you."))
 SKIP_HINT = "Know this already? Say next to skip it."    # said first (Trolli, Dec 17: same every run)
-BRIEF_MAIN = ("Just listen for now, with your hands down. Every take starts with your hands behind your back. "
-              "Keep elbows bent, hands about a forearm away, until I say stretch. "
-              "The cameras see more than you do, also your lap. Keep each hand shape until I name a new one. "
-              "A high beep starts each move, two low beeps mean done.")   # no "next": it is a command (Dec 17)
+# First-time walkthrough (Dec 20): 38 s of rules was too much. Three rules here; the practice teaches the distance
+# (elbows bent, a forearm away) by doing it.
+BRIEF_MAIN = ("Just listen for now, with your hands down. Three things to know. "
+              "One: every part starts with your hands behind you, out of view. "
+              "Two: keep each hand shape until I name a new one. "
+              "Three: a high beep starts each move, two low beeps mean done.")   # no "next": it is a command (Dec 17)
 ANYTIME_HINT = "Say pause to rest, or stop to end, at any time."
 # Said as short lines, one after the other (training thread's script review, Dec 20: a 68-word block is too much for
 # a first-timer; at most ~20 words a line). The card still shows BRIEF whole.
-BRIEF_LINES = ("Just listen for now, with your hands down. Every take starts with your hands behind your back.",
-               "Keep elbows bent, hands about a forearm away, until I say stretch.",
-               "The cameras see more than you do, also your lap. Keep each hand shape until I name a new one.",
-               "A high beep starts each move, two low beeps mean done.")
+BRIEF_LINES = ("Just listen for now, with your hands down. Three things to know.",
+               "One: every part starts with your hands behind you, out of view.",
+               "Two: keep each hand shape until I name a new one.",
+               "Three: a high beep starts each move, two low beeps mean done.")
 BRIEF = BRIEF_MAIN + " " + ANYTIME_HINT     # the card; said as two lines, so "stop" counts during the first one
 STOPPED_EARLY = "Okay, stopped. Nothing was recorded."
 STOPPED_KEPT = "Okay, stopped. Your finished takes are kept."
@@ -214,7 +216,7 @@ PRACTICE = (("Let's practise once. Nothing is recorded.", {}),
              {"left": [0.33, 0.72, 0.6], "right": [0.67, 0.72, 0.6]}),
             ("Elbows bent again, a forearm away. That is the normal distance.",
              {"left": [0.33, 0.72], "right": [0.67, 0.72]}),
-            ("Good. Hands behind your back. Now we record.", {}))
+            ("That was the practice. Now hands behind you, out of view, and we record.", {}))   # Dec 20 walkthrough
 # User (Dec 15 20:39-20:41): "relaxed" and "to the sides" were unclear (read as beside the head), and the loose-hand
 # takes were too long. Short, simple moves; "outside your view" only where the hands really leave it.
 BEYOND_MOVES = (("Reach forward. Arms almost straight. Palms down.",
@@ -887,7 +889,7 @@ CAMERA_LOST = "The cameras paused. Look around a little. I'll wait."     # no "s
 CAMERA_BACK = "The cameras are back. We'll do that take again."
 # Dec 17 (CVP hang, headwatch.py): head tracking broke during a run and the run went on for ten more minutes.
 HEAD_LOST = "Head tracking stopped working, so I stopped the recording. Your finished takes are saved."
-PHRASES = (SKIP_HINT, *BRIEF_LINES, ANYTIME_HINT, STOPPED_EARLY, STOPPED_KEPT, STOP_ASK, "Hands behind your back. Say yes when you're ready.", *(p[0] for p in PRACTICE), "Ready? Say yes.", "Paused. Hands down and rest. We do this part again.",
+PHRASES = (SKIP_HINT, *BRIEF_LINES, ANYTIME_HINT, STOPPED_EARLY, STOPPED_KEPT, STOP_ASK, "Hands behind you, out of view. Say yes when you're ready.", *(p[0] for p in PRACTICE), "Ready? Say yes.", "Paused. Hands down and rest. We do this part again.",
            "Hands down. Rest your arms for a moment.", "Take your time. Say yes when you're ready.", "Say yes when you're ready. Or say next to skip.", "Stopped. That take was not saved.", BUSY_PHRASE, "3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
            "That was the last shot. Thank you.", "Once more, please.", "Look straight ahead. Both hands down, out of view.",
            "Group done.", "Hold still.", CAMERA_LOST, CAMERA_BACK, HEAD_LOST,
@@ -1439,7 +1441,7 @@ class Session:
             self.read_wait(s["text"])
         return f"Shot {self.i + 1}/{len(self.shots)} {s['id']} ({s['seconds']} s): {s['text']}  -> go when in position"
 
-    ASK = "Hands behind your back. Say yes when you're ready."      # Alex: start from behind the back
+    ASK = "Hands behind you, out of view. Say yes when you're ready."      # Alex: start from behind the back
     ASK_AGAIN = "Say yes when you're ready. Or say next to skip."
     ASK_TRIES, ASK_WAIT_S = 6, 20.0
     ASK_REST = "Take your time. Say yes when you're ready."

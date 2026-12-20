@@ -457,7 +457,7 @@ class VoiceCommands(unittest.TestCase):
             try:
                 with contextlib.redirect_stderr(err):
                     rs.run_brief(sess)
-                    sess.speak("Hands behind your back. Say yes when you're ready.")
+                    sess.speak("Hands behind you, out of view. Say yes when you're ready.")
             finally:
                 rs.rp.speak = orig
                 lis.stop_ev.set()
@@ -467,7 +467,7 @@ class VoiceCommands(unittest.TestCase):
             self.assertNotIn(rs.ANYTIME_HINT, said)             # the rest of the brief is skipped
             self.assertNotIn(rs.BRIEF_LINES[1], said)
             self.assertFalse(any(p[0] in said for p in rs.PRACTICE))   # and the practice
-            self.assertIn("say: Hands behind your back", log)
+            self.assertIn("say: Hands behind you, out of view", log)
             self.assertNotIn("(muted)", log)                  # every later line is really spoken
             self.assertIsNone(lis.on_next)                    # "next" is an ordinary word again
         finally:

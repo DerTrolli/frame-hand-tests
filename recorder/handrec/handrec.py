@@ -1034,13 +1034,13 @@ class App:
         return k
 
     def screen_height(self, cv):
-        y = self.header(cv, "How tall are you?", "Tap the closest. The ghost hands then reach as far as your arms. "
+        y = self.header(cv, "How tall are you?", "Tap the closest. The guide hands then reach as far as your arms. "
                                                  "Asked once.")
         out, now = [], self.height_of()
         for (bid, x, yy, w, h), m in zip(row([f"height:{int(m * 100)}" for m in self.HEIGHTS], 60, y + 40, 1160, 150),
                                          self.HEIGHTS):
             out.append((bid, x, yy, w, h, f"{m:.2f} m", "", "on" if now and abs(now - m) < 0.01 else "normal"))
-        out.append(("height:0", 60, y + 230, 400, 90, "Don't know", "the ghost keeps a medium arm",
+        out.append(("height:0", 60, y + 230, 400, 90, "Don't know", "the guide keeps a medium arm",
                     "on" if now == 0 else "normal"))
         return out
 
@@ -1192,7 +1192,10 @@ class App:
 
     def screen_consent(self, cv):
         y = self.header(cv, "Before we start")
-        y = cv.paragraph(self.a.font("body"), 60, y, texts.CONSENT, theme.MENU_W - 120, gap=1.45)
+        for point in texts.CONSENT_POINTS:      # one short point per line, the room first (Dec 20 walkthrough)
+            f = self.a.font("body")
+            cv.rect(66, y + f.h // 2 - 6, 12, 12, theme.DIM, radius=6)     # the card's bullet: not orange (no hand dot)
+            y = cv.paragraph(self.a.font("body"), 95, y, point, theme.MENU_W - 155, gap=1.35) + 8
         cv.text(self.a.font("dim"), 60, y + 10, self.who())
         return [("agree", 800, 640, 420, 120, "I agree", "and want to record", "on")]
 
@@ -1940,7 +1943,7 @@ class App:
                "recorded": ("bar_ok", theme.GREEN, "Looks good") if st.get("ok") else ("bar_wait", theme.CARD, "Checking…"),
                "again": ("bar_count", theme.ACCENT, "Once more, please"),
                "kept": ("bar_wait", theme.CARD, "Hold still · next part") if more else
-               ("bar_ok", theme.GREEN, "Good ✓ · practice" if st.get("practice") else "Saved ✓"),
+               ("bar_ok", theme.GREEN, "Done · practice" if st.get("practice") else "Saved ✓"),
                "finished": ("bar_ok", theme.GREEN, "Group done"),
                "ended": ("bar_ok", theme.GREEN, "Group done"),
                }.get(phase, ("bar_wait", theme.CARD, "Please wait"))
@@ -2580,9 +2583,12 @@ class App:
                 groups = [pg] if pg else []
                 results_before = dict(self.results)
             if self.practiced:          # the welcome was in the practice: now just start
-                lines = (texts.START_SIMPLE,) if self.first_timer() else (texts.START,)
+                lines = (texts.NO_POINTING, texts.START_SIMPLE) if self.first_timer() else texts.START_LINES
             else:
-                lines = texts.FIRST_START_LINES if self.first_timer() else (texts.START,)
+                lines = texts.FIRST_START_LINES if self.first_timer() else texts.START_LINES
+            # Plain group intros ("Palms. Two parts.") for the test set and for anyone recording for the first time
+            # (walkthrough, Dec 20: "group", "take" mean nothing to a guest)
+            plain = self.is_test() or not self.has_recorded(self.person)
             for line in lines + ((texts.PRACTICE_START,) if practice else ()):
                 self.say(line)              # one short line at a time (say() replaces what is still queued)
                 self.voice_wait()
@@ -2608,7 +2614,13 @@ class App:
                 # turned view is another setting; rooms and directions are separate sessions).
                 ids = rs.group_ids(g, self.person, self.position)
                 intro = texts.group_intro(g, GROUP_TITLE[g], len(rs.group_takes(g, self.position)),
-                                          texts.group_is_sweep(ids), plain=self.is_test())
+                                          texts.group_is_sweep(ids), plain=plain)
+                if len(groups) > 1 and not practice:    # "Round two of three. About eight minutes left." (Dec 20)
+                    for line in (texts.round_line(k + 1, len(groups)),
+                                 texts.minutes_line(visit_minutes(groups[k:], self.position, True))):
+                        if line:
+                            self.say(line)
+                            self.voice_wait()
                 self.show_card(dict(group=g, phase="intro", shot=ids[1], total=len(ids), index=0, kept=0,
                                     hands={}, staged=True, instruction=intro), (k + 1, len(groups)))
                 shown_t = time.time()
