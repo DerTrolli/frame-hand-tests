@@ -148,7 +148,8 @@ def run(estimators, items, out=None):
     return m, per
 
 
-def collect(root, boxes, session, takes, frames, cam="slam"):
+def collect(root, boxes, session, takes, frames, cam="slam", geom=False):
+    """[(track_id, frame, crop)]; with geom=True [(track_id, frame, crop, dict(img, box, side, x0, y0, s))] for full-picture models."""
     import autolabel as al
     items = []
     for take in takes:
@@ -171,8 +172,11 @@ def collect(root, boxes, session, takes, frames, cam="slam"):
                     continue
                 for d in r["boxes"]:
                     if d["role"] == "hand":
-                        crop, _ = square_crop(img, d["box"])
-                        items.append((f"{take}:{node}:{d['track']}", r["frame"], crop))
+                        crop, (x0, y0, side) = square_crop(img, d["box"])
+                        it = (f"{take}:{node}:{d['track']}", r["frame"], crop)
+                        if geom:
+                            it += (dict(img=img, box=d["box"], side=d.get("side"), x0=x0, y0=y0, s=side),)
+                        items.append(it)
             clip.close()
     return items
 
