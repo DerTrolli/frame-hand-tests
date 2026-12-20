@@ -89,3 +89,18 @@ RTMPose to 1.4% / 3.7% of the crop, with lower bone spread (0.033 / 0.114 vs 0.0
 Caveat: for takes without a side in the label the flip was chosen by closeness to RTMPose, so agreement is optimistic there.
 Safe loading: `wilor_final.ckpt` holds only tensors and loads with torch's default `weights_only=True`; `detector.pt` is a whole pickled
 ultralytics model and is not used. `train/wilor_probe.py` never relaxes torch.load.
+
+## Stage B on hard frames (lap rim, Dec 17 bedroom; 256 crops; ~30 s per variant, peak GPU 5.5 GB)
+| variant | WiLoR jitter / bone spread | mean dist to RTMPose |
+|---|---|---|
+| base | 0.0233 / 0.117 | 0.0198 |
+| rescale 1.5 | 0.0221 / 0.110 | 0.0194 |
+| rescale 2.5 | 0.0248 / 0.118 | 0.0209 |
+| CLAHE | 0.0238 / 0.105 | 0.0194 |
+| fp16 `--fast` | identical to base (check that fast does anything) | 0.0198 |
+RTMPose on the same crops: jitter 0.0251, bone spread 0.151.
+By eye (lap sheet, private): in most crops both skeletons sit on the same hand and agree; in the crops where RTMPose collapses into a
+tangled web, WiLoR stays a sane hand shape on the same spot. So WiLoR is the more robust teacher, and RTMPose-vs-WiLoR disagreement
+(per crop > 5% of the crop) is a usable flag for "do not trust". Caveats: WiLoR's mesh prior always draws a plausible hand, even
+where fingers are not visible at the fisheye rim, so agreement alone does not prove correctness there; tuning variants differ by
+less than the noise (no reason to leave the defaults; rescale 1.5 and CLAHE marginally better). Ground truth (click set) still decides.

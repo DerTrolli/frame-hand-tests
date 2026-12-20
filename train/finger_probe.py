@@ -107,7 +107,9 @@ def metrics(per_cand):
             for ra, rb in zip(per_cand[a], per_cand[b]):
                 if ra[2] is not None and rb[2] is not None:
                     d.append(float(np.mean(np.linalg.norm(ra[2] - rb[2], axis=1))) / CROP)
-            out[f"agree_{a}_{b}"] = dict(both=len(d), mean_dist=round(float(np.mean(d)), 4) if d else None)
+            out[f"agree_{a}_{b}"] = dict(both=len(d), mean_dist=round(float(np.mean(d)), 4) if d else None,
+                                         pct50_90_99=[round(float(v), 4) for v in np.percentile(d, [50, 90, 99])] if d else None,
+                                         share_over_5pct=round(float(np.mean(np.array(d) > 0.05)), 3) if d else None)
     return out
 
 
@@ -148,6 +150,12 @@ def run(estimators, items, out=None):
     return m, per
 
 
+def all_takes(boxes, session):
+    """Take names that have a box file for the session (name = file name without .jsonl)."""
+    d = os.path.join(boxes, session)
+    return sorted(n[:-6] for n in os.listdir(d) if n.endswith(".jsonl"))
+
+
 def collect(root, boxes, session, takes, frames, cam="slam", geom=False):
     """[(track_id, frame, crop)]; with geom=True [(track_id, frame, crop, dict(img, box, side, x0, y0, s))] for full-picture models."""
     import autolabel as al
@@ -186,7 +194,7 @@ def main(argv=None):
     ap.add_argument("root")
     ap.add_argument("boxes")
     ap.add_argument("--session", required=True)
-    ap.add_argument("--takes", nargs="+", required=True)
+    ap.add_argument("--takes", nargs="*", help="default: every take of the session that has a box file")
     ap.add_argument("--out", required=True)
     ap.add_argument("--rtmpose")
     ap.add_argument("--mediapipe")
@@ -197,7 +205,7 @@ def main(argv=None):
         est.append(RTMPose(a.rtmpose))
     if a.mediapipe:
         est.append(MediaPipe(a.mediapipe))
-    items = collect(a.root, a.boxes, a.session, a.takes, a.frames)
+    items = collect(a.root, a.boxes, a.session, a.takes or all_takes(a.boxes, a.session), a.frames)
     m, _ = run(est, items, a.out)
     print(json.dumps(m, indent=1))
 

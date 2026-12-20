@@ -86,7 +86,7 @@ def main(argv=None):
     ap.add_argument("root")
     ap.add_argument("boxes")
     ap.add_argument("--session", required=True)
-    ap.add_argument("--takes", nargs="+", required=True)
+    ap.add_argument("--takes", nargs="*", help="default: every take of the session that has a box file")
     ap.add_argument("--out", required=True)
     ap.add_argument("--rtmpose")
     ap.add_argument("--frames", type=int, default=40)
@@ -94,7 +94,7 @@ def main(argv=None):
     ap.add_argument("--rescale", type=float, default=2.0)
     ap.add_argument("--clahe", action="store_true")
     a = ap.parse_args(argv)
-    items = fp.collect(a.root, a.boxes, a.session, a.takes, a.frames, geom=True)
+    items = fp.collect(a.root, a.boxes, a.session, a.takes or fp.all_takes(a.boxes, a.session), a.frames, geom=True)
     rtm = fp.RTMPose(a.rtmpose) if a.rtmpose else None
     w = WiLoR(a.fast, a.rescale, a.clahe)
     per = {"wilor": [], **({"rtmpose": []} if rtm else {})}
