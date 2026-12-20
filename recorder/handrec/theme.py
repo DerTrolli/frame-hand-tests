@@ -51,6 +51,8 @@ STYLES = {
     "dot_r": (FONT_BOLD, 30, INK, ACCENT),
     "dot_l_s": (FONT_BOLD, 18, TEXT, BLUE),     # small dots (arms out): the letter's box must fit in the circle
     "dot_r_s": (FONT_BOLD, 18, INK, ACCENT),
+    "pop_l": (FONT_BOLD, 40, BLUE, PANEL),         # "+1" above a hand that held its spot (game, left = blue)
+    "pop_r": (FONT_BOLD, 40, ACCENT, PANEL),       # right hand = orange
     "clock_rec": (FONT_REGULAR, 28, TEXT, RED),
     "clock_wait": (FONT_REGULAR, 28, DIM, CARD),
     "clock_count": (FONT_REGULAR, 28, INK, ACCENT),

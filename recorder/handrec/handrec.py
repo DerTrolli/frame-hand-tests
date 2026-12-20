@@ -749,7 +749,7 @@ class App:
     # Trolli (Dec 16): with clicks broken there was no way back or out. Every screen has Back (one step up) and
     # Close (closes the tab's app) in the top right; a running recording has Stop there instead.
     BACK = {"review": "done", "tracker_off": "home", "settings": "home", "person": "home", "place": "person", "consent": "place",
-            "about": "place", "groups": "place", "done": "home", "confirm_delete": "done", "storage": "home", "games": "home", "rate": "done"}
+            "about": "place", "groups": "place", "done": "home", "confirm_delete": "done", "storage": "home", "games": "home", "rate": "done", "grid": "games"}
 
     def nav(self):
         if self.screen == "running":
@@ -1069,6 +1069,7 @@ class App:
         cv.text(f, 60, y, "Sounds")
         for (bid, x, yy, w, h), on in zip(row(["set:sounds:on", "set:sounds:off"], 60, y + 34, 440, 80), (True, False)):
             out.append((bid, x, yy, w, h, "On" if on else "Off", "", "on" if bool(self.settings["sounds"]) == on else "normal"))
+        out.append(("grid", 640, y + 148, 440, 80, "Grid", "poses x rooms x lights"))
         y2 = y + 128
         cv.text(f, 60, y2, "Ratings (all people)")
         for k, (m, (avg, n)) in enumerate(self.games.averages().items()):
@@ -1076,13 +1077,60 @@ class App:
         rated = len(self.games.averages())      # below the ratings, never on top of them (German render, Dec 18)
         cv.paragraph(self.a.font("dim"), 60, max(theme.MENU_H - 98, y2 + 34 + rated * 32 + 12),
                      "How points work · " + gamemodes.HOWTO, theme.MENU_W - 120)
-        cv.text(f, 640, y, "Leaderboard (best run)")
-        board = self.games.board()
-        for k, (name, pts, mode) in enumerate(board):
-            cv.text(f, 640, y + 34 + k * 32, f"{k + 1}. {name} · {pts} · {gamemodes.LABEL.get(mode, mode)}", max_w=580)
+        cv.text(f, 640, y, "Leaderboard (grid cells)")
+        board = self.games.board(limit=3)
+        for k, (name, cells, pts) in enumerate(board):
+            cv.text(f, 640, y + 34 + k * 32, f"{k + 1}. {name} · {cells} cells · {pts} pts", max_w=580)
         if not board:
             cv.text(f, 640, y + 34, "No runs yet.")
         return out
+
+    GRID_LIGHTS = (("C", "Artificial"), ("A", "Natural"), ("S", "Both"), ("D", "Dark"))
+
+    def grid_counts(self):
+        """{(room, light): cells} for this person: the takes kept in each room and light, from the PC's list, this
+        headset's sessions and the game's own memory. A cell = one take in one room and light."""
+        key = self.person or "p0"
+        cells = set()
+        for r in self.coverage_records():
+            if str(r.get("person")) in (key, key.lstrip("p")) and not coverage.is_bench(r.get("place", "")):
+                for t in r.get("takes") or ():
+                    cells.add((f"{r.get('group')}:{t}", r.get("place"), r.get("light")))
+        for e in self.games.person(key)["seen"]:
+            take, _, ctx = e.partition("@")
+            room, _, light = ctx.partition("+")
+            if room and not coverage.is_bench(room):
+                cells.add((take, room, light))
+        out = {}
+        for _, room, light in cells:
+            out[(room, light)] = out.get((room, light), 0) + 1
+        return out
+
+    def screen_grid(self, cv):
+        counts = self.grid_counts()
+        y = self.header(cv, "Grid", "Every take in every room and light is one cell. Fill the empty ones.")
+        f, fd = self.a.font("body"), self.a.font("dim")
+        rooms = [room_slug(r) for r in self.rooms() if not coverage.is_bench(room_slug(r))]
+        rooms += [r for r in sorted({k[0] for k in counts}) if r not in rooms and r]
+        x0, dx = 60, 200
+        cv.text(fd, x0, y, "Room")
+        for i, (_, name) in enumerate(self.GRID_LIGHTS):
+            cv.text(fd, 520 + i * dx, y, name)
+        y += 44
+        for room in rooms[:6]:
+            cv.text(f, x0, y, self.room_name(room), max_w=440)
+            for i, (code, _) in enumerate(self.GRID_LIGHTS):
+                n = counts.get((room, code), 0)
+                cv.text(f if n else fd, 520 + i * dx, y, str(n) if n else "·")
+            y += 46
+        total = sum(counts.values())
+        y += 12
+        cv.text(f, x0, y, f"Grid cells · {total}")
+        tip = self.game_tip()
+        if tip:
+            y += 46
+            cv.text(fd, x0, y, tip, max_w=theme.MENU_W - 120)
+        return []
 
     def screen_rate(self, cv):
         g = self.game
@@ -1308,6 +1356,8 @@ class App:
         pic = getattr(self, "live_pic", None) if above else None
         if pic:         # the top camera's picture with where the hands go (Trolli, Dec 18: no looking up)
             self.draw_inset(cv, pic, x + size // 2, fy + 84, ok)
+        gm_ = getattr(self, "game", None)
+        pops = gm_.spot.live(time.time()) if gm_ is not None and gm_.mode == "stars" else []
         for hand in sorted(pts):
             px, py, d = int(pts[hand][0]), int(pts[hand][1]), dd[hand]
             col, style = (theme.BLUE, "dot_l") if hand == "left" else (theme.ACCENT, "dot_r")
@@ -1319,6 +1369,10 @@ class App:
             cv.rect(px - d // 2, py - d // 2, d, d, col, radius=d // 2)
             f = self.a.font(style if d >= 46 else style + "_s")    # the letter's box always fits inside the dot
             cv.text(f, px, py - f.h // 2, "L" if hand == "left" else "R", anchor="c")
+            for side, text, _age in pops:           # game: "+1" above the hand that held its spot (static, 1.2 s)
+                if side == hand:
+                    pf2 = self.a.font("pop_l" if hand == "left" else "pop_r")
+                    cv.text(pf2, px, max(fy + 4, py - d // 2 - pf2.h - 10), text, anchor="c")
         pf = self.a.font("pic")
         if below:       # the words go inside the box, above the dots on the bottom edge (never under a dot)
             cv.text(pf, x + size // 2, fy + fs - pf.h - max(dd[h] for h in below) // 2 - 14,
@@ -1721,6 +1775,7 @@ class App:
             said = self.said(gs)
             changed = hc.feed(eff, hc.read_seen(), said, now)
             self.ghost_ok(hc.ok)
+            changed = self.spot_tick(hc, eff, now) or changed
             if now - getattr(self, "live_pic_t", 0.0) >= self.INSET_S:
                 self.live_pic_t = now
                 pic = hc.inset(eff, said)
@@ -1733,6 +1788,22 @@ class App:
             log(f"hand check: off ({type(e).__name__}: {e})")
             self.hc, self.live_pic = None, None
             return True
+
+    def spot_tick(self, hc, eff, now):
+        """Game: the pling and the "+1" pop-ups from the live check (stars mode only). True when the card must be
+        drawn again (a pop-up came or went). Sounds wait while the voice speaks."""
+        g = getattr(self, "game", None)
+        if g is None or g.mode != "stars":
+            return False
+        new_round = hc.round != getattr(self, "_spot_round", None)
+        self._spot_round = hc.round
+        ev = g.spot_tick(eff, dict(hc.ok), new_round, now)
+        if ev and not getattr(self, "speaking", False):
+            self.play_events(ev)
+        n = len(g.spot.live(now))
+        changed = n != getattr(self, "_spot_pops", 0)
+        self._spot_pops = n
+        return changed
 
     def ghost_ok(self, ok):
         """The ghost hand turns green too ("ghost L ok 1|0", patch 0006): sent only on a change, while it shows."""
@@ -1859,6 +1930,8 @@ class App:
             self.show()
         elif bid == "games":
             self.go("games")
+        elif bid == "grid":
+            self.go("grid")
         elif bid == "rate":
             self.rating = None
             self.go("rate")
@@ -2606,7 +2679,7 @@ def self_test(app, dwell=0.0, say=print):
     Controls that stop the tracker, record, delete or move data are only hit-checked. Returns the failures."""
     fails = []
     screens = ["home", "tracker_off", "settings", "person", "place", "about", "consent", "groups",
-               *(f"groups:{f}" for f, _ in rs.FAMILIES), "done", "confirm_delete", "storage", "games", "rate", "done:game"]
+               *(f"groups:{f}" for f, _ in rs.FAMILIES), "done", "confirm_delete", "storage", "games", "grid", "rate", "done:game"]
 
     def setup(screen):
         with_game = screen == "done:game"                   # the done screen after a game run (scores, rating)
@@ -2898,7 +2971,11 @@ def cmd_render(args):
     app.visit_sessions = ["x"]
     app.games = gamemodes.Store(os.path.join(args.out, "games.json"))
     for k, (nm, pts, md) in enumerate((("Alex", 142, "stars"), ("Trolli", 118, "score"))):
-        app.games.add_run(f"p{k + 2}", nm, dict(ts=f"t{k}", mode=md, points=pts, takes=9, groups=2, week="x"))
+        app.games.add_run(f"p{k + 2}", nm, dict(ts=f"t{k}", mode=md, points=pts, takes=9, groups=2, week="x", scoring=2))
+    for k, (rm, li, n) in enumerate((("room2", "C", 9), ("room2", "A", 4), ("livingroom", "C", 3), ("livingroom", "S", 1))):
+        for i in range(n):
+            app.games.mark_seen("p3", f"1:t{i}@{rm}+{li}")
+            app.games.mark_seen("p2", f"1:t{i}@{rm}+{li}")
     app.games.add_rating("p2", "stars", 5)
     app.games.add_rating("p2", "score", 3)
     app.settings.set("game", "rotate")
@@ -2907,7 +2984,7 @@ def cmd_render(args):
         app.game.observe(dict(phase="kept", shot=f"t{i}", group="1", ok=True, failed=[], attempt=0))
     app.rating = 4
     for s in ("home", "tracker_off", "settings", "person", "place", "about", "consent", "groups", "running", "done",
-              "confirm_delete", "storage", "games", "rate"):
+              "confirm_delete", "storage", "games", "grid", "rate"):
         app.screen = s
         app.draw_screen().png(os.path.join(args.out, f"screen_{s}.png"), level=6)
     st = dict(group="1", shot="r_back", index=3, total=5, kept=2, seconds=5, hands={"right": "away"},
@@ -2965,12 +3042,19 @@ def cmd_render(args):
                                                     in_place={"left": True, "right": False})),
                      ("take_hands_up_inset", staged_state("both_hands_up_1", "recording", 2,
                                                           in_place={"right": True})),
+                     ("take_spot_popups", staged_state("quick_palms_1", "recording", 1,   # game: "+1" at each hand
+                                                       in_place={"left": True, "right": True})),
                      ("camera_lost", staged_state("quick_backs_1", "camera_lost")),
                      ("starting", dict(group="1", phase="starting", shot="ref", total=len(ids1), index=1,
                                        since=now - 3)),
                      ("brief", dict(group="1", phase="brief", shot="ref", total=len(ids1), index=1, text=rs.BRIEF,
                                     since=now - 20))):
         app._dots = {}          # each preview shows the dots where they end up
+        if name == "take_spot_popups":
+            app.game = gamemodes.Game("stars", app.games, "p3", "Test", ctx="room2+C")
+            app.game.spot.popups = [dict(side="left", text="+1", t0=time.time()), dict(side="right", text="+1", t0=time.time())]
+        elif name == "camera_lost":
+            app.game = None
         app.live_pic = (("upper_left", (213, 160, bytes((x + y) % 200 for y in range(160) for x in range(213))),
                          {"left": (150.0, 110.0), "right": (60.0, 100.0)}) if name == "take_hands_up_inset" else None)
         app.draw_card(st, (1, 1), now=now).png(os.path.join(args.out, f"card_{name}.png"), level=6,
