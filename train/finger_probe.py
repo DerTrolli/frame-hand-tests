@@ -229,7 +229,7 @@ def collect(root, boxes, session, takes, frames, cam="slam", geom=False, keep=No
                         crop, (x0, y0, side) = square_crop(img, box)
                         it = (f"{take}:{node}:{d['track']}", r["frame"], crop)
                         if geom:
-                            it += (dict(img=img, box=box, side=d.get("side"), x0=x0, y0=y0, s=side),)
+                            it += (dict(img=img, box=box, side=d.get("side"), x0=x0, y0=y0, s=side, role=r["role"], node=node, tdir=tdir),)
                         items.append(it)
             clip.close()
     return items
