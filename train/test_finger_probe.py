@@ -28,7 +28,11 @@ def test_metrics():
 def test_crop_edges():
     img = np.full((100, 120), 200, np.uint8)
     c, (x0, y0, s) = fp.square_crop(img, (0, 0, 40, 30))
-    assert c.shape == (fp.CROP, fp.CROP) and s > 40 and x0 < 0 and c.max() == 200 and c[0, 0] == 0
+    assert c.shape == (fp.CROP, fp.CROP) and s > 40 and x0 == 0 and y0 == 0 and c.max() == 200 and c[0, 0] == 200  # shifted inside, no pad
+    c2, (x1, y1, s2) = fp.square_crop(img, (0, 0, 40, 30), shift=False)
+    assert x1 < 0 and c2[0, 0] == 0  # old behaviour: black pad
+    c3, (x2, y2, s3) = fp.square_crop(img, (100, 60, 118, 98))
+    assert x2 + s3 <= 120 and y2 + s3 <= 100 and c3.min() == 200
 
 
 def test_all_takes_skips_rejected(tmp_path):

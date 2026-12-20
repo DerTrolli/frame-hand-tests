@@ -66,9 +66,9 @@ def main(argv=None):
         im = clips[key].frame(w, h, off)
         if im is None:
             continue
-        crop, _ = fp.square_crop(im, [r["x0"], r["y0"], r["x0"] + r["s"], r["y0"] + r["s"]], pad=0.0)
-        k = fp.CROP / r["s"]
-        o = np.array([r["x0"], r["y0"]], np.float32)
+        crop, (cx0, cy0, cs) = fp.square_crop(im, [r["x0"], r["y0"], r["x0"] + r["s"], r["y0"] + r["s"]], pad=0.0)  # shifted into the picture if it fits
+        k = fp.CROP / cs
+        o = np.array([cx0, cy0], np.float32)
         crops.append(crop)
         pa.append((np.array(r["wilor"], np.float32) - o) * k)
         pb.append((np.array(r["rtm"], np.float32) - o) * k)

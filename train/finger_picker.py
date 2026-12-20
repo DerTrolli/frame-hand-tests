@@ -114,8 +114,8 @@ small{color:#999}</style>
 <div class=im><div onclick="ans('1')"><span class=tag style=color:#2d6>A</span><img id=l></div>
 <div onclick="ans('2')"><span class=tag style=color:#f90>B</span><img id=r></div></div>
 <div class=btns><button id=a onclick="ans('1')">A closer (1)</button><button id=b onclick="ans('2')">B closer (2)</button>
-<button id=g onclick="ans('3')">&#10003; both good (3)</button><button id=w onclick="ans('4')">&#10007; both wrong (4)</button>
-<button id=n onclick="ans('5')">&#9995;&#8416; no hand (5)</button><button id=u onclick="undo()">&#8617; undo (Backspace)</button></div>
+<button id=g onclick="ans('3')"><svg width=22 height=22 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=3 stroke-linecap=round stroke-linejoin=round style="vertical-align:-4px"><path d="M4 13l5 5L20 6"/></svg> both good (3)</button><button id=w onclick="ans('4')"><svg width=22 height=22 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=3 stroke-linecap=round stroke-linejoin=round style="vertical-align:-4px"><path d="M5 5l14 14M19 5L5 19"/></svg> both wrong (4)</button>
+<button id=n onclick="ans('5')"><svg width=22 height=22 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=3 stroke-linecap=round stroke-linejoin=round style="vertical-align:-4px"><path d="M7 11V5a1.5 1.5 0 013 0v5M10 10V3.5a1.5 1.5 0 013 0V10M13 10V5a1.5 1.5 0 013 0v6M16 11V8a1.5 1.5 0 013 0v6c0 4-3 7-7 7s-6-3-7-6l-1-3a1.5 1.5 0 013-1l1 1.5"/><path d="M3 3l18 18"/></svg> no hand (5)</button><button id=u onclick="undo()"><svg width=22 height=22 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=3 stroke-linecap=round stroke-linejoin=round style="vertical-align:-4px"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3"/></svg> undo (Backspace)</button></div>
 <small>Click an image or press a key. "Closer" = nearer the real hand shape (not necessarily perfect). Both wrong = fingers clearly in the wrong places.</small>
 <script>
 const N=__N__,KEY='fa_'+'__BATCH__';let a=JSON.parse(localStorage.getItem(KEY)||'{}'),i=0;

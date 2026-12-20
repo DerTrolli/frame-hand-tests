@@ -25,14 +25,20 @@ CROP = 256
 FINGERS = ((1, 2, 3, 4), (5, 6, 7, 8), (9, 10, 11, 12), (13, 14, 15, 16), (17, 18, 19, 20))
 
 
-def square_crop(img, box, pad=0.35, size=CROP):
-    """Square crop around a box (x0,y0,x1,y1) padded by pad, resized to size. Returns (crop, (x0, y0, side))."""
+def square_crop(img, box, pad=0.35, size=CROP, shift=True):
+    """Square crop around a box (x0,y0,x1,y1) padded by pad, resized to size; shifted into the picture when it fits, else padded with black.
+    Returns (crop, (x0, y0, side)) - points map back with x0 + p * side / size."""
     import cv2
     h, w = img.shape[:2]
     cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
     side = max(box[2] - box[0], box[3] - box[1]) * (1 + 2 * pad)
     x0, y0 = int(round(cx - side / 2)), int(round(cy - side / 2))
     s = int(round(side))
+    if shift:  # keep the square inside the picture when it fits (no black pad band); x0/y0 stay the true origin for the point mapping
+        if s <= w:
+            x0 = min(max(x0, 0), w - s)
+        if s <= h:
+            y0 = min(max(y0, 0), h - s)
     canvas = np.zeros((s, s), np.uint8)
     sx0, sy0, sx1, sy1 = max(0, x0), max(0, y0), min(w, x0 + s), min(h, y0 + s)
     if sx1 > sx0 and sy1 > sy0:
