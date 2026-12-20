@@ -164,6 +164,19 @@ https://pmc.ncbi.nlm.nih.gov/articles/PMC4690598 ; Ryu J et al. 1991, "Functiona
 joint", J Hand Surg Am 16(3):409-419 ; ANSUR II (Gordon et al. 2014, NATICK/TR-15/007) for segment lengths.
 Estimates (not sourced): elbow swivel range, crossing depth, the shoulder roll allowance, the reach caps.
 
+## Bedroom runs (Dec 20)
+
+- Stretched crossed arms: the ghost hands came 8-14 cm towards the face when crossing (a hand reaching far across the
+  body can't also reach far forward with the generic arm). Now, with stretched dots (size < 1), the wrists cross just
+  past the middle (`CROSS_STRETCH_X` 0.03 view widths), the depth gap is 6 cm (`CROSS_STRETCH_DEPTH_M`, wrists are
+  thinner than forearms) and the top hand may use the full reach.
+- Arm length: the generic arm (0.31 + 0.25 m, palm reach 0.57 m) is near the ANSUR II women's medians (stature
+  ~1.63 m); longer arms reach further. `ghost.set_arm_scale(k)` scales every reach cap and the anatomy arm together;
+  `arm_scale_for_height(m)` = height / 1.63, clamped to 0.85..1.20 (segment lengths scale with stature: an
+  estimate). The app sets it per person (height asked once).
+- Fast waves "up" are at the top of the view (y 0.10), not over the head: over the head Trolli had to tilt his head
+  up to see them.
+
 ## Panel protocol (stdin, one line each)
 
 ```

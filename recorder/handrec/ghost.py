@@ -510,9 +510,10 @@ def mirrored(g):
     return Goal(g.shape, g.frame, mirror_pos(g.pos), mirror_rot(g.rot))
 
 
-def within_reach(pos, shoulder=SHOULDER, reach=REACH_M):
+def within_reach(pos, shoulder=SHOULDER, reach=None):
     """A right hand's palm position pulled in along the line of sight until the right arm can reach it (the table's
     stretched arms at the top edge are 0.79 m from the shoulder: more than an arm). Azimuth and elevation stay."""
+    reach = REACH_M if reach is None else reach
     if dist(pos, shoulder) <= reach:
         return pos
     u = unit(pos)
@@ -658,7 +659,7 @@ def crossed(targets):
 # Crossed hands can't share a depth: the forearms are in the way. The higher hand is further out, the lower one closer
 # to the body (Trolli, Dec 19: "if I have my right hand higher, the right hand has to be further outwards"; forearm
 # thickness ~8-10 cm, an estimate).
-CROSS_DEPTH_M = 0.10
+CROSS_DEPTH_M = 0.08
 
 
 # Where a stretch is a choice (a crossing's top hand, a slide on the thighs) the arm keeps its elbow bent: the palm stays
@@ -667,20 +668,82 @@ CROSS_DEPTH_M = 0.10
 EASY_REACH_M = 0.52
 LAP_REACH_M = 0.56   # sliding forward on the thighs: the arm may straighten more (hands towards the knees), not lock
 
+# The arm above is a generic one (ANSUR II women's medians, stature ~1.63 m). A longer arm reaches further: Trolli,
+# Dec 20, kept his arms stretched further out than the ghost when crossing them. set_arm_scale() scales every reach
+# cap and the anatomy arm together (stature / 1.63 is a fair guess: segment lengths scale with stature, an estimate).
+ARM_SCALE_RANGE = (0.85, 1.20)
+ARM_REF_STATURE_M = 1.63
+_ARM_BASE = dict(REACH_M=REACH_M, EASY_REACH_M=EASY_REACH_M, LAP_REACH_M=LAP_REACH_M)
+arm_scale = 1.0
 
-def _reach(palm, side, reach=REACH_M):
+
+def set_arm_scale(k):
+    """Scale the arm (reach caps here, segment lengths in anatomy.py) by k (clamped to ARM_SCALE_RANGE); returns the
+    scale used. 1.0 = the generic arm."""
+    global REACH_M, EASY_REACH_M, LAP_REACH_M, arm_scale
+    import anatomy
+    k = max(ARM_SCALE_RANGE[0], min(ARM_SCALE_RANGE[1], float(k)))
+    if k == arm_scale:
+        return k
+    arm_scale = k
+    REACH_M, EASY_REACH_M, LAP_REACH_M = (_ARM_BASE[n] * k for n in ("REACH_M", "EASY_REACH_M", "LAP_REACH_M"))
+    anatomy.scale_arm(k)
+    _natural.cache_clear()
+    return k
+
+
+def arm_scale_for_height(height_m):
+    """The arm scale for a person's height in metres (None or nonsense: the generic arm)."""
+    try:
+        h = float(height_m)
+    except (TypeError, ValueError):
+        return 1.0
+    return 1.0 if not 1.2 <= h <= 2.2 else max(ARM_SCALE_RANGE[0], min(ARM_SCALE_RANGE[1], h / ARM_REF_STATURE_M))
+
+
+def _reach(palm, side, reach=None):
+    reach = REACH_M if reach is None else reach
     if side == "right":
         return within_reach(palm, reach=reach)
     return mirror_pos(within_reach(mirror_pos(palm), reach=reach))
 
 
+CROSS_STRETCH_DEPTH_M = 0.06   # stretched arms cross near the wrists: the forearms are thinner there
+CROSS_STRETCH_X = 0.03         # stretched and crossed, each hand at most this far (view widths) past the middle
+
+
+def stretched(targets):
+    return any(len(t) > 2 and float(t[2]) < 1.0 for t in targets.values())
+
+
+def cross_targets(targets):
+    """Crossed with the arms stretched, the wrists cross just past the middle: a hand reaching far across the body
+    can't also reach far forward (Trolli, Dec 20: the stretched crossed ghost hands sat too close to the face). The
+    same targets otherwise."""
+    if not stretched(targets):
+        return targets
+    out = {}
+    for s, t in targets.items():
+        t = list(t)
+        d = float(t[0]) - 0.5
+        t[0] = 0.5 + math.copysign(min(abs(d), CROSS_STRETCH_X), d)
+        out[s] = t
+    return out
+
+
 def cross_push(targets, posture, top):
-    """{side: metres along the line of sight}: the top hand out by half of CROSS_DEPTH_M as far as its arm reaches,
-    the other in by the rest."""
-    palm = palm_places(targets, posture)[top][1]
-    out = norm(_reach(add(palm, mul(unit(palm), CROSS_DEPTH_M / 2)), top, EASY_REACH_M)) - norm(palm)   # may be < 0
+    """{side: metres along the line of sight}: the top hand out by half the depth gap as far as its arm reaches, the
+    other in by the rest. Bent arms: CROSS_DEPTH_M, the top hand kept within EASY_REACH_M. Stretched arms (dots
+    smaller than 1, "stretch your arms"): CROSS_STRETCH_DEPTH_M and the full reach (Trolli, Dec 20: crossed with the
+    arms stretched out the ghost hands sat too close to the face)."""
+    gap, reach = (CROSS_STRETCH_DEPTH_M, REACH_M) if stretched(targets) else (CROSS_DEPTH_M, EASY_REACH_M)
+    places = palm_places(targets, posture)
+    palm = places[top][1]
+    out = norm(_reach(add(palm, mul(unit(palm), gap / 2)), top, reach)) - norm(palm)   # may be < 0
     other = "left" if top == "right" else "right"
-    return {top: out, other: -(CROSS_DEPTH_M - out)}
+    # the other hand: `gap` nearer than where the top hand ends up (both may start at different depths: a reach cap
+    # pulls a far-across hand in more)
+    return {top: out, other: (norm(palm) + out - gap) - norm(places[other][1])}
 
 
 def goal_for(state, side, posture="sitting", said=None):
@@ -695,7 +758,10 @@ def goal_for(state, side, posture="sitting", said=None):
             palm = add(palm, (0.0, 0.0, -slide_room(palm, side, lap_depth(said))))   # the dots can't show it
         top = crossed(targets)
         if top:
-            palm = add(palm, mul(unit(palm), cross_push(targets, posture, top)[side]))
+            tc = cross_targets(targets)
+            if tc is not targets:
+                frame, palm = palm_places(tc, posture)[side]
+            palm = add(palm, mul(unit(palm), cross_push(tc, posture, top)[side]))
         return goal_at(side, shape, facing, targets[side], posture, (frame, palm))
     if (not targets and state.get("hands") and state.get("shot") in HOLD_SHOTS and state.get("phase") in HOLD_PHASES
             and not state.get("alert")):

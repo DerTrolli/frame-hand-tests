@@ -21,7 +21,7 @@ were never recorded on purpose.
 
 | move | hands | what | loop |
 |---|---|---|---|
-| wave_up_right / _left / _both | R / L / both | wave side to side above the head, palm forward | 0.8 s |
+| wave_up_right / _left / _both | R / L / both | wave side to side at the top of the view (hands up high, not over the head: Dec 20), palm forward | 0.8 s |
 | wave_chest_both | both | wave at chest height | 0.7 s |
 | wave_low_both | both | wave low (bottom of the view) | 0.7 s |
 | shake_both | both | fists up and down in front (shaking something) | 0.6 s |

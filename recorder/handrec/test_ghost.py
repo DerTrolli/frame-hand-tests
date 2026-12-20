@@ -319,8 +319,12 @@ class EveryStep(unittest.TestCase):
                         self.assertEqual(goal.frame, fr, msg)
                         top = gh.crossed(tg)
                         if top:             # crossed: the top hand further out, the other closer (the same direction)
-                            base = gh.palm_places(tg, posture)[side][1]
-                            want = gh.add(base, gh.mul(gh.unit(base), gh.cross_push(tg, posture, top)[side]))
+                            tgc = gh.cross_targets(tg)                # stretched: the wrists cross near the middle
+                            base = gh.palm_places(tgc, posture)[side][1]
+                            want = gh.add(base, gh.mul(gh.unit(base), gh.cross_push(tgc, posture, top)[side]))
+                            if tgc is not tg:
+                                self.assertTrue(close(palm, want, 1e-6), msg)
+                                continue
                         if fr == "b" and gh.lap_depth(gh.said_of(st)):
                             continue        # slid forward/back on the thighs (LowAndLapLines checks it)
                         # the same direction; only pulled in when the arm could not reach (the stretched top edge)
@@ -1300,6 +1304,63 @@ class Anatomy(unittest.TestCase):
                             self.assertLess(out * f[0] / h, math.sin(math.radians(22)), (side, facing, t, f))
 
 
+class ArmScale(unittest.TestCase):
+    """Trolli (Dec 20): crossed with the arms stretched, his hands stayed further out than the ghost's. The generic arm
+    is a short one; a person's height scales it (ghost.set_arm_scale)."""
+
+    def tearDown(self):
+        gh.set_arm_scale(1.0)
+
+    def test_height_to_scale(self):
+        self.assertEqual(gh.arm_scale_for_height(None), 1.0)
+        self.assertEqual(gh.arm_scale_for_height("x"), 1.0)
+        self.assertEqual(gh.arm_scale_for_height(3.0), 1.0)
+        self.assertAlmostEqual(gh.arm_scale_for_height(1.63), 1.0)
+        self.assertAlmostEqual(gh.arm_scale_for_height(1.80), 1.80 / 1.63)
+        self.assertEqual(gh.arm_scale_for_height(2.1), gh.ARM_SCALE_RANGE[1])
+        self.assertEqual(gh.arm_scale_for_height(1.3), gh.ARM_SCALE_RANGE[0])
+
+    def test_scale_moves_every_cap_and_the_arm(self):
+        gh.set_arm_scale(1.1)
+        self.assertAlmostEqual(gh.REACH_M, 0.57 * 1.1)
+        self.assertAlmostEqual(anatomy.UPPER_M + anatomy.FORE_M, 0.56 * 1.1)
+        far = gh.within_reach((0.18, -0.1, -1.0))
+        self.assertAlmostEqual(gh.dist(far, gh.SHOULDER), 0.57 * 1.1, places=6)
+        gh.set_arm_scale(1.0)
+        self.assertAlmostEqual(gh.REACH_M, 0.57)
+        self.assertAlmostEqual(anatomy.UPPER_M, 0.31)
+
+    def test_every_staged_pose_fits_short_and_long_arms(self):
+        for k in (0.88, 1.15):
+            gh.set_arm_scale(k)
+            n = 0
+            for g, posture, tid in STAGED:
+                for sh in parts_of(tid):
+                    for text, tg, st in steps(sh):
+                        for side in tg:
+                            goal = gh.goal_for(st, side, posture, handrec.App.said(st))
+                            self.assertTrue(anatomy.check(goal, side)["ok"], (k, tid, posture, text, side))
+                            n += 1
+            self.assertGreater(n, 500)
+
+    def test_stretched_crossing_stays_out(self):
+        sh = next(s for s in rs.SHOTS if s["id"] == "both_cross_right_first_2")
+        k = next(i for i, tg in enumerate(sh["targets"]) if gh.crossed(tg))
+        says = [x[1] for x in sh["script"] if x[0] == "say"]
+        st = dict(shot=sh["id"], phase="recording", hands=sh["hands"], instruction=sh["text"], cues=says, cue=k,
+                  targets=sh["targets"][k], staged=True)
+        before = dict(st, cue=k - 1, targets=sh["targets"][k - 1])
+        self.assertTrue(gh.stretched(st["targets"]))
+        gh.set_arm_scale(1.1)
+        for posture in ("sitting", "standing"):
+            top = gh.crossed(st["targets"])
+            other = "left" if top == "right" else "right"
+            p = {s: gh.norm(gh.palm_of(gh.goal_for(st, s, posture), s)) for s in gh.SIDES}
+            q = gh.norm(gh.palm_of(gh.goal_for(before, top, posture), top))
+            self.assertGreater(p[top], q - 0.07, posture)                    # crossing keeps the arms out
+            self.assertAlmostEqual(p[top] - p[other], gh.CROSS_STRETCH_DEPTH_M, delta=0.02)
+
+
 class FastMoves(unittest.TestCase):
     """Trolli (Dec 19): a group of fast movements the ghost hands show at a steady pace (moves.py, panel 'path')."""
 
@@ -1371,7 +1432,7 @@ class FastMoves(unittest.TestCase):
         g.on()
         g.update(dict(shot="x", phase="recording", move="wave_up_right", targets={}))
         self.assertEqual(len(sent), 2)
-        self.assertTrue(sent[1].startswith("ghost R path 0.8 open b 2 "))
+        self.assertTrue(sent[1].startswith("ghost R path 0.8 open v 2 "))
         g.update(dict(shot="x", phase="recording", move="wave_up_right", targets={}))
         self.assertEqual(len(sent), 2)                                               # no repeat
         g.update(dict(shot="x", phase="recording", move="wave_up_both", targets={}))

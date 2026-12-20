@@ -37,7 +37,9 @@ def _square(cx, cy, h):
 # name: dict(period seconds per loop, postures, hands: {side: (shape, facing, keys)}, wall: keys are wall points in
 # metres (x right, y up, relative to the eyes) instead of dot targets). Keys are for that hand itself (left hand: its
 # own targets, not mirrored). Hands with the same period keep step; reversing one hand's keys sets it half a loop off.
-UP_Y = -0.20           # above the head (frame b: MAP above)
+# Waving "up": at the top of the view, not over the head (Trolli, Dec 20: over the head he had to tilt his head up to
+# see the ghost waving; the upper cameras see hands raised in front, not above the head).
+UP_Y = 0.10
 MOVES = {
     # waving: side to side, palm forward (the greeting wave)
     "wave_up_right": dict(period=0.8, hands={"right": ("open", "back", [[0.62, UP_Y], [0.86, UP_Y]])}),

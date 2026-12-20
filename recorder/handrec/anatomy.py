@@ -21,6 +21,13 @@ import math
 import ghost as gh
 
 UPPER_M, FORE_M = 0.31, 0.25
+_BASE = (UPPER_M, FORE_M)
+
+
+def scale_arm(k):
+    """ghost.set_arm_scale(): a longer or shorter arm (segment lengths times k)."""
+    global UPPER_M, FORE_M
+    UPPER_M, FORE_M = _BASE[0] * k, _BASE[1] * k
 SHOULDER = gh.SHOULDER
 SWIVEL_DEG = (-20.0, 90.0)
 LIMITS = dict(flex=(40.0, 60.0), ext=(40.0, 60.0), radial=(12.0, 20.0), ulnar=(25.0, 35.0), sup=(70.0, 85.0),
