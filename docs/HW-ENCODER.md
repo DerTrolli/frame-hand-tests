@@ -114,3 +114,19 @@ Files: `hwenc-today-agree-b16-20261220.json`, `hwenc-today-enc-logs-20261220.tar
 **Why 27 ms CPU per frame, not 0.7 ms.** The 0.7 ms was ffmpeg alone, reading a prepared NV12 file (step F). `encode_session.py` also: decompresses `.raw.z` in Python, pipes 1.1 MB frames to ffmpeg, lets ffmpeg pad and convert gray to NV12, then runs the safety check = a full software H.264 decode (`-count_frames`), three spot decodes (each decodes from the start) and a second pass over the raw file; plus sha256. encode.log now prints encode and check ms per frame separately (commit after 5b8b2cf), so the split is measured on the next run. Expected: the hardware encoder is a small share; the check costs about as much as encoding.
 
 At ~2 cores, this pipeline is not lighter than AV1 with one thread (115 % CPU, 46 fps, Dec 16). The hardware advantage (18x energy, 32x CPU per frame) only exists on a path that feeds camera frames to the encoder without zlib, conversions or a decode check.
+
+## AV1 control on the same real sessions, and the recommendation (Dec 20 2026)
+
+| session | AV1 crf25: ratio / same / lost / extra / IoU / max err | HW H.264 16M: same ratio columns |
+|---|---|---|
+| g8 | 22.2x / 98.2 / 7.5 / 7.5 / 0.910 / 113 | 10.4x / 98.0 / 5.0 / 11.4 / 0.932 / 75 |
+| g9 | 23.5x / 98.6 / 17.4 / 6.2 / 0.820 / 112 | 10.5x / 98.7 / 15.2 / 6.7 / 0.837 / 77 |
+| g14 | 12.1x / 99.2 / 3.9 / 3.4 / 0.946 / 94 | 10.5x / 98.7 / 5.3 / 6.8 / 0.929 / 90 |
+
+AV1 totals 569 MB against 1086 MB for hardware (raw 11.38 GB): AV1 is ~1.9x smaller on these takes (not 4x: real footage is busier than the sweeps). g9's high loss and low IoU appear with both codecs, so they come from the session (rare, small or edge hands), not the codec. Quality is equal within noise. The PC encoded the three sessions with AV1 at 4 threads in 62-77 s.
+
+**Recommendation.**
+1. Default stays AV1 crf25, compressed unworn (as the app does today, on the headset when set down, or on the PC). Hardware H.264 is no better in quality, ~2x larger, and the current pipeline still uses ~2 cores.
+2. Keep `h264_hw_b2/b4/b8/b16` as an opt-in setting (`compress_codec`), automatic retry + AV1 fallback, `encode.log` always on. No UI, no default change.
+3. Worth building only as a live path (camera frames straight to the hardware encoder while recording, NV12 prepared once, no raw write, no decode check): cuts disk writes from ~65 MB/s to a few MB/s (raw writes killed the compositor on Dec 14/15) and costs ~0.5 core by estimate. That is a recorder change and a decision for Trolli; it must be measured worn before any default.
+4. Open: HEVC crash cause, the intermittent frame-count failure (1 in 70 takes, fine on retry; stress run in the run sheet).
