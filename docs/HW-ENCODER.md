@@ -58,3 +58,15 @@ Kernel version; node names; allowed rate-control modes; whether ffmpeg or GStrea
 ## Before HW takes reach labelling (from the Dec 19 consistency review, D7)
 
 The crop for padded streams is only in `codec_test.py` and `codec_files.py`. `train/autolabel.py` and `recorder/encode_session.py` read takes their own way and would reject or mis-read padded hardware-encoded takes. If step B passes and HW encode is adopted, first add one shared decode helper (decode, crop to the take's width/height, check frame count) and use it in all four places. Not done yet, because nothing hardware-encoded exists to feed them.
+
+## First device run, Dec 20 2026 (headset unworn, battery, screen on)
+
+Raw outputs are in the project files (`hwenc-*-20261220.txt`). Settled:
+- Node `/dev/video-enc0` -> video23 (iris_driver); ffmpeg n8.0.1 has h264/hevc/vp8 `v4l2m2m`; no `v4l2h264enc` / `v4l2h265enc` in GStreamer (so step E is dead: ffmpeg is the integration route).
+- Controls: bitrate_mode 0..1 only (VBR default, CBR), bitrate 1..245 M, HEVC QP 1..51. **No constant-quality mode.**
+- **H.264 works**; step A: aligned 1152x1024, PSNR 51.7 dB, 1343 fps. **HEVC (`hevc_v4l2m2m`) segfaulted in ffmpeg right after the header on testsrc2** (no iris messages in dmesg: a userspace crash); on our take it ran. Treat HEVC as unreliable; use H.264.
+- Bitrate controls size for both codecs. QP controls size only for H.264 (qp16 12.4 MB .. qp40 0.31 MB); HEVC size ignores QP (identical 16.0 MB). The unpadded control reproduces the old failure (12.4 dB), so the stride theory holds for the failure.
+- 1056x1024 take, 90 frames, 162 MB raw: H.264 16 M = 4.9 MB (33x), HEVC 16 M = 5.3 MB (31x).
+- **Not settled**: quality. The PSNR helper compared bare-stream timestamps; one file gave 29.1, 38.3 and 44.0 dB. Fixed offline (decode to raw, compare by index). Needs the rerun.
+- CPU: the 275-340 % is mostly ffmpeg's own pad + gray->NV12 + file read at 400-700 fps, not the encoder. Step F measures the encoder alone.
+- Energy, first (flawed) run: encode windows were only ~9 s (sw) and ~4 s (hw), so the table's averages were mostly idle. Reading the raw csv by hand: software AV1 ~+10 W over the 7.7 W idle for ~1600 frames (~60 mJ/frame), hardware ~+4.5 W for ~1800 frames (~10 mJ/frame, includes ffmpeg pad/convert): about 5-6x lower, indicative only (4 samples). Battery watts are noisy (+-1.5 W per second); `energy.sh` v2 gives the proper figure.

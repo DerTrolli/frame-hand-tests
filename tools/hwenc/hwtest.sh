@@ -21,10 +21,16 @@ run() { # label, then ffmpeg args; prints time/cpu line, sets LAST_FPS LAST_CPU
   ut=${b#utime=}; ut=${ut%%s*}; st=${b#*stime=}; st=${st%%s*}; rt=${b#*rtime=}; rt=${rt%s}
   LAST_FPS=$(awk -v n=$FRAMES -v r=$rt 'BEGIN{printf "%.0f", n/r}'); LAST_CPU=$(awk -v u=$ut -v s=$st -v r=$rt 'BEGIN{printf "%.0f", 100*(u+s)/r}')
 }
-psnr() { # decoded bare stream, source args... -> mean PSNR (dB) of gray planes after cropping to the original WxH
-  local dec=$1 ref=$2
-  timeout -s KILL 60 nice -n 19 ffmpeg -hide_banner -nostdin -threads 2 -i "$dec" -f rawvideo -pix_fmt gray -s ${W}x${H} -r 30 -i "$ref" \
-    -lavfi "[0:v]crop=${W}:${H}:0:0,format=gray[a];[1:v]format=gray[b];[a][b]psnr" -frames:v $FRAMES -f null - 2>&1 | grep -o 'average:[0-9.inf]*' | tail -1 | cut -d: -f2
+psnr() { # coded bare stream, source gray file -> mean PSNR (dB). Decodes to a RAW file first so both sides are plain frame
+  # sequences compared by index (the Dec 20 version compared bare-stream timestamps and gave 29/38/44 dB for the same file).
+  # Also prints frames decoded vs expected on stderr: a hardware rate controller may drop frames.
+  local dec=$1 ref=$2 raw=$OUT/_dec.gray
+  rm -f $raw
+  timeout -s KILL 90 nice -n 19 ffmpeg -hide_banner -nostdin -threads 2 -r 30 -i "$dec" -vf "crop=${W}:${H}:0:0,format=gray" -fps_mode passthrough -f rawvideo $raw 2>/dev/null
+  local got=$(( $(stat -c %s $raw 2>/dev/null || echo 0) / (W * H) ))
+  [ "$got" -ne "$FRAMES" ] && echo "  (frames decoded $got, expected $FRAMES)" >&2
+  timeout -s KILL 90 nice -n 19 ffmpeg -hide_banner -nostdin -f rawvideo -pix_fmt gray -s ${W}x${H} -framerate 30 -i $raw \
+    -f rawvideo -pix_fmt gray -s ${W}x${H} -framerate 30 -i "$ref" -lavfi "[0:v][1:v]psnr" -frames:v $got -f null - 2>&1 | grep -o 'average:[0-9.inf]*' | tail -1 | cut -d: -f2
 }
 res() { printf 'RESULT %s %s size=%s psnr=%s fps=%s cpu=%s%%\n' "$1" "$2" "$3" "$4" "$LAST_FPS" "$LAST_CPU"; }
 SRC="-f rawvideo -pix_fmt gray -s ${W}x${H} -r 30 -i $DUMP/$NAME.gray -frames:v $FRAMES"
@@ -89,5 +95,13 @@ if [[ " $STEPS " == *" E "* ]]; then
       echo "RESULT E $enc $ctl size=$(stat -c %s $f 2>/dev/null) secs=$(awk -v a=$t0 -v b=$(date +%s.%N) 'BEGIN{printf "%.1f", b-a}')"
     done
   done
+fi
+if [[ " $STEPS " == *" F "* ]]; then
+  echo "== F: ENCODER-ONLY cost. The padded NV12 file is made first (not counted); then the hardware encoder reads it as is, with no pad/convert in ffmpeg"
+  FRAMES=$N; CODEC=${CODEC:-h264}; BR=${BR:-16M}
+  ffmpeg -hide_banner -nostdin -y -f rawvideo -pix_fmt gray -s ${W}x${H} -r 30 -i $DUMP/$NAME.gray -vf "pad=${W128}:${H32}:0:0,format=nv12" -f rawvideo $OUT/F.nv12 2>/dev/null
+  run F -f rawvideo -pix_fmt nv12 -s ${W128}x${H32} -r 30 -i $OUT/F.nv12 -c:v ${CODEC}_v4l2m2m -b:v $BR $OUT/F.$CODEC
+  res F $CODEC-$BR "$(stat -c %s $OUT/F.$CODEC 2>/dev/null)" "$(psnr $OUT/F.$CODEC "$DUMP/$NAME.gray")"
+  echo "   (compare cpu with D: the difference is ffmpeg's pad+convert, not the encoder)"
 fi
 echo HWTEST-DONE

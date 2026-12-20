@@ -24,3 +24,16 @@ Setup (once, on the Frame; the repo is public):
 7. PC: copy `hwtest-out/` back, import and score per docs/HW-ENCODER.md step 7.
 
 Return everything; do not edit the Frame beyond ~/codec-test. Software AV1 reference (Dec 16): lp2 119 fps, 280 % CPU.
+
+## Rerun after the Dec 20 first run (scripts fixed at the next commit)
+
+First run found: encoder node `/dev/video-enc0` -> video23, H.264 works, HEVC crashes in ffmpeg on testsrc2, hardware padded sizes ~equal. PSNR numbers were
+invalid (same file gave 29/38/44 dB: the old check compared bare-stream timestamps) and the energy loop measured mostly idle. Fixed: PSNR now decodes to raw and
+compares by frame index, prints frames decoded vs expected; energy.sh v2 times each encode, counts frames and integrates net joules over the window; new step F
+measures the encoder alone (padded NV12 prepared first). Rerun, H.264 only, about 8 min:
+
+    for f in hwtest.sh energy.sh; do curl -fsSL https://raw.githubusercontent.com/DerTrolli/frame-hand-tests/claude/project-thread-heoee0/tools/hwenc/$f -o $f; done
+    bash hwtest.sh B 2>&1 | tee b2.txt          # 1 min: real PSNR, expect > 35 dB and the unpadded control ~12
+    CODEC=h264 BR=16M bash hwtest.sh F 2>&1 | tee f.txt      # 1 min: encoder-only CPU
+    HW_CODEC=h264 HW_BR=16M bash energy.sh 2>&1 | tee energy2.txt   # ~4.5 min, battery, return energy-out/power.csv + windows.tsv too
+    # keep the encoded files: scp -r hwtest-out to the PC (needed for the label-agreement check)
