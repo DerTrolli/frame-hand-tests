@@ -1076,10 +1076,10 @@ class App:
         rated = len(self.games.averages())      # below the ratings, never on top of them (German render, Dec 18)
         cv.paragraph(self.a.font("dim"), 60, max(theme.MENU_H - 98, y2 + 34 + rated * 32 + 12),
                      "How points work · " + gamemodes.HOWTO, theme.MENU_W - 120)
-        cv.text(f, 640, y, "Leaderboard (best run)")
+        cv.text(f, 640, y, "Leaderboard (grid cells)")
         board = self.games.board()
-        for k, (name, pts, mode) in enumerate(board):
-            cv.text(f, 640, y + 34 + k * 32, f"{k + 1}. {name} · {pts} · {gamemodes.LABEL.get(mode, mode)}", max_w=580)
+        for k, (name, cells, pts) in enumerate(board):
+            cv.text(f, 640, y + 34 + k * 32, f"{k + 1}. {name} · {cells} cells · {pts} pts", max_w=580)
         if not board:
             cv.text(f, 640, y + 34, "No runs yet.")
         return out

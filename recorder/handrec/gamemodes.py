@@ -23,30 +23,42 @@ MODES = ("stars", "score")      # Beat was dropped after Trolli's first try (Dec
 CHOICES = ("off",) + MODES + ("rotate",)
 LABEL = {"off": "Off", "stars": "Stars", "score": "Score", "rotate": "Rotate"}
 BLURB = {"off": "No game. The plain recording app.",
-         "stars": "Chimes after each take, a streak of clean takes, a weekly goal and badges.",
+         "stars": "Chimes after each take, a growing multiplier, a weekly goal and variety badges.",
          "score": "Points after every take, with the reasons.",
          "rotate": "A different mode each run: the one this person played least."}
 
-SHORT = {"off": "plain app", "stars": "points, streak", "score": "points, reasons",
+SHORT = {"off": "plain app", "stars": "points, grid", "score": "points, reasons",
          "rotate": "rotating"}
 
-INTRO = {"stars": "Earn points for every kept take. Clean takes in a row earn more. A chime plays after each take.",
-         "score": "Every kept take shows its points. Clean first tries earn more. New poses and rooms earn more."}
-HOWTO = "Kept take 10. Clean first try +5. New pose, room or light +5. Group done +20."
+INTRO = {"stars": "Earn points for every kept take. Each group you finish makes the next one worth more. Fill the grid: new poses, rooms and lights.",
+         "score": "Every kept take shows its points. Finish groups for a bigger multiplier. New poses, rooms and lights fill the grid."}
+HOWTO = "Kept take 10, clean +5, spot 7+. New pose +10. New room or light, group done +30."
 
+# Scoring 2 (docs/GAME-SCORING-V2.md, Dec 20): four numbers per take, one multiplier, flat bonuses, a grid.
 BASE = 10            # a kept take
-CLEAN = 5            # all checks passed on the first try
-NEW_POSE = 5         # first time this person records this take
-GROUP_DONE = 20      # a group finished without stopping
-COMBO_STEP = 0.1     # each clean take in a row adds this to the multiplier ...
-COMBO_MAX = 0.5      # ... up to this
+SEEN_BASE = 5        # the same take again in the same room and light
+CLEAN = 5            # all checks passed on the first try (a retake that ends clean earns it too)
+SPOT_FLOOR = 7       # everybody gets this; the live check may add up to SPOT_MAX_EXTRA (never required)
+SPOT_MAX_EXTRA = 3
+MOVES = 5            # fast-move groups
+MOVE_GROUPS = ("17", "18")
+NEW_POSE = 10        # first time this person records this take anywhere
+NEW_ROOM = 10        # paid when a group is finished in a room this person never recorded in
+NEW_LIGHT = 5        # same, per light, at most MAX_NEW_LIGHTS per room
+MAX_NEW_LIGHTS = 3
+GROUP_DONE = 30      # a group finished without stopping
+WEEK_BONUS = 25      # the third group of an ISO week
+VISIT_MULT = (1.0, 1.2, 1.4, 1.5)       # by finished groups so far this visit
 WEEK_GOAL = 3        # groups a week (Supernatural also goes by weeks, not days)
-BADGES = (10, 25, 50, 100, 250, 500)    # total kept takes
+SCORING = 2          # runs from before are "Before" and never compared
+BADGES = ("3 rooms", "2 lights", "10 groups")   # variety, not volume
 KEEP_RUNS = 200
 
-CHIME = ((988, 70), (1319, 110))        # kept
-CHIME_CLEAN = ((988, 70), (1319, 70), (1760, 130))
-CHIME_GROUP = ((784, 90), (988, 90), (1319, 90), (1568, 180))
+# C major pentatonic only, rising or level, nothing above 1568 Hz (docs/GAME-SCORING-V2.md section 7)
+CHIME = ((1047, 70), (1319, 110))       # kept
+CHIME_CLEAN = ((1047, 70), (1319, 70), (1568, 130))
+CHIME_NEW = ((1047, 70), (1319, 70), (1568, 200))
+CHIME_GROUP = ((784, 90), (1047, 90), (1319, 90), (1568, 180))
 
 
 def default_path():
@@ -105,6 +117,22 @@ class Store:
         if take not in p["seen"]:
             p["seen"].append(take)
 
+    def cells(self, key):
+        """The grid: take x room x light cells this person has recorded (entries "group:shot@room+light")."""
+        return len(set(self.person(key)["seen"]))
+
+    def rooms_lights(self, key):
+        """({room}, {room: {light}}, {group}) from the seen entries."""
+        rooms, lights, groups = set(), {}, set()
+        for e in self.person(key)["seen"]:
+            take, _, ctx = e.partition("@")
+            room, _, light = ctx.partition("+")
+            if room:
+                rooms.add(room)
+                lights.setdefault(room, set()).add(light)
+            groups.add(take.split(":")[0])
+        return rooms, lights, groups
+
     def total_takes(self, key):
         return sum(r.get("takes", 0) for r in self.person(key)["runs"])
 
@@ -157,24 +185,27 @@ class Store:
 
     def best(self, key, skip_ts=None):
         """Highest run of this person, leaving out the run with this timestamp (the one now in progress)."""
-        return max((r.get("points", 0) for r in self.person(key)["runs"] if r.get("ts") != skip_ts), default=0)
+        return max((r.get("points", 0) for r in self.person(key)["runs"]
+                    if r.get("ts") != skip_ts and r.get("scoring") == SCORING), default=0)
 
     def rank(self, key):
         """(place, of) of this person's best run among everyone with a run; (0, 0) without a run."""
-        best = {k: max((r.get("points", 0) for r in p["runs"]), default=0) for k, p in self.d["people"].items()}
-        best = {k: v for k, v in best.items() if v > 0}
+        """Place by grid cells (variety), points break a tie; people without a scoring-2 run are left out."""
+        best = {k: (len(set(p["seen"])), max((r.get("points", 0) for r in p["runs"] if r.get("scoring") == SCORING),
+                                             default=0)) for k, p in self.d["people"].items()}
+        best = {k: v for k, v in best.items() if v[1] > 0}
         if key not in best:
             return 0, 0
         return 1 + sum(1 for v in best.values() if v > best[key]), len(best)
 
     def board(self, limit=5):
-        """Best single run of every person with a run, best first: [(name, points, mode)]."""
+        """Everyone with a scoring-2 run, most grid cells first, points second: [(name, cells, best points)]."""
         rows = []
         for key, p in self.d["people"].items():
-            best = max(p["runs"], key=lambda r: r.get("points", 0), default=None)
-            if best and best.get("points", 0) > 0:
-                rows.append((p.get("name") or "Person " + key.lstrip("p"), best["points"], best.get("mode", "")))
-        rows.sort(key=lambda r: -r[1])
+            best = max((r.get("points", 0) for r in p["runs"] if r.get("scoring") == SCORING), default=0)
+            if best > 0:
+                rows.append((p.get("name") or "Person " + key.lstrip("p"), len(set(p["seen"])), best))
+        rows.sort(key=lambda r: (-r[1], -r[2]))
         return rows[:limit]
 
 
@@ -217,16 +248,20 @@ def resolve(choice, store, key):
     return choice if choice in MODES else None
 
 
-def multiplier(streak):
-    return 1.0 + min(COMBO_MAX, COMBO_STEP * streak)
+def multiplier(groups_done):
+    """The visit multiplier: finished groups so far this visit (0, 1, 2, 3+)."""
+    return VISIT_MULT[min(groups_done, len(VISIT_MULT) - 1)]
 
 
-def take_points(clean, new, streak):
-    """(points, reasons) for one kept take. `streak` = clean takes in a row BEFORE this one. Never negative."""
-    mult = multiplier(streak if clean else 0)
-    raw = BASE + (CLEAN if clean else 0) + (NEW_POSE if new else 0)
-    reasons = ["kept"] + (["clean"] if clean else []) + (["new pose"] if new else [])
-    return int(round(raw * mult)), reasons, mult
+def take_points(clean, seen_here, groups_done, moves=False, spot_extra=0):
+    """(points, parts, mult) for one kept take; the flat bonuses are paid on top and never multiplied.
+    parts = what the card lists. Never negative. The spot is always at least SPOT_FLOOR."""
+    spot = SPOT_FLOOR + max(0, min(SPOT_MAX_EXTRA, int(spot_extra)))
+    mult = multiplier(groups_done)
+    raw = (SEEN_BASE if seen_here else BASE) + (CLEAN if clean else 0) + spot + (MOVES if moves else 0)
+    parts = ["seen before" if seen_here else "kept"] + (["clean"] if clean else []) + ["spot %d" % spot] \
+        + (["moves"] if moves else [])
+    return int(round(raw * mult)), parts, mult
 
 
 class Game:
@@ -252,6 +287,13 @@ class Game:
         self.new_badges = []
         self.total_before = store.total_takes(key)
         self.week_before = store.week_groups(key, self.t0)
+        self.place, _, self.light = ctx.partition("+")
+        self.rooms0, self.lights0, _ = store.rooms_lights(key)     # before this run: "new" means new to the grid
+        self.cells0 = store.cells(key)
+        self.paid = set()              # room / light bonuses paid this run
+        self.group_bonus = []          # [(text, points)] of the group just paid, for the card
+        self.bonus_total = 0
+        self.mult_before = 1.0
 
     # ---- events: lists of ("tone", ((freq, ms), ...)); the app plays them on its own thread
     def _tones(self, *seq):
@@ -272,15 +314,19 @@ class Game:
         return ev
 
     def _take(self, st):
-        clean = bool(st.get("ok")) and not st.get("failed") and not st.get("attempt")
+        clean = bool(st.get("ok")) and not st.get("failed")      # a retake that ends clean earns it too
         take = f"{st.get('group')}:{st.get('shot')}"
         here = f"{take}@{self.ctx}"
-        new = not self.store.seen(self.key, here)
-        elsewhere = new and self.store.seen_anywhere(self.key, take)
+        seen_here = self.store.seen(self.key, here)
+        new_pose = not self.store.seen_anywhere(self.key, take)
         self.store.mark_seen(self.key, here)
-        pts, reasons, mult = take_points(clean, new, self.streak)
-        if elsewhere:
-            reasons = [("new room or light" if r == "new pose" else r) for r in reasons]
+        moves = str(st.get("group")) in MOVE_GROUPS
+        pts, reasons, mult = take_points(clean, seen_here, self.groups, moves, st.get("spot_extra", 0))
+        if new_pose:
+            pts += NEW_POSE
+            reasons.append("new pose")
+        elif not seen_here:
+            reasons.append("new room or light")
         self.points += pts
         self.takes += 1
         if clean:
@@ -290,15 +336,35 @@ class Game:
         else:
             self.streak = 0            # restarts quietly: no message, no sound, no loss
         self.last = (pts, reasons, mult)
-        total = self.total_before + self.takes
-        for b in BADGES:
-            if total >= b and b > self.total_before and b not in self.new_badges:
-                self.new_badges.append(b)
-        if self.mode == "stars":
-            return self._tones(*(CHIME_CLEAN if clean else CHIME))
-        if self.mode == "score":
-            return self._tones(*CHIME)
-        return []
+        self.mult_before = mult
+        if self.mode == "stars":       # one sound per take: the highest of new > clean > kept
+            return self._tones(*(CHIME_NEW if new_pose else CHIME_CLEAN if clean else CHIME))
+        return self._tones(*CHIME)
+
+    def _pay_group_bonuses(self):
+        """The flat bonuses of a finished group: room, light, week. Returns [(text, points)]."""
+        out = []
+        if self.place and self.place not in self.rooms0 and ("room", self.place) not in self.paid:
+            self.paid.add(("room", self.place))
+            out.append(("New room", NEW_ROOM))
+        known = self.lights0.get(self.place, set())
+        if self.light and self.light not in known and len(known) < MAX_NEW_LIGHTS and ("light", self.place, self.light) not in self.paid:
+            self.paid.add(("light", self.place, self.light))
+            out.append(("New light", NEW_LIGHT))
+        if self.week_before + self.groups == WEEK_GOAL:
+            out.append(("Weekly goal", WEEK_BONUS))
+        return out
+
+    def badges_now(self):
+        rooms, lights, groups = self.store.rooms_lights(self.key)
+        have = []
+        if len(rooms) >= 3:
+            have.append("3 rooms")
+        if any(len(v) >= 2 for v in lights.values()):
+            have.append("2 lights")
+        if len(groups) >= 10:
+            have.append("10 groups")
+        return have
 
     def group_done(self, outcome, kept, group=None):
         """A group finished (the recorder's "finished" status shows it at once; the app calls this again when the
@@ -307,30 +373,42 @@ class Game:
         if outcome == "finished" and kept and gkey not in self.awarded:
             self.awarded.add(gkey)
             self.groups += 1
-            self.points += GROUP_DONE
+            self.group_bonus = [("Group done", GROUP_DONE)] + self._pay_group_bonuses()
+            self.points += sum(p for _, p in self.group_bonus)
             self.last_group = gkey
+            have = set(self.store.person(self.key)["badges"])
+            for b in self.badges_now():
+                if b not in have:
+                    self.new_badges.append(b)
+                    self.store.person(self.key)["badges"].append(b)
             return self._tones(*CHIME_GROUP)
         return []
 
     # ---- what the card and the done screen show
     def chip(self, st=None, now=None):
         """A short right-aligned text on the card's top line (ASCII, 14 characters at most)."""
-        if self.mode == "stars":
-            return f"Streak {self.streak}" if self.streak > 1 else f"{self.points} pts"
+        m = multiplier(self.groups)
+        if self.mode == "stars" and m > 1 and self.points < 1000:
+            return f"x{m:.1f} · {self.points} pts"
         return f"{self.points} pts"
 
     def bar_text(self, st):
         """The wording of the green "Saved" bar in the modes that show points (28 characters at most), or None."""
         if st.get("phase") == "kept" and self.last and not st.get("more"):
             pts = self.last[0]
-            return f"Saved ✓ · +{pts}" + (f" · streak {self.streak}" if self.streak > 1 else "")
+            m = self.last[2]
+            return f"Saved ✓ · +{pts}" + (f" · x{m:.1f}" if m > 1 else "")
         if st.get("phase") in ("finished", "ended") and self.last_group is not None:
-            return f"Group done · +{GROUP_DONE}"
+            return f"Group done · +{sum(p for _, p in self.group_bonus)}"
         return None
 
     def group_text(self):
         """Extra sentences for the "group done" card."""
-        return f"Group bonus: {GROUP_DONE} points. {self.points} points in all." if self.last_group is not None else ""
+        if self.last_group is None:
+            return ""
+        extra = " ".join(f"{t}." for t, _ in self.group_bonus[1:])
+        n = sum(p for _, p in self.group_bonus)
+        return f"Group bonus: {n} points. " + (extra + " " if extra else "") + f"{self.points} points in all."
 
     def intro_text(self):
         return INTRO[self.mode]
@@ -345,14 +423,19 @@ class Game:
             return ""
         pts, reasons, mult = self.last
         out = [f"+{pts} points."]
+        if "seen before" in reasons:
+            out.append("Seen before.")
         if "clean" in reasons:
             out.append("Clean take.")
         if "new pose" in reasons:
             out.append("New pose.")
         if "new room or light" in reasons:
             out.append("New room or light.")
+        for r in reasons:
+            if r.startswith("spot "):
+                out.append(f"Spot {r[5:]}.")
         if mult > 1:
-            out.append(f"Combo x{mult:.1f}.")
+            out.append(f"Visit x{mult:.1f}.")
         return " ".join(out)
 
     def seconds(self, now=None):
@@ -370,18 +453,21 @@ class Game:
             lines.append(f"New best! The one before was {before} points.")
         else:
             lines.append(f"Your best is {before} points. {before - self.points + 1} more to beat it.")
+        cells = self.store.cells(self.key)
+        gained = cells - self.cells0
+        lines.append(f"Grid cells · {cells}" + (f" · {gained} new" if gained else ""))
         place, of = self.store.rank(self.key)
         if of > 1:
             lines.append(f"Place {place} of {of} on the board.")
         for b in self.new_badges:
-            lines.append(f"New badge · {b} takes")
+            lines.append(f"New badge · {b}")
         if tip and not self.new_badges:
             lines.append(tip)
         if self.mode == "stars":
             goal = self.week_before + self.groups
             lines.append(f"Weekly goal · {min(goal, WEEK_GOAL)} of {WEEK_GOAL} groups" + (" ✓" if goal >= WEEK_GOAL else ""))
             if self.best_streak > 1:
-                lines.append(f"Best streak · {self.best_streak} clean takes")
+                lines.append(f"Best streak · {self.best_streak} clean takes")      # shown for fun, scores nothing
         else:
             lines.append(f"{self.clean} of {n} clean on the first try" if n else "No takes kept")
         return lines
@@ -390,7 +476,7 @@ class Game:
         """Saves the run (only when something was kept). Returns True if saved."""
         if not self.takes:
             return False
-        run = dict(ts=self.ts, week=iso_week(now), mode=self.mode, points=self.points, takes=self.takes,
+        run = dict(ts=self.ts, week=iso_week(now), mode=self.mode, scoring=SCORING, points=self.points, takes=self.takes, cells=self.store.cells(self.key),
                    clean=self.clean, groups=self.groups, seconds=int(self.seconds(now)))
         self.store.add_run(self.key, self.name, run)
         return True

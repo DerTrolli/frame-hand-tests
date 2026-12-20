@@ -50,7 +50,17 @@ Fixes (this change):
   the most new points. Not built yet: the tip before the run (on the room and light screens) and fingers-per-group hints
   ("do fists"). The group-level tip comes from coverage.suggest, so a next step is naming the top group on the intro card.
 
-## Points (no finder involved)
+## Scoring 2 (Dec 20) - supersedes the points section below
+Built from docs/GAME-SCORING-V2.md (design, judge-reviewed): kept take 10 (5 if seen before in this room and light),
+clean +5, spot 7 (floor; the live check may add 0-3 through `spot_extra`, not wired yet), fast-move groups 17/18 +5;
+one multiplier by finished groups this visit (x1.0, 1.2, 1.4, 1.5); flat bonuses new pose +10, new room +10 and new
+light +5 (paid when a group is finished), group done +30, weekly goal +25. No streak multiplier (the streak is shown
+for fun). Board ranks by grid cells (Trolli's choice, Dec 20), points break ties; runs from before are not compared
+(`scoring: 2`). Badges: 3 rooms, 2 lights, 10 groups. Sounds stay in the C pentatonic, nothing above 1568 Hz, one
+sound per take (new > clean > kept). Not built yet: pling and pop-ups at the hands (needs the app's check and sound
+generator), the grid screen (the done screen shows "Grid cells · N"), spoken lines.
+
+## Points (version 1, before Dec 20)
 - Kept take 10. Clean take (all checks passed on the first try) +5. New pose +5, where new means this person, this
   take, this room and this light combination has not been recorded before (so a second room or another light pays
   again, which is the coverage the training side needs most). Group finished without a stop +20.
