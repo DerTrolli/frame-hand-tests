@@ -82,3 +82,10 @@ Caveat: laptop mediapipe fails (needs `libGLESv2.so.2`, sudo) and needs Python 3
 ## Verdict so far
 Use the stage A pair as a *bootstrap* teacher on easy frames now (RTMPose + MediaPipe agreement tier) and add WiLoR/HaMeR for the hard
 frames (lap, rim, crossed, dark) once MANO is there. Do not train a finger student on RTMPose alone.
+
+## Stage B first result and safe loading (Dec 20)
+WiLoR runs on the PC (WiLoR fcb9113, torch 2.16, MANO in `mano_data`, never committed). On crossed hands / fast waves it agrees with
+RTMPose to 1.4% / 3.7% of the crop, with lower bone spread (0.033 / 0.114 vs 0.072 / 0.147); no confidence output.
+Caveat: for takes without a side in the label the flip was chosen by closeness to RTMPose, so agreement is optimistic there.
+Safe loading: `wilor_final.ckpt` holds only tensors and loads with torch's default `weights_only=True`; `detector.pt` is a whole pickled
+ultralytics model and is not used. `train/wilor_probe.py` never relaxes torch.load.
