@@ -188,8 +188,9 @@ def take_dir(root, session, take):
     return hits[0]
 
 
-def collect(root, boxes, session, takes, frames, cam="slam", geom=False):
-    """[(track_id, frame, crop)]; with geom=True [(track_id, frame, crop, dict(img, box, side, x0, y0, s))] for full-picture models."""
+def collect(root, boxes, session, takes, frames, cam="slam", geom=False, keep=None):
+    """keep(record, box_dict, seconds_from_take_start) -> bool drops boxes (bystander spans, TV area, ...).
+    [(track_id, frame, crop)]; with geom=True [(track_id, frame, crop, dict(img, box, side, x0, y0, s))] for full-picture models."""
     import autolabel as al
     items = []
     for take in takes:
@@ -200,6 +201,7 @@ def collect(root, boxes, session, takes, frames, cam="slam", geom=False):
             for line in f:
                 r = json.loads(line)
                 recs.setdefault(r["node"], []).append(r)
+        t0 = min((r["timestamp_ns"] for rl in recs.values() for r in rl), default=0)  # all cameras share the take's first time stamp
         for node, rl in recs.items():
             clip = al.Clip(tdir, node)
             hands = [r for r in rl if any(d["role"] == "hand" for d in r["boxes"])]
@@ -211,7 +213,7 @@ def collect(root, boxes, session, takes, frames, cam="slam", geom=False):
                 if img is None:
                     continue
                 for d in r["boxes"]:
-                    if d["role"] == "hand":
+                    if d["role"] == "hand" and (keep is None or keep(r, d, (r["timestamp_ns"] - t0) / 1e9)):
                         crop, (x0, y0, side) = square_crop(img, d["box"])
                         it = (f"{take}:{node}:{d['track']}", r["frame"], crop)
                         if geom:

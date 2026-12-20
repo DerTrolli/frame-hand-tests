@@ -11,6 +11,9 @@ Any take with a .done file (in the claims dir or as an existing output) is skipp
 a half-written take is discarded and re-claimed after --stale. Two machines can share one claims dir (NAS) or two copies synced with
 rsync; --order rev makes the second machine start from the other end of the queue, so they meet in the middle (a rare duplicate is harmless).
 
+Rules built in: only role "hand" boxes (no box = unknown, nothing is invented); sessions named *_bench* (frozen test set) are never labelled;
+--exclude drops bystander time spans; Dec 19 living-room sessions (TV) need --tv-region and then lose hands on the TV area.
+
 Output line (one hand crop): {session, take, node, track, frame, side, box[4], x0, y0, s,
   wilor[21][2], rtm[21][2], dist (mean point distance / crop side), tier ("keep" <2%, "weak" 2-5%, "drop" >5%)}   points in PICTURE pixels.
 
@@ -20,6 +23,7 @@ Output line (one hand crop): {session, take, node, track, frame, side, box[4], x
 import argparse
 import json
 import os
+import re
 import socket
 import sys
 import time
@@ -39,13 +43,45 @@ def tier(d):
     return "drop"
 
 
-def queue(boxes_dirs, sessions=None):
+BENCH_RE = re.compile(r"_bench[a-z0-9]*(_|$)")
+TV_SESSION = ("20261219", "livingroom")
+
+
+def make_keep(session, take, exclude=None, tv_region=None, tv_min_score=0.25):
+    """Box filter for finger_probe.collect. Rules: bystander time spans (exclude.json {session: {take: [[from_s, to_s]]}}); on the
+    Dec 19 living-room sessions (TV in view) a hand box that overlaps the TV region (x0, y0, x1, y1 as 0..1 of the picture) is dropped
+    when it lies mostly inside it or scores < tv_min_score. Without a TV region those sessions are not labelled at all (see queue)."""
+    spans = (exclude or {}).get(session, {}).get(take) or []
+    tv = tv_region if is_tv_session(session) else None
+
+    def keep(r, d, sec):
+        if any(a <= sec <= b for a, b in spans):
+            return False
+        if tv:
+            w, h = r["width"], r["height"]
+            x0, y0, x1, y1 = d["box"]
+            ix = max(0.0, min(x1 / w, tv[2]) - max(x0 / w, tv[0]))
+            iy = max(0.0, min(y1 / h, tv[3]) - max(y0 / h, tv[1]))
+            area = max(1e-9, (x1 - x0) / w * (y1 - y0) / h)
+            if ix * iy > 0 and (ix * iy / area > 0.3 or d.get("score", 1.0) < tv_min_score):
+                return False
+        return True
+    return keep
+
+
+def is_tv_session(session):
+    return all(t in session for t in TV_SESSION)
+
+
+def queue(boxes_dirs, sessions=None, tv_ok=False):
     """[(session, take, box_file)] over all box dirs, rejected takes skipped, sorted; a session in several dirs: the first dir wins."""
     seen, out = set(), []
     for bd in boxes_dirs:
         for s in sorted(os.listdir(bd)):
             sd = os.path.join(bd, s)
             if s in seen or not os.path.isdir(sd) or (sessions and not any(x in s for x in sessions)):
+                continue
+            if BENCH_RE.search(s) or (is_tv_session(s) and not tv_ok):  # test set never labelled; TV sessions only with a TV region
                 continue
             seen.add(s)
             for n in sorted(os.listdir(sd)):
@@ -96,10 +132,10 @@ class Claims:
             pass
 
 
-def label_take(root, session, take, boxfile, wilor, rtm, out, per_take, touch=lambda: None):
+def label_take(root, session, take, boxfile, wilor, rtm, out, per_take, touch=lambda: None, keep=None):
     """Write <out>/<session>/<take>.jsonl atomically. Returns the number of labelled crops."""
     boxes_dir = os.path.dirname(os.path.dirname(boxfile))
-    items = fp.collect(root, boxes_dir, session, [take], per_take, geom=True)
+    items = fp.collect(root, boxes_dir, session, [take], per_take, geom=True, keep=keep)
     rows = []
     for tid, fr, crop, g in items:
         ref, _ = rtm(crop)
@@ -122,7 +158,7 @@ def label_take(root, session, take, boxfile, wilor, rtm, out, per_take, touch=la
     return len(rows)
 
 
-def work(root, q, out, claims, wilor, rtm, per_take, max_takes=None, log=print):
+def work(root, q, out, claims, wilor, rtm, per_take, max_takes=None, log=print, exclude=None, tv_region=None):
     done_n = 0
     for s, t, bf in q:
         if max_takes is not None and done_n >= max_takes:
@@ -133,7 +169,8 @@ def work(root, q, out, claims, wilor, rtm, per_take, max_takes=None, log=print):
             continue
         t0 = time.time()
         try:
-            n = label_take(root, s, t, bf, wilor, rtm, out, per_take, touch=lambda: claims.touch(s, t))
+            n = label_take(root, s, t, bf, wilor, rtm, out, per_take, touch=lambda: claims.touch(s, t),
+                           keep=make_keep(s, t, exclude, tv_region))
         except FileNotFoundError as e:  # recording not reachable on this machine (not copied): release, someone else may have it
             log(f"skip {s}/{t}: {e}")
             try:
@@ -159,6 +196,9 @@ def main(argv=None):
     ap.add_argument("--stale", type=int, default=900)
     ap.add_argument("--sessions", nargs="*", help="only sessions whose name contains one of these texts")
     ap.add_argument("--max-takes", type=int)
+    ap.add_argument("--exclude", help="reviewed bystander exclude.json ({session: {take: [[from_s, to_s]]}})")
+    ap.add_argument("--tv-region", type=float, nargs=4, metavar=("X0", "Y0", "X1", "Y1"),
+                    help="TV area as 0..1 of the picture; without it the Dec 19 living-room sessions are skipped")
     ap.add_argument("--rot180", action="store_true")
     ap.add_argument("--device")
     a = ap.parse_args(argv)
@@ -168,10 +208,11 @@ def main(argv=None):
         rtm = fp.Rot180(rtm)
     w = wp.WiLoR(device=a.device)
     w.rot180 = a.rot180
-    q = queue(a.boxes, a.sessions)
+    q = queue(a.boxes, a.sessions, tv_ok=bool(a.tv_region))
+    exclude = json.load(open(a.exclude)) if a.exclude else None
     if a.order == "rev":
         q.reverse()
-    n = work(a.root, q, a.out, Claims(a.claims, a.stale), w, rtm, a.per_take, a.max_takes)
+    n = work(a.root, q, a.out, Claims(a.claims, a.stale), w, rtm, a.per_take, a.max_takes, exclude=exclude, tv_region=a.tv_region)
     print(f"done: {n} takes")
 
 
