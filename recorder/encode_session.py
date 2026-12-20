@@ -195,6 +195,8 @@ def do_take(tdir, a):
     idx = read_index(tdir)
     jpath = os.path.join(tdir, "compressed.json")
     info = json.load(open(jpath)) if os.path.isfile(jpath) else None
+    if info and str(info.get("codec", "")).startswith("h264_live") and not any(raw_path(tdir, n) for n in idx):
+        return True     # encoded live on the headset (livehw.py): kept as it is, never encoded twice
     if info and info.get("codec") != a.codec:
         raise RuntimeError(f"already compressed as {info.get('codec')}")
     ext = CODECS[a.codec][0]

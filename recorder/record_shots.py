@@ -887,7 +887,11 @@ CAMERA_LOST = "The cameras paused. Look around a little. I'll wait."     # no "s
 CAMERA_BACK = "The cameras are back. We'll do that take again."
 # Dec 17 (CVP hang, headwatch.py): head tracking broke during a run and the run went on for ten more minutes.
 HEAD_LOST = "Head tracking stopped working, so I stopped the recording. Your finished takes are saved."
-PHRASES = (SKIP_HINT, *BRIEF_LINES, ANYTIME_HINT, STOPPED_EARLY, STOPPED_KEPT, STOP_ASK, "Hands behind your back. Say yes when you're ready.", *(p[0] for p in PRACTICE), "Ready? Say yes.", "Paused. Hands down and rest. We do this part again.",
+# Live hardware encode (--live-hw, docs/LIVE-HW-ENCODE.md): a take whose video could not be saved is done again,
+# and after two such takes the run records raw again (Receiver.live_disabled); the person hears both, once each.
+LIVE_FAILED = "That take could not be saved. Once more, please."
+LIVE_TO_RAW = "From now on I save the takes the normal way. Just carry on."
+PHRASES = (LIVE_FAILED, LIVE_TO_RAW, SKIP_HINT, *BRIEF_LINES, ANYTIME_HINT, STOPPED_EARLY, STOPPED_KEPT, STOP_ASK, "Hands behind your back. Say yes when you're ready.", *(p[0] for p in PRACTICE), "Ready? Say yes.", "Paused. Hands down and rest. We do this part again.",
            "Hands down. Rest your arms for a moment.", "Take your time. Say yes when you're ready.", "Say yes when you're ready. Or say next to skip.", "Stopped. That take was not saved.", BUSY_PHRASE, "3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
            "That was the last shot. Thank you.", "Once more, please.", "Look straight ahead. Both hands down, out of view.",
            "Group done.", "Hold still.", CAMERA_LOST, CAMERA_BACK, HEAD_LOST,
@@ -1388,7 +1392,7 @@ class Session:
                   part=s and s.get("extra", {}).get("part"), parts=s and s.get("extra", {}).get("parts"),
                   piece=bool(s and continues(s)), says=len(script_texts(s.get("script") or [])) if s else 0,
                   more=bool(s and more_follow(s)), targets=self.targets_now(s), rest=getattr(self, "resting", False),
-                  **self.move_now(s))
+                  record_mode=self.record_mode(), **self.move_now(s))
         if self.phase == "practice":    # the card draws the practice's dots; both hands named, so a missing one is
             st.update(shot="practice", title="Practice", instruction=text,      # "behind your back"
                       hands={"left": "practice", "right": "practice"}, targets=getattr(self, "practice_targets", None),
@@ -1399,6 +1403,19 @@ class Session:
         os.replace(tmp, os.path.join(self.sdir, "status.json"))
         self.live_update(st)
         print(text, flush=True)
+
+    def record_mode(self):
+        """"live" while takes go to the hardware encoder, "raw" otherwise (also after two failed live takes)."""
+        r = self.recv
+        return "live" if getattr(r, "live_cfg", None) and not getattr(r, "live_disabled", False) else "raw"
+
+    def live_note(self, after=None):
+        """After a take: once the run has switched from live encoding to raw, say so (once) and note it."""
+        if getattr(self.recv, "live_disabled", False) and not getattr(self, "live_raw_said", False):
+            self.live_raw_said = True
+            self.manifest["live_switched_to_raw"] = dict(after=after, at=datetime.now().isoformat(timespec="seconds"))
+            rp.write_manifest(self.sdir, self.manifest)
+            self.say(LIVE_TO_RAW)
 
     LIVE_PHASES = ("practice", "asking", "ready", "waiting", "countdown", "recording")
 
@@ -1685,7 +1702,10 @@ class Session:
         if self.cutting():      # "stop"/"pause": the clip as it is, no checks or previews (B5: stop took 25 s)
             self.last = dict(res=res, grids={}, checks=[], ok=None)
             return f"Shot {s['id']}: stopped"
-        frames = clip_frames(pdir, pairs=12 if is_sweep(s) else 4, samples=res.get("samples")) if sum(res["counts"].values()) else {}
+        if res.get("live") is not None and not res["live"]["ok"]:
+            frames = {}     # a failed live take has no files left to read (Dec 20: clip_frames crashed the run)
+        else:
+            frames = clip_frames(pdir, pairs=12 if is_sweep(s) else 4, samples=res.get("samples")) if sum(res["counts"].values()) else {}
         grids = clip_grids(frames)
         checks = check_shot(s, res["counts"], grids, self.ref, self.templates, read_ir(), self.light,
                             expect_cameras=(len(self.take_cams) if getattr(self, "take_cams", None)
@@ -1905,11 +1925,13 @@ class Session:
             self.attempt += 1
             self.phase = "again"
             self.status(f"{s['id']}: once more ({', '.join(sorted(failed))})")
-            self.say("Once more, please.")
+            self.say(LIVE_FAILED if "live encode" in failed else "Once more, please.")
+            self.live_note(s["id"])
             return "next"
         failed = failed_
         self.no_hand_streak = self.no_hand_streak + 1 if "hand seen" in failed else 0
         self.keep()
+        self.live_note(s["id"])
         self.phase = "kept"
         self.i -= 1                     # status() shows the shot that was just kept
         self.status(f"{s['id']}: kept" + (f" with failed checks ({', '.join(sorted(failed))})" if failed else ""))

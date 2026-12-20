@@ -665,5 +665,134 @@ class GhostPairWalk(unittest.TestCase):
                             found += 1
         self.assertGreater(found, 0)
 
+
+class LiveHardwareEncode(unittest.TestCase):
+    """Test branch (docs/LIVE-HW-ENCODE.md): settings record_mode "live" records through the hardware encoder
+    (--live-hw), raw stays the default; a failed live take shows "Not saved · once more"; after two failed live
+    takes the run records raw again, says so once, and the card shows "saving normally"; review, delete and the
+    PC encoder handle live take folders."""
+
+    def setUp(self):
+        self.td = tempfile.mkdtemp()
+        os.environ["HANDREC_RUNTIME"] = os.path.join(self.td, "rt")
+        os.environ["HANDREC_PRIVATE"] = os.path.join(self.td, "private")
+
+    def tearDown(self):
+        shutil.rmtree(self.td, ignore_errors=True)
+        for k in ("HANDREC_RUNTIME", "HANDREC_PRIVATE", "HANDREC_CONFIG", "FHT_LIVE_ENCODER_ARGS", "FHT_CAMTAP_SOCK",
+                  "FHT_NO_SYSTEMCTL", "FHT_IR_LED", "FHT_TEST_SECONDS"):
+            os.environ.pop(k, None)
+        gh.set_arm_scale(1.0)
+
+    def app(self, cfg="s.json"):
+        return handrec.App(handrec.Assets(test_handrec.ASSETS), handrec.FakePanel(), os.path.join(self.td, "shots"),
+                           voice=False, settings=handrec.Settings(os.path.join(self.td, cfg)),
+                           mode=handrec.FakeMode(), tracker_on=True)
+
+    def test_raw_is_the_default_and_live_passes_live_hw(self):
+        a = self.app()
+        a.person, a.light, a.place, a.position = "p1", "C", "bedroom", "sitting"
+        self.assertEqual(a.settings["record_mode"], "raw")
+        self.assertNotIn("--live-hw", a.recorder_cmd("1", "/tmp/x", "/tmp/c.json"))
+        a.settings.set("record_mode", "live")
+        self.assertIn("--live-hw", a.recorder_cmd("1", "/tmp/x", "/tmp/c.json"))
+
+    def test_card_says_not_saved_and_saving_normally(self):
+        a = self.app()
+        a.settings.set("record_mode", "live")
+        said = []
+        import canvas as cvmod
+        orig = cvmod.Canvas.text
+
+        def grab(cv, font, x, y, text, *k, **kw):
+            said.append(text)
+            return orig(cv, font, x, y, text, *k, **kw)
+        cvmod.Canvas.text = grab
+        try:
+            base = dict(shot="palms_r", phase="again", failed=["live encode"], hands={"right": "palm"}, cues=[],
+                        since=0.0, index=1, total=3, kept=0, record_mode="live")
+            a.draw_card(base, (1, 1))
+            self.assertIn("Not saved · once more", said)
+            said.clear()
+            a.draw_card(dict(base, phase="kept", failed=["live encode"], ok=False, record_mode="raw"), (1, 1))
+            self.assertTrue(any(t.endswith(" · saving normally") for t in said), said)
+            said.clear()
+            a.settings.set("record_mode", "raw")                  # a raw run never says it
+            a.draw_card(dict(base, phase="kept", failed=[], ok=True, record_mode="raw"), (1, 1))
+            self.assertFalse(any("saving normally" in t for t in said), said)
+        finally:
+            cvmod.Canvas.text = orig
+
+    def test_two_failed_live_takes_switch_the_run_to_raw(self):
+        import json
+        import threading
+        import time
+        from test_record_poses import FakeXR
+        sock = os.path.join(self.td, "camtap.sock")
+        cfg = os.path.join(self.td, "cfg.json")
+        json.dump({"record_mode": "live", "heights": {"p1": 1.7}}, open(cfg, "w"))
+        os.environ.update(FHT_CAMTAP_SOCK=sock, FHT_NO_SYSTEMCTL="1", FHT_IR_LED=os.path.join(self.td, "none"),
+                          FHT_TEST_SECONDS="0.15", HANDREC_CONFIG=cfg, FHT_LIVE_ENCODER_ARGS="-c:v no_such_encoder")
+        done, fakes = threading.Event(), []
+
+        def feed():
+            while not done.is_set():
+                if os.path.exists(sock) and (not fakes or not fakes[-1].is_alive()):
+                    f = FakeXR(sock)
+                    f.start()
+                    fakes.append(f)
+                time.sleep(0.2)
+        threading.Thread(target=feed, daemon=True).start()
+        old = handrec.rp.systemctl
+        handrec.rp.systemctl = lambda *a: None
+        root = os.path.join(self.td, "hand-shots")
+        try:
+            rc = handrec.main(["record", "--fake", "--group", "3", "--keep-all", "--no-voice", "--person", "p1",
+                               "--root", root])
+        finally:
+            handrec.rp.systemctl = old
+            done.set()
+            for f in fakes:
+                f.stop = True
+        self.assertEqual(rc, 0)
+        (d,) = os.listdir(root)
+        sdir = os.path.join(root, d)
+        man = json.load(open(os.path.join(sdir, "manifest.json")))
+        poses = man["poses"]
+        self.assertGreaterEqual(len(poses), 3)
+        self.assertEqual([p.get("live", {}).get("ok") for p in poses[:2]], [False, False])
+        self.assertTrue(all("live" not in p for p in poses[2:]), [p.get("live") for p in poses])
+        self.assertEqual(man["live_switched_to_raw"]["after"], poses[1]["id"])
+        for p in poses[2:]:
+            self.assertTrue(any(f.startswith("cam") and ".raw" in f for f in os.listdir(os.path.join(sdir, p["id"]))))
+        st = json.load(open(os.path.join(sdir, "status.json")))
+        self.assertEqual(st["record_mode"], "raw")
+
+    def test_review_delete_and_pc_encoder_handle_a_live_take(self):
+        import json
+        import encode_session
+        import review
+        sdir = os.path.join(self.td, "s1")
+        t = os.path.join(sdir, "palms_r")
+        os.makedirs(t)
+        open(os.path.join(t, "frames.csv"), "w").write("node,seq,timestamp_ns,width,height,file_offset\n"
+                                                         "0,1,1,8,8,0\n0,2,2,8,8,64\n")
+        open(os.path.join(t, "cam0.h264_live_b16.h264"), "wb").write(b"x" * 10)
+        json.dump(dict(codec="h264_live_b16", cameras={"0": dict(file="cam0.h264_live_b16.h264", frames=2, width=8,
+                                                                 height=8, bytes=10)}),
+                  open(os.path.join(t, "compressed.json"), "w"))
+        json.dump(dict(poses=[dict(id="palms_r")]), open(os.path.join(sdir, "manifest.json"), "w"))
+        (tk,) = review.takes([sdir])
+        self.assertEqual(tk["cameras"], ["0"])                  # the review lists the live camera file
+        import compress
+        self.assertFalse(compress.needs_compress(sdir))         # nothing to compress on the headset
+
+        class A:
+            codec, keep_raw = "av1_crf25", False
+        self.assertTrue(encode_session.do_take(t, A()))         # the PC leaves it as it is
+        self.assertEqual(json.load(open(os.path.join(t, "compressed.json")))["codec"], "h264_live_b16")
+        review.delete_take(tk)
+        self.assertFalse(os.path.exists(t))
+
 if __name__ == "__main__":
     unittest.main()

@@ -77,7 +77,7 @@ BYTES_PER_S = 15 * 2 * rp.EST_BYTES_PER_FRAME               # guest capture at l
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (TT_HANDREC_CONFIG; old HANDREC_CONFIG still read;
     the folder follows TT_CONFIG / TROLLI_CONFIG, docs/SETTINGS.md)."""
-    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, heights={}, consented={}, test_rooms=[], room_labels={}, bench_people={}, upper=True, intro=True,
+    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, heights={}, consented={}, test_rooms=[], room_labels={}, record_mode="raw", bench_people={}, upper=True, intro=True,
                     compress=True, delete_raw=False, ghost=False, lang="en", game="off", sounds=True, check=False)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
@@ -1827,11 +1827,15 @@ class App:
                else ("bar_rec", theme.RED, self.cue_text(st)),
                "saving": ("bar_wait", theme.CARD, "Hold still · saving" if more else "Saving…"),
                "recorded": ("bar_ok", theme.GREEN, "Looks good") if st.get("ok") else ("bar_wait", theme.CARD, "Checking…"),
-               "again": ("bar_count", theme.ACCENT, "Once more, please"),
+               "again": ("bar_count", theme.ACCENT, "Not saved · once more" if "live encode" in (st.get("failed") or [])
+                         else "Once more, please"),
                "kept": ("bar_wait", theme.CARD, "Hold still · next part") if more else ("bar_ok", theme.GREEN, "Saved ✓"),
                "finished": ("bar_ok", theme.GREEN, "Group done"),
                "ended": ("bar_ok", theme.GREEN, "Group done"),
                }.get(phase, ("bar_wait", theme.CARD, "Please wait"))
+        if (phase in ("kept", "finished", "ended") and self.settings["record_mode"] == "live"
+                and st.get("record_mode") == "raw" and bar[0] == "bar_ok"):     # two live takes failed: raw from now on
+            bar = (bar[0], bar[1], bar[2] + " · saving normally")
         gb = self.game_bar(st) if not alert else None
         if gb:
             bar = (bar[0], bar[1], gb)
@@ -2406,6 +2410,7 @@ class App:
                 "--pause", str(self.settings["pause"]), "--frames", APP_FRAMES] \
             + ([] if self.settings["upper"] else ["--lower-only"]) \
             + (["--live-check"] if self.settings["check"] else []) \
+            + (["--live-hw"] if self.settings["record_mode"] == "live" else []) \
             + (["--quiet"] + ([] if "--keep-all" in self.recorder_args else ["--read-pace"])
                  if not self.settings["voice"] else []) + (["--brief"] if self.wants_brief(g) else []) \
             + self.test_args() + self.recorder_args

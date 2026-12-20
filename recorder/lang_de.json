@@ -1248,5 +1248,10 @@
  "Now a test with the room light. I'll say when to switch it off, and later on again. A helper switches it. If you are alone, switch it yourself. It can get dark for a moment.": "Jetzt ein Test mit dem Licht im Raum. Ich sage, wann es aus und später wieder an soll. Eine helfende Person schaltet es. Wenn du allein bist, schalte es selbst. Es kann kurz dunkel werden.",
  "Now please switch the light off.": "Jetzt bitte das Licht ausschalten.",
  "Now please switch the light on again.": "Jetzt bitte das Licht wieder einschalten.",
- "Keep waving, and turn your upper body to one side, then back.": "Wink dabei und dreh den Oberkörper langsam zur Seite, dann zurück."
+ "Keep waving, and turn your upper body to one side, then back.": "Wink dabei und dreh den Oberkörper langsam zur Seite, dann zurück.",
+ "Not saved · once more": "Nicht gespeichert · nochmal",
+ "That take could not be saved. Once more, please.": "Dieser Durchgang ließ sich nicht speichern. Bitte noch einmal.",
+ "From now on I save the takes the normal way. Just carry on.": "Ab jetzt speichere ich die Durchgänge auf normalem Weg. Mach einfach mit.",
+ "Saved ✓ · saving normally": "Gespeichert ✓ · normal gespeichert",
+ "Group done · saving normally": "Gruppe geschafft · normal gespeichert"
 }
