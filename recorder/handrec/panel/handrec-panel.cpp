@@ -582,12 +582,12 @@ int main(int argc, char** argv) {
     if (use_gl) {
         for (int i = 0; i < 2; ++i) dash_tex[i] = gl.texture(), card_tex[i] = gl.texture(), cams_tex[i] = gl.texture();
     }
-    // GL textures start at the bottom row; the app's pictures start at the top: flip with the texture bounds
-    // (HANDREC_GL_FLIP=0 turns that off if a picture shows upside down).
+    // GL textures start at the bottom row; the app's pictures start at the top: the rows are turned over before the
+    // upload (handrec::flip_rows) and the bounds stay normal (HANDREC_GL_FLIP=0 turns that off if a picture shows
+    // upside down). Dec 20: flipped texture bounds once showed the tab upside down on its first open.
     const bool flip = !(std::getenv("HANDREC_GL_FLIP") && std::string(std::getenv("HANDREC_GL_FLIP")) == "0");
     // Click override for the headset if SteamVR maps mouse y differently: HANDREC_CLICK_FROM_TOP=1/0
     const char* cft = std::getenv("HANDREC_CLICK_FROM_TOP");
-    bool dash_flipped = false;                       // the tab's texture bounds are flipped right now
     std::vector<unsigned char> px;
     auto gl_show = [&](vr::VROverlayHandle_t h, glt::GLuint* tex, int& k, const std::string& path) -> bool {
         int w = 0, hh = 0;
@@ -596,23 +596,18 @@ int main(int argc, char** argv) {
             return false;
         }
         k = 1 - k;                                   // alternate textures: never rewrite the one SteamVR shows
+        if (flip) handrec::flip_rows(px.data(), w, hh);
         gl.upload(tex[k], w, hh, px.data());
         vr::Texture_t t{reinterpret_cast<void*>(uintptr_t(tex[k])), vr::TextureType_OpenGL, vr::ColorSpace_Auto};
-        if (flip) {
-            vr::VRTextureBounds_t b{0.f, 1.f, 1.f, 0.f};
-            ov->SetOverlayTextureBounds(h, &b);
-        }
-        if (h == dash) dash_flipped = flip;
+        const vr::VRTextureBounds_t b{0.f, 0.f, 1.f, 1.f};      // normal bounds, every time (no state to go stale)
+        ov->SetOverlayTextureBounds(h, &b);
         const vr::EVROverlayError e = ov->SetOverlayTexture(h, &t);
         if (e != vr::VROverlayError_None) say("error overlay texture: %s", ov->GetOverlayErrorNameFromEnum(e));
         return e == vr::VROverlayError_None;
     };
     auto dash_file = [&](const char* path) {          // the file path: normal bounds, clicks count from the bottom
-        if (dash_flipped) {
-            vr::VRTextureBounds_t b{0.f, 0.f, 1.f, 1.f};
-            ov->SetOverlayTextureBounds(dash, &b);
-            dash_flipped = false;
-        }
+        const vr::VRTextureBounds_t b{0.f, 0.f, 1.f, 1.f};
+        ov->SetOverlayTextureBounds(dash, &b);
         ov->SetOverlayFromFile(dash, path);
     };
     auto is_raw = [&](const std::string& p) { return use_gl && p.size() > 5 && p.compare(p.size() - 5, 5, ".rgba") == 0; };
@@ -868,7 +863,7 @@ int main(int argc, char** argv) {
             }
             if (ev.eventType == vr::VREvent_MouseButtonDown && ev.data.mouse.button == vr::VRMouseButton_Left)
                 say("click %d %d", int(ev.data.mouse.x + 0.5f),
-                    handrec::click_y(ev.data.mouse.y, H, cft ? std::string(cft) == "1" : dash_flipped));
+                    handrec::click_y(ev.data.mouse.y, H, cft ? std::string(cft) == "1" : false));   // bounds always 0..1
         }
         vr::VREvent_t sys{};
         while (vr::VRSystem() && vr::VRSystem()->PollNextEvent(&sys, sizeof sys)) {

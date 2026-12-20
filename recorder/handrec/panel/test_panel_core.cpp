@@ -1,3 +1,4 @@
+#include <vector>
 #include "panel_core.h"
 #include <cassert>
 #include <cmath>
@@ -27,6 +28,16 @@ int main() {
     assert(click_y(100.f, 800, false) == 700);      // files: SteamVR y from the bottom
     assert(click_y(700.f, 800, true) == 700);       // GL, flipped bounds: SteamVR y from the top
     assert(click_y(200.f, 800, true) == 200 && click_y(600.f, 800, false) == 200);
+    {   // rows turned over for the GL upload (Dec 20: no flipped texture bounds any more)
+        std::vector<unsigned char> px = {1, 1, 1, 1, 2, 2, 2, 2,   3, 3, 3, 3, 4, 4, 4, 4,   5, 5, 5, 5, 6, 6, 6, 6};
+        flip_rows(px.data(), 2, 3);
+        assert(px[0] == 5 && px[4] == 6 && px[8] == 3 && px[12] == 4 && px[16] == 1 && px[20] == 2);
+        flip_rows(px.data(), 2, 3);
+        assert(px[0] == 1 && px[20] == 6);
+        std::vector<unsigned char> one = {7, 7, 7, 7};
+        flip_rows(one.data(), 1, 1);
+        assert(one[0] == 7);
+    }
     Command c = parse("  card /dev/shm/a b.png \n");
     assert(c.verb == "card" && c.arg == "/dev/shm/a b.png");
     assert(parse("quit").verb == "quit" && parse("quit").arg.empty());

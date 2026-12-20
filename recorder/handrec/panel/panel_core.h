@@ -2,7 +2,9 @@
 #pragma once
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
+#include <vector>
 
 namespace handrec {
 
@@ -127,6 +129,22 @@ inline int top_y(float mouse_y, int height) { return int(std::lround(float(heigh
 // picture is the right way up) y already counts from the top (Dec 16: clicks landed mirrored, bottom <-> top).
 inline int click_y(float mouse_y, int height, bool bounds_flipped) {
     return bounds_flipped ? int(std::lround(mouse_y)) : top_y(mouse_y, height);
+}
+
+// GL textures start at the bottom row; the app's pictures start at the top. The rows are turned over in memory
+// before the upload, so every overlay keeps the normal texture bounds (0..1) like the file path. Dec 20: with
+// flipped bounds instead, the tab once showed upside down on its first open after a restart while the clicks
+// still counted as flipped (the bounds had not taken effect yet); nothing depends on the bounds any more.
+inline void flip_rows(unsigned char* px, int w, int h, int bytes_per_px = 4) {
+    const size_t row = size_t(w) * size_t(bytes_per_px);
+    std::vector<unsigned char> tmp(row);
+    for (int a = 0, b = h - 1; a < b; ++a, --b) {
+        unsigned char* ra = px + size_t(a) * row;
+        unsigned char* rb = px + size_t(b) * row;
+        std::memcpy(tmp.data(), ra, row);
+        std::memcpy(ra, rb, row);
+        std::memcpy(rb, tmp.data(), row);
+    }
 }
 
 // One command line from the app: "<verb> [argument]".
