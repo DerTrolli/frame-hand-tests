@@ -275,6 +275,12 @@ class LiveTake:
         self.codec = f"{CODEC}_b{bitrate.rstrip('M')}" if bitrate.endswith("M") else CODEC
         self.cams, self.errors = {}, []
         self.t0 = time.time()
+        try:                    # leftovers of a take that was killed hard (SIGKILL, power): never mistaken for this take's files
+            for f in os.listdir(tdir):
+                if f.startswith("cam") and f.endswith((".part", ".err", ".ok")):
+                    os.unlink(os.path.join(tdir, f))
+        except OSError:
+            pass
         for node, (w, h) in (cameras or {}).items():
             self._open(node, w, h)
 
