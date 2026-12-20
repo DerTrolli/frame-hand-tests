@@ -978,6 +978,12 @@ def evaluate_run(a):
     size, items = load_cache(a.cache, a.sessions, None, allow_benchmark=True)
     if getattr(a, "val_only", False):                          # the pictures a training run kept for its check (every fifth take)
         items = [it for it in items if it["val"]]
+    if getattr(a, "takecheck", None):                          # test set: takes judged not to match the script (take_check.py apply)
+        import take_check
+        bad = take_check.dropped(a.takecheck, getattr(a, "keep_partial", False))
+        n0 = len(items)
+        items = [it for it in items if (it["session"], it["take"]) not in bad]
+        print(f"takecheck: {len(bad)} takes skipped, {n0 - len(items)} pictures", flush=True)
     if not items:
         print("no pictures match", file=sys.stderr)
         return 1
@@ -1088,6 +1094,8 @@ def main(argv=None):
     e.add_argument("--out", required=True, help="json file to write")
     e.add_argument("--sessions", nargs="*", help="only sessions whose name contains one of these")
     e.add_argument("--val-only", action="store_true", help="only the check takes of a normal run (every fifth take by name hash), so two models are scored on the same pictures")
+    e.add_argument("--takecheck", help="takecheck.json from take_check.py apply: skip test takes that do not match the script")
+    e.add_argument("--keep-partial", action="store_true", help="with --takecheck: skip only 'mismatch', keep 'partial' takes")
     e.add_argument("--sheets", help="file name start for pictures with the model's boxes, e.g. <folder>/check")
     e.add_argument("--device", default=None)
     e.set_defaults(fn=evaluate_run)

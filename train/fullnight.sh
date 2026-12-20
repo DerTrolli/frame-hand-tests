@@ -13,7 +13,7 @@ H=$HOME/handtrain; O=${O:-$H/overnight}; WT=${WT:-$H/wt-r3}; SHOTS=${SHOTS:-/var
 LQ=${LQ:-$H/labelq19}; SINCE=${SINCE:-20261219}; BOXES=${BOXES:-/var/home/trolli/hand-boxes-r4}; BB=${BB:-/var/home/trolli/hand-boxes-r4b}
 CACHE=${CACHE:-/var/home/trolli/hand-cache-r4b}; SHB=${SHB:-/var/home/trolli/hand-shards-r4b}
 SH3=${SH3:-/var/home/trolli/hand-shards-r3}; SH4A=${SH4A:-/var/home/trolli/hand-shards-r4a}; R=${R:-/var/home/trolli/hand-runs}
-EX=${EX:-$H/exclude.reviewed.json}; EXN=$H/exclude.r4b.json; OUT=$H/r4; BENCHC=${BENCHC:-/var/home/trolli/hand-cache-bench}
+EX=${EX:-$H/exclude.reviewed.json}; EXN=$H/exclude.r4b.json; OUT=$H/r4; BENCHC=${BENCHC:-/var/home/trolli/hand-cache-bench}; BBN=${BBN:-/var/home/trolli/hand-boxes-bench}
 JOB_LIMIT=${JOB_LIMIT:-14400}; DEADLINE=${DEADLINE:-}          # DEADLINE: epoch seconds; seed 2 starts only if now+JOB_LIMIT < DEADLINE
 LOG=$H/fullnight.log; MEMMAX=${MEMMAX:-20G}; POLL=${POLL:-120}; SETTLE=${SETTLE:-130}
 export PATH="$H/bin:$PATH"; mkdir -p "$O/state" "$O/log" "$LQ" "$OUT"
@@ -56,6 +56,8 @@ if [ "${BENCH_LABEL:-1}" = 1 ]; then
     say "bench labelling $s"; low python3 "$WT/train/owl_label.py" "$SHOTS" --out "$BBN" --sessions "$s" --model google/owlv2-large-patch14-ensemble \
       --min-cover 0.15 --max-area 0.45 --stride 2 --fp16 >> "$O/log/bench_label.log" 2>&1 || say "bench labelling $s failed"; done
   if [ -d "$BBN" ] && [ -n "$(ls -A "$BBN")" ]; then
+    # per-take script check: one picture per test take (script text + tiles of both cameras) for the reader; verdicts come later
+    python3 "$WT/train/take_check.py" sheets "$SHOTS" --sessions _bench --out "$H/takecheck" >> "$O/log/takecheck.log" 2>&1 && say "take pictures for the script check: $H/takecheck (judge, then take_check.py apply VERDICTS --out $BBN/takecheck.json)"
     rm -rf "$BENCHC.new"; low python3 "$WT/train/finder.py" prepare "$SHOTS" "$BBN" --out "$BENCHC.new" >> "$O/log/bench_prepare.log" 2>&1 \
       && { rm -rf "$BENCHC.old"; [ -d "$BENCHC" ] && mv "$BENCHC" "$BENCHC.old"; mv "$BENCHC.new" "$BENCHC"; say "test cache rebuilt: $BENCHC"; } || say "test cache prepare failed (old one kept)"
   fi
@@ -92,7 +94,7 @@ train() { local name=$1 seed=$2 est=$3 out="$R/$1"; shift 3; [ -e "$out" ] && { 
    && say "done $name: $(grep '^done:' "$O/log/$name.log" | tail -1 | cut -c1-200)" || say "FAILED/stopped $name (best.pt, if any, is in $out)"; }
 evals() { for run in "$@"; do [ -e "$R/$run/best.pt" ] || continue; hold
   low python3 "$WT/train/finder.py" eval "$R/$run" "$SH3" "$SH4A" "$SHB" --val-only --out "$OUT/eval-$run.json" >> "$O/log/r4_eval.log" 2>&1 || say "eval $run failed"
-  [ -d "$BENCHC" ] && low python3 "$WT/train/finder.py" eval "$R/$run" "$BENCHC" --out "$OUT/bench-$run.json" >> "$O/log/r4_eval.log" 2>&1; done; }
+  [ -d "$BENCHC" ] && low python3 "$WT/train/finder.py" eval "$R/$run" "$BENCHC" $([ -f "$BBN/takecheck.json" ] && echo "--takecheck $BBN/takecheck.json") --out "$OUT/bench-$run.json" >> "$O/log/r4_eval.log" 2>&1; done; }
 rank() { python3 - "$OUT" "$H/MORNING.md" "$NOTE" <<'PY'
 import json,glob,os,sys
 out,md,note=sys.argv[1:4]; rows=[]
