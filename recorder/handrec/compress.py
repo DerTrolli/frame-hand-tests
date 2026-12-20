@@ -197,6 +197,8 @@ class Compressor(threading.Thread):
         cmd = gentle + [sys.executable, self.encoder, session, "--codec", self.codec,
                "--threads", str(threads), "--cpus", "0-3",
                "--timeout-per-frame", "0"]                # no wall-clock kill: we SIGSTOP it while a take records
+        if self.codec.startswith("h264_hw"):
+            cmd += ["--fallback", "av1_crf25"]                # a take the hardware encoder fails is redone in software (docs/HW-ENCODER.md)
         cmd += [] if self.delete_raw else ["--keep-raw"]  # originals stay (Trolli's rule)
         print("compress: " + " ".join(cmd), file=sys.stderr)
         self.proc = self.popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,

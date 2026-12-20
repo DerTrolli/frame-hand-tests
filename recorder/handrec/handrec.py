@@ -76,7 +76,7 @@ BYTES_PER_S = 15 * 2 * rp.EST_BYTES_PER_FRAME               # guest capture at l
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
     DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, consented={}, test_rooms=[], bench_people={}, upper=True, intro=True,
-                    compress=True, delete_raw=False, ghost=False, lang="en", game="off", sounds=True, check=False)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
+                    compress=True, compress_codec="av1_crf25", delete_raw=False, ghost=False, lang="en", game="off", sounds=True, check=False)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
         self.path = path or os.environ.get("HANDREC_CONFIG") or os.path.expanduser("~/.config/trolli-tools/handrec.json")
@@ -2520,7 +2520,7 @@ class App:
         if not self.settings["compress"] or not compress.encoder_path() or not shutil.which("ffmpeg"):
             log("compress: off" + ("" if self.settings["compress"] else " (setting)"))
             return
-        self.compressor = compress.Compressor(mode=self.compress_mode, delete_raw=bool(self.settings["delete_raw"]))
+        self.compressor = compress.Compressor(mode=self.compress_mode, codec=str(self.settings["compress_codec"]), delete_raw=bool(self.settings["delete_raw"]))
         self.compressor.add_pending(self.root)
         self.compressor.start()
         log("compress: on, keeping raw files" if not self.settings["delete_raw"] else "compress: on, deleting raw")

@@ -48,8 +48,9 @@ CODECS = {
     "hevc_hw_qp22": ("hevc", ["-vf", "format=nv12", "-c:v", "hevc_v4l2m2m", "-qmin", "22", "-qmax", "22", "-b:v", "50M",
                               "-g", "60"], None, False),
 }
-CODECS["h264_hw_b16"] = ("h264", ["-vf", "pad=ceil(iw/128)*128:ceil(ih/32)*32:0:0,format=nv12", "-c:v", "h264_v4l2m2m", "-b:v", "16M", "-g", "60"],
-                         None, False)   # iris wants NV12 stride 128 / scanlines 32 (docs/HW-ENCODER.md); decoders crop back; Frame only
+for _mbps in (2, 4, 8, 16):   # iris wants NV12 stride 128 / scanlines 32 (docs/HW-ENCODER.md); decoders crop back; Frame only; H.264 only (HEVC crashes)
+    CODECS[f"h264_hw_b{_mbps}"] = ("h264", ["-vf", "pad=ceil(iw/128)*128:ceil(ih/32)*32:0:0,format=nv12", "-c:v", "h264_v4l2m2m",
+                                            "-b:v", f"{_mbps}M", "-g", "60"], None, False)
 MIN_PSNR = 28.0          # AV1 crf 35 measured 33-34 dB on these cameras; a broken file is far below
 
 
@@ -230,6 +231,27 @@ def do_take(tdir, a):
     return True
 
 
+def _clean_partial(tdir, codec):
+    """After a failed take: drop .part files, and the half-written compressed.json and outputs of THIS codec, so another codec may redo the take.
+    Raw files are never touched here (a take only deletes them after it succeeded)."""
+    for f in os.listdir(tdir):
+        if f.endswith(".part"):
+            os.remove(os.path.join(tdir, f))
+    jp = os.path.join(tdir, "compressed.json")
+    try:
+        info = json.load(open(jp))
+    except (OSError, ValueError):
+        return
+    if info.get("codec") == codec and any(raw_path(tdir, n) is None for n in read_index(tdir)):
+        return                                                    # raw already gone for a camera: keep what exists
+    if info.get("codec") == codec:
+        os.remove(jp)
+        ext = CODECS[codec][0]
+        for f in os.listdir(tdir):
+            if f.endswith(f".{codec}.{ext}"):
+                os.remove(os.path.join(tdir, f))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("session")
@@ -237,6 +259,8 @@ def main(argv=None):
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--cpus", help="run the encoder on these CPUs only (taskset list, e.g. 0-3)")
     ap.add_argument("--keep-raw", action="store_true")
+    ap.add_argument("--fallback", choices=list(CODECS), help="when a take fails with --codec, clean its partial outputs and redo it with this codec "
+                    "(the raw files are still there: they are only removed after a take succeeds). Use av1_crf25 with a h264_hw_* codec.")
     ap.add_argument("--min-psnr", type=float, default=MIN_PSNR)
     ap.add_argument("--timeout-per-frame", type=float, default=1.0,
                     help="kill a stuck encoder after max(120 s, frames x this); 0 = never (use when the run gets paused)")
@@ -248,14 +272,23 @@ def main(argv=None):
     failed = []
     for k, t in enumerate(takes):
         print(f"PROGRESS {k} {len(takes)} {t}", flush=True)
+        tdir = os.path.join(a.session, t)
         try:
-            do_take(os.path.join(a.session, t), a)
+            do_take(tdir, a)
         except Exception as e:            # keep the raw files of this take, go on with the others
-            failed.append(t)
             print(f"FAILED {t}: {e}", flush=True)
-            for f in os.listdir(os.path.join(a.session, t)):
-                if f.endswith(".part"):
-                    os.remove(os.path.join(a.session, t, f))
+            _clean_partial(tdir, a.codec)
+            ok = False
+            if a.fallback and a.fallback != a.codec:
+                print(f"RETRY {t} with {a.fallback}", flush=True)
+                try:
+                    do_take(tdir, argparse.Namespace(**{**vars(a), "codec": a.fallback}))
+                    ok = True
+                except Exception as e2:
+                    print(f"FAILED {t} again with {a.fallback}: {e2}", flush=True)
+                    _clean_partial(tdir, a.fallback)
+            if not ok:
+                failed.append(t)
     print(f"PROGRESS {len(takes)} {len(takes)} done", flush=True)
     if failed:
         print(f"{len(failed)} of {len(takes)} takes failed and keep their raw files: {', '.join(failed)}", flush=True)

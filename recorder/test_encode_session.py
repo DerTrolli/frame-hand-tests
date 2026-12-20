@@ -98,5 +98,40 @@ class EncodeSession(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.s, "ref", "cam0.av1_crf35.mkv")))
 
 
+@unittest.skipUnless(HAVE, "needs ffmpeg and ffprobe")
+class HardwarePath(unittest.TestCase):
+    """The Frame's hardware encoder cannot run here: libx264 stands in with the same pad (x128 / x32) + NV12 + bare .h264 shape."""
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.s = os.path.join(self.tmp, "20261220_100000_C_guest")
+        make_take(os.path.join(self.s, "ref"))
+        es.CODECS["fake_hw"] = ("h264", ["-vf", "pad=ceil(iw/128)*128:ceil(ih/32)*32:0:0,format=nv12", "-c:v", "libx264", "-qp", "10"], None, False)
+        es.CODECS["broken_hw"] = ("h264", ["-c:v", "no_such_encoder"], None, False)
+
+    def tearDown(self):
+        es.CODECS.pop("fake_hw", None)
+        es.CODECS.pop("broken_hw", None)
+        shutil.rmtree(self.tmp)
+
+    def test_padded_stream_is_cropped_back_and_checked(self):
+        self.assertEqual(es.main([self.s, "--codec", "fake_hw", "--keep-raw"]), 0)
+        info = json.load(open(os.path.join(self.s, "ref", "compressed.json")))
+        self.assertEqual(info["codec"], "fake_hw")
+        self.assertEqual((info["cameras"]["0"]["width"], info["cameras"]["0"]["height"]), (160, 120))
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "train"))
+        import autolabel
+        self.assertEqual(len(autolabel.decode_compressed(os.path.join(self.s, "ref"), "0")), 20 * 160 * 120)
+
+    def test_failed_hardware_take_falls_back_and_keeps_raw_until_done(self):
+        self.assertEqual(es.main([self.s, "--codec", "broken_hw", "--fallback", "ffv1", "--threads", "1"]), 0)
+        d = os.path.join(self.s, "ref")
+        self.assertEqual(json.load(open(os.path.join(d, "compressed.json")))["codec"], "ffv1")
+        self.assertEqual(sorted(os.listdir(d)), ["cam0.ffv1.mkv", "cam3.ffv1.mkv", "compressed.json", "frames.csv"])
+
+    def test_failure_without_fallback_keeps_raw(self):
+        self.assertEqual(es.main([self.s, "--codec", "broken_hw"]), 1)
+        self.assertTrue(os.path.exists(os.path.join(self.s, "ref", "cam0.raw")))
+
+
 if __name__ == "__main__":
     unittest.main()

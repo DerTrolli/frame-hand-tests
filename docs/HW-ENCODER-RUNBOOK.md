@@ -64,3 +64,34 @@ dropped/broken frames: then HW is not usable as is (try CBR at a higher rate, or
     ssh frame 'rm -rf ~/hwenc-agree'      # afterwards, raw copies off the Frame
 
 Decision: HW H.264 goes into the recording app (as an option, off by default) if step 1 is healthy and agreement is within ~1 point of AV1 crf25.
+
+## Next Frame window (Dec 20): bitrate sweep 2/4/8 Mbps and the two failed takes
+
+Codecs `h264_hw_b2`, `h264_hw_b4`, `h264_hw_b8`, `h264_hw_b16` exist from the integration PR (branch claude/project-thread-heoee0). Frame awake, unworn, one job at a time.
+S1/S2 are the sessions from step 2; raw copies must be on the Frame in ~/hwenc-agree (re-copy with rsync if deleted; compressed.json and old outputs must NOT be copied: use the excludes).
+
+    T=/var/home/trolli/hand-codec-test; S1=20261216_115229_C_p1_room1_g2_sweep; S2=20261216_125340_S_p1_room1_g1_sweep; R=~/Documents/GitHub/frame-hand-tests
+    git -C $R fetch -q origin claude/project-thread-heoee0 && git -C $R checkout -q claude/project-thread-heoee0
+    # A. the two failed takes first, stderr kept (about 1 min). On the Frame:
+    ssh frame 'cd ~; curl -fsSL https://raw.githubusercontent.com/DerTrolli/frame-hand-tests/claude/project-thread-heoee0/recorder/encode_session.py -o encode_session.py
+      mkdir -p hwenc-agree; ls hwenc-agree'      # if S2 is missing: rsync -a --exclude "cam*.h264*" --exclude "cam*.av1*" --exclude compressed.json /var/home/trolli/hand-shots/'$S2' frame:~/hwenc-agree/
+    ssh frame 'cd ~; for t in quick_backs_1 quick_backs_2; do d=$(find hwenc-agree -type d -name "$t" | head -1); echo "== $d"; ls $d
+      rm -f $d/compressed.json $d/cam*.h264_hw_b16.h264*; python3 -I encode_session.py $(dirname $d) --codec h264_hw_b16 --threads 1 --keep-raw 2>&1 | tee ~/qb-$t.log | tail -15; done'
+
+(`encode_session.py` takes a SESSION folder and does all takes in it; for a single take, copy it to a scratch session folder first:
+`mkdir -p qb/S && cp -a <take dir> qb/S/ && python3 -I encode_session.py qb/S --codec h264_hw_b16 --keep-raw 2>&1 | tee qb.log`.) Return the FAILED lines and `qb.log`.
+If it says "frame k is too far from raw" or "decoder finds X frames": rate control dropped frames; try `h264_hw_b16` again with CBR is not possible from this tool, so note the take's brightness and send me the log.
+
+    # B. the sweep (about 3 x 6 min of Frame time; each encode only needs the Frame awake). Per bitrate B in 2 4 8, per session:
+    for B in 2 4 8; do
+      ssh frame 'cd ~; for s in '$S1' '$S2'; do rm -rf hwenc-b'$B'/$s; mkdir -p hwenc-b'$B'; cp -a hwenc-agree/$s hwenc-b'$B'/;
+         find hwenc-b'$B'/$s -name compressed.json -delete; find hwenc-b'$B'/$s -name "cam*.h264*" -delete -o -name "cam*.mkv" -delete
+         nice -n 19 python3 -I encode_session.py hwenc-b'$B'/$s --codec h264_hw_b'$B' --threads 1 --keep-raw 2>&1 | tail -3; done'
+      mkdir -p $T/hw$B && rsync -a --exclude 'cam*.raw*' frame:~/hwenc-b$B/ $T/hw$B/
+      nice -n 19 ionice -c3 distrobox enter handtrain -- env FFMPEG=<run-4 wrapper> /var/home/trolli/handtrain/venv/bin/python \
+        $R/train/codec_test.py agree /var/home/trolli/hand-shots $T/hw$B --sessions $S1 $S2 --model /var/home/trolli/hand-runs/r1/best.pt \
+        --every 2 --threads 4 --out-json $T/hw$B/agree_h264_hw_b$B.json 2>&1 | tail -3
+    done
+    ssh frame 'rm -rf ~/hwenc-b2 ~/hwenc-b4 ~/hwenc-b8 ~/hwenc-agree'
+
+Return the three agree tables plus the compressed sizes (`du -sh $T/hw*`). Pick the lowest bitrate within ~1 point of AV1 crf25 (S1 95.2, S2 94.2) and 16M (95.1 / 96.3).
