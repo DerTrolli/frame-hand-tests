@@ -273,7 +273,8 @@ def encode_ffmpeg(codec, src, w, h, offs, path):
 
 def decode_ffmpeg(path, w, h):
     """Yields decoded grey frames (bytes); only the Y plane is kept."""
-    p = subprocess.Popen(FFMPEG + ["-hide_banner", "-v", "error", "-i", frames_pattern(path), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+    p = subprocess.Popen(FFMPEG + ["-hide_banner", "-v", "error", "-i", frames_pattern(path), "-vf", f"crop={w}:{h}:0:0",
+                          "-f", "rawvideo", "-pix_fmt", "gray", "-"],   # crop = no-op unless the file was padded (HW encode)
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     n = w * h
     while True:

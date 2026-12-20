@@ -19,7 +19,7 @@ Codecs (measured Dec 15-16, frame-hand-tests PR 8):
               at ~280% CPU, 4 threads 142 fps at ~420% (SVT uses some helper threads beyond lp).
   av1_crf30, av1_crf25, av1_crf20   the same, larger and closer to raw.
   ffv1        lossless, about 2.8x smaller; for keeping exact copies.
-  hevc_hw_qp22  the Frame's hardware HEVC encoder (bare .hevc stream). DO NOT USE: on the Frame (Dec 16) it ignored the
+  hevc_hw_qp22  the Frame's hardware HEVC encoder (bare .hevc stream). DO NOT USE (HEVC crashes in ffmpeg, Dec 20). Use h264_hw_b16. On the Frame (Dec 16) it ignored the
               QP and its pictures decoded wrong (PSNR 12 dB), probably a stride/alignment problem; the spot check refuses it.
 """
 import argparse
@@ -48,6 +48,9 @@ CODECS = {
     "hevc_hw_qp22": ("hevc", ["-vf", "format=nv12", "-c:v", "hevc_v4l2m2m", "-qmin", "22", "-qmax", "22", "-b:v", "50M",
                               "-g", "60"], None, False),
 }
+for _mbps in (2, 4, 8, 16):   # iris wants NV12 stride 128 / scanlines 32 (docs/HW-ENCODER.md); decoders crop back; Frame only; H.264 only (HEVC crashes)
+    CODECS[f"h264_hw_b{_mbps}"] = ("h264", ["-vf", "pad=ceil(iw/128)*128:ceil(ih/32)*32:0:0,format=nv12", "-c:v", "h264_v4l2m2m",
+                                            "-b:v", f"{_mbps}M", "-g", "60"], None, False)
 MIN_PSNR = 28.0          # AV1 crf 35 measured 33-34 dB on these cameras; a broken file is far below
 
 
@@ -108,7 +111,7 @@ def encode(src, w, h, n, out, codec, threads, cpus, timeout=None):
     ext, opts, tkind, _ = CODECS[codec]
     topt = {"svt": ["-svtav1-params", f"lp={threads}"], "ff": ["-threads", str(threads)], None: []}[tkind]
     cmd = [ffmpeg()[0], "-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray",
-           "-s", f"{w}x{h}", "-r", "30", "-i", "-"] + opts + topt + ["-f", {"mkv": "matroska", "hevc": "hevc"}[ext], out]
+           "-s", f"{w}x{h}", "-r", "30", "-i", "-"] + opts + topt + ["-f", {"mkv": "matroska", "hevc": "hevc", "h264": "h264"}[ext], out]
     if cpus and shutil.which("taskset"):
         cmd = ["taskset", "-c", cpus] + cmd
     with tempfile.TemporaryFile() as err:           # never a pipe: a full pipe would stall ffmpeg and us
@@ -128,9 +131,9 @@ def encode(src, w, h, n, out, codec, threads, cpus, timeout=None):
             p.wait()
             rc = "timeout"
         err.seek(0)
-        msg = err.read().decode(errors="replace").strip()[-300:]
+        msg = err.read().decode(errors="replace").strip()[-4000:]      # the whole tail goes to encode.log; the app log shows 300 chars
     if rc != 0:
-        raise RuntimeError(f"encoder failed ({rc}): {msg}")
+        raise RuntimeError(f"encoder failed ({rc}) after {sent} of {n} frames sent: {msg}")
     if sent != n:
         raise RuntimeError(f"raw file has {sent} of {n} frames")
 
@@ -145,7 +148,7 @@ def count_frames(path):
 
 
 def decoded_frame(path, k, w, h):
-    r = subprocess.run([ffmpeg()[0], "-v", "error", "-nostdin", "-i", path, "-vf", f"select=eq(n\\,{k})", "-frames:v", "1",
+    r = subprocess.run([ffmpeg()[0], "-v", "error", "-nostdin", "-i", path, "-vf", f"select=eq(n\\,{k}),crop={w}:{h}:0:0", "-frames:v", "1",
                         "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, timeout=600)
     return r.stdout if len(r.stdout) == w * h else None
 
@@ -190,6 +193,15 @@ def sha256(path):
     return h.hexdigest()
 
 
+STAGES = []     # per-camera cost lines for encode.log (where the CPU goes: docs/HW-ENCODER.md)
+
+
+def _cpu():
+    """CPU seconds of this process and its finished children (ffmpeg)."""
+    t = os.times()
+    return t.user + t.system + t.children_user + t.children_system
+
+
 def do_take(tdir, a):
     """True when the take is compressed and checked (raw removed unless --keep-raw)."""
     idx = read_index(tdir)
@@ -208,8 +220,13 @@ def do_take(tdir, a):
             raise RuntimeError(f"camera {node}: no raw file and no finished output")
         t0 = time.time()
         part = out + ".part"
+        c0, w0 = _cpu(), time.time()
         encode(src, w, h, n, part, a.codec, a.threads, a.cpus, max(120, n * a.timeout_per_frame) if a.timeout_per_frame else None)
+        c1, w1 = _cpu(), time.time()
         spot = check(part, src, w, h, n, CODECS[a.codec][3], a.min_psnr)
+        c2, w2 = _cpu(), time.time()
+        STAGES.append(f"cam{node} {n} frames: encode {w1 - w0:.1f}s wall {c1 - c0:.1f}s cpu ({1000 * (c1 - c0) / n:.1f} ms/frame; python+zlib+ffmpeg), "
+                      f"check {w2 - w1:.1f}s wall {c2 - c1:.1f}s cpu ({1000 * (c2 - c1) / n:.1f} ms/frame; full decode + 3 spot decodes + raw re-read)")
         os.replace(part, out)
         cams[node] = dict(file=os.path.basename(out), frames=n, width=w, height=h, bytes=os.path.getsize(out),
                           raw_bytes=n * w * h, sha256=sha256(out), spot_psnr=spot, seconds=round(time.time() - t0, 1))
@@ -228,6 +245,27 @@ def do_take(tdir, a):
     return True
 
 
+def _clean_partial(tdir, codec):
+    """After a failed take: drop .part files, and the half-written compressed.json and outputs of THIS codec, so another codec may redo the take.
+    Raw files are never touched here (a take only deletes them after it succeeded)."""
+    for f in os.listdir(tdir):
+        if f.endswith(".part"):
+            os.remove(os.path.join(tdir, f))
+    jp = os.path.join(tdir, "compressed.json")
+    try:
+        info = json.load(open(jp))
+    except (OSError, ValueError):
+        return
+    if info.get("codec") == codec and any(raw_path(tdir, n) is None for n in read_index(tdir)):
+        return                                                    # raw already gone for a camera: keep what exists
+    if info.get("codec") == codec:
+        os.remove(jp)
+        ext = CODECS[codec][0]
+        for f in os.listdir(tdir):
+            if f.endswith(f".{codec}.{ext}"):
+                os.remove(os.path.join(tdir, f))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("session")
@@ -235,6 +273,8 @@ def main(argv=None):
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--cpus", help="run the encoder on these CPUs only (taskset list, e.g. 0-3)")
     ap.add_argument("--keep-raw", action="store_true")
+    ap.add_argument("--fallback", choices=list(CODECS), help="when a take fails with --codec, clean its partial outputs and redo it with this codec "
+                    "(the raw files are still there: they are only removed after a take succeeds). Use av1_crf25 with a h264_hw_* codec.")
     ap.add_argument("--min-psnr", type=float, default=MIN_PSNR)
     ap.add_argument("--timeout-per-frame", type=float, default=1.0,
                     help="kill a stuck encoder after max(120 s, frames x this); 0 = never (use when the run gets paused)")
@@ -244,16 +284,36 @@ def main(argv=None):
         print(f"no takes in {a.session}", file=sys.stderr)
         return 1
     failed = []
+    log = os.path.join(a.session, "encode.log")        # always on: one block per attempt, with the full ffmpeg error text (docs/HW-ENCODER.md)
+
+    def note(t, codec, attempt, ok, secs, err=""):
+        with open(log, "a") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} take={t} codec={codec} attempt={attempt} {'OK' if ok else 'FAILED'} {secs:.1f}s\n")
+            if err:
+                f.write("    " + str(err).replace("\n", "\n    ") + "\n")
+
+    plan = [a.codec] + ([a.codec] if a.codec.startswith("h264_hw") else []) + ([a.fallback] if a.fallback and a.fallback != a.codec else [])
     for k, t in enumerate(takes):
         print(f"PROGRESS {k} {len(takes)} {t}", flush=True)
-        try:
-            do_take(os.path.join(a.session, t), a)
-        except Exception as e:            # keep the raw files of this take, go on with the others
+        tdir = os.path.join(a.session, t)
+        ok = False
+        for attempt, codec in enumerate(plan, 1):         # hardware codec: tried twice (it failed at random in ~3 % of takes, Dec 20), then the fallback
+            t0 = time.time()
+            try:
+                do_take(tdir, argparse.Namespace(**{**vars(a), "codec": codec}))
+                note(t, codec, attempt, True, time.time() - t0, "\n".join(STAGES))
+                del STAGES[:]
+                ok = True
+                break
+            except Exception as e:            # keep the raw files of this take, go on with the others
+                note(t, codec, attempt, False, time.time() - t0, e)
+                del STAGES[:]
+                print(f"FAILED {t} ({codec}, attempt {attempt}): {str(e)[:300]}", flush=True)
+                _clean_partial(tdir, codec)
+                if attempt < len(plan):
+                    print(f"RETRY {t} with {plan[attempt]}", flush=True)
+        if not ok:
             failed.append(t)
-            print(f"FAILED {t}: {e}", flush=True)
-            for f in os.listdir(os.path.join(a.session, t)):
-                if f.endswith(".part"):
-                    os.remove(os.path.join(a.session, t, f))
     print(f"PROGRESS {len(takes)} {len(takes)} done", flush=True)
     if failed:
         print(f"{len(failed)} of {len(takes)} takes failed and keep their raw files: {', '.join(failed)}", flush=True)
