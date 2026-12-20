@@ -1,4 +1,5 @@
 import json
+import json
 import os
 import time
 import numpy as np
@@ -99,7 +100,7 @@ def test_work_resume_and_two_workers(tmp_path, monkeypatch):
     q = [("S", f"t{i}", f"/b/S/t{i}.jsonl") for i in range(4)]
     calls = []
 
-    def fake(root, s, t, bf, wilor, rtm, out, per_take, touch=lambda: None, keep=None, scale=1.0):
+    def fake(root, s, t, bf, wilor, rtm, out, per_take, touch=lambda: None, keep=None, scale=1.0, skip_dir=None):
         calls.append(t)
         os.makedirs(os.path.join(out, s), exist_ok=True)
         open(os.path.join(out, s, t + ".jsonl"), "w").write("{}\n")
@@ -110,3 +111,10 @@ def test_work_resume_and_two_workers(tmp_path, monkeypatch):
     assert wl.work("r", q, out, c, None, None, 5, max_takes=2, log=lambda *_: None) == 2     # PC share, then killed
     assert wl.work("r", list(reversed(q)), out, c, None, None, 5, log=lambda *_: None) == 2  # laptop does the rest
     assert sorted(calls) == ["t0", "t1", "t2", "t3"]  # nothing twice, nothing missed
+
+
+def test_done_keys(tmp_path):
+    p = tmp_path / "t.jsonl"
+    p.write_text(json.dumps(dict(node=9, track=0, frame=5)) + "\n\n" + json.dumps(dict(node="13", track="1", frame=7)) + "\n")
+    assert wl.done_keys(str(p)) == {("9", "0", 5), ("13", "1", 7)}
+    assert wl.done_keys(str(tmp_path / "none.jsonl")) == set()

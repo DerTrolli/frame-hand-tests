@@ -149,12 +149,28 @@ class Claims:
             pass
 
 
-def label_take(root, session, take, boxfile, wilor, rtm, out, per_take, touch=lambda: None, keep=None, scale=1.0):
+def done_keys(path):
+    """{(node, track, frame)} already labelled in an earlier pass's file for the same take (missing file -> empty)."""
+    keys = set()
+    if path and os.path.isfile(path):
+        with open(path) as f:
+            for ln in f:
+                if ln.strip():
+                    r = json.loads(ln)
+                    keys.add((str(r["node"]), str(r["track"]), r["frame"]))
+    return keys
+
+
+def label_take(root, session, take, boxfile, wilor, rtm, out, per_take, touch=lambda: None, keep=None, scale=1.0, skip_dir=None):
     """Write <out>/<session>/<take>.jsonl atomically. Returns the number of labelled crops."""
     boxes_dir = os.path.dirname(os.path.dirname(boxfile))
     items = fp.collect(root, boxes_dir, session, [take], per_take, geom=True, keep=keep, box_scale=scale)
+    skip = done_keys(os.path.join(skip_dir, session, take + ".jsonl")) if skip_dir else set()
     rows = []
     for tid, fr, crop, g in items:
+        _, node_, track_ = tid.split(":", 2)
+        if (node_, track_, fr) in skip:
+            continue
         ref, rsc = rtm(crop)
         pts, _, side, _ = wilor(crop, g, ref)
         d = float(np.mean(np.linalg.norm(pts - ref, axis=1)) / fp.CROP)
@@ -175,7 +191,7 @@ def label_take(root, session, take, boxfile, wilor, rtm, out, per_take, touch=la
     return len(rows)
 
 
-def work(root, q, out, claims, wilor, rtm, per_take, max_takes=None, log=print, exclude=None, tv=None):
+def work(root, q, out, claims, wilor, rtm, per_take, max_takes=None, log=print, exclude=None, tv=None, skip_dir=None):
     done_n = 0
     for s, t, bf in q:
         if max_takes is not None and done_n >= max_takes:
@@ -187,7 +203,7 @@ def work(root, q, out, claims, wilor, rtm, per_take, max_takes=None, log=print, 
         t0 = time.time()
         try:
             n = label_take(root, s, t, bf, wilor, rtm, out, per_take, touch=lambda: claims.touch(s, t),
-                           keep=make_keep(s, t, exclude, tv), scale=box_scale(s, t))
+                           keep=make_keep(s, t, exclude, tv), scale=box_scale(s, t), skip_dir=skip_dir)
         except FileNotFoundError as e:  # recording not reachable on this machine (not copied): release, someone else may have it
             log(f"skip {s}/{t}: {e}")
             try:
@@ -215,6 +231,7 @@ def main(argv=None):
     ap.add_argument("--max-takes", type=int)
     ap.add_argument("--exclude", help="reviewed bystander exclude.json ({session: {take: [[from_s, to_s]]}})")
     ap.add_argument("--tv-filter", metavar="DIR", help="folder with tv_filter.py (hand-finder branch claude/rim-and-bedtime, PR 32); without it Dec 19 living-room sessions are skipped")
+    ap.add_argument("--skip-from", metavar="OUTDIR", help="dense pass: do not redo crops already in this earlier output (give the first-pass out dir; repeat the run per out dir)")
     ap.add_argument("--rot180", action="store_true")
     ap.add_argument("--device")
     a = ap.parse_args(argv)
@@ -229,7 +246,7 @@ def main(argv=None):
     exclude = json.load(open(a.exclude)) if a.exclude else None
     if a.order == "rev":
         q.reverse()
-    n = work(a.root, q, a.out, Claims(a.claims, a.stale), w, rtm, a.per_take, a.max_takes, exclude=exclude, tv=tv)
+    n = work(a.root, q, a.out, Claims(a.claims, a.stale), w, rtm, a.per_take, a.max_takes, exclude=exclude, tv=tv, skip_dir=a.skip_from)
     print(f"done: {n} takes")
 
 
