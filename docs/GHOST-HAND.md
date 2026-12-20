@@ -177,6 +177,16 @@ Estimates (not sourced): elbow swivel range, crossing depth, the shoulder roll a
 - Fast waves "up" are at the top of the view (y 0.10), not over the head: over the head Trolli had to tilt his head
   up to see them.
 
+## Test-room recording (Dec 20 afternoon)
+
+- Crossing with stretched arms: the higher hand lies ON the lower one, so from the eyes it is in FRONT
+  (CROSS_STRETCH_DEPTH_M nearer); with bent arms at eye height the higher hand stays further out (Dec 19). The crossing
+  glide bows the hand that is further out when crossed (`far_side`) out and the other in.
+- No two ghost hands touch (`goal_pair`, HAND_CLEAR_M 3.5 cm between any joints): uncrossed hands move apart
+  sideways, crossed ones in depth, 1 cm at a time. Found by a sweep of every staged step: thumbs touching when hands
+  come "in" to the middle (backs facing), hands lying on each other in front of the hips.
+- "Pinch thumb and index finger. Let go." in one step shows the pinch; the next step opens (like a tap).
+
 ## Panel protocol (stdin, one line each)
 
 ```
