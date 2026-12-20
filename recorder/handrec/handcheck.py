@@ -197,6 +197,27 @@ class HandCheck:
         mean = tuple(sum(p[i] for p in j) / len(j) for i in range(3))
         return ghost.project_point(ghost.head_point(mean, goal.frame, self.head), calib, cam, inside=False)
 
+    def move_track(self, side, move, calib, cam):
+        """A fast move's loop for one hand as camera pixels (loose, may fall off the picture): the ghost's own goals
+        (moves.paths), so the window shows where the hand swings, not one spot (Trolli, Dec 20: the overhead dot
+        "didn't update fast enough" for a 0.8 s wave). [] for an unknown move or hand."""
+        import moves
+        key = (move, self.posture)
+        cache = self.__dict__.setdefault("_paths", {})
+        if key not in cache:
+            cache[key] = moves.paths(move, self.posture or "sitting")
+        p = cache[key].get(side)
+        if not p:
+            return []
+        out = []
+        for g in p[3]:
+            j = ghost.world_joints(g, side)
+            mean = tuple(sum(q[i] for q in j) / len(j) for i in range(3))
+            uv = ghost.project_point(ghost.head_point(mean, g.frame, self.head), calib, cam, inside=False)
+            if uv is not None:
+                out.append(uv)
+        return out
+
     def goal_angles(self, side, st, said=None):
         """(azimuth, elevation) in degrees of the hand's goal seen from the head now (left and up positive), or
         None. Moves with the head (Trolli, Dec 19: "if I move my head, the dots have to move too")."""
@@ -259,11 +280,18 @@ class HandCheck:
                     dots[side] = (cu * kx, cv_ * ky)
                 elif over <= EDGE_SLACK and over < edge.get(side, (9.0,))[0]:
                     edge[side] = (over, len(tiles), (cu * kx, cv_ * ky))
+            tracks = {}
+            if st.get("move"):          # the move's loop, in this picture's pixels (Dec 20)
+                for side in sides:
+                    pts = [(min(max(u, 0.0), W - 1.0) * kx, min(max(v, 0.0), H - 1.0) * ky)
+                           for u, v in self.move_track(side, st["move"], calib, cam)]
+                    if pts:
+                        tracks[side] = pts
             boxes = []
             for b in (seen.get(cam) or {}).get("boxes") or ():
                 boxes.append((b[0] * kx, b[1] * ky, b[2] * kx, b[3] * ky, bool(int(b[6]) & 1) or b[4] >= FIRST_SURE))
             tiles.append(dict(cam=cam, w=w, h=h, grey=g, angle=self.up_angle(cam), dots=dots, boxes=boxes, calib=calib[cam],
-                              part=part))
+                              part=part, tracks=tracks))
         for side, (_, i, pt) in edge.items():   # a hand no camera sees inside: on the nearest picture's edge (Dec 18
             if not any(side in t["dots"] for t in tiles):   # preview: the other hand's dot pinned to the edge read as
                 tiles[i]["dots"][side] = pt                  # "the left camera wants both hands")

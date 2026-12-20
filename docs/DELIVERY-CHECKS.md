@@ -19,6 +19,8 @@ It walks every group, sitting and standing, start to finish, the way a person go
 | Every move exists for the posture its group runs in | wall moves while sitting |
 | Every step of every group: a goal out of the view gets a camera window; the window's pictures come from the hand's side (left camera left, right camera right; both sides -> one picture per side); every hand out of the view has its dot in the window | Dec 20: hands out left and right showed two left pictures on the left; waving over the head had no window |
 | The recorder keeps the camera pictures fresh during move steps | same |
+| High waves stay inside the view and the words don't say "above your head"; a move out of the view shows its whole loop in the window | Dec 20: had to tilt the head up to find the ghost; the window's dot lagged a 0.8 s wave |
+| A person's height is asked once and sets the ghost's arm; "Change height" and "Don't know" work | Dec 20: stretched crossing went past the generic arm |
 
 A new group, take, move or window rule gets its line in this test **in the same change**.
 

@@ -105,7 +105,7 @@ def walk(app, out, steps=WALK, save=True):
 def every_screen(app, out, save=True):
     """Each screen once (also those the walk doesn't reach) and each of its buttons clicked from a fresh state."""
     frames, problems = [], []
-    screens = ("home", "tracker_off", "settings", "person", "place", "consent", "groups",
+    screens = ("home", "tracker_off", "settings", "person", "height", "place", "consent", "groups",
                *(f"groups:{f}" for f, _ in H.rs.FAMILIES), "groups/standing", "groups:general/standing",
                "groups:focus/standing", "running", "done", "confirm_delete", "storage",
                "place+test", "about+test", "groups+test", "groups:general+test",

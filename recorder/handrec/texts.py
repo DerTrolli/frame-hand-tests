@@ -11,6 +11,7 @@ CONSENT = ("This records short infrared video clips from the headset's four came
            "tracking. They are never published. The clips carry only a number, never your name. "
            "A name you give stays on this headset, and deleting your recording deletes it too.")
 WELCOME = "Hand recording. Pick your number, then the room and the light."
+HEIGHT_ASK = "How tall are you? Tap the closest. The ghost hands then reach as far as your arms."   # once per person
 CONSENT_ASK = "Please listen to how your recording is used. If you agree, press I agree."
 GROUPS_ASK = ("The quick session is already picked. Press start, or pick your own groups instead.")   # Dec 20: own pick replaces it
 GROUPS_ASK_MISSING = "The groups still missing here are picked. Press start, or pick your own groups instead."
@@ -72,7 +73,7 @@ TAKEN_OFF = "The headset was taken off, so the recording stops here. What was re
 HEAD_RESTART = "Head tracking is not working right now. Please restart SteamVR before you record again."
 NEEDS_SIT = "This group needs you to sit down."
 NEEDS_STAND = "This group needs you to stand up."
-ALL = (NEEDS_SIT, NEEDS_STAND, STOPPED_EARLY, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, GROUPS_ASK_MISSING, GROUPS_ASK_TEST, FIRST_START, START, FIRST_REF, BREAK, STOPPED_DONE, PAUSED, ALL_DONE, DELETED, NOTHING,
+ALL = (HEIGHT_ASK, NEEDS_SIT, NEEDS_STAND, STOPPED_EARLY, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, GROUPS_ASK_MISSING, GROUPS_ASK_TEST, FIRST_START, START, FIRST_REF, BREAK, STOPPED_DONE, PAUSED, ALL_DONE, DELETED, NOTHING,
        STILL_THERE, TAKEN_OFF, HEAD_RESTART)
 
 

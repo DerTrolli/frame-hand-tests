@@ -77,7 +77,7 @@ BYTES_PER_S = 15 * 2 * rp.EST_BYTES_PER_FRAME               # guest capture at l
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (TT_HANDREC_CONFIG; old HANDREC_CONFIG still read;
     the folder follows TT_CONFIG / TROLLI_CONFIG, docs/SETTINGS.md)."""
-    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, consented={}, test_rooms=[], bench_people={}, upper=True, intro=True,
+    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, heights={}, consented={}, test_rooms=[], bench_people={}, upper=True, intro=True,
                     compress=True, delete_raw=False, ghost=False, lang="en", game="off", sounds=True, check=False)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
@@ -750,7 +750,7 @@ class App:
     # Trolli (Dec 16): with clicks broken there was no way back or out. Every screen has Back (one step up) and
     # Close (closes the tab's app) in the top right; a running recording has Stop there instead.
     BACK = {"review": "done", "tracker_off": "home", "settings": "home", "person": "home", "place": "person", "consent": "place",
-            "about": "place", "groups": "place", "done": "home", "confirm_delete": "done", "storage": "home", "games": "home", "rate": "done"}
+            "about": "place", "groups": "place", "height": "person", "done": "home", "confirm_delete": "done", "storage": "home", "games": "home", "rate": "done"}
 
     def nav(self):
         if self.screen == "running":
@@ -884,11 +884,13 @@ class App:
         # gets the name". So: nothing is marked, and naming says plainly what to do next.
         kb = getattr(self, "kb_for", None)
         saved = getattr(self, "name_saved", None)
-        sub = (f"Type the name for Person {kb[1:]}, then press Done or Enter." if kb and not naming else
+        heighting = getattr(self, "heighting", False)
+        sub = ("Tap the person whose height to change." if heighting else
+               f"Type the name for Person {kb[1:]}, then press Done or Enter." if kb and not naming else
                "Tap the person who gets the name. A keyboard opens." if naming else
                f"Saved: {saved}. Tap your person to go on." if saved else
                "Tap your person to go on. Keep the same one in every room. To add a name, tap Give a name first.")
-        y = self.header(cv, "Tap a person to name" if naming else f"Name Person {kb[1:]}" if kb else
+        y = self.header(cv, "Tap a person" if heighting else "Tap a person to name" if naming else f"Name Person {kb[1:]}" if kb else
                         "Who is recording?", sub)
         names = self.settings["names"] or {}
         counts = {}
@@ -906,6 +908,33 @@ class App:
                         "on" if kb == p else "normal"))       # only the person being named is marked
         out.append(("name_person", 820, 660, 400, 90, "Cancel naming" if getattr(self, "naming", False)
                     else "Give a name", "", "on" if getattr(self, "naming", False) else "normal"))
+        if not naming and not kb:       # Dec 20: the height is asked once per person; this changes it later
+            out.append(("height_person", 400, 660, 400, 90, "Cancel" if getattr(self, "heighting", False)
+                        else "Change height", "", "on" if getattr(self, "heighting", False) else "normal"))
+        return out
+
+    HEIGHTS = (1.50, 1.60, 1.70, 1.80, 1.90)
+
+    def height_of(self, person=None):
+        """The person's height in metres as tapped once (None: not asked yet, 0: "don't know")."""
+        return (self.settings["heights"] or {}).get(person or self.person)
+
+    def apply_arm(self):
+        """The ghost's arm for this person (ghost thread, Dec 20: the generic arm is a median woman's; Trolli's
+        stretched crossing went past it). Also used by the live check (same model)."""
+        k = ghost.set_arm_scale(ghost.arm_scale_for_height(self.height_of() or None))
+        log(f"ghost arm: scale {k:.2f} for {self.person} (height {self.height_of()})")
+        return k
+
+    def screen_height(self, cv):
+        y = self.header(cv, "How tall are you?", "Tap the closest. The ghost hands then reach as far as your arms. "
+                                                 "Asked once.")
+        out, now = [], self.height_of()
+        for (bid, x, yy, w, h), m in zip(row([f"height:{int(m * 100)}" for m in self.HEIGHTS], 60, y + 40, 1160, 150),
+                                         self.HEIGHTS):
+            out.append((bid, x, yy, w, h, f"{m:.2f} m", "", "on" if now and abs(now - m) < 0.01 else "normal"))
+        out.append(("height:0", 60, y + 230, 400, 90, "Don't know", "the ghost keeps a medium arm",
+                    "on" if now == 0 else "normal"))
         return out
 
     def screen_place(self, cv):
@@ -1442,6 +1471,16 @@ class App:
                                        (bx1 - 3, by0, 3, by1 - by0)):
                     if rw > 0 and rh > 0:
                         cv.rect(rx, ry, rw, rh, col)
+            for hand, pts in (tile.get("tracks") or {}).items():    # a fast move's loop: small dots along it
+                col = theme.BLUE if hand == "left" else theme.ACCENT
+                q = [at(u, v) for u, v in pts]
+                n = len(q)
+                for i in range(n if n > 2 else n - 1):           # closed loop; two keys = a swing back and forth
+                    (ax, ay), (bx, by) = q[i], q[(i + 1) % n]
+                    for k in range(9 if n == 2 else 8):
+                        tx, ty = ax + (bx - ax) * k / 8.0, ay + (by - ay) * k / 8.0
+                        if x0 + 5 <= tx <= x0 + tw - 5 and y0 + 5 <= ty <= y0 + th - 5:
+                            cv.rect(int(tx) - 5, int(ty) - 5, 10, 10, col, radius=5)
             for hand, (u, v) in tile["dots"].items():
                 px, py = at(u, v)
                 d = 40                                  # a small hand dot with its letter (STYLE.md §5, audit Dec 19)
@@ -1964,7 +2003,7 @@ class App:
         if bid == "back":
             target = self.BACK.get(self.screen, "home")
             if self.screen == "person":
-                self.naming = False
+                self.naming = self.heighting = False
             self.go(target)
             return
         if kind == "mode":
@@ -2023,10 +2062,26 @@ class App:
             self.kb_for = arg                   # the keyboard is open for this person (hint until it closes)
             self.panel.send(f"keyboard {arg} " + (self.settings["names"] or {}).get(arg, ""))
             self.show()
+        elif kind == "person" and arg and getattr(self, "heighting", False):
+            self.heighting, self.person = False, arg
+            self.go("height", texts.HEIGHT_ASK)
+        elif bid == "height_person":
+            self.heighting = not getattr(self, "heighting", False)
+            self.show()
+        elif kind == "height":
+            hs = dict(self.settings["heights"] or {})
+            hs[self.person] = int(arg) / 100.0
+            self.settings.set("heights", hs)
+            self.apply_arm()
+            self.go("place")
         elif bid == "person" or kind == "person":
             if arg:
                 self.person = arg
-                self.go("place")
+                if self.height_of() is None:        # asked once per person (Dec 20, ghost arm length)
+                    self.go("height", texts.HEIGHT_ASK)
+                else:
+                    self.apply_arm()
+                    self.go("place")
             else:
                 self.go("person")
         elif kind == "facing":
@@ -2301,6 +2356,7 @@ class App:
         self.last_outcome = "finished"
         try:
             os.makedirs(self.root, exist_ok=True)
+            self.apply_arm()                        # the ghost's arm for this person (Dec 20)
             consent_file = os.path.join(self.rt, f"consent-{self.person}.json")
             json.dump(self.consent, open(consent_file, "w"), indent=1)
             if self.place == "room1":               # the numbered rooms are gone: room1 was the bedroom
@@ -2766,7 +2822,7 @@ def self_test(app, dwell=0.0, say=print):
     checks: the click lands on that control, the app reacts, and the dashboard gets a NEW picture file each time.
     Controls that stop the tracker, record, delete or move data are only hit-checked. Returns the failures."""
     fails = []
-    screens = ["home", "tracker_off", "settings", "person", "place", "about", "consent", "groups",
+    screens = ["home", "tracker_off", "settings", "person", "height", "place", "about", "consent", "groups",
                *(f"groups:{f}" for f, _ in rs.FAMILIES), "done", "confirm_delete", "storage", "games", "rate", "done:game"]
 
     def setup(screen):
@@ -2803,12 +2859,12 @@ def self_test(app, dwell=0.0, say=print):
             before_pic = app.panel.sent[-1] if app.panel.sent else ""
             already = next(b.kind for b in app.buttons if b.id == bid) == "on"   # pressing what is already chosen
             before = (app.screen, app.mode(), json.dumps(app.settings.v, sort_keys=True), sorted(app.selected),
-                      app.person, app.place, app.light, app.position, app.naming, getattr(app, "group_note", None),
+                      app.person, app.place, app.light, app.position, app.naming, getattr(app, "heighting", False), getattr(app, "group_note", None),
                       getattr(app, "family", None), getattr(app, "kb_for", None), getattr(app, "turned", False), app.rating,
                       json.dumps(app.games.d, sort_keys=True))
             app.handle(["click", str(cx), str(cy)])
             after = (app.screen, app.mode(), json.dumps(app.settings.v, sort_keys=True), sorted(app.selected),
-                     app.person, app.place, app.light, app.position, app.naming, getattr(app, "group_note", None),
+                     app.person, app.place, app.light, app.position, app.naming, getattr(app, "heighting", False), getattr(app, "group_note", None),
                      getattr(app, "family", None), getattr(app, "kb_for", None), getattr(app, "turned", False), app.rating,
                       json.dumps(app.games.d, sort_keys=True))
             pic = app.panel.sent[-1] if app.panel.sent else ""
@@ -3104,7 +3160,7 @@ def cmd_render(args):
     for i in range(3):
         app.game.observe(dict(phase="kept", shot=f"t{i}", group="1", ok=True, failed=[], attempt=0))
     app.rating = 4
-    for s in ("home", "tracker_off", "settings", "person", "place", "about", "consent", "groups", "running", "done",
+    for s in ("home", "tracker_off", "settings", "person", "height", "place", "about", "consent", "groups", "running", "done",
               "confirm_delete", "storage", "games", "rate"):
         app.screen = s
         app.draw_screen().png(os.path.join(args.out, f"screen_{s}.png"), level=6)
