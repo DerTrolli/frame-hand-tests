@@ -54,6 +54,27 @@ def box_on_tv(gray, box, blobs, sat=235, frac=0.15):
     return None
 
 
+def dump(out, session, take, ln, im, box, why, blobs):
+    """One picture per dropped box for looking at: the whole frame (half size) with the box in white and the blobs in grey,
+    next to a 3x zoom of the box with its surroundings. Pictures show rooms: project files only, never git."""
+    import cv2
+    import numpy as np
+    os.makedirs(out, exist_ok=True)
+    h, w = im.shape
+    full = cv2.cvtColor(im, cv2.COLOR_GRAY2BGR)
+    for b in blobs:
+        cv2.rectangle(full, (b[0], b[1]), (b[2], b[3]), (255, 160, 0), 2)
+    x0, y0, x1, y1 = (int(v) for v in box)
+    cv2.rectangle(full, (x0, y0), (x1, y1), (0, 0, 255), 3)
+    mx, my = (x1 - x0) // 2 + 10, (y1 - y0) // 2 + 10
+    crop = cv2.cvtColor(im[max(0, y0 - my):min(h, y1 + my), max(0, x0 - mx):min(w, x1 + mx)], cv2.COLOR_GRAY2BGR)
+    crop = cv2.resize(crop, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+    full = cv2.resize(full, (int(crop.shape[0] * w / h), crop.shape[0]) if crop.shape[0] < 900 else (w // 2, h // 2))
+    ph = max(full.shape[0], crop.shape[0])
+    pad = lambda a: np.pad(a, ((0, ph - a.shape[0]), (0, 0), (0, 0)))
+    cv2.imwrite(os.path.join(out, f"{session[-20:]}_{take}_{ln['role']}_{ln['frame']:05d}_{why}.jpg"), np.hstack([pad(full), pad(crop)]), [cv2.IMWRITE_JPEG_QUALITY, 85])
+
+
 def dry_run(a):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import autolabel as al
@@ -65,6 +86,8 @@ def dry_run(a):
             if not fn.endswith(".jsonl"):
                 continue
             take = fn[:-6]
+            if a.takes and not any(t in take for t in a.takes):
+                continue
             tdir = os.path.join(a.shots, s, take)
             if not os.path.isfile(os.path.join(tdir, "frames.csv")):
                 continue
@@ -91,6 +114,8 @@ def dry_run(a):
                             why = box_on_tv(im, d["box"], blobs, a.sat, a.frac)
                             if why:
                                 c[why] += 1
+                                if a.dump and c["sat"] + c["blob"] <= a.dump_max:
+                                    dump(a.dump, s, take, ln, im, d["box"], why, blobs)
             finally:
                 for cl in clips.values():
                     cl.close()
@@ -115,6 +140,9 @@ def main(argv=None):
     ap.add_argument("--sat", type=int, default=235)
     ap.add_argument("--frac", type=float, default=0.15)
     ap.add_argument("--out", help="json report")
+    ap.add_argument("--dump", help="folder for one picture per dropped box (whole frame + 3x zoom), up to --dump-max per take")
+    ap.add_argument("--dump-max", type=int, default=12)
+    ap.add_argument("--takes", nargs="*", help="only takes whose name contains one of these")
     return dry_run(ap.parse_args(argv))
 
 
