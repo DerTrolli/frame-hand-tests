@@ -4,8 +4,8 @@
 Build:  python3 finger_picker.py build OUT_PAGE_DIR RUN_DIR [RUN_DIR ...] --n 150 --a wilor --b rtmpose
   samples crops stratified by (run, disagreement tier: low / mid / high), draws both candidates' skeletons on the crop in
   random A/B order (blinded), writes OUT/index.html, OUT/img/*.jpg, OUT/key.json (private, which side is which).
-  Open OUT/index.html in a browser (file:// works). Keys: 1 = A better, 2 = B better, 3 = both good, 4 = both wrong,
-  5 = no visible hand (skip), Backspace = undo. At the end the page downloads answers.json (also kept in localStorage).
+  Open OUT/index.html in a browser (file:// works). Pictures are turned 180 deg (fingers up). Buttons or keys: 1 = A closer, 2 = B closer,
+  3 = both good, 4 = both wrong (fingers in wrong places), 5 = no visible hand, Backspace = undo; clicking an image picks it. At the end the page downloads answers.json (also kept in localStorage).
 Score:  python3 finger_picker.py score OUT/key.json answers.json   -> win rates per run and tier.
 
 The images show Trolli's room and hands: keep the page folder private, never commit it.
@@ -24,8 +24,11 @@ import finger_probe as fp
 COL = {"a": (0, 220, 0), "b": (0, 140, 255)}
 
 
-def draw(crop, pts, col, scale=3):
+def draw(crop, pts, col, scale=3, rot180=True):
     import cv2
+    if rot180:  # most Frame hand crops have the fingers pointing down: show them upright (turn crop and points)
+        crop = crop[::-1, ::-1]
+        pts = None if pts is None else np.array([fp.CROP - 1, fp.CROP - 1], np.float32) - pts
     im = cv2.cvtColor(cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC), cv2.COLOR_GRAY2BGR)
     if pts is not None and not np.isnan(pts).any():
         for f in fp.FINGERS:
@@ -69,9 +72,10 @@ def build(a):
         z = cache.setdefault(rd, np.load(os.path.join(rd, "points.npz")))
         swap = rng.random() < 0.5
         first, second = (a.b, a.a) if swap else (a.a, a.b)
-        left = draw(z["crops"][i], z["pts_" + first][i], COL["a"])
-        right = draw(z["crops"][i], z["pts_" + second][i], COL["b"])
-        cv2.imwrite(os.path.join(a.out, "img", f"{n:03d}.jpg"), np.hstack([left, right]), [cv2.IMWRITE_JPEG_QUALITY, 88])
+        left = draw(z["crops"][i], z["pts_" + first][i], COL["a"], rot180=not a.no_rot)
+        right = draw(z["crops"][i], z["pts_" + second][i], COL["b"], rot180=not a.no_rot)
+        cv2.imwrite(os.path.join(a.out, "img", f"{n:03d}_a.jpg"), left, [cv2.IMWRITE_JPEG_QUALITY, 88])
+        cv2.imwrite(os.path.join(a.out, "img", f"{n:03d}_b.jpg"), right, [cv2.IMWRITE_JPEG_QUALITY, 88])
         key.append(dict(n=n, run=run, tier=t, dist=round(d, 4), A=first, B=second, track=str(z["tid"][i]), frame=int(z["frame"][i])))
     with open(os.path.join(a.out, "key.json"), "w") as f:
         json.dump(key, f, indent=1)
@@ -98,17 +102,28 @@ def score(a):
 
 
 PAGE = """<!doctype html><meta charset=utf-8><title>Finger check</title>
-<style>body{background:#111;color:#ddd;font:16px sans-serif;text-align:center}img{max-width:96vw}b{color:#6c6}</style>
-<h3>Which skeleton fits the real fingers better? <b>green = A</b> (left), <b style=color:#f90>orange = B</b> (right)</h3>
-<div>1 = A better &nbsp; 2 = B better &nbsp; 3 = both good &nbsp; 4 = both wrong &nbsp; 5 = no visible hand &nbsp; Backspace = undo</div>
-<p id=p></p><img id=im><script>
+<style>body{background:#111;color:#ddd;font:16px sans-serif;text-align:center;margin:8px}
+.im{display:flex;justify-content:center;gap:0}.im div{position:relative;cursor:pointer}.im img{max-height:60vh;max-width:48vw;display:block}
+.im div:hover{outline:3px solid #fff}.tag{position:absolute;top:6px;left:8px;font:bold 22px sans-serif}
+.btns{margin:12px}button{font-size:22px;padding:10px 20px;margin:4px;border-radius:8px;border:0;cursor:pointer;color:#fff}
+#a{background:#2a7}#b{background:#d70}#g{background:#375}#w{background:#933}#n{background:#555}#u{background:#333}
+small{color:#999}</style>
+<div id=p></div>
+<div class=im><div onclick="ans('1')"><span class=tag style=color:#2d6>A</span><img id=l></div>
+<div onclick="ans('2')"><span class=tag style=color:#f90>B</span><img id=r></div></div>
+<div class=btns><button id=a onclick="ans('1')">A closer (1)</button><button id=b onclick="ans('2')">B closer (2)</button>
+<button id=g onclick="ans('3')">&#10003; both good (3)</button><button id=w onclick="ans('4')">&#10007; both wrong (4)</button>
+<button id=n onclick="ans('5')">&#9995;&#8416; no hand (5)</button><button id=u onclick="undo()">&#8617; undo (Backspace)</button></div>
+<small>Click an image or press a key. "Closer" = nearer the real hand shape (not necessarily perfect). Both wrong = fingers clearly in the wrong places.</small>
+<script>
 const N=__N__;let a=JSON.parse(localStorage.getItem('fa')||'{}'),i=0;
 function nxt(){while(i<N&&a[i]!==undefined)i++;show()}
 function show(){document.getElementById('p').textContent=i<N?(i+1)+' / '+N:'Done - answers.json was downloaded (also saved in this browser)';
-if(i<N)document.getElementById('im').src='img/'+String(i).padStart(3,'0')+'.jpg';else{document.getElementById('im').removeAttribute('src');
-const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([JSON.stringify(a)]));l.download='answers.json';l.click();}}
-onkeydown=e=>{if('12345'.includes(e.key)&&i<N){a[i]=e.key;localStorage.setItem('fa',JSON.stringify(a));i++;show()}
-else if(e.key=='Backspace'&&i>0){i--;delete a[i];localStorage.setItem('fa',JSON.stringify(a));show()}};
+if(i<N){const f=String(i).padStart(3,'0');document.getElementById('l').src='img/'+f+'_a.jpg';document.getElementById('r').src='img/'+f+'_b.jpg';}
+else{const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([JSON.stringify(a)]));l.download='answers.json';l.click();}}
+function ans(k){if(i<N){a[i]=k;localStorage.setItem('fa',JSON.stringify(a));i++;show()}}
+function undo(){if(i>0){i--;delete a[i];localStorage.setItem('fa',JSON.stringify(a));show()}}
+onkeydown=e=>{if('12345'.includes(e.key))ans(e.key);else if(e.key=='Backspace')undo()};
 nxt();</script>"""
 
 
@@ -122,6 +137,7 @@ def main(argv=None):
     b.add_argument("--a", default="wilor")
     b.add_argument("--b", default="rtmpose")
     b.add_argument("--seed", type=int, default=1)
+    b.add_argument("--no-rot", action="store_true", help="do not turn the pictures 180 degrees")
     s = sub.add_parser("score")
     s.add_argument("key")
     s.add_argument("answers")

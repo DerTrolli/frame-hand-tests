@@ -142,6 +142,17 @@ def save_points(per, crops, path):
     np.savez_compressed(path, **d)
 
 
+class Rot180:
+    """Wrap an estimator: feed the crop turned 180 degrees, turn the points back (fingers-down hands become fingers-up)."""
+
+    def __init__(self, est):
+        self.est, self.name = est, est.name
+
+    def __call__(self, crop):
+        pts, sc = self.est(crop[::-1, ::-1].copy())
+        return (None if pts is None else np.array([CROP - 1, CROP - 1], np.float32) - pts), sc
+
+
 def run(estimators, items, out=None):
     """items: [(track_id, frame, crop)]; estimators: list of callables with .name."""
     per = {e.name: [] for e in estimators}
@@ -208,12 +219,15 @@ def main(argv=None):
     ap.add_argument("--rtmpose")
     ap.add_argument("--mediapipe")
     ap.add_argument("--frames", type=int, default=30)
+    ap.add_argument("--rot180", action="store_true", help="feed crops turned 180 degrees")
     a = ap.parse_args(argv)
     est = []
     if a.rtmpose:
         est.append(RTMPose(a.rtmpose))
     if a.mediapipe:
         est.append(MediaPipe(a.mediapipe))
+    if a.rot180:
+        est = [Rot180(e) for e in est]
     items = collect(a.root, a.boxes, a.session, a.takes or all_takes(a.boxes, a.session), a.frames)
     m, _ = run(est, items, a.out)
     print(json.dumps(m, indent=1))

@@ -33,7 +33,7 @@ class WiLoR:
 
     def __init__(self, fast=False, rescale=2.0, clahe=False, device=None):
         import torch
-        self.torch, self.rescale, self.clahe = torch, rescale, clahe
+        self.torch, self.rescale, self.clahe, self.rot180 = torch, rescale, clahe, False
         self.model, self.cfg = load_models()
         self.dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         self.fp16 = fast
@@ -71,9 +71,16 @@ class WiLoR:
 
     def __call__(self, crop, geom, ref=None):
         sides = {"right": [1], "left": [0]}.get(geom["side"], [1, 0])  # no side in the label: try both flips
+        if self.rot180:  # turn the whole picture and the box; the label's side stays (the hand is the same hand, seen upright)
+            img = geom["img"][::-1, ::-1]
+            h, w = img.shape
+            b = geom["box"]
+            box = [w - b[2], h - b[3], w - b[0], h - b[1]]
         best = None
         for r in sides:
-            pts = self.joints(geom["img"], geom["box"], r)
+            pts = self.joints(geom["img"] if not self.rot180 else img, geom["box"] if not self.rot180 else box, r)
+            if self.rot180:
+                pts = np.array([w - 1, h - 1], np.float32) - pts
             pts = (pts - np.array([geom["x0"], geom["y0"]])) / geom["s"] * fp.CROP
             d = 0.0 if ref is None else float(np.mean(np.linalg.norm(pts - ref, axis=1)))
             if best is None or d < best[0]:
@@ -93,11 +100,15 @@ def main(argv=None):
     ap.add_argument("--fast", action="store_true")
     ap.add_argument("--rescale", type=float, default=2.0)
     ap.add_argument("--clahe", action="store_true")
+    ap.add_argument("--rot180", action="store_true", help="feed the models the picture turned 180 degrees (points are turned back)")
     ap.add_argument("--device", help="cuda or cpu (default: cuda if available)")
     a = ap.parse_args(argv)
     items = fp.collect(a.root, a.boxes, a.session, a.takes or fp.all_takes(a.boxes, a.session), a.frames, geom=True)
     rtm = fp.RTMPose(a.rtmpose) if a.rtmpose else None
+    if rtm and a.rot180:
+        rtm = fp.Rot180(rtm)
     w = WiLoR(a.fast, a.rescale, a.clahe, a.device)
+    w.rot180 = a.rot180
     import time
     t0 = time.time()
     per = {"wilor": [], **({"rtmpose": []} if rtm else {})}

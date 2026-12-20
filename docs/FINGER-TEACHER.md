@@ -114,3 +114,20 @@ less than the noise (no reason to leave the defaults; rescale 1.5 and CLAHE marg
 WiLoR is steadier than RTMPose in all three (bone spread 35-60% lower, jitter a bit lower). Models agree within ~1.5% of the crop for
 half of all crops; 7-13% of crops disagree by more than 5% (most in fast moves, where motion blur is highest): those are the
 frames the filter would drop or send to the check set. Note: `all_takes` had a bug (rejected takes; fixed, test added).
+
+## First blind check: 147 items, WiLoR vs RTMPose (Dec 20, one rater, Trolli)
+Rater meaning: "closer" = nearer the real hand shape, not perfect; "both wrong" = fingers clearly in wrong places; "no hand" = no visible hand
+(the pictures were shown upside down; v2 of the picker turns them 180 deg). Items drawn 2x more from the high-disagreement stratum.
+| Stratum (how far apart the two models were) | WiLoR closer | RTMPose closer | both good | both wrong | no hand |
+|---|---|---|---|---|---|
+| all 147 | 29% | 19% | 13% | 22% | 16% |
+| low (<2% of crop apart), 36 | 8% | 47% | 44% | 0 | 0 |
+| mid (2-5%), 36 | 47% | 31% | 8% | 14% | 0 |
+| high (>5%), 75 | 31% | **0%** | 0 | 37% | 32% |
+Reading: where they disagree (mid/high) WiLoR is the one that is right (RTMPose won 0 of 75 high items; 31% WiLoR, 37% both wrong, 32% no hand).
+Where they agree closely (low) both are good, and RTMPose's slightly tighter fingertips are preferred. In the fast-move session 92% of the
+high-disagreement items had no visible hand: those are box/blur failures, not teacher failures, and are removed by a hand-present check.
+Among items with a decisive pick WiLoR wins 43 : 28 (61%). Small sample, one rater, so treat as direction not proof.
+**Decision:** WiLoR is the teacher. Label rule: keep a frame only when WiLoR and RTMPose are within 2% of the crop (about half of
+all crops, both good in 44%) - for these RTMPose or the mean of both may be used for tighter fingertips; use WiLoR alone in the 2-5% band
+with a lower training weight; drop >5% (both wrong or no hand in ~70%).

@@ -18,7 +18,7 @@ def test_build_and_score(tmp_path):
     out = tmp_path / "page"
     pk.main(["build", str(out), str(r), "--n", "12"])
     key = json.load(open(out / "key.json"))
-    assert 6 <= len(key) <= 12 and (out / "img" / "000.jpg").exists() and (out / "index.html").exists()
+    assert 6 <= len(key) <= 12 and (out / "img" / "000_a.jpg").exists() and (out / "index.html").exists()
     assert {k["tier"] for k in key} == {"low", "mid", "high"}
     # answer: always prefer wilor
     ans = {str(k["n"]): ("1" if k["A"] == "wilor" else "2") for k in key}
