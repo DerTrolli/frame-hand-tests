@@ -454,9 +454,9 @@ class FirstTimerGerman(unittest.TestCase):
         heard = [ln.split()[-1] for ln in out.getvalue().splitlines() if ln[:2].isdigit()]
         self.assertEqual(heard, ["stop", "pause", "yes", "next"], out.getvalue())
 
-    def test_light_cues_name_the_helper(self):
+    def test_light_cues_are_plain_german(self):
         for cue in (rs.LIGHTS_OFF_CUE, rs.LIGHTS_ON_CUE):
-            self.assertTrue(self.de(cue).startswith("An die Person am Lichtschalter"), self.de(cue))
+            self.assertTrue(self.de(cue).startswith("Jetzt bitte das Licht"), self.de(cue))
             self.assertNotIn("weiter", self.de(cue).lower())       # a command word: never in the voice
 
     def test_no_command_word_in_any_test_set_line(self):
@@ -574,6 +574,52 @@ class RoomNames(unittest.TestCase):
         self.assertEqual(self.a.room_note, "That name is taken. Pick another.")
         self.assertIn("Living room", self.a.rooms())
         self.assertEqual(self.a.place, "livingroom")
+
+
+class FreePlayScript(unittest.TestCase):
+    """Dec 20 (Trolli, first test-set run): free play gave one hint every 15 s, so he often didn't know what to do,
+    and he switched the light himself because nothing said the voice would ask. Now: a short, concrete prompt about
+    every 7 s, no ghost hands or dots, the light is announced up front, and the light take says who switches."""
+
+    def shots(self):
+        return [next(s for s in rs.SHOTS if s["id"] == x[0]) for x in rs.FREE_SHOTS]
+
+    def test_a_prompt_at_least_every_eight_seconds_that_fits_its_gap(self):
+        for sh in self.shots():
+            times = [c["t"] for c in sh["cues"]] + [sh["seconds"]]
+            self.assertLessEqual(times[0], 6.0, sh["id"])
+            for c, nxt in zip(sh["cues"], times[1:]):
+                self.assertLessEqual(nxt - c["t"], 8.0, (sh["id"], c["text"]))
+                said = len(c["text"].split()) / rs.SPEECH_WPS + 0.4
+                self.assertLess(said + 1.0, nxt - c["t"], (sh["id"], c["text"]))     # a breath before the next
+
+    def test_hands_move_their_own_way(self):
+        for sh in self.shots():
+            self.assertFalse(sh.get("targets"), sh["id"])          # no dots, no ghost goals
+            self.assertFalse(sh["extra"].get("moves"), sh["id"])    # no ghost loop
+
+    def test_light_is_announced_and_cued_on_time(self):
+        self.assertIn("light", self.shots()[0]["text"].lower())
+        lt = next(s for s in self.shots() if s["id"] == "free_lights")
+        self.assertIn("alone", lt["text"])
+        cue_at = {c["text"]: c["t"] for c in lt["cues"]}
+        for sw, cue in zip(lt["extra"]["light_switch"], (rs.LIGHTS_OFF_CUE, rs.LIGHTS_ON_CUE)):
+            self.assertEqual(cue_at[cue], sw["t_s"])
+
+    def test_takes_say_which_prompt_list_they_used(self):
+        rec = rs.Session.__new__(rs.Session)
+        rec.manifest = {"position": "sitting"}
+        for sh in self.shots():
+            self.assertEqual(rec.bench_fields(sh)["free_script"], rs.FREE_SCRIPT)
+        self.assertNotIn("free_script", rec.bench_fields(rs.SHOTS[0]))
+
+    def test_every_free_play_line_is_german(self):
+        import lang
+        for sh in self.shots():
+            for line in [sh["text"]] + [c["text"] for c in sh["cues"]]:
+                de = lang.tr(line, "de")
+                self.assertNotEqual(de, line, line)
+                self.assertNotRegex(de.lower(), r"\b(weiter|stopp|stop|pause|nochmal|ja)\b", line)
 
 if __name__ == "__main__":
     unittest.main()

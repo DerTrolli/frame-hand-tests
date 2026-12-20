@@ -322,26 +322,44 @@ LOOK_SHOTS = [(f"none_look_{k}", f"No hands ({k}/3)", 56, {}, None, LOOK_INTRO i
 # no checks that could fail (the light may change on purpose). light_switch = when the helper is asked to switch: the
 # real switch follows a second or two later (the frames' brightness shows it). motion: free | fast (known_pose = all
 # other takes) for the benchmark split.
-FREE_PLAY_CUES = ((15.0, "Good. Now try both hands together."), (30.0, "Now one hand at a time."),
-                  (45.0, "Anything you like. Some slow, some quick."), (55.0, "Almost done."))
-FREE_FAST_CUES = ((15.0, "A bit faster, if it feels okay."), (30.0, "Both hands, in all directions in front of you."))
-LIGHTS_OFF_CUE = "To the helper at the light switch: please switch the light off now."
-LIGHTS_ON_CUE = "To the helper at the light switch: please switch the light on again."
-FREE_LIGHT_CUES = ((5.0, "Keep moving your hands."), (20.0, LIGHTS_OFF_CUE), (26.0, "Keep moving your hands."),
+FREE_SCRIPT = 2      # free play prompt list (manifest poses[].free_script; sessions before Dec 20 15:00 = 1)
+# Dec 20 (Trolli, first test-set run): one hint every 15 s left him not knowing what to do. Now a short, concrete
+# prompt about every 7 s (still no ghost hands, no dots: the hands move their own way), and "faster" now and then.
+FREE_PLAY_CUES = ((5.0, "Wave to someone in front of you."),
+                  (12.0, "Keep waving, and turn slowly to one side, then back."),
+                  (20.0, "Both hands above your head. Wave."),
+                  (27.0, "Hands in front of your hips. Tap your fingers, like typing."),
+                  (34.0, "Now faster."),
+                  (40.0, "Count on your fingers, one to five."),
+                  (47.0, "Point at things around you."),
+                  (53.0, "Rub your hands together. Almost done."))
+FREE_FAST_CUES = ((5.0, "Wave quickly, left and right."),
+                  (12.0, "Swipe to the side, like turning pages."),
+                  (19.0, "Shake your hands loose."),
+                  (26.0, "Push forward, one hand, then the other."),
+                  (33.0, "A bit faster, if it feels okay."),
+                  (40.0, "Almost done."))
+# Dec 20: alone in the room, Trolli switched the light on his own during free play: nobody had said that the voice
+# asks for it. The first free play take now says so, the light take says who switches, and the cue fits both.
+LIGHTS_OFF_CUE = "Now please switch the light off."
+LIGHTS_ON_CUE = "Now please switch the light on again."
+FREE_LIGHT_CUES = ((5.0, "Keep moving. Wave, point, or count."), (12.0, "Count on your fingers, one to five."),
+                   (20.0, LIGHTS_OFF_CUE),
+                   (26.0, "Keep going. Hands in front of you."), (33.0, "Turn your hands over and back."),
                    (40.0, LIGHTS_ON_CUE),
-                   (50.0, "Keep moving."))
+                   (46.0, "Both hands above your head. Wave."), (53.0, "Almost done."))
 # Plain words for people new to VR (fresh-reader review, Dec 18): what to do, how long, nothing scary.
 FREE_SHOTS = [
     ("free_play", "Free play", 60, {}, None,
-     "Move freely. For one minute, move your hands any way you like. For example wave, point, or count on your "
-     "fingers. I'll tell you when it is almost over.",
+     "Free play. For one minute, I'll suggest what to do. Move your hands your own way. "
+     "Leave the room light as it is. I'll ask when to switch it.",
      FREE_PLAY_CUES, {"motion": "free_play", "free": True, "test_motion": "free"}),
     ("free_fast", "Faster moves", 45, {}, None,
-     "Faster moves. Move your hands a little faster, only as fast as feels comfortable. For example wave or swipe.",
+     "Faster moves. Follow my suggestions, only as fast as feels comfortable.",
      FREE_FAST_CUES, {"motion": "free_fast", "free": True, "test_motion": "fast"}),
     ("free_lights", "Light off and on", 60, {}, None,
-     "Now a test with the room light. Your helper switches it off, and later on again. "
-     "Just keep moving your hands. It can get dark for a moment. That is normal.",
+     "Now a test with the room light. I'll say when to switch it off, and later on again. "
+     "A helper switches it. If you are alone, switch it yourself. It can get dark for a moment.",
      FREE_LIGHT_CUES, {"motion": "free_lights", "free": True, "test_motion": "free",
                        "light_switch": [{"t_s": 20.0, "state": "dark"}, {"t_s": 40.0, "state": "bright"}]}),
 ]
@@ -1222,6 +1240,8 @@ class Session:
         out = dict(posture=self.manifest.get("position") or "", motion=ex.get("test_motion", "known_pose"))
         if ex.get("light_switch"):
             out["light_switch"] = [dict(x) for x in ex["light_switch"]]
+        if ex.get("free"):      # Dec 20: free play prompts every ~7 s (script 2); before that one hint per 15 s (1)
+            out["free_script"] = FREE_SCRIPT
         return out
 
     def _say_cues(self):
