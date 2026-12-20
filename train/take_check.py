@@ -39,6 +39,8 @@ def sheets(a):
         roles = {str(k): v.get("role", "") for k, v in man.get("cameras", {}).items()}
         for p in man.get("poses", []):
             take = p["id"]
+            if a.takes and not any(t in take for t in a.takes):
+                continue
             tdir = os.path.join(a.shots, s, take)
             if not os.path.isfile(os.path.join(tdir, "frames.csv")):
                 continue
@@ -55,28 +57,28 @@ def sheets(a):
                         _, _, w, h, off = idx[node][k]
                         im = clip.frame(w, h, off)
                         if im is not None:
-                            t = cv2.cvtColor(cv2.resize(im, (264, int(264 * h / w))), cv2.COLOR_GRAY2BGR)
+                            t = cv2.cvtColor(cv2.resize(im, (a.size, int(a.size * h / w))), cv2.COLOR_GRAY2BGR)
                             cv2.putText(t, f"{k * 100 // max(1, n - 1)}%", (4, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1)
                             tiles.append(t)
                 finally:
                     clip.close()
                 if tiles:
-                    per = 8
+                    per = a.per
                     for r in range(0, len(tiles), per):
                         line = tiles[r:r + per]
                         line += [np.zeros_like(tiles[0])] * (per - len(line))
                         rows.append(np.hstack(line))
-                    cap = np.zeros((22, 264 * per, 3), np.uint8)
+                    cap = np.zeros((22, a.size * per, 3), np.uint8)
                     cv2.putText(cap, roles[node], (4, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
                     rows.insert(len(rows) - (len(tiles) + per - 1) // per, cap)
             if not rows:
                 continue
-            head = np.zeros((70, 264 * 8, 3), np.uint8)
+            head = np.zeros((70, a.size * a.per, 3), np.uint8)
             cv2.putText(head, f"{s[-34:]}  {take}", (4, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
             instr = p.get("instruction", "")
             for j in range(0, min(len(instr), 240), 120):
                 cv2.putText(head, instr[j:j + 120], (4, 44 + 18 * (j // 120)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
-            fn = f"{s}__{take.replace('/', '_')}.jpg"
+            fn = f"{s}__{take.replace('/', '_')}{a.suffix}.jpg"
             cv2.imwrite(os.path.join(a.out, fn), np.vstack([head] + rows), [cv2.IMWRITE_JPEG_QUALITY, 82])
             listing.append(dict(session=s, take=take, file=fn, instruction=instr, hands=p.get("extra", {}).get("hands", {}) or p.get("hand")))
     with open(os.path.join(a.out, "takes.json"), "w") as f:
@@ -116,6 +118,10 @@ def main(argv=None):
     s.add_argument("--sessions", nargs="+", required=True)
     s.add_argument("--out", required=True)
     s.add_argument("--tiles", type=int, default=16)
+    s.add_argument("--size", type=int, default=264, help="tile width in pixels (264 = overview; 700 with --per 3 for a close look at a few frames)")
+    s.add_argument("--per", type=int, default=8, help="tiles per row")
+    s.add_argument("--takes", nargs="*", help="only takes whose id contains one of these")
+    s.add_argument("--suffix", default="", help="added to the picture names, so a close-up does not overwrite the overview")
     s.set_defaults(fn=sheets)
     p = sub.add_parser("apply")
     p.add_argument("verdicts")
