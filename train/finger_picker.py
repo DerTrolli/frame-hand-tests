@@ -57,11 +57,14 @@ def build(a):
             d = float(np.mean(np.linalg.norm(pa[i] - pb[i], axis=1)) / fp.CROP)
             pool.setdefault((os.path.basename(rd.rstrip("/")), tier(d)), []).append((i, d))
     # equal share per stratum, high-disagreement strata get double weight (that is where the teacher decision lies)
-    w = {k: (2 if k[1] == "high" else 1) for k in pool}
-    tot = sum(w.values())
+    W = dict(zip(("low", "mid", "high"), (float(x) for x in a.weights.split(","))))
+    w = {k: W[k[1]] for k in pool}
+    tot = sum(w.values()) or 1
     picks = []
     for k, v in pool.items():
-        n = min(len(v), max(1, round(a.n * w[k] / tot)))
+        n = min(len(v), round(a.n * w[k] / tot))
+        if n <= 0:
+            continue
         picks += [(k, x) for x in rng.sample(v, n)]
     rng.shuffle(picks)
     os.makedirs(os.path.join(a.out, "img"), exist_ok=True)
@@ -138,6 +141,7 @@ def main(argv=None):
     b.add_argument("--n", type=int, default=150)
     b.add_argument("--a", default="wilor")
     b.add_argument("--b", default="rtmpose")
+    b.add_argument("--weights", default="1,1,2", help="share of low,mid,high disagreement items (default 1,1,2; use 0,1,1 to rate only the contested ones)")
     b.add_argument("--seed", type=int, default=1)
     b.add_argument("--no-rot", action="store_true", help="do not turn the pictures 180 degrees")
     s = sub.add_parser("score")
