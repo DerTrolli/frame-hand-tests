@@ -212,6 +212,10 @@ class Receiver(threading.Thread):
         self.peak = {}           # node -> recent brightest sampled level
         self.last_kept = {}      # node -> timestamp of the last kept frame
         self.recent = {}         # node -> buffer indexes of the last 3 frames (live view between clips)
+        # Live hardware encode (livehw.py, record_shots --live-hw): frames go to the encoder instead of cam<node>.raw.
+        self.live_cfg = None     # dict(bitrate="16M") or None = raw
+        self.live_disabled = False   # set after two failed live takes: the rest of the run records raw
+        self.live_failures = 0
 
     def set_filter(self, nodes=None, lit_every_ns=0):
         with self.lock:
@@ -322,6 +326,35 @@ class Receiver(threading.Thread):
                 k = f"{node}:{why}"
                 d[k] = d.get(k, 0) + 1
                 return
+        live = rec.get("live")
+        tee = bool(rec.get("tee"))                         # headset test only (FHT_LIVE_TEE_RAW): ALSO write the raw file, to compare frame by frame
+        if live is not None and tee:
+            try:
+                with self.lock:
+                    if self.rec is rec:
+                        live.submit(node, w, h, st, o, mm)
+            except Exception:
+                pass                                         # never lets the receiver thread die
+            live = None                                      # the raw path below writes the rows and counts
+        if live is not None:
+            try:
+                with self.lock:           # submit and row together: stop_recording must never see a frame without its row
+                    rec_now = self.rec
+                    if rec_now is None or rec_now.get("live") is not live:
+                        return
+                    if not live.submit(node, w, h, st, o, mm):    # not accepted (encoder behind or failed): no row, counted in finish
+                        return
+                    off = rec_now["off"].get(node, 0)
+                    rec_now["off"][node] = off + w * h              # virtual offset: same layout rule as a raw file (readers check it)
+                    rec_now["rows"].append((node, seq, ts, w, h, off))
+                    c = rec_now["counts"]
+                    c[node] = c.get(node, 0) + 1
+                    tr = rec_now["ts"]
+                    tr[0] = ts if tr[0] is None else min(tr[0], ts)
+                    tr[1] = ts if tr[1] is None else max(tr[1], ts)
+            except Exception as e:               # a bug in the live path must not kill the camera thread: the take fails at its end
+                live.errors.append(f"receiver: {type(e).__name__}: {e}")
+            return
         if st == w:
             img = mm[o:o + w * h]
         else:
@@ -405,13 +438,40 @@ class Receiver(threading.Thread):
 
     def start_recording(self, d):
         os.makedirs(d, exist_ok=True)
+        live, tee, note = None, False, None
+        if self.live_cfg and not self.live_disabled:
+            try:
+                import livehw
+                cams = {n: (v["width"], v["height"]) for n, v in self.nodes.items()
+                        if self.keep_nodes is None or n in self.keep_nodes}
+                live = livehw.LiveTake(d, bitrate=self.live_cfg.get("bitrate", "16M"), cameras=cams)
+            except Exception as e:                     # cannot even set up: this take records raw, the failure counts
+                note = f"live encode could not start ({e}); this take is recorded raw"
+                print("WARNING: " + note, flush=True)
+                self.live_failures += 1
+                if self.live_failures >= 2:
+                    self.live_disabled = True
+                live = None
+            if live is not None and os.environ.get("FHT_LIVE_TEE_RAW"):
+                tee = True
+                print("WARNING: FHT_LIVE_TEE_RAW is set: raw AND live are written (test mode, uses a lot of disk)", flush=True)
         with self.lock:
             self.rec = dict(dir=d, files={}, off={}, rows=[], counts={}, ts=[None, None], dropped={},
-                            wake=threading.Event())
+                            wake=threading.Event(), live=live, tee=tee, note=note)
             rec = self.rec
             self.last_kept = {}
-        rec["flusher"] = threading.Thread(target=self._flusher, args=(rec,), daemon=True)
-        rec["flusher"].start()
+        if live is None or tee:                        # live takes write nothing while they run: nothing to flush
+            rec["flusher"] = threading.Thread(target=self._flusher, args=(rec,), daemon=True)
+            rec["flusher"].start()
+
+    def live_dead(self):
+        """Reason (str) once the running live take has a dead encoder, else None. Callers may stop the take early."""
+        r = self.rec
+        lt = r.get("live") if r else None
+        try:
+            return lt.dead() if lt is not None else None
+        except Exception as e:
+            return f"live check failed ({e})"
 
     def stop_recording(self):
         with self.lock:
@@ -428,8 +488,30 @@ class Receiver(threading.Thread):
             wr = csv.writer(f)
             wr.writerow(["node", "seq", "timestamp_ns", "width", "height", "file_offset"])
             wr.writerows(r["rows"])
-        return dict(counts={str(k): v for k, v in sorted(r["counts"].items())},
-                    start_ts_ns=r["ts"][0], end_ts_ns=r["ts"][1], dropped=dict(sorted(r.get("dropped", {}).items())))
+        out = dict(counts={str(k): v for k, v in sorted(r["counts"].items())},
+                   start_ts_ns=r["ts"][0], end_ts_ns=r["ts"][1], dropped=dict(sorted(r.get("dropped", {}).items())))
+        if r.get("note"):
+            out["live_note"] = r["note"]
+        if r.get("tee"):
+            out["tee"] = True
+        if r.get("live") is not None:
+            try:
+                res = r["live"].finish(r["counts"])
+            except Exception as e:
+                res = dict(ok=False, reason=f"finish failed ({type(e).__name__}: {e})", codec="", bytes=0, dropped={},
+                           startup_dropped={}, samples={})
+            out["live"] = dict(ok=res["ok"], reason=res["reason"], codec=res["codec"], bytes=res["bytes"],
+                               dropped=res["dropped"], startup_dropped=res.get("startup_dropped", {}))
+            out["samples"] = res["samples"]
+            if res["ok"]:
+                self.live_failures = 0                    # consecutive failures only
+            else:
+                self.live_failures += 1
+                if self.live_failures >= 2:
+                    self.live_disabled = True        # two bad takes in a row: the rest of the run records raw
+                    out["live_switched_off"] = "live encode switched off after 2 failed takes in a row: recording raw from now on"
+                    print("WARNING: " + out["live_switched_off"], flush=True)
+        return out
 
     def close(self):
         self.stop_flag = True

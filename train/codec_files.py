@@ -63,7 +63,8 @@ def decode_ffmpeg(path, w, h):
     f = _tmp(".raw")
     f.close()
     try:
-        cmd = ct.FFMPEG + ["-hide_banner", "-v", "error", "-y", "-i", ct.frames_pattern(path), "-f", "rawvideo",
+        vf = ["-vf", f"crop={w}:{h}:0:0,setparams=range=pc,format=gray"] if ".h264_live" in os.path.basename(path) else []
+        cmd = ct.FFMPEG + ["-hide_banner", "-v", "error", "-y", "-i", ct.frames_pattern(path)] + vf + ["-f", "rawvideo",
                            "-pix_fmt", "gray", f.name]
         try:
             subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=LIMIT)
