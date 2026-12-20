@@ -409,6 +409,9 @@ def _last(table, low):
     return max(hit)[1] if hit else None
 
 
+LET_GO = re.compile(r"^(and )?let go\b")
+
+
 def words_to_hands(said, hands=None):
     """{"left": (shape, facing), "right": (...)} from the words said so far: the take's text, then each spoken step.
     The last named shape and the last named facing win; a sentence "Right hand." / "Left hand." scopes the rest of that
@@ -432,6 +435,15 @@ def words_to_hands(said, hands=None):
             if m:
                 here = SIDES if m.group(1) == "both" else (m.group(1),)
             sh, fc = _last(SHAPE_WORDS, low), _last(FACING_WORDS, low)
+            if sh == "open" and LET_GO.match(low):
+                # "Pinch thumb and index finger. Let go." in one step: the ghost shows the pinch (the thing to do), and
+                # the next step starts open, like a tap (Trolli, Dec 20: group 14 never showed the pinch)
+                for s in here:
+                    if s in shaped and shape[s] == "pinch":
+                        tapping[s] = True
+                here = tuple(s for s in here if not (s in shaped and shape[s] == "pinch"))
+                if not here:
+                    continue
             for s in here:
                 if sh:
                     shaped.add(s)
@@ -732,37 +744,84 @@ def cross_targets(targets):
 
 
 def cross_push(targets, posture, top):
-    """{side: metres along the line of sight}: the top hand out by half the depth gap as far as its arm reaches, the
-    other in by the rest. Bent arms: CROSS_DEPTH_M, the top hand kept within EASY_REACH_M. Stretched arms (dots
-    smaller than 1, "stretch your arms"): CROSS_STRETCH_DEPTH_M and the full reach (Trolli, Dec 20: crossed with the
-    arms stretched out the ghost hands sat too close to the face)."""
-    gap, reach = (CROSS_STRETCH_DEPTH_M, REACH_M) if stretched(targets) else (CROSS_DEPTH_M, EASY_REACH_M)
+    """{side: metres along the line of sight}.
+    Bent arms (crossed at the forearms, about at eye height): the top (higher) hand is CROSS_DEPTH_M further out than
+    the other (Trolli, Dec 19), the top hand kept within EASY_REACH_M.
+    Stretched arms (dots smaller than 1): the wrists cross below the eyes and the higher hand lies ON the lower one, so
+    from the eyes the higher hand is in FRONT: CROSS_STRETCH_DEPTH_M nearer than the other, which stays as far out as
+    its arm reaches (Trolli, Dec 20: with the right hand higher, the ghost's right hand was behind the left one)."""
     places = palm_places(targets, posture)
-    palm = places[top][1]
-    out = norm(_reach(add(palm, mul(unit(palm), gap / 2)), top, reach)) - norm(palm)   # may be < 0
     other = "left" if top == "right" else "right"
-    # the other hand: `gap` nearer than where the top hand ends up (both may start at different depths: a reach cap
-    # pulls a far-across hand in more)
-    return {top: out, other: (norm(palm) + out - gap) - norm(places[other][1])}
+    if stretched(targets):
+        p = places[other][1]
+        out = norm(_reach(add(p, mul(unit(p), CROSS_STRETCH_DEPTH_M / 2)), other, REACH_M)) - norm(p)
+        return {other: out, top: (norm(p) + out - CROSS_STRETCH_DEPTH_M) - norm(places[top][1])}
+    palm = places[top][1]
+    out = norm(_reach(add(palm, mul(unit(palm), CROSS_DEPTH_M / 2)), top, EASY_REACH_M)) - norm(palm)   # may be < 0
+    # the other hand: CROSS_DEPTH_M nearer than where the top hand ends up (both may start at different depths: a
+    # reach cap pulls a far-across hand in more)
+    return {top: out, other: (norm(palm) + out - CROSS_DEPTH_M) - norm(places[other][1])}
+
+
+def _goal_one(state, side, posture, said, shift=(0.0, 0.0, 0.0)):
+    targets = state["targets"]
+    shape, facing = words_to_hands(said, state.get("hands"))[side]
+    frame, palm = palm_places(targets, posture)[side]
+    y = float(targets[side][1])
+    if frame == "b" and posture != "standing" and MAP["lap_y"] <= y < MAP["hang_y"]:
+        palm = add(palm, (0.0, 0.0, -slide_room(palm, side, lap_depth(said))))   # the dots can't show it
+    top = crossed(targets)
+    if top:
+        tc = cross_targets(targets)
+        if tc is not targets:
+            frame, palm = palm_places(tc, posture)[side]
+        palm = add(palm, mul(unit(palm), cross_push(tc, posture, top)[side]))
+    palm = _reach(add(palm, shift), side, max(REACH_M, dist(palm, SHOULDER if side == "right" else mirror_pos(SHOULDER))))
+    return goal_at(side, shape, facing, targets[side], posture, (frame, palm))
+
+
+# Two ghost hands never pass through each other (Trolli, Dec 20: with the backs facing him the thumbs clipped into
+# each other; standing, hands brought "in" to the middle touched at the thumb tips; in front of the hips they lay on
+# top of each other). Joints closer than this are moved apart: sideways when uncrossed, in depth when crossed.
+HAND_CLEAR_M = 0.035
+CLEAR_STEP_M = 0.01
+
+
+def hands_gap(goals):
+    """The smallest distance between a joint of the left ghost and a joint of the right one (m)."""
+    a, b = world_joints(goals["left"], "left"), world_joints(goals["right"], "right")
+    return min(dist(p, q) for p in a for q in b)
+
+
+def goal_pair(state, posture="sitting", said=None, separate=True):
+    """{side: Goal} for every hand with a dot target, moved apart until they don't touch (HAND_CLEAR_M)."""
+    targets = state.get("targets") or {}
+    said = said if said is not None else state.get("said") or said_of(state)
+    out = {s: _goal_one(state, s, posture, said) for s in SIDES if s in targets}
+    if not separate or len(out) < 2 or out["left"].frame != out["right"].frame:
+        return out
+    top = crossed(targets)
+    shift = {s: (0.0, 0.0, 0.0) for s in SIDES}
+    for _ in range(12):
+        if hands_gap(out) >= HAND_CLEAR_M:
+            break
+        if top:     # crossed: the nearer hand nearer, the farther one farther
+            pl, pr = palm_of(out["left"], "left"), palm_of(out["right"], "right")
+            near = "left" if norm(pl) < norm(pr) else "right"
+            for s, p in (("left", pl), ("right", pr)):
+                shift[s] = add(shift[s], mul(unit(p), -CLEAR_STEP_M / 2 if s == near else CLEAR_STEP_M / 2))
+        else:       # side by side: each hand out to its own side
+            shift["left"] = add(shift["left"], (-CLEAR_STEP_M / 2, 0.0, 0.0))
+            shift["right"] = add(shift["right"], (CLEAR_STEP_M / 2, 0.0, 0.0))
+        out = {s: _goal_one(state, s, posture, said, shift[s]) for s in SIDES}
+    return out
 
 
 def goal_for(state, side, posture="sitting", said=None):
     """The goal of one hand for the effective card state (what the dots are drawn from), or None = hidden."""
     targets = state.get("targets") or {}
     if side in targets:
-        said = said if said is not None else state.get("said") or said_of(state)
-        shape, facing = words_to_hands(said, state.get("hands"))[side]
-        frame, palm = palm_places(targets, posture)[side]
-        y = float(targets[side][1])
-        if frame == "b" and posture != "standing" and MAP["lap_y"] <= y < MAP["hang_y"]:
-            palm = add(palm, (0.0, 0.0, -slide_room(palm, side, lap_depth(said))))   # the dots can't show it
-        top = crossed(targets)
-        if top:
-            tc = cross_targets(targets)
-            if tc is not targets:
-                frame, palm = palm_places(tc, posture)[side]
-            palm = add(palm, mul(unit(palm), cross_push(tc, posture, top)[side]))
-        return goal_at(side, shape, facing, targets[side], posture, (frame, palm))
+        return goal_pair(state, posture, said).get(side)
     if (not targets and state.get("hands") and state.get("shot") in HOLD_SHOTS and state.get("phase") in HOLD_PHASES
             and not state.get("alert")):
         return hold_goals(state["shot"], posture).get(side)
@@ -789,10 +848,18 @@ def _via_at(palm, rot, g, side):
 CROSS_SWEEP_M = (0.10, 0.07)   # crossing or uncrossing: the top hand bows this far out, the other this far in
 
 
-def move_via(prev, g, side, top_before, top_now):
+def far_side(goals):
+    """Of two crossed hands, the one further from the eyes (None unless both are there)."""
+    if not goals or not goals.get("left") or not goals.get("right"):
+        return None
+    return "left" if norm(palm_of(goals["left"], "left")) > norm(palm_of(goals["right"], "right")) else "right"
+
+
+def move_via(prev, g, side, top_before, top_now, far=None):
     """The via pose for a glide from `prev` to `g`, or None for a straight one.
-    - The hands cross or uncross: the top hand sweeps out and across in one arc, the other in and across, so they pass
-      each other instead of through each other (Trolli, Dec 19).
+    - The hands cross or uncross: the hand that is further out when crossed (`far`; bent arms: the top hand, stretched
+      arms: the lower one) sweeps out and across in one arc, the other in and across, so they pass each other instead
+      of through each other (Trolli, Dec 19 and 20).
     - Otherwise, when the straight glide would turn the wrist past what it can do halfway: through a reachable pose."""
     import anatomy
     p1, p2 = palm_of(prev, side), palm_of(g, side)
@@ -800,7 +867,7 @@ def move_via(prev, g, side, top_before, top_now):
     rot = anatomy.slerp(prev.rot, g.rot, 0.5)
     if (top_before or top_now) and top_before != top_now:
         out, inn = CROSS_SWEEP_M
-        top = top_now or top_before
+        top = far or top_now or top_before
         sh = SHOULDER if side not in ("left", 0) else mirror_pos(SHOULDER)
         lim = min(REACH_M, max(EASY_REACH_M, dist(p1, sh), dist(p2, sh)))     # never in closer than the ends are
         return _via_at(_reach(add(mid, mul(unit(mid), out if side == top else -inn)), side, lim), rot, g, side)
@@ -1020,8 +1087,10 @@ class Ghost:
             self.top = None
             return
         top = crossed(st.get("targets"))
+        now = {s: goal_for(st, s, self.posture(), said) for s in SIDES}
+        far = far_side(now if top else self.goals if self.top else None)
         for side in SIDES:
-            g = goal_for(st, side, self.posture(), said)
+            g = now[side]
             key = g.key() if g else None
             if key == self.last.get(side):
                 continue
@@ -1032,7 +1101,7 @@ class Ghost:
             if g is None:
                 self.send("ghost %s hide" % ("L" if side == "left" else "R"))
             else:
-                via = move_via(prev, g, side, self.top, top) if had and prev is not None else None
+                via = move_via(prev, g, side, self.top, top, far) if had and prev is not None else None
                 self.send(g.line(side, GLIDE_S if had else 0, via))
                 self.lines += 1
         self.top = top

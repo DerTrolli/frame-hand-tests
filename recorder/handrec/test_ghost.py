@@ -304,8 +304,13 @@ class EveryStep(unittest.TestCase):
         for g, posture, tid in STAGED:
             for sh in parts_of(tid):
                 for text, tg, st in steps(sh):
+                    raw = gh.goal_pair(st, posture, separate=False)
+                    moved = raw != gh.goal_pair(st, posture)
+                    if moved:       # two hands that would touch are moved apart (Dec 20): they no longer do
+                        self.assertGreaterEqual(gh.hands_gap(gh.goal_pair(st, posture)), gh.HAND_CLEAR_M - 1e-6, (tid, text))
+                        self.assertLess(gh.hands_gap(raw), gh.HAND_CLEAR_M, (tid, text))
                     for side, t in tg.items():
-                        goal = gh.goal_for(st, side, posture)
+                        goal = raw[side]
                         palm = gh.world_joints(goal, side)[0]
                         msg = (tid, posture, text, side, t)
                         # the palm is where MAP puts it (the left hand mirrored)
@@ -389,7 +394,10 @@ class Words(unittest.TestCase):
         self.assertEqual(self.W(["", "Thumbs up."])["right"], ("thumb_up", "side"))
         self.assertEqual(self.W(["", "Show both middle fingers."])["left"][0], "middle")
         self.assertEqual(self.W(["", "Make a fist.", "Open your hands. Palms facing you."])["left"], ("open", "palm"))
-        self.assertEqual(self.W(["", "Pinch thumb and index finger. Let go."])["left"][0], "open")
+        # "Pinch ... Let go." in one step: the ghost shows the pinch, the next step is open again (Dec 20, group 14)
+        self.assertEqual(self.W(["", "Pinch thumb and index finger. Let go."])["left"][0], "pinch")
+        self.assertEqual(self.W(["", "Pinch thumb and index finger. Let go.", "Hold still."])["left"][0], "open")
+        self.assertEqual(self.W(["", "Make fists.", "Let go."])["left"][0], "open")
 
     def test_a_named_hand_changes_only_that_hand(self):
         base = ["Finger taps. Palms down. Left hand first, then right.", "Left hand on your left thigh. Hold still."]
@@ -1234,10 +1242,13 @@ def staged_moves():
             for text, tg, st in steps(sh):
                 said = handrec.App.said(st)
                 now = gh.crossed(tg)
+                goals = {s: gh.goal_for(st, s, posture, said) for s in gh.SIDES}
+                far = gh.far_side(goals if now else prev if top else None)
                 for side in gh.SIDES:
-                    goal = gh.goal_for(st, side, posture, said)
+                    goal = goals[side]
                     if goal and prev.get(side) and prev[side].key() != goal.key():
-                        yield tid, posture, text, side, prev[side], goal, gh.move_via(prev[side], goal, side, top, now)
+                        yield (tid, posture, text, side, prev[side], goal,
+                               gh.move_via(prev[side], goal, side, top, now, far))
                     prev[side] = goal
                 top = now
 
@@ -1305,6 +1316,62 @@ class Anatomy(unittest.TestCase):
                             self.assertLess(out * f[0] / h, math.sin(math.radians(22)), (side, facing, t, f))
 
 
+class TwoHands(unittest.TestCase):
+    """Trolli (Dec 20): crossed with the backs facing him the ghost thumbs clipped; hands brought "in" touched at the
+    thumbs; in front of the hips they lay on top of each other. No two ghost hands touch at any staged step."""
+
+    def test_no_staged_step_has_touching_hands(self):
+        n = 0
+        for g, posture, tid in STAGED:
+            for sh in parts_of(tid):
+                for text, tg, st in steps(sh):
+                    goals = gh.goal_pair(st, posture, handrec.App.said(st))
+                    if len(goals) == 2 and goals["left"].frame == goals["right"].frame:
+                        self.assertGreaterEqual(gh.hands_gap(goals), gh.HAND_CLEAR_M - 1e-6, (tid, posture, text))
+                        n += 1
+        self.assertGreater(n, 150)
+
+    def test_crossings_pass_each_other(self):
+        """Crossing and uncrossing glides keep the hands apart (the far hand bows out, the near one in)."""
+        n = 0
+        for g, posture, tid in STAGED:
+            prev, ptop = None, None
+            for sh in parts_of(tid):
+                for text, tg, st in steps(sh):
+                    goals = gh.goal_pair(st, posture, handrec.App.said(st))
+                    top = gh.crossed(tg)
+                    if prev and len(goals) == 2 and len(prev) == 2 and bool(top) != bool(ptop):
+                        far = gh.far_side(goals if top else prev)
+                        via = {s: gh.move_via(prev[s], goals[s], s, ptop, top, far) for s in gh.SIDES}
+                        for i in range(1, 16):
+                            mid = {s: anatomy.path_goal(prev[s], goals[s], via[s], i / 16) for s in gh.SIDES}
+                            self.assertGreater(gh.hands_gap(mid), 0.03, (tid, posture, text, i))
+                        n += 1
+                    prev, ptop = (goals if len(goals) == 2 else None), top
+        self.assertGreater(n, 10)
+
+    def test_stretched_crossing_has_the_higher_hand_in_front(self):
+        sh = next(s for s in rs.SHOTS if s["id"] == "both_cross_right_first_2")
+        k = next(i for i, tg in enumerate(sh["targets"]) if gh.crossed(tg))
+        says = [x[1] for x in sh["script"] if x[0] == "say"]
+        st = dict(shot=sh["id"], phase="recording", hands=sh["hands"], instruction=sh["text"], cues=says, cue=k,
+                  targets=sh["targets"][k], staged=True)
+        top = gh.crossed(st["targets"])
+        self.assertEqual(top, "right")
+        for posture in ("sitting", "standing"):
+            g = gh.goal_pair(st, posture)
+            self.assertLess(gh.norm(gh.palm_of(g["right"], "right")), gh.norm(gh.palm_of(g["left"], "left")) - 0.04)
+
+    def test_group_14_shows_the_pinch(self):
+        sh = next(s for s in rs.SHOTS if s["id"] == "both_sweep_use_1")
+        for text, tg, st in steps(sh):
+            if "Pinch" in text:
+                for side in tg:
+                    self.assertEqual(gh.goal_for(st, side, "sitting").shape, "pinch", text)
+                return
+        self.fail("no pinch step")
+
+
 class ArmScale(unittest.TestCase):
     """Trolli (Dec 20): crossed with the arms stretched, his hands stayed further out than the ghost's. The generic arm
     is a short one; a person's height scales it (ghost.set_arm_scale)."""
@@ -1358,8 +1425,9 @@ class ArmScale(unittest.TestCase):
             other = "left" if top == "right" else "right"
             p = {s: gh.norm(gh.palm_of(gh.goal_for(st, s, posture), s)) for s in gh.SIDES}
             q = gh.norm(gh.palm_of(gh.goal_for(before, top, posture), top))
-            self.assertGreater(p[top], q - 0.07, posture)                    # crossing keeps the arms out
-            self.assertAlmostEqual(p[top] - p[other], gh.CROSS_STRETCH_DEPTH_M, delta=0.02)
+            self.assertGreater(p[other], q - 0.07, posture)                  # crossing keeps the arms out
+            # stretched, the higher hand lies on the lower one: from the eyes it is in front (Trolli, Dec 20)
+            self.assertAlmostEqual(p[other] - p[top], gh.CROSS_STRETCH_DEPTH_M, delta=0.02)
 
 
 class FastMoves(unittest.TestCase):
