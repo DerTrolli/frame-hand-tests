@@ -123,6 +123,10 @@ no tracker patch). Backups are therefore not needed; remove the folder to undo.
 - U4 failure paths (3 min, no cameras): `FFMPEG=/nonexistent python3 live_selftest.py --seconds 5` must fail with a clean reason; `FHT_LIVE_QUEUE=1 ... --seconds 10` must fail with "too slow" or pass with startup drops only; after each, `pgrep -a ffmpeg` empty and no `.part/.err` in the take folder.
 - U5 interrupt (2 min): start a take, `kill -TERM` the recorder 5 s in: no ffmpeg left (`pgrep`), the encoder node free, no half file named `compressed.json`.
 
+**Unworn results, Dec 20 evening (head 229d971, on the Frame, relayed by the coordinator; full log in the main RC thread):** U0-U5 all passed.
+U1: decoded range 0-255, unclipped (the hardware encoder does not squeeze the range). U2: three runs of 2 min at 45 fps on 4 cameras, 0 drops, under half a core of CPU.
+U3-U5 (kill, stall, failure paths, interrupt): clean failures, no leftover process or file. Test folder removed afterwards. Next: W1-W3, which need Trolli's go.
+
 **W, worn, short and announced (Trolli in the headset; about 25 min; each step 30-60 s, and I stop at the first tracking or compositor fault):**
 - W1 tee (about 20 s of recording): `record_shots.py run --light C --group 1 --auto --live-hw --keep-all ...` with `FHT_LIVE_TEE_RAW=1`, so the same frames go to raw and to live. Pass: take ok, frame counts equal,
   decoded live frames vs raw frame by frame (PSNR above 33, no shifted frames, check_stream.py), `agree` label agreement vs raw on the PC (target within 1 point of the offline 16M result, 98 %). 1.3 GB of raw: delete afterwards.
