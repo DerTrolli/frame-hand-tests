@@ -183,6 +183,22 @@ def all_takes(boxes, session):
     return sorted(n[:-6] for n in os.listdir(d) if n.endswith(".jsonl") and not n.startswith("rejected_"))  # rejected takes live in <S>/rejected/
 
 
+TRANSIENT = {4, 5, 11, 104, 107, 110, 112, 113, 116}   # EINTR EIO EAGAIN ECONNRESET ENOTCONN ETIMEDOUT EHOSTDOWN EHOSTUNREACH ESTALE (NAS hiccups)
+
+
+def retry_io(fn, tries=6, base=2.0, cap=120.0, sleep=None):
+    """fn() with backoff on OSError (NAS 'Host is down'): waits base, 2*base ... up to cap seconds, raises the last error."""
+    import time
+    sleep = sleep or time.sleep
+    for i in range(tries):
+        try:
+            return fn()
+        except OSError as e:
+            if i == tries - 1 or e.errno not in TRANSIENT:  # a missing file is not a hiccup
+                raise
+            sleep(min(cap, base * 2 ** i))
+
+
 def take_dir(root, session, take):
     """<root>/<session>/<take>, or <root>/<day>/<session>/<take> (NAS layout recordings/<day>/<session>/<take>)."""
     import glob
@@ -203,21 +219,33 @@ def collect(root, boxes, session, takes, frames, cam="slam", geom=False, keep=No
     items = []
     for take in takes:
         tdir = take_dir(root, session, take)
-        rows = al.read_index(tdir)
+        rows = retry_io(lambda: al.read_index(tdir))
         recs = {}
-        with open(os.path.join(boxes, session, take.replace("/", "_") + ".jsonl")) as f:
-            for line in f:
-                r = json.loads(line)
-                recs.setdefault(r["node"], []).append(r)
+        bp = os.path.join(boxes, session, take.replace("/", "_") + ".jsonl")
+        for line in retry_io(lambda: open(bp).read().splitlines()):
+            r = json.loads(line)
+            recs.setdefault(r["node"], []).append(r)
         t0 = min((r["timestamp_ns"] for rl in recs.values() for r in rl), default=0)  # all cameras share the take's first time stamp
         for node, rl in recs.items():
-            clip = al.Clip(tdir, node)
+            clip = retry_io(lambda: al.Clip(tdir, node))
+            holder = [clip]
+
+            def read(seq, holder=holder, tdir=tdir, node=node):
+                try:
+                    return holder[0].frame(seq[2], seq[3], seq[4])
+                except OSError:  # stale file handle after a NAS drop: reopen, the caller retries
+                    try:
+                        holder[0].close()
+                    except OSError:
+                        pass
+                    holder[0] = al.Clip(tdir, node)
+                    raise
             hands = [r for r in rl if any(d["role"] == "hand" for d in r["boxes"])]
             # contiguous run from the middle of the take (neighbouring frames, so jitter can be measured)
             mid = max(0, len(hands) // 2 - frames // 2)
             for r in hands[mid:mid + frames]:
                 seq = rows[str(node)][r["frame"]]
-                img = clip.frame(seq[2], seq[3], seq[4])
+                img = retry_io(lambda: read(seq))
                 if img is None:
                     continue
                 for d in r["boxes"]:
@@ -231,7 +259,7 @@ def collect(root, boxes, session, takes, frames, cam="slam", geom=False, keep=No
                         if geom:
                             it += (dict(img=img, box=box, side=d.get("side"), x0=x0, y0=y0, s=side, role=r["role"], node=node, tdir=tdir),)
                         items.append(it)
-            clip.close()
+            holder[0].close()
     return items
 
 

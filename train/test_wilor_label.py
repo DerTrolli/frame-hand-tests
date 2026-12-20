@@ -118,3 +118,63 @@ def test_done_keys(tmp_path):
     p.write_text(json.dumps(dict(node=9, track=0, frame=5)) + "\n\n" + json.dumps(dict(node="13", track="1", frame=7)) + "\n")
     assert wl.done_keys(str(p)) == {("9", "0", 5), ("13", "1", 7)}
     assert wl.done_keys(str(tmp_path / "none.jsonl")) == set()
+
+
+def _oserr(n=112):
+    return OSError(n, "Host is down")
+
+
+def test_retry_transient_only():
+    calls = []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            raise _oserr()
+        return "ok"
+    waits = []
+    assert wl.retry(flaky, sleep=waits.append, log=lambda *_: None) == "ok" and waits == [2.0, 4.0]
+    import pytest
+    with pytest.raises(FileNotFoundError):
+        wl.retry(lambda: (_ for _ in ()).throw(FileNotFoundError(2, "no")), sleep=waits.append, log=lambda *_: None)  # not retried
+    with pytest.raises(OSError):
+        wl.retry(lambda: (_ for _ in ()).throw(_oserr()), tries=3, sleep=lambda s: None, log=lambda *_: None)
+
+
+def test_work_survives_nas_errors_and_writes_heartbeat(tmp_path, monkeypatch):
+    q = [("S", f"t{i}", f"/b/S/t{i}.jsonl") for i in range(3)]
+    boom = {"t1": 2}   # t1 fails twice with 'Host is down', then works
+
+    def fake(root, s, t, bf, wilor, rtm, out, per_take, touch=lambda: None, keep=None, scale=1.0, skip_dir=None):
+        touch()
+        if boom.get(t, 0) > 0:
+            boom[t] -= 1
+            raise _oserr()
+        os.makedirs(os.path.join(out, s), exist_ok=True)
+        open(os.path.join(out, s, t + ".jsonl"), "w").write("{}\n")
+        return 1
+    monkeypatch.setattr(wl, "label_take", fake)
+    c = wl.Claims(str(tmp_path / "c"))
+    logs = []
+    n = wl.work("r", q, str(tmp_path / "o"), c, None, None, 5, log=logs.append, sleep=lambda s: None)
+    assert n == 3 and all(c.done("S", f"t{i}") for i in range(3))    # nobody died, t1 came back in a later pass
+    assert not os.path.exists(c.path("S", "t1", "claim"))             # failed attempts released their claim
+    rep = wl.status(str(tmp_path / "c"))
+    assert len(rep) == 1 and "finished" in rep[0] and "done 3" in rep[0]
+
+
+def test_status_flags_dead_worker(tmp_path):
+    c = wl.Claims(str(tmp_path))
+    c.heartbeat(state="working", take="S/t", done=5, failed=0)
+    assert "OK" in wl.status(str(tmp_path))[0]
+    assert "DEAD?" in wl.status(str(tmp_path), now=time.time() + 1000)[0]
+
+
+def test_work_gives_up_after_max_failures(tmp_path, monkeypatch):
+    def always(*a, **k):
+        raise _oserr()
+    monkeypatch.setattr(wl, "label_take", always)
+    c = wl.Claims(str(tmp_path / "c"))
+    logs = []
+    n = wl.work("r", [("S", "t0", "/b")], str(tmp_path / "o"), c, None, None, 5, log=logs.append, sleep=lambda s: None, max_failures=2, passes=3)
+    assert n == 0 and any("gave up" in l for l in logs) and not c.done("S", "t0")

@@ -34,6 +34,20 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import finger_probe as fp
 
 TIERS = ((0.02, "keep"), (0.05, "weak"))
+HB_DEAD_AFTER = 300   # seconds without a heartbeat = worker considered dead
+
+
+def retry(fn, tries=6, base=2.0, cap=120.0, sleep=time.sleep, log=print):
+    """fn() with backoff on OSError (NAS 'Host is down', stale handles): waits base, 2*base, ... up to cap seconds; raises the last error."""
+    for i in range(tries):
+        try:
+            return fn()
+        except OSError as e:
+            if i == tries - 1 or e.errno not in fp.TRANSIENT:
+                raise
+            wait = min(cap, base * 2 ** i)
+            log(f"I/O error ({e}); retry {i + 1}/{tries - 1} in {wait:.0f} s")
+            sleep(wait)
 
 
 def tier(d):
@@ -138,14 +152,34 @@ class Claims:
     def touch(self, s, t):
         try:
             os.utime(self.path(s, t, "claim"))
-        except FileNotFoundError:
+        except OSError:  # missing claim or NAS hiccup: the next call tries again, never kill the worker for a timestamp
+            pass
+
+    def heartbeat(self, **info):
+        """<claims>/hb-<host>.json: who is alive, doing what (best effort; `wilor_label.py status CLAIMS` reads them)."""
+        info.update(host=socket.gethostname(), pid=os.getpid(), time=time.time())
+        try:
+            p = os.path.join(self.d, f"hb-{info['host']}.json")
+            with open(p + ".tmp", "w") as f:
+                json.dump(info, f)
+            os.replace(p + ".tmp", p)
+        except OSError:
             pass
 
     def finish(self, s, t):
-        open(self.path(s, t, "done"), "w").write(f"{socket.gethostname()} {time.strftime('%F %T')}\n")
+        def go():
+            with open(self.path(s, t, "done"), "w") as f:
+                f.write(f"{socket.gethostname()} {time.strftime('%F %T')}\n")
+        retry(go, tries=8, cap=300)
         try:
             os.remove(self.path(s, t, "claim"))
-        except FileNotFoundError:
+        except OSError:
+            pass
+
+    def release(self, s, t):
+        try:
+            os.remove(self.path(s, t, "claim"))
+        except OSError:
             pass
 
 
@@ -191,33 +225,92 @@ def label_take(root, session, take, boxfile, wilor, rtm, out, per_take, touch=la
     return len(rows)
 
 
-def work(root, q, out, claims, wilor, rtm, per_take, max_takes=None, log=print, exclude=None, tv=None, skip_dir=None):
-    done_n = 0
-    for s, t, bf in q:
-        if max_takes is not None and done_n >= max_takes:
-            break
-        if claims.done(s, t) or os.path.exists(os.path.join(out, s, t + ".jsonl")):
-            continue
-        if not claims.claim(s, t):
-            continue
-        t0 = time.time()
-        try:
-            n = label_take(root, s, t, bf, wilor, rtm, out, per_take, touch=lambda: claims.touch(s, t),
-                           keep=make_keep(s, t, exclude, tv), scale=box_scale(s, t), skip_dir=skip_dir)
-        except FileNotFoundError as e:  # recording not reachable on this machine (not copied): release, someone else may have it
-            log(f"skip {s}/{t}: {e}")
+def work(root, q, out, claims, wilor, rtm, per_take, max_takes=None, log=print, exclude=None, tv=None, skip_dir=None,
+         max_failures=3, passes=4, pass_wait=600, sleep=time.sleep):
+    """Label the queue. A take whose I/O fails (NAS down) is released and retried later; after max_failures failures it is left for the
+    next pass; the worker only exits when a whole pass finds nothing left to do or after `passes` passes (then the failed takes are listed)."""
+    done_n, fails = 0, {}
+    stats = dict(done=0, failed=0, take="", state="start")
+    claims.heartbeat(**stats)
+    for p in range(passes):
+        todo = 0
+        for s, t, bf in q:
+            if max_takes is not None and done_n >= max_takes:
+                return done_n
+            if claims.done(s, t) or os.path.exists(os.path.join(out, s, t + ".jsonl")) or fails.get((s, t), 0) >= max_failures:
+                continue
             try:
-                os.remove(claims.path(s, t, "claim"))
-            except FileNotFoundError:
-                pass
-            continue
-        claims.finish(s, t)
-        done_n += 1
-        log(f"{s}/{t}: {n} crops {time.time() - t0:.0f} s")
+                got = retry(lambda: claims.claim(s, t), tries=4, base=5, sleep=sleep, log=log)
+            except OSError as e:
+                log(f"claim {s}/{t} failed: {e}")
+                todo += 1
+                continue
+            if not got:
+                continue
+            todo += 1
+            t0 = time.time()
+            stats.update(take=f"{s}/{t}", state="working")
+            claims.heartbeat(**stats)
+            last = [0.0]
+
+            def beat():
+                claims.touch(s, t)
+                if time.time() - last[0] > 30:
+                    last[0] = time.time()
+                    claims.heartbeat(**stats)
+            try:
+                n = label_take(root, s, t, bf, wilor, rtm, out, per_take, touch=beat, keep=make_keep(s, t, exclude, tv),
+                               scale=box_scale(s, t), skip_dir=skip_dir)
+            except FileNotFoundError as e:  # recording not reachable on this machine: release, someone else may have it
+                log(f"skip {s}/{t}: {e}")
+                claims.release(s, t)
+                continue
+            except OSError as e:  # NAS hiccup: release, count, come back later
+                fails[(s, t)] = fails.get((s, t), 0) + 1
+                stats["failed"] += 1
+                log(f"I/O error on {s}/{t} (failure {fails[(s, t)]}/{max_failures}): {e}")
+                claims.release(s, t)
+                claims.heartbeat(**dict(stats, state="io-error"))
+                sleep(min(300, 15 * 2 ** fails[(s, t)]))
+                continue
+            claims.finish(s, t)
+            done_n += 1
+            stats["done"] = done_n
+            claims.heartbeat(**stats)
+            log(f"{s}/{t}: {n} crops {time.time() - t0:.0f} s")
+        if not todo:
+            break
+        if p < passes - 1 and any(v for v in fails.values()):
+            log(f"pass {p + 1}: {sum(1 for v in fails.values() if v)} takes had I/O errors, waiting {pass_wait} s before the next pass")
+            sleep(pass_wait)
+    left = sorted(k for k, v in fails.items() if v >= max_failures)
+    if left:
+        log(f"gave up on {len(left)} takes after {max_failures} failures each: {left[:5]}")
+    claims.heartbeat(**dict(stats, state="finished"))
     return done_n
 
 
+def status(claims_dir, now=None):
+    """Heartbeat report: one line per worker host, DEAD if silent for HB_DEAD_AFTER seconds."""
+    now = now or time.time()
+    lines = []
+    for n in sorted(os.listdir(claims_dir)):
+        if n.startswith("hb-") and n.endswith(".json"):
+            try:
+                with open(os.path.join(claims_dir, n)) as f:
+                    h = json.load(f)
+            except (OSError, ValueError):
+                continue
+            age = now - h["time"]
+            alive = "finished" if h.get("state") == "finished" else ("OK" if age < HB_DEAD_AFTER else "DEAD?")
+            lines.append(f"{h['host']} pid {h['pid']} {alive}: {h.get('state')} {h.get('take', '')} done {h.get('done', 0)} failed {h.get('failed', 0)} (last beat {age:.0f} s ago)")
+    return lines or ["no heartbeat files"]
+
+
 def main(argv=None):
+    if (argv or sys.argv[1:])[:1] == ["status"]:
+        print("\n".join(status((argv or sys.argv[1:])[1])))
+        return
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("root")
     ap.add_argument("--boxes", nargs="+", required=True)
