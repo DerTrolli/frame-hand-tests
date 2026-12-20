@@ -16,9 +16,10 @@ log() { echo "$(date '+%m-%d %H:%M') $*" | tee -a "$Q/log.txt"; }
 free_gb() { free -g | awk '/^Mem:/ {print $7}'; }
 while [ ! -e "$Q/STOP" ]; do
   next=""
-  for d in "$SHOTS"/${SINCE}*; do
+  for d in "$SHOTS"/${SINCE}* "$SHOTS"/${SINCE2:-NONE}*; do
     [ -f "$d/manifest.json" ] || continue
     s=$(basename "$d")
+    case "$s" in *_bench*) continue;; esac       # frozen test sessions are labelled apart (bench_label_eval.sh), never into the training boxes
     grep -qx "$s" "$Q/done.txt" && continue
     [ "$(grep -cx "$s" "$Q/failed.txt" 2>/dev/null)" -ge 2 ] && continue
     [ -n "$(find "$d" -mmin -"$QUIET" -type f -print -quit)" ] && continue
