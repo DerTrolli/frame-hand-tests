@@ -887,7 +887,11 @@ CAMERA_LOST = "The cameras paused. Look around a little. I'll wait."     # no "s
 CAMERA_BACK = "The cameras are back. We'll do that take again."
 # Dec 17 (CVP hang, headwatch.py): head tracking broke during a run and the run went on for ten more minutes.
 HEAD_LOST = "Head tracking stopped working, so I stopped the recording. Your finished takes are saved."
-PHRASES = (SKIP_HINT, *BRIEF_LINES, ANYTIME_HINT, STOPPED_EARLY, STOPPED_KEPT, STOP_ASK, "Hands behind your back. Say yes when you're ready.", *(p[0] for p in PRACTICE), "Ready? Say yes.", "Paused. Hands down and rest. We do this part again.",
+# Live hardware encode (--live-hw, docs/LIVE-HW-ENCODE.md): a take whose video could not be saved is done again,
+# and after two such takes the run records raw again (Receiver.live_disabled); the person hears both, once each.
+LIVE_FAILED = "That take could not be saved. Once more, please."
+LIVE_TO_RAW = "From now on I save the takes the normal way. Just carry on."
+PHRASES = (LIVE_FAILED, LIVE_TO_RAW, SKIP_HINT, *BRIEF_LINES, ANYTIME_HINT, STOPPED_EARLY, STOPPED_KEPT, STOP_ASK, "Hands behind your back. Say yes when you're ready.", *(p[0] for p in PRACTICE), "Ready? Say yes.", "Paused. Hands down and rest. We do this part again.",
            "Hands down. Rest your arms for a moment.", "Take your time. Say yes when you're ready.", "Say yes when you're ready. Or say next to skip.", "Stopped. That take was not saved.", BUSY_PHRASE, "3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
            "That was the last shot. Thank you.", "Once more, please.", "Look straight ahead. Both hands down, out of view.",
            "Group done.", "Hold still.", CAMERA_LOST, CAMERA_BACK, HEAD_LOST,
@@ -978,9 +982,23 @@ def mean(v):
     return sum(v) / len(v) if v else 0.0
 
 
-def clip_frames(pdir, pairs=4):
+def clip_frames(pdir, pairs=4, samples=None):
     """node -> (width, height, [frame bytes]): for a few moments of the clip, the brighter of two consecutive frames
-    (the cameras alternate a normal and a very short exposure)."""
+    (the cameras alternate a normal and a very short exposure).
+    samples: from a live-encoded take (no raw file): node -> (w, h, [frames kept in memory, spread over the take]).
+    A finished live take read later is decoded from its compressed file (compressed.json)."""
+    if samples:
+        out = {}
+        for node, (w, h, fr) in samples.items():
+            if fr:
+                step = max(1, len(fr) // (2 * pairs))
+                out[str(node)] = (w, h, [max(fr[i:i + 2], key=lambda im: sum(im[::997])) for i in range(0, len(fr), 2 * step)][:pairs])
+        return out
+    if not os.path.exists(os.path.join(pdir, "frames.csv")):
+        return {}
+    if os.path.exists(os.path.join(pdir, "compressed.json")) and not any(
+            f.startswith("cam") and (f.endswith(".raw") or f.endswith(".raw.z")) for f in os.listdir(pdir)):
+        return _clip_frames_compressed(pdir, pairs)
     rows = {}
     with open(os.path.join(pdir, "frames.csv")) as f:
         for r in csv.DictReader(f):
@@ -1011,6 +1029,26 @@ def clip_frames(pdir, pairs=4):
             fh.close()
         if frames:
             out[node] = (rs[0][0], rs[0][1], frames)
+    return out
+
+
+def _clip_frames_compressed(pdir, pairs):
+    """clip_frames for a take that only has compressed files: the sampled frames are decoded in one pass per camera."""
+    import subprocess
+    info = json.load(open(os.path.join(pdir, "compressed.json")))
+    out = {}
+    for node, cam in info["cameras"].items():
+        n, w, h = cam["frames"], cam["width"], cam["height"]
+        idx = sorted({min(n - 1, (2 * k + 1) * n // (2 * pairs) + d) for k in range(pairs) for d in (0, 1)})
+        sel = "+".join(f"eq(n\\,{i})" for i in idx)
+        vf = f"select={sel},crop={w}:{h}:0:0" + (",setparams=range=pc" if cam.get("y_range") == "as_is" else "") + ",format=gray"
+        r = subprocess.run([os.environ.get("FFMPEG", "ffmpeg"), "-v", "error", "-nostdin", "-i", os.path.join(pdir, cam["file"]),
+                            "-vf", vf, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                           capture_output=True, timeout=600)
+        imgs = [r.stdout[i:i + w * h] for i in range(0, len(r.stdout) - w * h + 1, w * h)]
+        pairs_ = [max(imgs[i:i + 2], key=lambda im: sum(im[::997])) for i in range(0, len(imgs), 2)]
+        if pairs_:
+            out[node] = (w, h, pairs_)
     return out
 
 
@@ -1354,7 +1392,7 @@ class Session:
                   part=s and s.get("extra", {}).get("part"), parts=s and s.get("extra", {}).get("parts"),
                   piece=bool(s and continues(s)), says=len(script_texts(s.get("script") or [])) if s else 0,
                   more=bool(s and more_follow(s)), targets=self.targets_now(s), rest=getattr(self, "resting", False),
-                  **self.move_now(s))
+                  record_mode=self.record_mode(), **self.move_now(s))
         if self.phase == "practice":    # the card draws the practice's dots; both hands named, so a missing one is
             st.update(shot="practice", title="Practice", instruction=text,      # "behind your back"
                       hands={"left": "practice", "right": "practice"}, targets=getattr(self, "practice_targets", None),
@@ -1365,6 +1403,19 @@ class Session:
         os.replace(tmp, os.path.join(self.sdir, "status.json"))
         self.live_update(st)
         print(text, flush=True)
+
+    def record_mode(self):
+        """"live" while takes go to the hardware encoder, "raw" otherwise (also after two failed live takes)."""
+        r = self.recv
+        return "live" if getattr(r, "live_cfg", None) and not getattr(r, "live_disabled", False) else "raw"
+
+    def live_note(self, after=None):
+        """After a take: once the run has switched from live encoding to raw, say so (once) and note it."""
+        if getattr(self.recv, "live_disabled", False) and not getattr(self, "live_raw_said", False):
+            self.live_raw_said = True
+            self.manifest["live_switched_to_raw"] = dict(after=after, at=datetime.now().isoformat(timespec="seconds"))
+            rp.write_manifest(self.sdir, self.manifest)
+            self.say(LIVE_TO_RAW)
 
     LIVE_PHASES = ("practice", "asking", "ready", "waiting", "countdown", "recording")
 
@@ -1571,7 +1622,7 @@ class Session:
         t0 = time.time()
         cues, k = s.get("cues") or [], 0
         try:
-            while time.time() - t0 < s["seconds"] and not self.cams_problem() and not self.cutting():
+            while time.time() - t0 < s["seconds"] and not self.cams_problem() and not self.cutting() and not self.recv.live_dead():
                 while k < len(cues) and time.time() - t0 >= cues[k]["t"]:
                     self.cue = k
                     self.status(f"{s['id']}: cue {k}", final=False)
@@ -1608,7 +1659,7 @@ class Session:
         t0, done, k = time.time(), [], 0
         try:
             for step in s["script"]:
-                if self.cams_problem() or self.cutting():
+                if self.cams_problem() or self.cutting() or self.recv.live_dead():
                     break
                 if step[0] == "say":
                     self.cue = k
@@ -1651,15 +1702,24 @@ class Session:
         if self.cutting():      # "stop"/"pause": the clip as it is, no checks or previews (B5: stop took 25 s)
             self.last = dict(res=res, grids={}, checks=[], ok=None)
             return f"Shot {s['id']}: stopped"
-        frames = clip_frames(pdir, pairs=12 if is_sweep(s) else 4) if sum(res["counts"].values()) else {}
+        live_failed = bool(res.get("live")) and not res["live"]["ok"]      # a failed live take has no files left: no pictures to read
+        frames = ({} if live_failed else
+                  clip_frames(pdir, pairs=12 if is_sweep(s) else 4, samples=res.get("samples")) if sum(res["counts"].values()) else {})
         grids = clip_grids(frames)
         checks = check_shot(s, res["counts"], grids, self.ref, self.templates, read_ir(), self.light,
                             expect_cameras=(len(self.take_cams) if getattr(self, "take_cams", None)
                                             else self.expect_cameras or max(2, len(self.recv.nodes))),
                             seen=seen_fraction(frames, self.ref) if is_sweep(s) else None,
                             min_fps=getattr(self, "min_fps", 20))
-        write_preview(os.path.join(self.sdir, "preview", s["id"] + ".png"), frames)
-        write_zoom(os.path.join(self.sdir, "preview", s["id"] + "_zoom.png"), frames, grids, self.ref)
+        if not live_failed:
+            write_preview(os.path.join(self.sdir, "preview", s["id"] + ".png"), frames)
+            write_zoom(os.path.join(self.sdir, "preview", s["id"] + "_zoom.png"), frames, grids, self.ref)
+        if res.get("live"):      # live hardware encode: the encoder's own verdict is a check like the others (a failed take is retaken)
+            lv = res["live"]
+            checks.append(("live encode", lv["ok"], f"{lv['codec']}, {lv['bytes'] / 1e6:.1f} MB" if lv["ok"] else f"FAILED: {lv['reason']}"))
+        if res.get("live_switched_off"):      # information only (not a camera problem): later takes of this run are raw
+            print("   NOTE: " + res["live_switched_off"], flush=True)
+            checks.append(("live encode off", None, res["live_switched_off"]))
         ok = all(c[1] is not False for c in checks)
         self.last = dict(res=res, grids=grids, checks=checks, ok=ok)
         self.phase = "recorded"
@@ -1721,6 +1781,10 @@ class Session:
             pose_set="shots", frames=res["counts"], total_frames=sum(res["counts"].values()),
             cameras=[str(n) for n in self.take_cams] if getattr(self, "take_cams", None) else "all",
             dropped=res.get("dropped", {}), attempt=self.attempt + 1,
+            **({"live": res["live"]} if res.get("live") else {}),
+            **({"live_note": res["live_note"]} if res.get("live_note") else {}),
+            **({"live_switched_off": res["live_switched_off"]} if res.get("live_switched_off") else {}),
+            **({"tee": True} if res.get("tee") else {}),
             start_timestamp_ns=res["start_ts_ns"], end_timestamp_ns=res["end_ts_ns"],
             checks=[dict(name=c[0], ok=c[1], text=c[2]) for c in L["checks"]], check_passed=L["ok"],
             measured=dict(brightness={str(n): round(mean(g), 1) for n, g in L["grids"].items()}, ir=read_ir()),
@@ -1867,11 +1931,13 @@ class Session:
             self.attempt += 1
             self.phase = "again"
             self.status(f"{s['id']}: once more ({', '.join(sorted(failed))})")
-            self.say("Once more, please.")
+            self.say(LIVE_FAILED if "live encode" in failed else "Once more, please.")
+            self.live_note(s["id"])
             return "next"
         failed = failed_
         self.no_hand_streak = self.no_hand_streak + 1 if "hand seen" in failed else 0
         self.keep()
+        self.live_note(s["id"])
         self.phase = "kept"
         self.i -= 1                     # status() shows the shot that was just kept
         self.status(f"{s['id']}: kept" + (f" with failed checks ({', '.join(sorted(failed))})" if failed else ""))
@@ -2406,6 +2472,9 @@ def run(args):
         recv.set_filter(nodes=[int(n) for n in nodes] if nodes else None,
                         lit_every_ns={"all": 0, "lit": 1, "lit30": int(0.85e9 / GUEST_FPS),
                                       "lit15": int(0.85e9 / 15)}[frames])
+        if args.live_hw:       # live hardware encode instead of raw files (livehw.py, docs/LIVE-HW-ENCODE.md); raw stays the default
+            recv.live_cfg = dict(bitrate=args.live_bitrate)
+            print(f"live hardware encode on: H.264 {args.live_bitrate}, no raw files (two failed takes switch the run back to raw)")
         print(f"Waiting for the cameras on {sock_path} ...")
         if not recv.wait_connection(args.connect_timeout):
             print("ERROR: no camera connection (is the camtap shim loaded into XRService?).", file=sys.stderr)
@@ -2588,6 +2657,9 @@ def main(argv=None):
     r.add_argument("--min-free-gb", type=float, default=3.0)
     r.add_argument("--connect-timeout", type=float, default=5.0)
     r.add_argument("--no-stdin", action="store_true", help="commands only through `send` (background run)")
+    r.add_argument("--live-hw", action="store_true",
+                   help="encode the camera frames live with the hardware H.264 encoder instead of writing raw files (test branch, off by default)")
+    r.add_argument("--live-bitrate", default="16M", help="--live-hw: video bitrate, 8M or 16M tested offline (docs/HW-ENCODER.md)")
     r.add_argument("--no-compress", action="store_true",
                    help="leave the clips unpacked (about 2x the space, far less work on the headset while it is worn)")
     r.add_argument("--quiet", action="store_true", help="no voice, beeps or countdown (tests)")

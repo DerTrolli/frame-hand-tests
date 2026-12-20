@@ -66,12 +66,19 @@ def decode_compressed(tdir, node):
     cam = compressed_cameras(tdir).get(str(node))
     if not cam:
         raise FileNotFoundError(f"{tdir}: no raw or compressed file for camera {node}")
+    # y_range "as_is" = live hardware encode (recorder/livehw.py): Y was encoded unscaled, so read it back unscaled; and the encoder may
+    # hold one extra (sentinel) frame at the end, which is cut off.
+    vf = f"crop={cam['width']}:{cam['height']}:0:0" + (",setparams=range=pc" if cam.get("y_range") == "as_is" else "") + ",format=gray"
     r = subprocess.run([os.environ.get("FFMPEG", "ffmpeg"), "-v", "error", "-nostdin", "-i", os.path.join(tdir, cam["file"]),
-                        "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True)
+                        "-vf", vf, "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True)
     want = cam["frames"] * cam["width"] * cam["height"]
-    if len(r.stdout) != want:
-        raise ValueError(f"{tdir} camera {node}: decoded {len(r.stdout)} bytes, expected {want}")
-    return r.stdout
+    data = r.stdout
+    extra = max(0, cam.get("packets", cam["frames"]) - cam["frames"])        # the sentinel frame(s) the take check counted, no more
+    if cam.get("y_range") == "as_is" and want <= len(data) <= want + extra * cam["width"] * cam["height"]:
+        data = data[:want]
+    if len(data) != want:
+        raise ValueError(f"{tdir} camera {node}: decoded {len(data)} bytes, expected {want}")
+    return data
 
 
 class Clip:
