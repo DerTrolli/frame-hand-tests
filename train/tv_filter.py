@@ -40,6 +40,13 @@ def tv_blobs(gray, window=None, bright=200, min_area=0.01, max_area=0.08, min_fi
     return out
 
 
+def sat_frac(gray, box, sat=235):
+    """Share of the box's pixels above `sat`."""
+    h, w = gray.shape
+    x0, y0, x1, y1 = (max(0, int(box[0])), max(0, int(box[1])), min(w, int(box[2])), min(h, int(box[3])))
+    return float((gray[y0:y1, x0:x1] > sat).mean()) if x1 > x0 and y1 > y0 else 0.0
+
+
 def box_on_tv(gray, box, blobs, sat=235, frac=0.15):
     """'sat', 'blob' or None for one box (x0, y0, x1, y1 in pixels)."""
     h, w = gray.shape
@@ -72,7 +79,7 @@ def dump(out, session, take, ln, im, box, why, blobs):
     full = cv2.resize(full, (int(crop.shape[0] * w / h), crop.shape[0]) if crop.shape[0] < 900 else (w // 2, h // 2))
     ph = max(full.shape[0], crop.shape[0])
     pad = lambda a: np.pad(a, ((0, ph - a.shape[0]), (0, 0), (0, 0)))
-    cv2.imwrite(os.path.join(out, f"{session[-20:]}_{take}_{ln['role']}_{ln['frame']:05d}_{why}.jpg"), np.hstack([pad(full), pad(crop)]), [cv2.IMWRITE_JPEG_QUALITY, 85])
+    cv2.imwrite(os.path.join(out, f"{session[-20:]}_{take}_{ln['role']}_{ln['frame']:05d}_{why}{int(100 * sat_frac(im, box))}.jpg"), np.hstack([pad(full), pad(crop)]), [cv2.IMWRITE_JPEG_QUALITY, 85])
 
 
 def dry_run(a):
@@ -114,6 +121,7 @@ def dry_run(a):
                             why = box_on_tv(im, d["box"], blobs, a.sat, a.frac)
                             if why:
                                 c[why] += 1
+                                c.setdefault("fracs", []).append(round(sat_frac(im, d["box"], a.sat), 2))
                                 if a.dump and c["sat"] + c["blob"] <= a.dump_max:
                                     dump(a.dump, s, take, ln, im, d["box"], why, blobs)
             finally:
@@ -122,6 +130,8 @@ def dry_run(a):
             report.setdefault(s, {})[take] = c
             for k2 in tot:
                 tot[k2] += c[k2]
+            if c.get("fracs"):
+                print(f"  {take}: sat shares of the dropped boxes {sorted(c['fracs'])}", flush=True)
             if c["sat"] + c["blob"]:
                 print(f"{s} {take}: {c['sat']} sat + {c['blob']} blob of {c['boxes']} hand boxes would be dropped", flush=True)
     print(f"total (every {a.every}th frame): {tot['boxes']} hand boxes, {tot['sat']} sat, {tot['blob']} blob")
