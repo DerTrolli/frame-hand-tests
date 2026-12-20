@@ -217,8 +217,9 @@ class Compress(unittest.TestCase):
         c = self.comp()
         c.add_pending(self.root)
         self.wait(lambda: a in c.finished)
-        names = sorted(r["name"] for r in compress.outbox_list(self.ob, stale_s=0)["ready"])
-        self.assertEqual(names, ["a", "b"])        # earlier visits are over
+        ready = lambda: sorted(r["name"] for r in compress.outbox_list(self.ob, stale_s=0)["ready"])
+        self.wait(lambda: len(ready()) >= 2)       # b's outbox entry is written by the same worker; do not race it (CI flake Dec 20)
+        self.assertEqual(ready(), ["a", "b"])        # earlier visits are over
 
 
 if __name__ == "__main__":
