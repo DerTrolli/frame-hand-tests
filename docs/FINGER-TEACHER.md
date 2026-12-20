@@ -62,3 +62,23 @@ Source: [WiLoR README](https://github.com/rolpotamias/WiLoR) (checked Dec 20; te
    because the WiLoR API cannot be tested from the cloud.)
 4. Tuning tests (each ~30 min on 300 crops): raw vs rectified crop, pad 0.2/0.35/0.5, CLAHE on/off, TTA on/off, `--fast` on/off. Pick by agreement + jitter first, by the clicked check set later.
 Fallback if MANO is refused: Sapiens-0.6B/1B pose (no MANO, CC-BY-NC) on whole-person crops is poor for small hands, so RTMPose + MediaPipe + our own student would be the only teachers.
+
+## Stage A results (Dec 20, PC CPU, 30-40 contiguous frames per take, `finger_probe.py`)
+Metrics (dist/jitter as fraction of the 256 px crop; scores are NOT comparable between models):
+| Take group | RTMPose found / jitter / bone spread | MediaPipe found / jitter / bone spread | both / mean dist |
+|---|---|---|---|
+| Lap rest + low use (bedroom, Dec 17, 187 crops) | 100% / - / 0.273 | 18.7% / - / 0.077 | 35 / 0.028 |
+| Crossed hands (Dec 17 g3, 278 crops) | 100% / 0.0103 / 0.072 | 78.4% / 0.0144 / 0.041 | 218 / 0.021 |
+| Fast waves (Dec 20 g17, 230 crops) | 100% / 0.0259 / 0.13 | 50.9% / 0.020 / 0.07 | 117 / 0.022 |
+By eye (sheets are private, never committed): on clearly visible hands (crossed, fast waves, hands in the middle of the view) RTMPose and MediaPipe
+draw nearly the same skeleton (2% of the crop apart) and both look right. On lap hands at the fisheye rim, RTMPose draws plausible skeletons
+for most crops but with a few wrong ones (fingers collapsed, a spread-out web), and MediaPipe mostly finds nothing.
+Reading: RTMPose always answers (even when wrong), so it needs the confidence/agreement filter; MediaPipe is stricter but loses
+the hard cases that matter most. Their agreement on easy hands says the crop recipe is sound. **No ground truth yet**, so
+"correct" is by eye only. A bone-spread filter (<~0.15) plus agreement with a second model is the cheapest way to get a clean
+subset today. WiLoR/HaMeR (stage B) still need MANO.
+Caveat: laptop mediapipe fails (needs `libGLESv2.so.2`, sudo) and needs Python 3.12 (not 3.14) there.
+
+## Verdict so far
+Use the stage A pair as a *bootstrap* teacher on easy frames now (RTMPose + MediaPipe agreement tier) and add WiLoR/HaMeR for the hard
+frames (lap, rim, crossed, dark) once MANO is there. Do not train a finger student on RTMPose alone.
