@@ -296,9 +296,13 @@ def main(argv=None):
     if why:
         print("can't listen:", why)
         return 1
+    # "stop" and "pause" are any-time words: the listener calls these instead of queueing them (Dec 20 desk check:
+    # without them `listen` could never show stop or pause, though the recorder hears them).
+    lis.on_stop = lambda: print(time.strftime("%H:%M:%S"), "stop", flush=True)
+    lis.on_pause = lambda: print(time.strftime("%H:%M:%S"), "pause", flush=True)
     lis.ask()
     end = time.time() + float(a.args[0] if a.args else 30)
-    print("say: " + ", ".join(spoken_words()))
+    print("say: " + ", ".join(spoken_words()), flush=True)
     while time.time() < end:
         w = lis.wait(0.5)
         if w:

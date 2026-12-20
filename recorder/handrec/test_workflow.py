@@ -425,6 +425,35 @@ class FirstTimerGerman(unittest.TestCase):
         finally:
             lang.set_current(old)
 
+    def test_listen_check_shows_stop_and_pause(self):
+        """Dec 20 desk check: `voicecmd.py listen` printed yes/next but never stop/pause (any-time words go to
+        callbacks, and the check set none)."""
+        import contextlib
+        import io
+        import lang
+        import voicecmd
+        old, orig = lang.current(), voicecmd.Listener.start
+        lang.set_current("de")
+        words = iter(["stopp", "pause", "ja", "weiter"] + [None] * 10)
+
+        def start(self):
+            import time
+            self.rec = lambda d: (time.sleep(0.1), next(words))[1:] + ("",)     # after main() has set it up
+            self.audio = io.BytesIO(b"x" * 4000 * 14)
+            import threading
+            threading.Thread(target=self._run, daemon=True).start()
+            return None
+        voicecmd.Listener.start = start
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                voicecmd.main(["listen", "1.5"])
+        finally:
+            voicecmd.Listener.start = orig
+            lang.set_current(old)
+        heard = [ln.split()[-1] for ln in out.getvalue().splitlines() if ln[:2].isdigit()]
+        self.assertEqual(heard, ["stop", "pause", "yes", "next"], out.getvalue())
+
     def test_light_cues_name_the_helper(self):
         for cue in (rs.LIGHTS_OFF_CUE, rs.LIGHTS_ON_CUE):
             self.assertTrue(self.de(cue).startswith("An die Person am Lichtschalter"), self.de(cue))
