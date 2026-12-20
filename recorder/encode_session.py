@@ -19,7 +19,7 @@ Codecs (measured Dec 15-16, frame-hand-tests PR 8):
               at ~280% CPU, 4 threads 142 fps at ~420% (SVT uses some helper threads beyond lp).
   av1_crf30, av1_crf25, av1_crf20   the same, larger and closer to raw.
   ffv1        lossless, about 2.8x smaller; for keeping exact copies.
-  hevc_hw_qp22  the Frame's hardware HEVC encoder (bare .hevc stream). DO NOT USE: on the Frame (Dec 16) it ignored the
+  hevc_hw_qp22  the Frame's hardware HEVC encoder (bare .hevc stream). DO NOT USE (HEVC crashes in ffmpeg, Dec 20). Use h264_hw_b16. On the Frame (Dec 16) it ignored the
               QP and its pictures decoded wrong (PSNR 12 dB), probably a stride/alignment problem; the spot check refuses it.
 """
 import argparse
@@ -48,6 +48,8 @@ CODECS = {
     "hevc_hw_qp22": ("hevc", ["-vf", "format=nv12", "-c:v", "hevc_v4l2m2m", "-qmin", "22", "-qmax", "22", "-b:v", "50M",
                               "-g", "60"], None, False),
 }
+CODECS["h264_hw_b16"] = ("h264", ["-vf", "pad=ceil(iw/128)*128:ceil(ih/32)*32:0:0,format=nv12", "-c:v", "h264_v4l2m2m", "-b:v", "16M", "-g", "60"],
+                         None, False)   # iris wants NV12 stride 128 / scanlines 32 (docs/HW-ENCODER.md); decoders crop back; Frame only
 MIN_PSNR = 28.0          # AV1 crf 35 measured 33-34 dB on these cameras; a broken file is far below
 
 
@@ -108,7 +110,7 @@ def encode(src, w, h, n, out, codec, threads, cpus, timeout=None):
     ext, opts, tkind, _ = CODECS[codec]
     topt = {"svt": ["-svtav1-params", f"lp={threads}"], "ff": ["-threads", str(threads)], None: []}[tkind]
     cmd = [ffmpeg()[0], "-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray",
-           "-s", f"{w}x{h}", "-r", "30", "-i", "-"] + opts + topt + ["-f", {"mkv": "matroska", "hevc": "hevc"}[ext], out]
+           "-s", f"{w}x{h}", "-r", "30", "-i", "-"] + opts + topt + ["-f", {"mkv": "matroska", "hevc": "hevc", "h264": "h264"}[ext], out]
     if cpus and shutil.which("taskset"):
         cmd = ["taskset", "-c", cpus] + cmd
     with tempfile.TemporaryFile() as err:           # never a pipe: a full pipe would stall ffmpeg and us
@@ -145,7 +147,7 @@ def count_frames(path):
 
 
 def decoded_frame(path, k, w, h):
-    r = subprocess.run([ffmpeg()[0], "-v", "error", "-nostdin", "-i", path, "-vf", f"select=eq(n\\,{k})", "-frames:v", "1",
+    r = subprocess.run([ffmpeg()[0], "-v", "error", "-nostdin", "-i", path, "-vf", f"select=eq(n\\,{k}),crop={w}:{h}:0:0", "-frames:v", "1",
                         "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, timeout=600)
     return r.stdout if len(r.stdout) == w * h else None
 

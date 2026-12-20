@@ -70,3 +70,19 @@ Raw outputs are in the project files (`hwenc-*-20261220.txt`). Settled:
 - **Not settled**: quality. The PSNR helper compared bare-stream timestamps; one file gave 29.1, 38.3 and 44.0 dB. Fixed offline (decode to raw, compare by index). Needs the rerun.
 - CPU: the 275-340 % is mostly ffmpeg's own pad + gray->NV12 + file read at 400-700 fps, not the encoder. Step F measures the encoder alone.
 - Energy, first (flawed) run: encode windows were only ~9 s (sw) and ~4 s (hw), so the table's averages were mostly idle. Reading the raw csv by hand: software AV1 ~+10 W over the 7.7 W idle for ~1600 frames (~60 mJ/frame), hardware ~+4.5 W for ~1800 frames (~10 mJ/frame, includes ffmpeg pad/convert): about 5-6x lower, indicative only (4 samples). Battery watts are noisy (+-1.5 W per second); `energy.sh` v2 gives the proper figure.
+
+## Rerun, Dec 20 2026 (battery, unworn): efficiency settled, quality check next
+
+Energy v2 (baseline 7.56 W discharging; windows 34 s sw, 36 s hw; project files `hwenc-energy2-rerun.txt`, `hwenc-power-rerun.csv`):
+
+| | fps | net watts | mJ per frame | CPU ms per frame (process) |
+|---|---|---|---|---|
+| software AV1 (svt p10 crf35, lp2, grey in) | 178 | +10.1 | 56.7 | 22.6 |
+| hardware H.264 16 M (padded NV12 in) | 621 | +1.9 | 3.1 | 0.7 |
+
+About 18x less energy and 32x less CPU per frame. At the recorder's ~130 frames/s (4 cameras) that is ~2.9 cores for AV1 against ~0.09 core for the hardware encoder (the app must hand over padded NV12; ffmpeg's own pad/convert costs ~2.6 cores at 450 fps, so write NV12 directly or accept ~0.3-0.7 core).
+Step F (encoder only, padded NV12 in, 16 M): 647 fps, 58 % of the process, PSNR 39.9 dB, 33x smaller than raw in B.
+PSNR in step B stays unstable (same file 29.1 / 38.9 dB between runs) even though the decode is now by frame index: suspect decoded frames that are broken or shifted (hardware rate control dropping frames, missing parameter sets), which a mean hides. `tools/hwenc/check_stream.py` (PC, numpy + ffmpeg) prints per-frame PSNR, the worst frames, decode determinism (1 vs 4 threads) and the nearest reference frame.
+`recorder/encode_session.py` has a new codec `h264_hw_b16` (pad to x128/x32 before the encoder; decoders crop back, also in `train/autolabel.py`); it only runs on the Frame.
+
+Go/no-go stays the label-agreement check against raw on the same two sweep sessions as the AV1 curve (crf25: 95.2 / 94.2 %): see the run sheet.

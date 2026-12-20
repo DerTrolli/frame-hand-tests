@@ -37,3 +37,30 @@ measures the encoder alone (padded NV12 prepared first). Rerun, H.264 only, abou
     CODEC=h264 BR=16M bash hwtest.sh F 2>&1 | tee f.txt      # 1 min: encoder-only CPU
     HW_CODEC=h264 HW_BR=16M bash energy.sh 2>&1 | tee energy2.txt   # ~4.5 min, battery, return energy-out/power.csv + windows.tsv too
     # keep the encoded files: scp -r hwtest-out to the PC (needed for the label-agreement check)
+
+## PC side after the rerun (no headset needed for the first part)
+
+Let SCR be the scratch folder holding hwtest-out and energy-out.
+
+    # 1. per-frame truth about the stored streams (1 min)
+    git -C ~/Documents/GitHub/frame-hand-tests fetch -q origin claude/project-thread-heoee0 && git -C ~/Documents/GitHub/frame-hand-tests checkout -q claude/project-thread-heoee0
+    R=~/Documents/GitHub/frame-hand-tests; python3 -I $R/tools/hwenc/check_stream.py $SCR/hwtest-out/F.h264 $SCR/energy-out/in.nv12 1056 1024
+    python3 -I $R/tools/hwenc/check_stream.py $SCR/hwtest-out/B.pad_1152_1024_0_0.h264 $SCR/energy-out/in.nv12 1056 1024 --frames 90   # exact file name: ls hwtest-out
+
+Read: determinism True; min/p5 PSNR close to the median means a healthy stream. A few frames near 12 dB or a shifted "closest reference frame" means
+dropped/broken frames: then HW is not usable as is (try CBR at a higher rate, or `-g 1`). Return the output.
+
+    # 2. label agreement (the real gate). Needs the Frame awake and unworn for ~10 min; raw sessions are copied there first.
+    T=/var/home/trolli/hand-codec-test; S1=20261216_115229_C_p1_room1_g2_sweep; S2=20261216_125340_S_p1_room1_g1_sweep
+    du -sh /var/home/trolli/hand-shots/$S1 /var/home/trolli/hand-shots/$S2; ssh frame df -h ~ | tail -1      # go only if it fits
+    rsync -a /var/home/trolli/hand-shots/$S1 /var/home/trolli/hand-shots/$S2 frame:~/hwenc-agree/
+    ssh frame 'cd ~; curl -fsSL https://raw.githubusercontent.com/DerTrolli/frame-hand-tests/claude/project-thread-heoee0/recorder/encode_session.py -o encode_session.py;
+       for s in '$S1' '$S2'; do nice -n 19 python3 encode_session.py ~/hwenc-agree/$s --codec h264_hw_b16 --threads 1 --keep-raw | tail -2; done'
+    mkdir -p $T/hw && rsync -a --exclude 'cam*.raw*' frame:~/hwenc-agree/ $T/hw/
+    # then the run-5 agree call with --comp-root $T/hw and the same wrapper/model, once; compare with agree_crf25:
+    nice -n 19 ionice -c3 distrobox enter handtrain -- env FFMPEG=<run-4 wrapper> /var/home/trolli/handtrain/venv/bin/python \
+      $R/train/codec_test.py agree /var/home/trolli/hand-shots $T/hw --sessions $S1 $S2 --model /var/home/trolli/hand-runs/r1/best.pt \
+      --every 2 --threads 4 --out-json $T/hw/agree_h264_hw.json 2>&1 | tail -3
+    ssh frame 'rm -rf ~/hwenc-agree'      # afterwards, raw copies off the Frame
+
+Decision: HW H.264 goes into the recording app (as an option, off by default) if step 1 is healthy and agreement is within ~1 point of AV1 crf25.

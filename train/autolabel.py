@@ -67,7 +67,7 @@ def decode_compressed(tdir, node):
     if not cam:
         raise FileNotFoundError(f"{tdir}: no raw or compressed file for camera {node}")
     r = subprocess.run([os.environ.get("FFMPEG", "ffmpeg"), "-v", "error", "-nostdin", "-i", os.path.join(tdir, cam["file"]),
-                        "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True)
+                        "-vf", f"crop={cam['width']}:{cam['height']}:0:0", "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True)
     want = cam["frames"] * cam["width"] * cam["height"]
     if len(r.stdout) != want:
         raise ValueError(f"{tdir} camera {node}: decoded {len(r.stdout)} bytes, expected {want}")
