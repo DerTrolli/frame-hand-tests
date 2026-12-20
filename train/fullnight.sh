@@ -67,6 +67,7 @@ NOTE="Dec 19 TV-edge takes (143536 sweep_beyond_1/2, 142701 cross_right_first_1)
 heavy && { say "a heavy job runs; waiting"; while heavy; do sleep 120; done; }
 rm -rf "$CACHE"; low python3 "$WT/train/finder.py" prepare "$SHOTS" "$BB" --out "$CACHE" --exclude "$EXN" >> "$O/log/r4b_prepare.log" 2>&1 || { say "prepare failed: see $O/log/r4b_prepare.log, chain stops"; exit 1; }
 low python3 "$WT/train/finder.py" shardify "$CACHE" --out "$SHB" >> "$O/log/r4b_shardify.log" 2>&1 || { say "shardify failed: chain stops"; exit 1; }
+[ "${PREP_ONLY:-0}" = 1 ] && { say "PREP_ONLY: boxes, cache and shards ready in $SHB, stopping"; exit 0; }
 # 4-6 runs. Ranking after every run, so MORNING.md has results even if the night is cut short. HOLD: the finger-teacher GPU
 # trial may `touch $O/HOLD` to get the PC after the CURRENT job; it removes HOLD when done and the chain goes on.
 hold() { [ -f "$O/HOLD" ] && { say "HOLD file: waiting for the GPU trial to finish"; while [ -f "$O/HOLD" ]; do sleep 60; done; }; }

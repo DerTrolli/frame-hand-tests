@@ -956,6 +956,19 @@ def train(a):
     return 0
 
 
+def export_run(a):
+    """model.onnx from a run's best.pt (the laptop's torch could not write it): same export call as at the end of train."""
+    import torch
+    ck = torch.load(os.path.join(a.run, "best.pt"), map_location="cpu")
+    model = build_model(ck["width"])
+    model.load_state_dict(ck["model"])
+    model.eval()
+    x1 = torch.rand(1, 1, ck["size"], ck["size"])
+    torch.onnx.export(model, x1, os.path.join(a.run, "model.onnx"), input_names=["image"], output_names=["out"], opset_version=17, dynamo=False)
+    print(f"wrote {os.path.join(a.run, 'model.onnx')}")
+    return 0
+
+
 def evaluate_run(a):
     """Scores a finished training run on other pictures, without training again: e.g. a model trained on reviewed
     sessions, checked on a new person's sessions. One row per session."""
@@ -1078,6 +1091,9 @@ def main(argv=None):
     e.add_argument("--sheets", help="file name start for pictures with the model's boxes, e.g. <folder>/check")
     e.add_argument("--device", default=None)
     e.set_defaults(fn=evaluate_run)
+    x = sub.add_parser("export", help="write model.onnx from a run's best.pt (after a run on a machine whose torch can't export)")
+    x.add_argument("run")
+    x.set_defaults(fn=export_run)
     b = sub.add_parser("baseline")
     b.add_argument("cache")
     b.add_argument("labels", help="autolabel.py output folder (MediaPipe)")
