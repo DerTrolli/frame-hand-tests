@@ -48,3 +48,17 @@ python3 train/finger_probe.py ~/hand-shots ~/hand-boxes-r4 --session <S> --takes
 ```
 Output: `metrics.json` (found rate, jitter, bone spread, agreement) and `sheet.jpg` (crops with each candidate's skeleton).
 Metrics without ground truth only rank candidates by stability; the click check set decides the winner.
+
+## Stage B recipe (PC GPU, one heavy job, <=30 GB RAM, only in a free slot)
+Source: [WiLoR README](https://github.com/rolpotamias/WiLoR) (checked Dec 20; tested there with PyTorch 2.0.0 / CUDA 11.7, Python 3.10).
+1. **Human step (cannot be automated):** MANO needs a free account at mano.is.tue.mpg.de; download the MANO zip, put
+   `MANO_RIGHT.pkl` on the PC (`~/finger/WiLoR/mano_data/`). Without it WiLoR and HaMeR cannot run.
+2. In the distrobox/venv (separate from `handtrain`): `git clone --recursive https://github.com/rolpotamias/WiLoR`, Python 3.10 env,
+   torch matching the PC's CUDA, `pip install -r requirements.txt`, then fetch `detector.pt` and `wilor_final.ckpt` into `pretrained_models/`
+   (URLs in the README, hosted on huggingface.co).
+3. Run WiLoR on the same crops/boxes as stage A (its demo takes boxes + a right/left flag; our one-hand shots know the side, other
+   boxes get both flips and the better-scoring one is kept). Project the 21 joints with the predicted camera. Write the same
+   per-crop point arrays as `finger_probe.py` so `metrics()` compares all candidates. (The runner is written once step 2 works,
+   because the WiLoR API cannot be tested from the cloud.)
+4. Tuning tests (each ~30 min on 300 crops): raw vs rectified crop, pad 0.2/0.35/0.5, CLAHE on/off, TTA on/off, `--fast` on/off. Pick by agreement + jitter first, by the clicked check set later.
+Fallback if MANO is refused: Sapiens-0.6B/1B pose (no MANO, CC-BY-NC) on whole-person crops is poor for small hands, so RTMPose + MediaPipe + our own student would be the only teachers.
