@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2329  # inlined shared style block: not every helper is used here
 # Installs the hand-touch beta on the Frame (run as the user "steamos", no sudo):
 #   - the combined driver_fht.so (UmeFrame + gaze + touch) over UmeFrame's, after backing the current one up,
 #   - touchd (the overlay helper) and its systemd user unit,
@@ -15,6 +16,33 @@
 #   --dry-run           print what would be done, change nothing
 # Environment (tests): FHT_SEARCH_DIRS (colon separated, replaces the default search dirs), SYSTEMCTL.
 set -euo pipefail
+TT_TAG="touch"
+# shellcheck disable=SC2034
+# >>> trolli-tools style v1
+TT_STYLE_VERSION=1
+: "${TT_TAG:=trolli-tools}"
+
+tt_style_init() {
+  TT_B='' TT_D='' TT_A='' TT_G='' TT_N=''
+  if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TT_NO_COLOR:-0}" != 1 ] && [ "${TERM:-dumb}" != dumb ]; then
+    TT_B=$'\033[1m'; TT_D=$'\033[2m'; TT_N=$'\033[0m'
+    case "${COLORTERM:-}" in
+      truecolor|24bit) TT_A=$'\033[38;2;255;153;51m'; TT_G=$'\033[38;2;62;168;104m' ;;
+      *)               TT_A=$'\033[38;5;215m';        TT_G=$'\033[38;5;71m' ;;   # nearest 256-colour entries
+    esac
+  fi
+}
+tt_style_init
+
+tt_say()  { printf '%s\n' "$*"; }
+tt_head() { printf '%s%s%s%s\n' "$TT_B" "$TT_A" "$*" "$TT_N"; }
+tt_info() { printf '%s[%s]%s %s\n' "$TT_B" "$TT_TAG" "$TT_N" "$*"; }
+tt_dim()  { printf '%s%s%s\n' "$TT_D" "$*" "$TT_N"; }
+tt_ok()   { printf '%s[%s]%s %sDone:%s %s\n' "$TT_B" "$TT_TAG" "$TT_N" "$TT_G" "$TT_N" "$*"; }
+tt_warn() { printf '%s[%s]%s %sNote:%s %s\n' "$TT_B" "$TT_TAG" "$TT_N" "$TT_A" "$TT_N" "$*" >&2; }
+tt_die()  { printf '%s[%s]%s %s%sProblem:%s %s\n' "$TT_B" "$TT_TAG" "$TT_N" "$TT_B" "$TT_A" "$TT_N" "$*" >&2; exit 1; }
+tt_ask()  { printf '%s%s%s' "$TT_A" "$*" "$TT_N"; }
+# <<<
 
 PKG=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 DRIVER=""
@@ -24,31 +52,28 @@ RESTART=0
 DRY=0
 SYSTEMCTL=${SYSTEMCTL:-systemctl}
 
-die() { echo "install.sh: error: $*" >&2; exit 1; }
-say() { echo "$*"; }
-warn() { echo "install.sh: warning: $*" >&2; }
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
     case $1 in
-        --pkg) [ $# -ge 2 ] || die "--pkg needs a value"; PKG=$2; shift 2 ;;
-        --driver) [ $# -ge 2 ] || die "--driver needs a value"; DRIVER=$2; shift 2 ;;
-        --touch) [ $# -ge 2 ] || die "--touch needs a value"; TOUCH=$2; shift 2 ;;
+        --pkg) [ $# -ge 2 ] || tt_die "--pkg needs a value"; PKG=$2; shift 2 ;;
+        --driver) [ $# -ge 2 ] || tt_die "--driver needs a value"; DRIVER=$2; shift 2 ;;
+        --touch) [ $# -ge 2 ] || tt_die "--touch needs a value"; TOUCH=$2; shift 2 ;;
         --enable-touchd) ENABLE_TOUCHD=1; shift ;;
         --restart-steamvr) RESTART=1; shift ;;
         --dry-run) DRY=1; shift ;;
         -h | --help) usage; exit 0 ;;
-        *) die "unknown argument: $1 (see --help)" ;;
+        *) tt_die "unknown argument: $1 (see --help)" ;;
     esac
 done
-case $TOUCH in "" | right | left | both | off) ;; *) die "--touch must be right, left, both or off" ;; esac
-[ -n "${HOME:-}" ] || die "HOME is not set"
+case $TOUCH in "" | right | left | both | off) ;; *) tt_die "--touch must be right, left, both or off" ;; esac
+[ -n "${HOME:-}" ] || tt_die "HOME is not set"
 
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 sha12() { sha "$1" | cut -c1-12; }
 # Runs a command, or only prints it with --dry-run.
 act() {
-    if [ "$DRY" = 1 ]; then echo "DRY-RUN: $*"; else "$@"; fi
+    if [ "$DRY" = 1 ]; then tt_dim "DRY-RUN: $*"; else "$@"; fi
 }
 
 BACKUP_DIR=$HOME/handtouch/backup
@@ -58,11 +83,11 @@ CONF=$HOME/.config/frame-hand-tracking/driver.txt
 
 # ---- the package
 for f in driver_fht.so touchd touchd.service; do
-    [ -f "$PKG/$f" ] || die "$PKG/$f is missing (is --pkg the package directory?)"
+    [ -f "$PKG/$f" ] || tt_die "$PKG/$f is missing (is --pkg the package directory?)"
 done
 if [ -f "$PKG/SHA256SUMS" ]; then
-    (cd "$PKG" && sha256sum --quiet -c SHA256SUMS) || die "SHA256SUMS check failed: the package is damaged"
-    say "package checksums ok"
+    (cd "$PKG" && sha256sum --quiet -c SHA256SUMS) || tt_die "SHA256SUMS check failed: the package is damaged"
+    tt_dim "Package checksums are fine."
 fi
 
 # ---- where UmeFrame's driver is
@@ -82,41 +107,41 @@ if [ -z "$DRIVER" ]; then
     done
     mapfile -t found < <(printf '%s\n' "${found[@]}" | sort -u | sed '/^$/d')
     if [ "${#found[@]}" -eq 0 ]; then
-        die "no UmeFrame driver_fht.so found (looked for */fht/bin/linuxarm64/driver_fht.so under: ${dirs[*]}). Pass --driver PATH."
+        tt_die "no UmeFrame driver found (looked for */fht/bin/linuxarm64/driver_fht.so under: ${dirs[*]}). Pass --driver PATH."
     elif [ "${#found[@]}" -gt 1 ]; then
-        printf 'found more than one driver_fht.so:\n' >&2
+        printf 'found more than one UmeFrame driver:\n' >&2
         printf '  %s\n' "${found[@]}" >&2
-        die "pass the one to replace with --driver PATH"
+        tt_die "pass the one to replace with --driver PATH"
     fi
     DRIVER=${found[0]}
 fi
-[ -f "$DRIVER" ] || die "$DRIVER does not exist"
+[ -f "$DRIVER" ] || tt_die "$DRIVER does not exist"
 DRIVER=$(realpath "$DRIVER")
-say "driver to replace: $DRIVER"
+tt_info "Driver to replace: $DRIVER"
 
 NEW_SHA=$(sha "$PKG/driver_fht.so")
 OLD_SHA=$(sha "$DRIVER")
-say "sha256 current driver:  $OLD_SHA"
-say "sha256 package driver:  $NEW_SHA"
+tt_dim "sha256 current driver:  $OLD_SHA"
+tt_dim "sha256 package driver:  $NEW_SHA"
 
 # ---- driver: back up, then replace atomically
 if [ "$OLD_SHA" = "$NEW_SHA" ]; then
-    say "the installed driver is already this one: nothing to replace"
+    tt_dim "The installed driver is already this one: nothing to replace."
 else
     BACKUP=$BACKUP_DIR/driver_fht.so.${OLD_SHA:0:12}
     if [ -e "$BACKUP" ]; then
-        say "backup already exists, kept: $BACKUP"
+        tt_dim "Backup already exists, kept: $BACKUP"
     else
         act mkdir -p "$BACKUP_DIR"
         act cp "$DRIVER" "$BACKUP.tmp"
         act mv -n "$BACKUP.tmp" "$BACKUP"  # -n: never overwrite
-        say "backed up the current driver to $BACKUP"
+        tt_dim "Backed up the current driver to $BACKUP"
     fi
     act cp "$PKG/driver_fht.so" "$DRIVER.new"
     act chmod 755 "$DRIVER.new"
     act mv -f "$DRIVER.new" "$DRIVER"  # rename: SteamVR keeps the old file mapped until it restarts
-    say "installed driver_fht.so"
-    say "NOTE: SteamVR must be restarted to load the new driver."
+    tt_ok "Hand tracking driver installed."
+    tt_warn "SteamVR must be restarted to load the new driver."
 fi
 
 # ---- touchd and its unit
@@ -126,20 +151,20 @@ act chmod 755 "$BIN_DIR/touchd.new"
 act mv -f "$BIN_DIR/touchd.new" "$BIN_DIR/touchd"
 act cp "$PKG/touchd.service" "$UNIT_DIR/touchd.service.new"
 act mv -f "$UNIT_DIR/touchd.service.new" "$UNIT_DIR/touchd.service"
-say "installed $BIN_DIR/touchd and $UNIT_DIR/touchd.service"
+tt_ok "Touch installed: $BIN_DIR/touchd and $UNIT_DIR/touchd.service"
 if [ "$DRY" = 1 ]; then
-    echo "DRY-RUN: $SYSTEMCTL --user daemon-reload"
+    tt_dim "DRY-RUN: $SYSTEMCTL --user daemon-reload"
 elif ! "$SYSTEMCTL" --user daemon-reload; then
-    warn "systemctl --user daemon-reload failed (is the user session bus up?)"
+    tt_warn "systemctl --user daemon-reload failed (is the user session bus up?)"
 fi
 if [ "$ENABLE_TOUCHD" = 1 ]; then
     if [ "$DRY" = 1 ]; then
-        echo "DRY-RUN: $SYSTEMCTL --user enable --now touchd.service"
+        tt_dim "DRY-RUN: $SYSTEMCTL --user enable --now touchd.service"
     else
-        "$SYSTEMCTL" --user enable --now touchd.service || warn "could not enable touchd.service"
+        "$SYSTEMCTL" --user enable --now touchd.service || tt_warn "Could not switch Touch on (systemctl --user enable --now touchd.service failed)."
     fi
 else
-    say "touchd is installed but not enabled (use --enable-touchd, or: systemctl --user enable --now touchd.service)"
+    tt_info "Touch is installed but not switched on (use --enable-touchd, or: systemctl --user enable --now touchd.service)."
 fi
 
 # ---- driver.txt: touch = MODE (edit the key in place, else append)
@@ -161,35 +186,35 @@ if [ -n "$TOUCH" ]; then
         CBACK=$BACKUP_DIR/driver.txt.$(date +%Y%m%d-%H%M%S).$(sha12 "$CONF")
         act mkdir -p "$BACKUP_DIR"
         act cp -n "$CONF" "$CBACK"
-        say "backed up driver.txt to $CBACK"
+        tt_dim "Backed up driver.txt to $CBACK"
     else
         act mkdir -p "$(dirname "$CONF")"
     fi
-    if [ "$DRY" = 1 ]; then echo "DRY-RUN: set 'touch = $TOUCH' in $CONF"; else set_key "$CONF" touch "$TOUCH"; fi
-    say "driver.txt: touch = $TOUCH (the driver reloads it live)"
+    if [ "$DRY" = 1 ]; then tt_dim "DRY-RUN: set 'touch = $TOUCH' in $CONF"; else set_key "$CONF" touch "$TOUCH"; fi
+    tt_ok "driver.txt: touch = $TOUCH (the driver reloads it live)."
 else
-    say "driver.txt not changed (touch stays as it is; default off). Use --touch right|left|both."
+    tt_dim "driver.txt not changed (touch stays as it is; default off). Use --touch right|left|both."
 fi
 
 # ---- SteamVR
 if [ "$RESTART" = 1 ]; then
     if [ "$DRY" = 1 ]; then
-        echo "DRY-RUN: $SYSTEMCTL --user restart steamvr.service"
+        tt_dim "DRY-RUN: $SYSTEMCTL --user restart steamvr.service"
     else
-        "$SYSTEMCTL" --user restart steamvr.service || warn "could not restart steamvr.service; restart SteamVR yourself"
+        "$SYSTEMCTL" --user restart steamvr.service || tt_warn "Could not restart steamvr.service. Restart SteamVR yourself."
     fi
 else
-    say "SteamVR was not restarted. Restart it to load the new driver."
+    tt_warn "SteamVR was not restarted. Restart it to load the new driver."
 fi
 
 # ---- what is on the device now
 if [ "$DRY" = 1 ]; then
-    say "dry run: nothing was changed"
+    tt_ok "Dry run: nothing was changed."
 else
-    say "sha256 of what is installed:"
+    tt_dim "sha256 of what is installed:"
     for f in "$DRIVER" "$BIN_DIR/touchd" "$UNIT_DIR/touchd.service"; do
-        say "  $(sha "$f")  $f"
+        tt_dim "  $(sha "$f")  $f"
     done
-    [ -f "$CONF" ] && say "  $(sha "$CONF")  $CONF"
+    [ -f "$CONF" ] && tt_dim "  $(sha "$CONF")  $CONF"
 fi
 exit 0

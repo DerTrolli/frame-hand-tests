@@ -42,7 +42,7 @@ Details, undo steps and troubleshooting: [trolli-tools/README.md](trolli-tools/R
 | Folder | What |
 |---|---|
 | [`trolli-tools/`](trolli-tools/README.md) | The installer menu, one folder per tool, and the files it installs. |
-| [`umeframe/`](umeframe/README.md) | Our patches to UmeFrame (tracker fixes, 3D hands, guide hands, own hand finder) with tests. |
+| [trolli-hand-tracking](https://github.com/DerTrolli/trolli-hand-tracking) (own repository) | Our changes to UmeFrame (3D hands, guide hands, menu gesture guard, hand finder, gaze select, touch, NPU) as fork branches with tests; see [PROMOTION-RULES](docs/PROMOTION-RULES.md). |
 | [`gaze/`](gaze/README.md) | Gaze select: eye tracker reader, calibration, aim, the dashboard tab. |
 | [`touch/`](touch/README.md) | Finger touch for SteamVR panels. |
 | [`recorder/`](recorder/handrec/README.md) | The in-headset Hand Recording app and the recorders behind it. |
@@ -61,7 +61,7 @@ Trolli Tools would not exist without:
 
 - **[UmeFrame](https://github.com/Minty245/UmeFrame)** by Minty and Lumince (MIT): the hand tracking our add-ons patch.
 - **[Vesktop](https://github.com/Vencord/Vesktop)** by Vendicated and contributors (GPL-3.0-or-later): the Discord client Frame Cord is built from.
-- **[Babble Frame Runtime](https://github.com/Project-Babble/Babble-Frame-Runtime)** by Project Babble (GPL-3.0): the eye tracking runtime our calibration fork extends.
+- **[Babble Frame Runtime](https://github.com/Project-Babble/Babble-Frame-Runtime)** by Project Babble (GPL-3.0): the eye tracking runtime our [calibration fork](https://github.com/DerTrolli/Babble-Frame-Runtime) extends.
 - **[Frametop](https://github.com/DeeJanuz/frametop)** by DeeJanuz (MIT): how to read the Frame's eye tracker.
 - **[UmeTrack](https://github.com/facebookresearch/UmeTrack)** by Meta (CC BY-NC 4.0): the hand pose models UmeFrame uses. Never redistributed by us.
 

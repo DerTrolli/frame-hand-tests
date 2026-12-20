@@ -39,14 +39,17 @@ std::string exe_dir() {
 }
 
 std::string config_dir() {
-    if (const char* c = std::getenv("TROLLI_CONFIG")) return c;
+    // TT_CONFIG, then the old TROLLI_CONFIG (docs/SETTINGS.md)
+    for (const char* n : {"TT_CONFIG", "TROLLI_CONFIG"})
+        if (const char* c = std::getenv(n)) if (*c) return c;
     const char* home = std::getenv("HOME");
     return std::string(home ? home : "/tmp") + "/.config/trolli-tools";
 }
 
 std::string shm_path() {
-    const char* p = std::getenv("TROLLI_MODE_FILE");
-    return p ? p : "/dev/shm/trolli-mode";
+    for (const char* n : {"TT_MODE_FILE", "TROLLI_MODE_FILE"})  // the old name still works
+        if (const char* p = std::getenv(n)) if (*p) return p;
+    return "/dev/shm/trolli-mode";
 }
 
 void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }

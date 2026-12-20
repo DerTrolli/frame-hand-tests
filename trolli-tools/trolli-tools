@@ -47,7 +47,7 @@ LONG=0
 OFFLINE_FLAG="${TMPDIR:-/tmp}/.trolli-tools-offline.$$"
 
 # One terminal style for everything (lib/style.sh): ACCENT for problems and questions, GREEN for done, no red.
-TT_TAG=trolli-tools
+TT_TAG="trolli-tools"
 # shellcheck source=lib/style.sh
 . "$(dirname "$SELF")/lib/style.sh" 2>/dev/null || { echo "[trolli-tools] Problem: lib/style.sh is missing; reinstall Trolli Tools." >&2; exit 1; }
 B=$TT_B; D=$TT_D; G=$TT_G; Y=$TT_A; N=$TT_N
@@ -384,7 +384,7 @@ do_stop() {
 TAB="$HOME/.local/share/trolli-tools/gaze/tab/trolli-tools"
 NEWTAB="$HOME/.local/share/trolli-tools/handrec/trolli-tab"
 do_mode() {
-  local f="${TROLLI_CONFIG:-$HOME/.config/trolli-tools}/mode"
+  local f="${TT_CONFIG:-${TROLLI_CONFIG:-$HOME/.config/trolli-tools}}/mode"
   if [ $# -eq 0 ]; then
     if [ -s "$f" ]; then say "mode: $(head -n1 "$f")"; else say "mode: hand (never switched)"; fi
     return 0

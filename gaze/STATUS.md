@@ -6,7 +6,7 @@ Last reviewed: 2026-12-17 on the branch of draft PR 3 (gaze and touch together).
 | Piece | State |
 | --- | --- |
 | Eye tracker reader (`eyemmap.py`), probe | Works on the Frame: about 15 Hz, about 18 ms latency, both eyes tracked, layout shift 5 (SteamOS 0.4 layout on 0.5.11). |
-| Dot calibration (`gazecal.py`, `gazefit.py`) | Works on the Frame: raw median error 2.3 degrees, 1.24 after the saved calibration (max 3.34). `--apply-babble` writes `yaw_offset` and `pitch_offset` for Babble (Babble's own per-eye calibration lives in the Babble fork). |
+| Dot calibration (`gazecal.py`, `gazefit.py`) | Works on the Frame: raw median error 2.3 degrees, 1.24 after the saved calibration (max 3.34). Calibrates Gaze select only since Dec 19; Babble's own Eye calibration page (Babble fork) owns Babble's settings. `--clear-babble` removes offsets older versions wrote. |
 | Gaze aim (driver patch, `gazed.py`, `gazehit`) | Built and tried in test builds (v4: middle-pinch nudge and lessons). Under test, not final. |
 | Touch (driver patch, `touchd`) | Tried on the headset up to beta 6c (rounds A, K, B). Beta 4 "worked a lot better"; 6b and 6c fix window resize and handle problems. Still beta. |
 | Trolli Tools tab (mode buttons) | Built. Colours, type and radii now follow the style sheet (this PR); layout is not yet the full style sheet (tile label sizes 46/28 px differ from `btn` 30/22). |

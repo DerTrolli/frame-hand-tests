@@ -13,7 +13,8 @@
 //   touchd --list [--watch N]      probe: list the overlays found by key and whether intersection works, then exit
 //                                  (--watch N repeats every second for N seconds; exit 2 if SteamVR isn't running)
 //
-// Config ~/.config/fht-touch/touchd.conf, "key = value" lines, '#' comments:
+// Config ~/.config/trolli-tools/touch.conf (TT_CONFIG moves the folder; the old ~/.config/fht-touch/touchd.conf is still
+// read when the new file is missing), "key = value" lines, '#' comments:
 //   overlays = key1,key2   extra overlay keys to track
 //   exclude  = key3,key4   overlay keys never to touch
 //   candidates = 0|1       use the built-in guess list of keys (default 1)
@@ -104,10 +105,9 @@ void interruptible_sleep(double s) {
 
 // ---------------------------------------------------------------- config
 geom::Config load_config() {
-    const char* home = std::getenv("HOME");
-    const char* xdg = std::getenv("XDG_CONFIG_HOME");
-    const std::string path = (xdg && *xdg ? std::string(xdg) : std::string(home ? home : "") + "/.config") +
-                             "/fht-touch/touchd.conf";
+    const std::string path = geom::config_path(std::getenv("TT_CONFIG"), std::getenv("TROLLI_CONFIG"),
+                                               std::getenv("XDG_CONFIG_HOME"), std::getenv("HOME"),
+                                               [](const std::string& p) { return ::access(p.c_str(), R_OK) == 0; });
     std::ifstream f(path);
     return geom::parse_config(std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()));
 }

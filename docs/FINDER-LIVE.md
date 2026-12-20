@@ -1,7 +1,7 @@
 # Running our hand finder live in the tracker
 
 Status (2026-12-17 evening): built and tested offline, CI green on arm64; not yet on the Frame. First headset step:
-the morning runbook (`umeframe/finder/RUNBOOK.md`).
+the morning runbook ([`tools/finder/RUNBOOK.md` in the fork](https://github.com/DerTrolli/trolli-hand-tracking/blob/trolli/integrated/tools/finder/RUNBOOK.md)).
 
 ## How hand tracking works today (UmeFrame on the Frame)
 
@@ -72,7 +72,7 @@ hand is, 2x a second; design hand-tests/handrec/research-dec18/LIVE-POSITION-CHE
 - One ORT thread (intra and inter op), nice 19, pinned to cpu0-1 (A520s) on arm64 by default.
 - Model/threshold: ~/.local/share/frame-hand-tracking/models/trolli/finder.{onnx,json} (as the tracker).
 - Lower cameras only: the finder has never seen upper-camera pictures (hands at their bottom, forearms boxed there).
-- Checked: umeframe/finder/test_findcheck.py (same boxes as Python ORT + reference.decode, max 0.34 px with r3_all on a
+- Checked: tools/finder/test_findcheck.py (fork) (same boxes as Python ORT + reference.decode, max 0.34 px with r3_all on a
   real frame; gate seen/gap/still; bad header, short frame, missing model), in CI on arm64 and x86-64.
 - Speed on the Frame (Dec 18, nice 19, 1 thread, 50 runs): cpu0/1 A520 48.3/46.9 ms median, cpu2 A720 10.9, cpu7 X4 7.6
   (lscpu: 0-1 A520 2.27 GHz, 2-6 A720, 7 X4). 2 cams x 2 Hz on cpu0-1 = ~190 ms per second = ~10% of the two little

@@ -275,6 +275,19 @@ TEST(config_defaults) {
     const Config c = parse_config("");
     CHECK(c.use_candidates && c.dot && c.v_sign == 1.f && c.hz == 60 && c.extra_keys.empty() && c.exclude.empty());
 }
+TEST(config_path_new_then_old) {
+    auto none = [](const std::string&) { return false; };
+    auto all = [](const std::string&) { return true; };
+    auto only_old = [](const std::string& p) { return p == "/h/.config/fht-touch/touchd.conf"; };
+    CHECK(config_path(nullptr, nullptr, nullptr, "/h", none) == "/h/.config/trolli-tools/touch.conf");
+    CHECK(config_path(nullptr, nullptr, nullptr, "/h", only_old) == "/h/.config/fht-touch/touchd.conf");  // old file
+    CHECK(config_path(nullptr, nullptr, nullptr, "/h", all) == "/h/.config/trolli-tools/touch.conf");     // new wins
+    CHECK(config_path(nullptr, nullptr, "/x", "/h", [](const std::string& p) { return p == "/x/fht-touch/touchd.conf"; }) ==
+          "/x/fht-touch/touchd.conf");
+    CHECK(config_path("/t", "/r", nullptr, "/h", only_old) == "/t/touch.conf");   // TT_CONFIG first, old file not read
+    CHECK(config_path(nullptr, "/r", nullptr, "/h", only_old) == "/r/touch.conf");  // then the old TROLLI_CONFIG
+    CHECK(config_path("", "", nullptr, "/h", none) == "/h/.config/trolli-tools/touch.conf");  // empty = unset
+}
 TEST(config_full) {
     const Config c = parse_config(
         "# a comment\n"

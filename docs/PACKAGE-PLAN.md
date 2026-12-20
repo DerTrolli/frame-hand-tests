@@ -50,7 +50,7 @@ the tab kit and own hand tracking are not downloadable yet.
 
 ## 3. Getting to main
 
-Nothing has been merged; that is Trolli's call. The integration branch `claude/project-thread-wwnfhm` already
+Done on Dec 18: PR 21 was squash-merged, so `main` now holds all of it. Kept as history: the integration branch `claude/project-thread-wwnfhm` already
 contains, merged in the Dec 17 plan's order with conflicts resolved: PR 7 (with 1 and 9, and the recording app's
 combined Dec 18 state: game modes, German, ghost review fixes), 5, 8, 6, 4 + 17, 3 (with 2) + 10, 11, 12, 13, 14, 15.
 One pull request from that branch brings all of it to `main` in one step.
