@@ -3,20 +3,22 @@
 
 Run on the headset while wearing it (SteamVR running):
 
-  python3 -I gazecal.py                    # 13 dots out to ~30 deg; saves ~/.config/gazepinch/calibration.json
+  python3 -I gazecal.py                    # 13 dots out to ~30 deg; saves ~/.config/trolli-tools/gaze-calibration.json
   python3 -I gazecal.py --dots 5 --dwell   # 5 dots; holding your gaze still also confirms
 
 Close the Steam menu first: SteamVR may draw it over the dots.
   python3 -I gazecal.py --check            # only measure the error with the saved calibration
-  python3 -I gazecal.py --apply-babble     # also write the offsets into Babble's settings (backup kept)
+  python3 -I gazecal.py --clear-babble     # remove offsets an older gazecal wrote into Babble's settings
 
 The dot is shown by the gazedot helper (an OpenVR overlay; gaze/gazedot/build/gazedot or next to
 this file). Index pinch with UmeFrame is the trigger, so it confirms a dot. If a background overlay
 can't read the trigger, the dwell confirm (gaze held still 0.8 s) is used automatically.
 
-The gaze is read read-only from SteamVR's eye-server.mmap (eyemmap.py). Babble Frame Runtime
-reads the same tracker, so the same correction, as a yaw/pitch offset, improves what it sends
-to VRChat. Babble only reads its settings at start: restart SteamVR after --apply-babble.
+The gaze is read read-only from SteamVR's eye-server.mmap (eyemmap.py). This calibrates Gaze select only.
+Babble Frame Runtime has its own Eye calibration page (our Babble fork), which owns Babble's settings, so
+this tool no longer writes them (Trolli, Dec 19: the two corrections stacked). Older versions wrote
+pipelines.gaze.yaw_offset / pitch_offset / max_deg there; --clear-babble removes them (backup kept).
+Babble only reads its settings at start: restart SteamVR afterwards, then redo Babble's Eye calibration.
 """
 from __future__ import annotations
 
@@ -38,9 +40,13 @@ import zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import eyemmap  # noqa: E402
 import gazefit  # noqa: E402
+import trollimode  # noqa: E402
 
-CONFIG_DIR = os.environ.get("GAZEPINCH_CONFIG", os.path.expanduser("~/.config/gazepinch"))
-CALIB_PATH = os.path.join(CONFIG_DIR, "calibration.json")
+# Settings: ~/.config/trolli-tools/gaze-calibration.json (TT_CONFIG); the old ~/.config/gazepinch/calibration.json
+# (GAZEPINCH_CONFIG) is still read, never written. See docs/SETTINGS.md.
+CONFIG_DIR = trollimode.config_dir("GAZEPINCH_CONFIG")
+CALIB_PATH = os.path.join(CONFIG_DIR, "gaze-calibration.json")  # where it is saved
+CALIB_READ = trollimode.find_setting("gaze-calibration.json", "calibration.json", "~/.config/gazepinch", "GAZEPINCH_CONFIG")
 BABBLE_SETTINGS = os.path.expanduser("~/.config/babble-frame-runtime/settings.json")
 
 SETTLE_S = 0.45  # after a dot appears, eyes need this long to land on it
@@ -144,21 +150,23 @@ def babble_offsets(pairs) -> tuple[float, float]:
     return yo, po
 
 
-def apply_babble(yaw_off: float, pitch_off: float, path: str = BABBLE_SETTINGS, gain: float = 1.0) -> str:
-    """Write pipelines.gaze.yaw_offset / pitch_offset (and max_deg for a gain), keeping every other
-    setting. Returns the backup path. max_deg is set from the default 45, not the current value, so
-    applying twice doesn't compound."""
+def clear_babble(path: str = BABBLE_SETTINGS) -> str | None:
+    """Remove the offsets older gazecal versions wrote into Babble's settings (pipelines.gaze.yaw_offset,
+    pitch_offset, and max_deg when a gazecal backup shows we set it), keeping every other setting.
+    Returns the backup path, or None when there was nothing to remove."""
     with open(path) as f:
         cfg = json.load(f)
-    backup = f"{path}.bak-gazepinch-{time.strftime('%Y%m%d-%H%M%S')}"
+    gaze = cfg.get("pipelines", {}).get("gaze", {})
+    ours = ["yaw_offset", "pitch_offset"]
+    d, base = os.path.split(path)
+    if any(n.startswith(base + ".bak-gazepinch-") for n in os.listdir(d or ".")):
+        ours.append("max_deg")
+    if not any(k in gaze for k in ours):
+        return None
+    backup = f"{path}.bak-gazecal-clear-{time.strftime('%Y%m%d-%H%M%S')}"
     shutil.copy2(path, backup)
-    gaze = cfg.setdefault("pipelines", {}).setdefault("gaze", {})
-    gaze["yaw_offset"] = yaw_off
-    gaze["pitch_offset"] = pitch_off
-    if abs(gain - 1.0) > 1e-3:
-        gaze["max_deg"] = round(45.0 / gain, 2)
-    else:
-        gaze.pop("max_deg", None)
+    for k in ours:
+        gaze.pop(k, None)
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump(cfg, f, indent=2)
@@ -231,8 +239,8 @@ class Dot:
 
 
 def find_gazedot() -> str:
-    if os.environ.get("GAZEPINCH_GAZEDOT"):
-        return os.environ["GAZEPINCH_GAZEDOT"]
+    if trollimode.env("TT_GAZEDOT", "GAZEPINCH_GAZEDOT"):
+        return trollimode.env("TT_GAZEDOT", "GAZEPINCH_GAZEDOT")
     here = os.path.dirname(os.path.abspath(__file__))
     for c in (os.path.join(here, "gazedot", "build", "gazedot"), os.path.join(here, "gazedot"),
               os.path.join(here, "..", "bin", "gazedot")):  # installed payload: lib/ + bin/
@@ -293,10 +301,24 @@ def main() -> int:
     ap.add_argument("--check", action="store_true", help="measure only; keep the saved calibration")
     ap.add_argument("--start-delay", type=float, default=5.0,
                     help="seconds the first dot waits before anything is taken (get comfortable)")
-    ap.add_argument("--apply-babble", action="store_true", help="write the offsets into Babble's settings")
+    ap.add_argument("--clear-babble", action="store_true",
+                    help="remove offsets an older gazecal wrote into Babble's settings, then exit")
+    ap.add_argument("--apply-babble", action="store_true", help=argparse.SUPPRESS)  # retired Dec 19
     a = ap.parse_args()
+    if a.clear_babble:
+        if not os.path.exists(BABBLE_SETTINGS):
+            print(f"No Babble settings at {BABBLE_SETTINGS}; nothing to remove.")
+            return 0
+        backup = clear_babble()
+        print("Nothing to remove: Babble's settings have no gazecal offsets." if backup is None else
+              f"Removed the gazecal offsets from Babble's settings (backup {backup}). Restart SteamVR, then redo "
+              "Babble's Eye calibration.")
+        return 0
+    if a.apply_babble:
+        print("Note: --apply-babble is retired. Babble's own Eye calibration page sets Babble; this run calibrates "
+              "Gaze select only.")
 
-    ef = eyemmap.EyeFile(os.environ.get("GAZEPINCH_EYE_FILE", eyemmap.EYE_SERVER))
+    ef = eyemmap.EyeFile(trollimode.env("TT_EYE_FILE", "GAZEPINCH_EYE_FILE", default=eyemmap.EYE_SERVER))
     if ef.detect(timeout=1.5) is None:
         print("The eye tracker isn't sending (headset not on your head?), or its layout changed.")
         return 1
@@ -342,8 +364,8 @@ def main() -> int:
 
     pairs = {k: [(g[k], t) for t, g in samples if g.get(k)] for k in ("comb", "left", "right")}
     result = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "dots": len(samples), "layout_shift": ef.shift}
-    if a.check and os.path.exists(CALIB_PATH):
-        with open(CALIB_PATH) as f:
+    if a.check and os.path.exists(CALIB_READ):
+        with open(CALIB_READ) as f:
             saved = json.load(f)
         corr = gazefit.Correction(**saved["comb"]["correction"])  # identity when the model was "none"
         errs = gazefit.errors_deg(corr, pairs["comb"])
@@ -374,15 +396,6 @@ def main() -> int:
              for k, v in result.items() if isinstance(v, dict)}
     print(json.dumps(short, indent=2))
     print(f"Saved {CALIB_PATH}")
-    if a.apply_babble:
-        if not comb_ok:
-            print("No correction beat the raw gaze, so Babble was left alone.")
-        elif not os.path.exists(BABBLE_SETTINGS):
-            print(f"No Babble settings at {BABBLE_SETTINGS}; not applied.")
-        else:
-            backup = apply_babble(yo, po, gain=gain)
-            print(f"Babble: yaw_offset={yo} pitch_offset={po} max_deg={45.0 / gain:.2f} written "
-                  f"(backup {backup}). Restart SteamVR to use it.")
     return 0
 
 

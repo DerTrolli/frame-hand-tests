@@ -299,6 +299,23 @@ inline bool parse_pinch_rule(const std::string& item, Config::PinchRule& r) {
     return true;
 }
 
+// The file touchd reads, from the environment values and a "does this file exist" test (so it can be tested).
+// Settings folder: TT_CONFIG, then the old TROLLI_CONFIG, else ~/.config/trolli-tools; the file is touch.conf.
+// If that is missing, the old ~/.config/fht-touch/touchd.conf is read (only when no variable moved the folder).
+// Nothing is written or deleted. See docs/SETTINGS.md.
+template <class Exists>
+inline std::string config_path(const char* tt_config, const char* trolli_config, const char* xdg, const char* home,
+                               Exists exists) {
+    const std::string h = home ? home : "";
+    const bool moved = (tt_config && *tt_config) || (trolli_config && *trolli_config);
+    const std::string dir = (tt_config && *tt_config) ? tt_config
+                            : (trolli_config && *trolli_config) ? trolli_config : h + "/.config/trolli-tools";
+    const std::string fresh = dir + "/touch.conf";
+    if (moved || exists(fresh)) return fresh;
+    const std::string old = (xdg && *xdg ? std::string(xdg) : h + "/.config") + "/fht-touch/touchd.conf";
+    return exists(old) ? old : fresh;
+}
+
 inline Config parse_config(const std::string& text) {
     Config c;
     std::istringstream in(text);

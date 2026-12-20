@@ -41,4 +41,6 @@ def main(path):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) < 2 or sys.argv[1].startswith("-"):   # never a path named after a flag
+        sys.exit("usage: light_analyze.py light_stats.csv")
     main(sys.argv[1])
