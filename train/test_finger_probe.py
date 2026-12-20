@@ -37,3 +37,13 @@ def test_all_takes_skips_rejected(tmp_path):
     for n in ("both_palms.jsonl", "rejected_l_palm_take1.jsonl", "r_back.jsonl", "notes.txt"):
         (d / n).write_text("")
     assert fp.all_takes(str(tmp_path), "S") == ["both_palms", "r_back"]
+
+
+def test_take_dir_day_level(tmp_path):
+    (tmp_path / "2026-12-17_lightD" / "S" / "t").mkdir(parents=True)
+    (tmp_path / "flat" / "t").mkdir(parents=True)
+    assert fp.take_dir(str(tmp_path), "S", "t").endswith("2026-12-17_lightD/S/t")
+    assert fp.take_dir(str(tmp_path), "flat", "t").endswith("flat/t")
+    import pytest
+    with pytest.raises(FileNotFoundError):
+        fp.take_dir(str(tmp_path), "nope", "t")

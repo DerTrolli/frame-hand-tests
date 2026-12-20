@@ -176,12 +176,24 @@ def all_takes(boxes, session):
     return sorted(n[:-6] for n in os.listdir(d) if n.endswith(".jsonl") and not n.startswith("rejected_"))  # rejected takes live in <S>/rejected/
 
 
+def take_dir(root, session, take):
+    """<root>/<session>/<take>, or <root>/<day>/<session>/<take> (NAS layout recordings/<day>/<session>/<take>)."""
+    import glob
+    d = os.path.join(root, session, take)
+    if os.path.isdir(d):
+        return d
+    hits = sorted(glob.glob(os.path.join(glob.escape(root), "*", glob.escape(session), glob.escape(take))))
+    if not hits:
+        raise FileNotFoundError(f"{session}/{take} not under {root}")
+    return hits[0]
+
+
 def collect(root, boxes, session, takes, frames, cam="slam", geom=False):
     """[(track_id, frame, crop)]; with geom=True [(track_id, frame, crop, dict(img, box, side, x0, y0, s))] for full-picture models."""
     import autolabel as al
     items = []
     for take in takes:
-        tdir = os.path.join(root, session, take)
+        tdir = take_dir(root, session, take)
         rows = al.read_index(tdir)
         recs = {}
         with open(os.path.join(boxes, session, take.replace("/", "_") + ".jsonl")) as f:
