@@ -73,7 +73,8 @@ def decode_compressed(tdir, node):
                         "-vf", vf, "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True)
     want = cam["frames"] * cam["width"] * cam["height"]
     data = r.stdout
-    if cam.get("y_range") == "as_is" and want <= len(data) <= want + cam["width"] * cam["height"]:
+    extra = max(0, cam.get("packets", cam["frames"]) - cam["frames"])        # the sentinel frame(s) the take check counted, no more
+    if cam.get("y_range") == "as_is" and want <= len(data) <= want + extra * cam["width"] * cam["height"]:
         data = data[:want]
     if len(data) != want:
         raise ValueError(f"{tdir} camera {node}: decoded {len(data)} bytes, expected {want}")

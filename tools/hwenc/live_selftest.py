@@ -65,7 +65,7 @@ def main():
     take = livehw.LiveTake(out, bitrate=a.bitrate)
     counts = {n: 0 for n in nodes}
     t0, c0, sub = time.time(), os.times(), []
-    killed, stall_until = False, None
+    killed, stall_until, stalled = False, None, a.stall_at is not None
     for k in range(int(a.seconds * a.fps)):
         due = t0 + k / a.fps
         while time.time() < due:
@@ -117,7 +117,9 @@ def main():
               f"mean error {sum(errs) / len(errs):.2f}, PSNR {livehw.psnr(sent, got) if got else 0:.1f} dB")
     expect_ok = a.kill_at is None
     verdict = res["ok"] == expect_ok
-    print("RESULT", "PASS" if verdict else "FAIL (an injected kill must fail the take, a clean run must pass)")
+    if stalled:        # a 3 s freeze may pass (under 1 % dropped) or fail cleanly with the drops counted, never pass silently with losses
+        verdict = res["ok"] or "too slow" in res["reason"]
+    print("RESULT", "PASS" if verdict else "FAIL (a kill must fail the take, a stall must pass or fail with too slow, a clean run must pass)")
     if not a.out:
         shutil.rmtree(out, ignore_errors=True)
     return 0 if verdict else 1
