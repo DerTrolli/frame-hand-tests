@@ -78,7 +78,8 @@ class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (TT_HANDREC_CONFIG; old HANDREC_CONFIG still read;
     the folder follows TT_CONFIG / TROLLI_CONFIG, docs/SETTINGS.md)."""
     DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, heights={}, consented={}, test_rooms=[], room_labels={}, bench_people={}, upper=True, intro=True,
-                    compress=True, delete_raw=False, ghost=False, lang="en", game="off", sounds=True, check=False)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
+                    compress=True, delete_raw=False, ghost=False, lang="en", game="off", sounds=True, check=False, help=False, help_home=True)   # help: the opt-in "Help improve hand tracking" area (Dec 20): recording, game modes, storage and their options live behind it; per headset, off on a fresh one, on for a headset that already has consents
+      # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
         self.path = path or trollimode.env("TT_HANDREC_CONFIG", "HANDREC_CONFIG") or os.path.join(
@@ -90,6 +91,8 @@ class Settings:
             if saved.get("version", 1) < 2:     # v1 files froze start="hand" (the old default): voice now
                 saved.pop("start", None)
             self.v.update({k: v for k, v in saved.items() if k in self.DEFAULTS})
+            if "help" not in saved and saved.get("consented"):
+                self.v["help"] = True       # already recording here: the flow stays as it was (Trolli, Dec 20)
         except (OSError, ValueError):
             pass
 
@@ -749,8 +752,8 @@ class App:
 
     # Trolli (Dec 16): with clicks broken there was no way back or out. Every screen has Back (one step up) and
     # Close (closes the tab's app) in the top right; a running recording has Stop there instead.
-    BACK = {"review": "done", "tracker_off": "home", "settings": "home", "person": "home", "place": "person", "consent": "place",
-            "about": "place", "groups": "place", "height": "person", "done": "home", "confirm_delete": "done", "storage": "home", "games": "home", "rate": "done"}
+    BACK = {"review": "done", "tracker_off": "home", "settings": "home", "help": "settings", "options": "help", "person": "home", "place": "person", "consent": "place",
+            "about": "place", "groups": "place", "height": "person", "done": "home", "confirm_delete": "done", "storage": "help", "games": "help", "rate": "done"}
 
     def nav(self):
         if self.screen == "running":
@@ -783,7 +786,7 @@ class App:
         m = self.mode()
         self.shown_mode = m
         out = []
-        cv.text(f, 60, 130, "Input")
+        cv.text(f, 60, 130, "How you point")
         tiles = [("mode:hand", "Hand laser", "point and pinch", m == 0, True),
                  ("mode:gaze", "Gaze select", "look and pinch", m is not None and bool(m & 1), self.is_installed("gaze")),
                  ("mode:touch", "Touch", "poke the panels", m is not None and bool(m & 2), self.is_installed("touch"))]
@@ -791,17 +794,17 @@ class App:
             out.append((bid, x, y, w, h, title, ("on · " if on else "") + sub if inst else "not installed",
                         "on" if on and inst else "normal"))
         cv.text(f, 60, 318, "Hand tracking")
-        out.append(("tracker", 60, 352, 560, 120, "Hand tracking on" if self.tracker_on else "Hand tracking off",
-                    "tap to switch off" if self.tracker_on else "tap to switch on",
-                    "done" if self.tracker_on else "warn"))
-        out.append(("settings", 660, 352, 270, 120, "Settings", "start, voice"))
-        out.append(("games", 950, 352, 270, 120, "Game mode", gamemodes.LABEL.get(self.settings["game"], "Off")))
-        cv.text(f, 60, 496, "Training data")
-        out.append(("start", 60, 530, 740, 150, "Record hand training data", "pick your number, room and groups", "on"))
-        out.append(("storage", 840, 530, 380, 150, "Storage", "and SD card"))
-        free = shutil.disk_usage(self.root if os.path.isdir(self.root) else os.path.expanduser("~")).free
-        people = int(free / (BYTES_PER_S * sum(group_seconds(g) for g in rs.SHORT_SET)))
-        cv.text(f, 60, 712, f"Free on the headset: {free / 1e9:.0f} GB, about {people} quick sessions.")
+        short = self.settings["help"] and self.settings["help_home"]    # a small Record shortcut once helping is on
+        tw = 560 if short else 740
+        out.append(("tracker", 60, 352, tw, 150, "Hand tracking is on" if self.tracker_on else "Hand tracking is off",
+                    "tap to switch off" if self.tracker_on else "tap to switch on", "done" if self.tracker_on else "warn"))
+        if short:
+            out.append(("settings", 640, 352, 290, 150, "Settings", "language, help"))
+            out.append(("start", 950, 352, 270, 150, "Record", "help improve", "normal"))
+        else:
+            out.append(("settings", 800, 352, 420, 150, "Settings", "language, help"))
+        y = cv.paragraph(self.a.font("body"), 60, 540, "Your hands work as controllers while tracking is on. A double "
+                                                       "blink changes how you point.", theme.MENU_W - 120)
         return out
 
     def screen_tracker_off(self, cv):
@@ -813,6 +816,57 @@ class App:
 
     def screen_settings(self, cv):
         y = self.header(cv, "Settings")
+        f = self.a.font("dim")
+        out = []
+        cv.text(f, 60, y, "Language")
+        for (bid, x, yy, w, h), (code, name) in zip(row([f"set:lang:{c}" for c, _ in lang.LANGS], 60, y + 34, 560, 100),
+                                                    lang.LANGS):
+            out.append((bid, x, yy, w, h, name, "", "on" if lang.current() == code else "normal"))
+        cv.text(f, 60, 520, "Help improve hand tracking")
+        out.append(("help", 60, 554, 1160, 150, "Help improve hand tracking",
+                    "On. Recording, game modes and storage are in here." if self.settings["help"] else
+                    "Off. Record your hands so tracking gets better. Tap to read more."))
+        return out
+
+    def dot_list(self, cv, y, items):
+        """One sentence per bullet, a 12 px DIM dot (STYLE section 6: never orange); returns the y below."""
+        body = self.a.font("body")
+        for t in items:
+            cv.rect(66, y + body.h // 2 - 6, 12, 12, theme.DIM)
+            y = cv.paragraph(body, 96, y, t, theme.MENU_W - 156) + 6
+        return y
+
+    def screen_help(self, cv):
+        if not self.settings["help"]:        # first visit: what it is, what stays private, then a choice
+            y = self.header(cv, "Help improve hand tracking", "Our tracking learns from real hands. If you like, "
+                                                              "you can record yours: a few minutes, sitting or standing.")
+            f = self.a.font("dim")
+            cv.text(f, 60, y + 4, "What happens")
+            y = self.dot_list(cv, y + 40, ["A voice and a floating card guide you.", "The cameras record your hands.",
+                                          "You do not need to type or press anything."])
+            cv.text(f, 60, y + 14, "What stays private")
+            self.dot_list(cv, y + 50, ["Recordings stay on this headset until you move them.", "No names. You pick a number.",
+                                      "You can delete a visit at any time."])
+            return [("settings", 60, 640, 560, 130, "Not now", ""),
+                    ("help_on", 660, 640, 560, 130, "Turn on", "adds Recording to Settings", "on")]
+        y = self.header(cv, "Help improve hand tracking", "Thank you. Recording is optional and hands-free.")
+        f = self.a.font("dim")
+        out = [("start", 60, 200, 740, 150, "Record my hands", "pick your number, room and groups", "on"),
+               ("storage", 840, 200, 380, 150, "Storage", "and SD card")]
+        cv.text(f, 60, 380, "Make it fun")
+        out.append(("games", 60, 414, 1160, 110, "Game mode", gamemodes.LABEL.get(self.settings["game"], "Off")
+                    + " · tap to choose"))
+        cv.text(f, 60, 550, "Options")
+        out.append(("options", 60, 584, 520, 100, "Recording options", "voice, ghost, cameras"))
+        out.append(("home_short", 600, 584, 340, 100, "Home shortcut", "shown" if self.settings["help_home"] else "hidden"))
+        out.append(("help_off", 960, 584, 260, 100, "Turn off", "hides Recording"))
+        free = shutil.disk_usage(self.root if os.path.isdir(self.root) else os.path.expanduser("~")).free
+        people = int(free / (BYTES_PER_S * sum(group_seconds(g) for g in rs.SHORT_SET)))
+        cv.text(f, 60, 712, f"Free on the headset: {free / 1e9:.0f} GB, about {people} quick sessions.")
+        return out
+
+    def screen_options(self, cv):
+        y = self.header(cv, "Recording options")
         f = self.a.font("dim")
         out = []
         cv.text(f, 60, y, "Each shot starts")
@@ -2089,9 +2143,21 @@ class App:
             self.go("home")
         elif bid == "settings":
             self.go("settings")
+        elif bid in ("help", "options"):
+            self.go(bid)
+        elif bid == "help_on" or bid == "help_off":
+            self.settings.set("help", bid == "help_on")
+            self.go("help" if bid == "help_on" else "settings")
+        elif bid == "home_short":
+            self.settings.set("help_home", not self.settings["help_home"])
+            self.show()
         elif kind == "set":
             key, _, val = arg.partition(":")
-            if key == "guide":      # Ghost hands: off / on / on + hand check
+            if key == "lang" and val in dict(lang.LANGS):
+                self.settings.set("lang", val)
+                lang.set_current(val)
+                log(f"language: {val}")
+            elif key == "guide":      # Ghost hands: off / on / on + hand check
                 self.settings.set("ghost", val != "off")
                 self.settings.set("check", val == "check")
                 self.setup_ghost()
@@ -2902,11 +2968,13 @@ def self_test(app, dwell=0.0, say=print):
     checks: the click lands on that control, the app reacts, and the dashboard gets a NEW picture file each time.
     Controls that stop the tracker, record, delete or move data are only hit-checked. Returns the failures."""
     fails = []
-    screens = ["home", "tracker_off", "settings", "person", "height", "place", "about", "consent", "groups",
+    screens = ["home", "tracker_off", "settings", "help", "help+on", "options", "person", "height", "place", "about", "consent", "groups",
                *(f"groups:{f}" for f, _ in rs.FAMILIES), "done", "confirm_delete", "storage", "games", "rate", "done:game"]
 
     def setup(screen):
         with_game = screen == "done:game"                   # the done screen after a game run (scores, rating)
+        screen, plus, on = screen.partition("+")           # "help+on" = the Help area after it was turned on
+        app.settings.override("help", on == "on")
         screen, _, app.family = screen.partition(":")      # "groups:focus" = the Focus family's tick list
         app.family = (app.family or None) if not with_game else None
         app.games = gamemodes.Store(os.path.join(app.rt, "selftest-games.json"))   # never the real scores
@@ -3240,7 +3308,7 @@ def cmd_render(args):
     for i in range(3):
         app.game.observe(dict(phase="kept", shot=f"t{i}", group="1", ok=True, failed=[], attempt=0))
     app.rating = 4
-    for s in ("home", "tracker_off", "settings", "person", "height", "place", "about", "consent", "groups", "running", "done",
+    for s in ("home", "tracker_off", "settings", "help", "options", "person", "height", "place", "about", "consent", "groups", "running", "done",
               "confirm_delete", "storage", "games", "rate"):
         app.screen = s
         app.draw_screen().png(os.path.join(args.out, f"screen_{s}.png"), level=6)

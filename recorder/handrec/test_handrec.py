@@ -171,6 +171,7 @@ class Flow(unittest.TestCase):
         self.mode = handrec.FakeMode()
         self.settings = handrec.Settings(os.path.join(self.td, "settings.json"))
         self.settings.set("heights", {p: 1.7 for p in handrec.PERSONS})    # the height screen: test_workflow.py
+        self.settings.set("help", True)         # the Help area is on, as on a headset that already records (Dec 20)
         self.app = handrec.App(handrec.Assets(ASSETS), self.panel, self.root,
                                recorder_args=["--quiet", "--pause", "0", "--ready-timeout", "0.3"],
                                tracker=self.tracker.append, voice=False, settings=self.settings, mode=self.mode,
@@ -199,7 +200,7 @@ class Flow(unittest.TestCase):
 
     def test_settings_are_kept(self):
         a = self.app
-        a.go("settings")
+        a.go("options")
         click_id(a, "set:start:timer")
         click_id(a, "set:pause:4")
         click_id(a, "set:voice:off")
@@ -220,11 +221,69 @@ class Flow(unittest.TestCase):
         click_id(a, "set:intro:on")
         self.assertIn("--brief", a.recorder_cmd("1", "/x", "/c"))
 
+    def test_help_area_is_opt_in_and_holds_recording(self):
+        """Trolli, Dec 20: everyday users see no recording. Home and Settings hold nothing about recording until
+        "Help improve hand tracking" is turned on; then Record, Game mode and Storage are inside it."""
+        a = self.app
+        a.settings.set("help", False)
+        a.go("home")
+        a.draw_screen()
+        ids = [b.id for b in a.buttons]
+        self.assertTrue(all(i not in ids for i in ("start", "games", "storage")), ids)
+        click_id(a, "settings")
+        click_id(a, "help")                                   # the intro page, not the hub
+        self.assertEqual([b.id for b in a.buttons if b.id.startswith("help")], ["help_on"])
+        click_id(a, "settings")                               # Not now: back to Settings, still off
+        self.assertFalse(a.settings["help"])
+        click_id(a, "help")
+        click_id(a, "help_on")
+        self.assertTrue(handrec.Settings(self.settings.path)["help"])
+        self.assertEqual(a.screen, "help")
+        a.draw_screen()
+        ids = [b.id for b in a.buttons]
+        for want in ("start", "storage", "games", "options", "help_off", "home_short"):
+            self.assertIn(want, ids)
+        click_id(a, "games")
+        click_id(a, "back")
+        self.assertEqual(a.screen, "help")                    # Game mode and Storage go back to Help, not Home
+        click_id(a, "options")
+        click_id(a, "back")
+        self.assertEqual(a.screen, "help")
+        a.go("home")
+        a.draw_screen()
+        self.assertIn("start", [b.id for b in a.buttons])      # the small Record shortcut
+        a.go("help")
+        click_id(a, "home_short")
+        a.go("home")
+        a.draw_screen()
+        self.assertNotIn("start", [b.id for b in a.buttons])
+        a.go("help")
+        click_id(a, "help_off")
+        self.assertEqual((a.screen, a.settings["help"]), ("settings", False))
+
+    def test_help_default_follows_earlier_use(self):
+        """A headset that already has consents keeps its recording flow (Trolli, Dec 20); a fresh one starts off."""
+        p = os.path.join(self.td, "mig.json")
+        self.assertFalse(handrec.Settings(p)["help"])
+        json.dump({"version": 2, "consented": {"p1": "v4"}}, open(p, "w"))
+        self.assertTrue(handrec.Settings(p)["help"])
+        json.dump({"version": 2, "consented": {"p1": "v4"}, "help": False}, open(p, "w"))
+        self.assertFalse(handrec.Settings(p)["help"])         # an explicit choice wins
+
+    def test_language_buttons(self):
+        a = self.app
+        a.go("settings")
+        click_id(a, "set:lang:de")
+        try:
+            self.assertEqual(handrec.Settings(self.settings.path)["lang"], "de")
+        finally:
+            click_id(a, "set:lang:en")
+
     def test_ghost_hands_row_switches_ghost_and_check(self):
         """Trolli, Dec 19: the ghost hands and the hand check could only be switched over SSH. Settings row "Ghost
         hands": Off / On / Check (both); the guide comes and goes without an app restart."""
         a = self.app
-        a.go("settings")
+        a.go("options")
         orig = handrec.ghost.viewer_ok
         handrec.ghost.viewer_ok = lambda: True
         try:

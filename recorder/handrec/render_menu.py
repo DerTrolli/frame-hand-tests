@@ -14,7 +14,10 @@ import theme
 # (what the person does, button id); None = a panel event instead of a click
 WALK = [
     ("open the tab", None, None),
-    ("Record hand training data", "start", None),
+    ("Settings", "settings", None),
+    ("Help improve hand tracking", "help", None),
+    ("Turn on", "help_on", None),
+    ("Record my hands", "start", None),
     ("Give a name", "name_person", None),
     ("tap Person 2", "person:p2", None),
     ("keyboard opens", None, "keyboard shown p2"),
@@ -105,7 +108,7 @@ def walk(app, out, steps=WALK, save=True):
 def every_screen(app, out, save=True):
     """Each screen once (also those the walk doesn't reach) and each of its buttons clicked from a fresh state."""
     frames, problems = [], []
-    screens = ("home", "tracker_off", "settings", "person", "height", "place", "consent", "groups",
+    screens = ("home", "home+help", "tracker_off", "settings", "help+intro", "help", "options", "person", "height", "place", "consent", "groups",
                *(f"groups:{f}" for f, _ in H.rs.FAMILIES), "groups/standing", "groups:general/standing",
                "groups:focus/standing", "running", "done", "confirm_delete", "storage",
                "place+test", "about+test", "groups+test", "groups:general+test",
@@ -113,6 +116,9 @@ def every_screen(app, out, save=True):
 
     def open_screen(s):     # "groups:focus/standing" = the Focus tick list, standing; "games/beat" = Beat chosen;
         s, test = s.replace("+test", ""), "+test" in s      # "+test" = a test-set room
+        s, intro = s.replace("+intro", ""), "+intro" in s   # "help+intro" = the Help area before it was turned on
+        s, short = s.replace("+help", ""), "+help" in s     # "home+help" = Home with the Record shortcut
+        app.settings.set("help", short or not intro)
         app.place = app.place or "livingroom"
         app.settings.set("test_rooms", [app.place] if test else [])
         name, _, pos = s.partition("/")
