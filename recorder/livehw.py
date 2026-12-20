@@ -74,26 +74,6 @@ def psnr(a, b):
     return 99.0 if m == 0 else 10 * math.log10(255 * 255 / m)
 
 
-class _NoEncoder:
-    """Stands in for an encoder process that could not be started (Dec 20: without ffmpeg the receiver thread
-    raised and the whole run ended)."""
-    returncode = 127
-
-    class stdin:
-        @staticmethod
-        def close():
-            pass
-
-    def poll(self):
-        return self.returncode
-
-    def wait(self, timeout=None):
-        return self.returncode
-
-    def kill(self):
-        pass
-
-
 class _Cam:
     def __init__(self, node, w, h, tdir, codec, bitrate, pairs):
         self.node, self.w, self.h = node, w, h
@@ -105,14 +85,11 @@ class _Cam:
                "-s", f"{self.cw}x{self.ch}", "-r", "30", "-i", "-"] + encoder_args(bitrate) + \
               ["-fps_mode", "passthrough", "-f", "h264", self.path + ".part"]
         self.err = open(self.path + ".err", "wb+")
-        self.failed = None
-        try:
-            self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=self.err)
-        except OSError as e:        # no ffmpeg, or the encoder cannot start: the take fails, the run goes on
-            self.proc, self.failed = _NoEncoder(), f"encoder did not start ({e})"
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=self.err)
         self.q = queue.Queue(int(os.environ.get("FHT_LIVE_QUEUE", QUEUE_FRAMES)))   # env: tests only
         self.sent = 0
         self.dropped = 0
+        self.failed = None
         self.last = None
         self.t0 = time.time()
         self.pairs, self.stride, self.samples, self.index = pairs, 1, [], 0     # reservoir: frames idx % stride in (0, 1)

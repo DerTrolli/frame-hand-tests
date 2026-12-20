@@ -768,19 +768,6 @@ class LiveHardwareEncode(unittest.TestCase):
         st = json.load(open(os.path.join(sdir, "status.json")))
         self.assertEqual(st["record_mode"], "raw")
 
-    def test_an_encoder_that_cannot_start_fails_the_take_not_the_run(self):
-        """CI (no ffmpeg) and a headset without it: the receiver thread raised and ended the run (PR 48 CI)."""
-        import livehw
-        os.environ["FFMPEG"] = "/nonexistent/ffmpeg"
-        try:
-            t = livehw.LiveTake(self.td)
-            self.assertFalse(t.submit(0, 1056, 1024, 1152, 0, bytearray(1152 * 1024 * 2)))
-            r = t.finish({0: 0})
-        finally:
-            os.environ.pop("FFMPEG", None)
-        self.assertFalse(r["ok"])
-        self.assertIn("encoder did not start", r["reason"])
-
     def test_review_delete_and_pc_encoder_handle_a_live_take(self):
         import json
         import encode_session
