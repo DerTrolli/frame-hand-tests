@@ -34,7 +34,7 @@ if [ "$CHECK" = 1 ]; then
   echo "== $F problem(s)"; exit $((F>0)); fi
 say "fullnight.sh starts (pid $$)"
 # 1 labelling (the queue skips done sessions: labelq19/done.txt)
-touch "$LQ/done.txt" "$LQ/failed.txt"
+touch "$LQ/done.txt" "$LQ/failed.txt"; rm -f "$LQ/STOP" "$LQ/PAUSE"       # a stale STOP from an earlier night would end the queue at once
 cd "$WT/train" && SHOTS=$SHOTS OUT=$BOXES Q=$LQ SINCE=20261219 SINCE2=20261220 PARTS=2 LABEL_ARGS="--stride 2 --fp16" QUIET=5 setsid nohup bash label_queue.sh >> "$LQ/queue.out" 2>&1 < /dev/null &
 QPID=$!; start=$(date +%s)
 while :; do pending=0
