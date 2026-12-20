@@ -95,3 +95,15 @@ If it says "frame k is too far from raw" or "decoder finds X frames": rate contr
     ssh frame 'rm -rf ~/hwenc-b2 ~/hwenc-b4 ~/hwenc-b8 ~/hwenc-agree'
 
 Return the three agree tables plus the compressed sizes (`du -sh $T/hw*`). Pick the lowest bitrate within ~1 point of AV1 crf25 (S1 95.2, S2 94.2) and 16M (95.1 / 96.3).
+
+## Stress run for the intermittent failure (after the retry/log change, about 6 min, Frame awake, unworn)
+
+Reproduces and captures the failure text; 20 encodes of one session's takes at 16 M, no fallback and no retry masking: the log shows every attempt.
+
+    ssh frame 'cd ~; curl -fsSL https://raw.githubusercontent.com/DerTrolli/frame-hand-tests/claude/project-thread-heoee0/recorder/encode_session.py -o encode_session.py
+      S=20261216_115229_C_p1_room1_g2_sweep; for i in $(seq 1 6); do rm -rf stress/$S; mkdir -p stress; cp -a hwenc-agree/$S stress/;
+        find stress/$S \( -name compressed.json -o -name "cam*.h264*" -o -name "cam*.mkv" -o -name encode.log \) -delete
+        nice -n 19 python3 -I encode_session.py stress/$S --codec h264_hw_b16 --keep-raw | tail -2; cat stress/$S/encode.log >> ~/stress-all.log; done; grep -c FAILED ~/stress-all.log'
+    scp frame:~/stress-all.log /mnt/project-files/hwenc-stress-20261220.log     # then rm -rf ~/stress on the Frame
+
+Look for: `Resource temporarily unavailable`, `VIDIOC_*`, `Cannot allocate memory`, frame-count or PSNR refusals, which take, which attempt. If it only fails while SteamVR/compositor is busy, schedule HW encodes only when unworn (as the app already does) and keep the retry + fallback.

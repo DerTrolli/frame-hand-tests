@@ -133,5 +133,29 @@ class HardwarePath(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.s, "ref", "cam0.raw")))
 
 
+    def test_hardware_codec_is_retried_once_and_every_attempt_is_logged(self):
+        es.CODECS["h264_hw_flaky"] = es.CODECS["fake_hw"]
+        calls = []
+        real = es.encode
+
+        def flaky(*args, **kw):
+            calls.append(args[5])
+            if len(calls) == 1:
+                raise RuntimeError("encoder failed (-11) after 3 of 20 frames sent: VIDIOC_DQBUF: Resource temporarily unavailable")
+            return real(*args, **kw)
+        es.encode = flaky
+        try:
+            self.assertEqual(es.main([self.s, "--codec", "h264_hw_flaky", "--fallback", "ffv1", "--keep-raw"]), 0)
+        finally:
+            es.encode = real
+            es.CODECS.pop("h264_hw_flaky")
+        info = json.load(open(os.path.join(self.s, "ref", "compressed.json")))
+        self.assertEqual(info["codec"], "h264_hw_flaky")            # the second hardware attempt worked: no software fallback
+        log = open(os.path.join(self.s, "encode.log")).read()
+        self.assertIn("attempt=1 FAILED", log)
+        self.assertIn("Resource temporarily unavailable", log)
+        self.assertIn("attempt=2 OK", log)
+
+
 if __name__ == "__main__":
     unittest.main()

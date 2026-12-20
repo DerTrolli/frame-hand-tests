@@ -86,3 +86,18 @@ PSNR in step B stays unstable (same file 29.1 / 38.9 dB between runs) even thoug
 `recorder/encode_session.py` has a new codec `h264_hw_b16` (pad to x128/x32 before the encoder; decoders crop back, also in `train/autolabel.py`); it only runs on the Frame.
 
 Go/no-go stays the label-agreement check against raw on the same two sweep sessions as the AV1 curve (crf25: 95.2 / 94.2 %): see the run sheet.
+
+## Bitrate sweep and failures, Dec 20 2026 (label agreement vs raw, finder r1)
+
+| | S1 same | S2 same | ratio S1/S2 | IoU S1/S2 | PSNR S1/S2 |
+|---|---|---|---|---|---|
+| HW H.264 2 M | 92.6 % | 94.3 % | 128x / 129x | .943 / .959 | 34.2 / 38.6 |
+| HW 4 M | 93.2 % | 94.8 % | 65x / 65x | .946 / .963 | 34.6 / 39.2 |
+| HW 8 M | 93.4 %* | 95.1 % | 32x / 33x | .943 / .966 | 35.4 / 40.0 |
+| HW 16 M | 95.1 % | 96.3 %* | 16x / 16x | .962 / .974 | 36.7 / 41.4 |
+| AV1 crf25 | 95.2 % | 94.2 % | 43x / 357x | .958 / - | 35.5 / - |
+
+\* one take of S1 (8 M) or two of S2 (16 M) failed to encode and are missing from that set, so the frames compared differ. The finder's own flicker floor is ~5 %, so differences of one point are noise; S1 (fast sweeps) is the more sensitive one.
+
+Reading: hardware rate control is roughly constant-bitrate, so the ratio is fixed (32x at 8 M) whatever the picture, while AV1 reaches 357x on static content. AV1 stays the smallest option; hardware H.264 wins on CPU and energy while it runs. 16 M matches AV1 crf25 quality; 8 M is within ~2 points on S1 and equal on S2; 4 M and 2 M lose 2-3 points on S1.
+Failures are intermittent (2 of 14 takes at 16 M, 1 of 42 take-encodes in the sweep, a different take each run, none when re-run alone), the error text was lost. `encode_session.py` now keeps `encode.log` in every session (one block per attempt with the full ffmpeg error), retries a hardware take once, then falls back to AV1 when `--fallback` is given.

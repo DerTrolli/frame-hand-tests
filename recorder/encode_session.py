@@ -131,9 +131,9 @@ def encode(src, w, h, n, out, codec, threads, cpus, timeout=None):
             p.wait()
             rc = "timeout"
         err.seek(0)
-        msg = err.read().decode(errors="replace").strip()[-300:]
+        msg = err.read().decode(errors="replace").strip()[-4000:]      # the whole tail goes to encode.log; the app log shows 300 chars
     if rc != 0:
-        raise RuntimeError(f"encoder failed ({rc}): {msg}")
+        raise RuntimeError(f"encoder failed ({rc}) after {sent} of {n} frames sent: {msg}")
     if sent != n:
         raise RuntimeError(f"raw file has {sent} of {n} frames")
 
@@ -270,25 +270,34 @@ def main(argv=None):
         print(f"no takes in {a.session}", file=sys.stderr)
         return 1
     failed = []
+    log = os.path.join(a.session, "encode.log")        # always on: one block per attempt, with the full ffmpeg error text (docs/HW-ENCODER.md)
+
+    def note(t, codec, attempt, ok, secs, err=""):
+        with open(log, "a") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} take={t} codec={codec} attempt={attempt} {'OK' if ok else 'FAILED'} {secs:.1f}s\n")
+            if err:
+                f.write("    " + str(err).replace("\n", "\n    ") + "\n")
+
+    plan = [a.codec] + ([a.codec] if a.codec.startswith("h264_hw") else []) + ([a.fallback] if a.fallback and a.fallback != a.codec else [])
     for k, t in enumerate(takes):
         print(f"PROGRESS {k} {len(takes)} {t}", flush=True)
         tdir = os.path.join(a.session, t)
-        try:
-            do_take(tdir, a)
-        except Exception as e:            # keep the raw files of this take, go on with the others
-            print(f"FAILED {t}: {e}", flush=True)
-            _clean_partial(tdir, a.codec)
-            ok = False
-            if a.fallback and a.fallback != a.codec:
-                print(f"RETRY {t} with {a.fallback}", flush=True)
-                try:
-                    do_take(tdir, argparse.Namespace(**{**vars(a), "codec": a.fallback}))
-                    ok = True
-                except Exception as e2:
-                    print(f"FAILED {t} again with {a.fallback}: {e2}", flush=True)
-                    _clean_partial(tdir, a.fallback)
-            if not ok:
-                failed.append(t)
+        ok = False
+        for attempt, codec in enumerate(plan, 1):         # hardware codec: tried twice (it failed at random in ~3 % of takes, Dec 20), then the fallback
+            t0 = time.time()
+            try:
+                do_take(tdir, argparse.Namespace(**{**vars(a), "codec": codec}))
+                note(t, codec, attempt, True, time.time() - t0)
+                ok = True
+                break
+            except Exception as e:            # keep the raw files of this take, go on with the others
+                note(t, codec, attempt, False, time.time() - t0, e)
+                print(f"FAILED {t} ({codec}, attempt {attempt}): {str(e)[:300]}", flush=True)
+                _clean_partial(tdir, codec)
+                if attempt < len(plan):
+                    print(f"RETRY {t} with {plan[attempt]}", flush=True)
+        if not ok:
+            failed.append(t)
     print(f"PROGRESS {len(takes)} {len(takes)} done", flush=True)
     if failed:
         print(f"{len(failed)} of {len(takes)} takes failed and keep their raw files: {', '.join(failed)}", flush=True)
