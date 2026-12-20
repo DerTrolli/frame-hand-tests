@@ -51,11 +51,16 @@ fi
 # Skipped when BENCH_LABEL=0. One labeller at a time (nice 19). Free-play takes use the open-side rule in finder.py prepare.
 if [ "${BENCH_LABEL:-1}" = 1 ]; then
   BBN=${BBN:-/var/home/trolli/hand-boxes-bench}; mkdir -p "$BBN"
+  # ONE owl_label call for all new bench sessions: separate runs overwrite each other's summary.json (cache then held one session)
+  todo=""
   for d in "$SHOTS"/2026122*; do s=$(basename "$d"); case "$s" in *_bench*) ;; *) continue;; esac
     [ -f "$d/manifest.json" ] || continue; [ -d "$BBN/$s" ] && continue
     [ -n "$(find "$d" -mmin -5 -type f -print -quit)" ] && { say "bench $s still being copied, skipped"; continue; }
-    say "bench labelling $s"; low python3 "$WT/train/owl_label.py" "$SHOTS" --out "$BBN" --sessions "$s" --model google/owlv2-large-patch14-ensemble \
-      --min-cover 0.15 --max-area 0.45 --stride 2 --fp16 >> "$O/log/bench_label.log" 2>&1 || say "bench labelling $s failed"; done
+    todo="$todo $s"; done
+  # NOTE: a later call with only new sessions would overwrite summary.json again: then relabel into a fresh BBN with all sessions
+  if [ -n "$todo" ]; then say "bench labelling:$todo"
+    low python3 "$WT/train/owl_label.py" "$SHOTS" --out "$BBN" --sessions $todo --model google/owlv2-large-patch14-ensemble \
+      --min-cover 0.15 --max-area 0.45 --stride 2 --fp16 >> "$O/log/bench_label.log" 2>&1 || say "bench labelling failed"; fi
   if [ -d "$BBN" ] && [ -n "$(ls -A "$BBN")" ]; then
     # per-take script check: one picture per test take (script text + tiles of both cameras) for the reader; verdicts come later
     python3 "$WT/train/take_check.py" sheets "$SHOTS" --sessions _bench --out "$H/takecheck" >> "$O/log/takecheck.log" 2>&1 && say "take pictures for the script check: $H/takecheck (judge, then take_check.py apply VERDICTS --out $BBN/takecheck.json)"
