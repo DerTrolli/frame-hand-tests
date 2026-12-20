@@ -90,8 +90,8 @@ python3 "$WT/train/tv_filter.py" "$SHOTS" "$BB" --sessions 20261220 --every 4 --
 # trial may `touch $O/HOLD` to get the PC after the CURRENT job; it removes HOLD when done and the chain goes on.
 hold() { [ -f "$O/HOLD" ] && { say "HOLD file: waiting for the GPU trial to finish"; while [ -f "$O/HOLD" ]; do sleep 60; done; }; }
 train() { local name=$1 seed=$2 est=$3 out="$R/$1"; shift 3; if [ -e "$out" ]; then
-    if [ -e "$out/best.pt" ] && [ -e "$out/summary.json" ]; then say "skip $name (done)"; return 0; fi
-    local aside="$out.empty-$(date +%m%d%H%M)"; say "WARN $name exists without best.pt/summary.json: moved to $aside"; mv "$out" "$aside"; fi
+    if [ -e "$out/best.pt" ] && [ -e "$out/metrics.json" ]; then say "skip $name (done)"; return 0; fi
+    local aside="$out.empty-$(date +%m%d%H%M)"; say "WARN $name exists without best.pt/metrics.json: moved to $aside"; mv "$out" "$aside"; fi
   hold; [ -n "$DEADLINE" ] && [ $(( $(date +%s) + est )) -gt "$DEADLINE" ] && { say "skip $name: would end after DEADLINE"; return 1; }
   say "start $name"; low python3 "$WT/train/finder.py" train "$SH3" "$SH4A" "$SHB" --seed "$seed" --workers 2 --out "$out" "$@" > "$O/log/$name.log" 2>&1 \
    && say "done $name: $(grep '^done:' "$O/log/$name.log" | tail -1 | cut -c1-200)" || say "FAILED/stopped $name (best.pt, if any, is in $out)"; }
