@@ -32,20 +32,36 @@ def main():
     m = min(n, nref, a.frames or 10**9)
     print(f"frames decoded {n}, reference {nref}, compared {m}")
     D = np.frombuffer(d1, np.uint8)[: m * w * h].reshape(m, h, w).astype(np.float64)
+    R = np.memmap(a.ref, np.uint8, "r")
+    refy = lambda j: R[j * refsz: j * refsz + rw * rh].reshape(rh, rw)[:h, :w].astype(np.float64)
     ps = []
-    with open(a.ref, "rb") as f:
-        for k in range(m):
-            f.seek(k * refsz); y = np.frombuffer(f.read(rw * rh), np.uint8).reshape(rh, rw)[:h, :w].astype(np.float64)
-            mse = ((D[k] - y) ** 2).mean(); ps.append(99.0 if mse == 0 else 10 * np.log10(255 ** 2 / mse))
+    for k in range(m):
+        mse = ((D[k] - refy(k)) ** 2).mean(); ps.append(99.0 if mse == 0 else 10 * np.log10(255 ** 2 / mse))
     ps = np.array(ps)
+    # RANGE CHECK: gray -> NV12 in ffmpeg squeezes full-range grey (0-255) into video range (16-235), and decoding to gray expands it back. The reference NV12
+    # file holds the squeezed Y, so compare against the same Y expanded as well; the right one is ~10 dB higher.
+    ps_tv = []
+    for k in range(m):
+        y = refy(k); y = np.clip((y - 16) * 255.0 / 219.0, 0, 255); mse = ((D[k] - y) ** 2).mean(); ps_tv.append(99.0 if mse == 0 else 10 * np.log10(255 ** 2 / mse))
+    ps_tv = np.array(ps_tv)
+    print(f"RANGE: median PSNR vs Y as stored {np.median(ps):.1f} dB, vs Y expanded 16-235 -> 0-255 {np.median(ps_tv):.1f} dB (use the higher; if the expanded one wins the 'low PSNR' was the range, not the codec)")
+    if np.median(ps_tv) > np.median(ps) + 3:
+        ps = ps_tv; print("-> using the EXPANDED reference below")
     mean_mse = np.mean([255 ** 2 / 10 ** (p / 10) for p in ps]); print(f"PSNR per frame: min {ps.min():.1f}  p5 {np.percentile(ps, 5):.1f}  median {np.median(ps):.1f}  max {ps.max():.1f}  mean-of-MSE {10 * np.log10(255 ** 2 / mean_mse):.1f} dB")
     print("first 10:", " ".join(f"{p:.0f}" for p in ps[:10]))
     bad = [(k, round(p, 1)) for k, p in enumerate(ps) if p < 30]
     print(f"frames below 30 dB: {len(bad)}  {bad[:20]}")
     # shifted match: is the stream offset by whole frames (dropped / duplicated frames)?
-    R = np.memmap(a.ref, np.uint8, "r")
-    refy = lambda j: R[j * refsz: j * refsz + rw * rh].reshape(rh, rw)[:h, :w].astype(np.float64)
     best = [min(range(max(0, k - 3), min(nref, k + 4)), key=lambda j: ((D[k] - refy(j)) ** 2).mean()) for k in range(min(m, 10))]
+    # duplicates: is decoded frame k (nearly) identical to k-1 while the SOURCE frames k and k-1 differ? Then the encoder was fed a frame twice (and one source frame never encoded).
+    def psnr_pair(x, y):
+        e = ((x - y) ** 2).mean(); return 99.0 if e == 0 else 10 * np.log10(255 ** 2 / e)
+    dup_dec = [k for k in range(1, m) if psnr_pair(D[k], D[k - 1]) > 50]
+    dup_ref = [k for k in range(1, m) if psnr_pair(refy(k), refy(k - 1)) > 50]
+    print(f"decoded frames identical to the previous one: {len(dup_dec)} {dup_dec[:12]};  same in the SOURCE: {len(dup_ref)}")
+    near = [min(range(max(0, k - 3), min(nref, k + 4)), key=lambda j: ((D[k] - refy(j)) ** 2).mean()) for k in range(m)]
+    lost = sorted(set(range(m)) - set(near))
+    print(f"source frames that no decoded frame resembles best: {len(lost)} {lost[:12]}  (a pattern every 3rd frame = dropped/duplicated by pacing)")
     print("closest reference frame for decoded frames 0-9:", best)
     return 0 if not bad else 1
 
