@@ -778,6 +778,52 @@ class Place(unittest.TestCase):
                 self.assertIn(want, rs.LIGHTS)
 
 
+class GameSpot(unittest.TestCase):
+    """The live check feeds the game's pling and pop-ups through App.spot_tick (stars mode only)."""
+
+    class Stub:
+        speaking = False
+        played = []
+
+        def play_events(self, ev):
+            self.played += ev
+
+    def setUp(self):
+        import gamemodes
+        self.gm = gamemodes
+        self.td = tempfile.mkdtemp()
+        self.app = self.Stub()
+        self.app.played = []
+        self.app.game = gamemodes.Game("stars", gamemodes.Store(os.path.join(self.td, "g.json")), "p1", "A", sounds=True)
+        self.hc = type("HC", (), {"round": 0, "ok": {"left": True}})()
+
+    def look(self, step, rnd, now):
+        self.hc.round = rnd
+        return handrec.App.spot_tick(self.app, self.hc, dict(group="1", shot="a", since=float(step)), now)
+
+    def test_a_look_plays_the_pling_and_a_held_step_shows_a_popup_then_it_goes(self):
+        self.look(1, 1, 10.0)
+        self.look(1, 2, 10.5)
+        self.assertEqual([t[1][0][0] for t in self.app.played], [523, 587])
+        self.assertTrue(self.look(2, 3, 11.0))                     # the next cue: step 1 held, a "+1" appears
+        self.assertEqual(len(self.app.game.spot.live(11.1)), 1)
+        self.assertTrue(self.look(2, 3, 11.0 + self.gm.POPUP_S + 0.2))       # it expires: the card draws again
+
+    def test_same_round_twice_plays_nothing_more(self):
+        self.look(1, 1, 10.0)
+        self.look(1, 1, 10.2)
+        self.assertEqual(len(self.app.played), 1)
+
+    def test_nothing_while_the_voice_speaks_and_nothing_outside_stars(self):
+        self.app.speaking = True
+        self.look(1, 1, 10.0)
+        self.assertEqual(self.app.played, [])
+        self.app.speaking = False
+        self.app.game = self.gm.Game("score", self.app.game.store, "p1", "A")
+        self.assertFalse(self.look(1, 2, 10.5))
+        self.assertEqual(self.app.played, [])
+
+
 class SelfTest(unittest.TestCase):
     def test_every_control_reacts_and_each_picture_is_a_new_file(self):
         with tempfile.TemporaryDirectory() as td:

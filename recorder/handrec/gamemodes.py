@@ -59,6 +59,12 @@ CHIME = ((1047, 70), (1319, 110))       # kept
 CHIME_CLEAN = ((1047, 70), (1319, 70), (1568, 130))
 CHIME_NEW = ((1047, 70), (1319, 70), (1568, 200))
 CHIME_GROUP = ((784, 90), (1047, 90), (1319, 90), (1568, 180))
+HOLD = (523, 587, 659, 784, 880)         # the pling climbs one note per judged look while the hands are in place
+HOLD_MS = 90
+SPOT_DONE = ((784, 90), (1047, 160))     # "ka-ling": a spot made
+SPOT_MIN_HITS = 2                        # judged looks in place before a step counts (one false box is not enough)
+FATIGUE_PLINGS = 40                      # per visit: after this the climb sounds only on steps 1, 3, 5
+POPUP_S = 1.2                            # how long a "+1" stays at the hand
 
 
 def default_path():
@@ -264,6 +270,80 @@ def take_points(clean, seen_here, groups_done, moves=False, spot_extra=0):
     return int(round(raw * mult)), parts, mult
 
 
+class Spot:
+    """The live check turned into the pling and the pop-ups (docs/GAME-SCORING-V2.md section 6). Pure logic: the app
+    feeds it the hand check's state every look (2 Hz) and plays the tones asked for. Never decides a take: it only
+    adds up to SPOT_MAX_EXTRA points and a sound. Blind poses give no judgement and so no pling, no pop-up."""
+
+    def __init__(self, sounds=True):
+        self.sounds = sounds
+        self.key = None                # (group, shot, since): one staged step of a take
+        self.hits, self.rounds = {}, {}
+        self.climb = 0
+        self.plings = 0
+        self.popups = []               # dict(side, text, t0)
+        self.per_take = {}             # (group, shot) -> {side: steps made}
+        self.judged = {}               # (group, shot) -> {sides ever judged}
+        self.take = None
+        self.last_pts = {}             # side -> steps made in the take just closed (the card line)
+
+    def _tone(self, seq):
+        return [("tone", tuple(seq))] if self.sounds and seq else []
+
+    def tick(self, st, ok, new_round, now):
+        """One look of the live check. `ok` = side -> in place now (empty = nothing judged). Events out."""
+        key = (st.get("group"), st.get("shot"), st.get("since"))
+        ev = []
+        if key != self.key:
+            ev += self.close(now)
+            self.key, self.take = key, (key[0], key[1])
+            self.hits, self.rounds, self.climb = {}, {}, 0
+        if not ok or not new_round or st.get("shot") in (None, "ref", "practice"):
+            return ev
+        for side, v in ok.items():
+            self.rounds[side] = self.rounds.get(side, 0) + 1
+            self.hits[side] = self.hits.get(side, 0) + bool(v)
+            self.judged.setdefault(self.take, set()).add(side)
+        if all(ok.values()):
+            self.climb = min(len(HOLD), self.climb + 1)
+            self.plings += 1
+            if self.plings <= FATIGUE_PLINGS or self.climb in (1, 3, 5):
+                ev += self._tone(((HOLD[self.climb - 1], HOLD_MS),))
+        else:
+            self.climb = max(0, self.climb - 1)          # one step down, silently
+        return ev
+
+    def close(self, now):
+        """The step ends (the next cue, or the take is kept): hands that held their spot score +1 each."""
+        ev, made = [], []
+        for side, n in self.rounds.items():
+            if n and self.hits.get(side, 0) >= SPOT_MIN_HITS:
+                made.append(side)
+                pts = self.per_take.setdefault(self.take, {})
+                pts[side] = pts.get(side, 0) + 1
+                self.popups.append(dict(side=side, text="+1", t0=now))
+        if made and len(made) == len(self.rounds):
+            ev += self._tone(SPOT_DONE)
+        self.hits, self.rounds, self.climb = {}, {}, 0
+        return ev
+
+    def take_extra(self, take):
+        """0..SPOT_MAX_EXTRA for a take: the mean over the hands that were judged of the steps they held, capped.
+        Nothing judged (blind pose, check off) = 0: the floor is already paid."""
+        sides = self.judged.get(take)
+        if not sides:
+            return 0
+        pts = self.per_take.get(take, {})
+        extra = min(SPOT_MAX_EXTRA, int(round(sum(pts.get(s, 0) for s in sides) / len(sides))))
+        self.last_pts = {s: pts.get(s, 0) for s in sides}
+        return extra
+
+    def live(self, now):
+        """Pop-ups still showing: [(side, text, age)]."""
+        self.popups = [p for p in self.popups if now - p["t0"] <= POPUP_S]
+        return [(p["side"], p["text"], now - p["t0"]) for p in self.popups]
+
+
 class Game:
     """One run in one mode. observe() takes every new status.json; tick() is called about ten times a second."""
 
@@ -294,6 +374,7 @@ class Game:
         self.group_bonus = []          # [(text, points)] of the group just paid, for the card
         self.bonus_total = 0
         self.mult_before = 1.0
+        self.spot = Spot(sounds)
 
     # ---- events: lists of ("tone", ((freq, ms), ...)); the app plays them on its own thread
     def _tones(self, *seq):
@@ -310,10 +391,10 @@ class Game:
             key = (st.get("group"), st.get("shot"))
             if key not in self.counted:
                 self.counted.add(key)
-                ev += self._take(st)
+                ev += self._take(st, now)
         return ev
 
-    def _take(self, st):
+    def _take(self, st, now=None):
         clean = bool(st.get("ok")) and not st.get("failed")      # a retake that ends clean earns it too
         take = f"{st.get('group')}:{st.get('shot')}"
         here = f"{take}@{self.ctx}"
@@ -321,7 +402,10 @@ class Game:
         new_pose = not self.store.seen_anywhere(self.key, take)
         self.store.mark_seen(self.key, here)
         moves = str(st.get("group")) in MOVE_GROUPS
-        pts, reasons, mult = take_points(clean, seen_here, self.groups, moves, st.get("spot_extra", 0))
+        self.spot.close(now or time.time())
+        self.spot.last_pts = {}
+        extra = st.get("spot_extra", self.spot.take_extra((st.get("group"), st.get("shot"))))
+        pts, reasons, mult = take_points(clean, seen_here, self.groups, moves, extra)
         if new_pose:
             pts += NEW_POSE
             reasons.append("new pose")
@@ -340,6 +424,12 @@ class Game:
         if self.mode == "stars":       # one sound per take: the highest of new > clean > kept
             return self._tones(*(CHIME_NEW if new_pose else CHIME_CLEAN if clean else CHIME))
         return self._tones(*CHIME)
+
+    def spot_tick(self, st, ok, new_round, now=None):
+        """The live check's state for the pling and pop-ups (stars mode only; score mode stays quiet)."""
+        if self.mode != "stars":
+            return []
+        return self.spot.tick(st, ok, new_round, now or time.time())
 
     def _pay_group_bonuses(self):
         """The flat bonuses of a finished group: room, light, week. Returns [(text, points)]."""
@@ -434,6 +524,8 @@ class Game:
         for r in reasons:
             if r.startswith("spot "):
                 out.append(f"Spot {r[5:]}.")
+        if self.spot.last_pts:
+            out.append(f"Left {self.spot.last_pts.get('left', 0)}, right {self.spot.last_pts.get('right', 0)}.")
         if mult > 1:
             out.append(f"Visit x{mult:.1f}.")
         return " ".join(out)

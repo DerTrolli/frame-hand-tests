@@ -1152,5 +1152,13 @@
  "x#": "x#",
  "Chimes, a growing multiplier, a weekly goal and variety badges.": "Klänge, ein wachsender Multiplikator, ein Wochenziel und Abzeichen fürs Ausprobieren.",
  "Chimes after each take, a growing multiplier, a weekly goal and variety badges.": "Klang nach jedem Durchgang, ein wachsender Multiplikator, ein Wochenziel und Abzeichen fürs Ausprobieren.",
- "points, grid": "Punkte, Raster"
+ "points, grid": "Punkte, Raster",
+ "Grid": "Raster",
+ "poses x rooms x lights": "Posen x Räume x Lichter",
+ "Every take in every room and light is one cell. Fill the empty ones.": "Jeder Durchgang in jedem Raum und Licht ist ein Feld. Fülle die leeren.",
+ "Artificial": "Lampen",
+ "Natural": "Tageslicht",
+ "Both": "Beides",
+ "Dark": "Dunkel",
+ "Left #, right #.": "Links #, rechts #."
 }

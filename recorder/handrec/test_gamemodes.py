@@ -205,6 +205,75 @@ class Bonuses(Base):
         self.assertEqual(h.new_badges, [])               # a badge comes once
 
 
+class SpotTests(Base):
+    def st(self, step, shot="a"):
+        return dict(group="1", shot=shot, since=float(step))
+
+    def looks(self, g, step, oks, t0=100.0, shot="a"):
+        """One staged step: a list of ok-dicts, one per look (2 Hz). Returns all tones."""
+        ev = []
+        for i, ok in enumerate(oks):
+            ev += g.spot_tick(self.st(step, shot), ok, True, t0 + i * 0.5)
+        return ev
+
+    def test_pling_climbs_one_note_per_look_in_place_and_drops_silently(self):
+        g = self.game("stars")
+        ev = self.looks(g, 1, [dict(left=True)] * 3 + [dict(left=False)] + [dict(left=True)] * 2)
+        freqs = [t[1][0][0] for t in ev]
+        self.assertEqual(freqs, [523, 587, 659, 659, 784])        # the miss made no sound and went one step down
+
+    def test_climb_stops_at_the_top_note(self):
+        g = self.game("stars")
+        ev = self.looks(g, 1, [dict(left=True)] * 8)
+        self.assertEqual([t[1][0][0] for t in ev][-3:], [880, 880, 880])
+
+    def test_blind_pose_makes_no_sound_no_popup_and_no_extra(self):
+        g = self.game("stars")
+        self.assertEqual(self.looks(g, 1, [{}] * 6), [])
+        g.spot_tick(self.st(2), {}, True, 200.0)
+        g.observe(kept("a"))
+        self.assertEqual(g.points, gm.BASE + gm.CLEAN + gm.SPOT_FLOOR + gm.NEW_POSE)
+        self.assertEqual(g.spot.live(200.1), [])
+
+    def test_a_step_held_pays_one_per_hand_with_a_popup_and_ka_ling(self):
+        g = self.game("stars")
+        self.looks(g, 1, [dict(left=True, right=True)] * 3)
+        ev = g.spot_tick(self.st(2), {}, False, 105.0)             # the next cue closes step 1
+        self.assertEqual(ev, [("tone", gm.SPOT_DONE)])
+        self.assertEqual(sorted((s, t) for s, t, _ in g.spot.live(105.1)), [("left", "+1"), ("right", "+1")])
+        self.assertEqual(g.spot.live(105.0 + gm.POPUP_S + 0.1), [])           # gone after a second
+
+    def test_one_false_look_is_not_a_spot(self):
+        g = self.game("stars")
+        self.looks(g, 1, [dict(left=True)])
+        g.spot_tick(self.st(2), {}, False, 105.0)
+        self.assertEqual(g.spot.live(105.1), [])
+
+    def test_extra_is_the_mean_of_the_hands_steps_capped_at_three(self):
+        g = self.game("stars")
+        for step in range(1, 6):                                    # five steps, the left hand held every one
+            self.looks(g, step, [dict(left=True, right=(step <= 2))] * 3, t0=10.0 * step)
+        g.observe(kept("a"))
+        self.assertEqual(g.spot.last_pts, {"left": 5, "right": 2})
+        self.assertEqual(g.points, gm.BASE + gm.CLEAN + gm.SPOT_FLOOR + 3 + gm.NEW_POSE)     # (5+2)/2 = 3.5 -> capped 3
+        self.assertIn("Spot 10.", g.breakdown())
+        self.assertIn("Left 5, right 2.", g.breakdown())
+
+    def test_score_mode_stays_quiet(self):
+        g = self.game("score")
+        self.assertEqual(self.looks(g, 1, [dict(left=True)] * 3), [])
+
+    def test_fatigue_after_forty_plings(self):
+        g = self.game("stars")
+        g.spot.plings = gm.FATIGUE_PLINGS
+        ev = self.looks(g, 1, [dict(left=True)] * 4)
+        self.assertEqual([t[1][0][0] for t in ev], [523, 659])       # steps 1 and 3 only
+
+    def test_sounds_off(self):
+        g = self.game("stars", sounds=False)
+        self.assertEqual(self.looks(g, 1, [dict(left=True)] * 3), [])
+
+
 class Understandable(Base):
     """Dec 18, Trolli's first try: nothing visible during takes, a song at the end, "40" without a meaning."""
 
