@@ -6,6 +6,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -148,6 +149,19 @@ class Live(unittest.TestCase):
         res = t.finish({0: ok})
         self.assertFalse(res["ok"])
         self.assertEqual(res["dropped"], {0: 40 - ok})
+
+    def test_a_frozen_encoder_does_not_hang_the_end_of_the_take(self):
+        import signal
+        os.environ["FHT_LIVE_QUEUE"] = "2"
+        t = livehw.LiveTake(self.tmp, bitrate="16M")
+        t.submit(0, W, H, ST, 0, Fake(camera_buffer(0)).mm)
+        t.cams[0].proc.send_signal(signal.SIGSTOP)
+        for k in range(1, 30):
+            t.submit(0, W, H, ST, 0, Fake(camera_buffer(k)).mm)
+        t0 = time.time()
+        res = t.finish({0: 5})
+        self.assertLess(time.time() - t0, 90)
+        self.assertFalse(res["ok"])
 
     def test_packet_count_off_by_one_frame_is_a_failure(self):
         t = livehw.LiveTake(self.tmp, bitrate="16M", sentinel=False)

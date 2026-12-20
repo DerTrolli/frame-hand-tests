@@ -140,7 +140,17 @@ class _Cam:
                 self.q.put(self.last, timeout=5)
             except queue.Full:
                 self.failed = "encoder queue stuck at the end"
-        self.q.put(None)
+        try:
+            self.q.put(None, timeout=5)
+        except queue.Full:                          # the worker is stuck writing to a frozen encoder: kill it so the write fails
+            self.failed = self.failed or "encoder stopped taking frames (killed)"
+            self.proc.kill()
+            while True:
+                try:
+                    self.q.get_nowait()
+                except queue.Empty:
+                    break
+            self.q.put(None)
         self.thread.join(timeout=60)
         try:
             rc = self.proc.wait(timeout=60)
