@@ -43,6 +43,7 @@ import gamemodes  # noqa: E402
 import ghost  # noqa: E402
 import handcheck  # noqa: E402
 import lang  # noqa: E402
+import moves  # noqa: E402
 import review  # noqa: E402
 import coverage  # noqa: E402
 import texts  # noqa: E402
@@ -1070,7 +1071,10 @@ class App:
         if self.results:            # Back is in the top right; Finish only once something was recorded
             out.append(("done", 60, 690, 300, 80, "Finish"))
         if sel:
-            out.append(("go", 800, 600, 420, 170, "Start", f"{len(sel)} group{'' if len(sel) == 1 else 's'} · about {fmt_min(mins)}", "on"))
+            nums = sorted(sel, key=lambda g: int(g) if g.isdigit() else 99)
+            what = (f"Group {nums[0]}" if len(nums) == 1 else "Groups " + ", ".join(nums)) if len(nums) <= 4 else f"{len(nums)} groups"
+            # Dec 20 (Trolli): "4 groups" hid that the quick set was still picked; the numbers show what will run
+            out.append(("go", 800, 600, 420, 170, "Start", f"{what} · about {fmt_min(mins)}", "on"))
         return out
 
     def screen_running(self, cv):
@@ -1386,7 +1390,8 @@ class App:
         head = {"above": "Cameras above you. The top of each picture is up.",
                 "below": "Cameras below your view. The top of each picture is up.",
                 "left": "Cameras on your left. The top of each picture is up.",
-                "right": "Cameras on your right. The top of each picture is up."}[views["where"]]
+                "right": "Cameras on your right. The top of each picture is up.",
+                "sides": "Left camera left, right camera right. Top is up."}[views["where"]]
         cv.text(f, self.CAMS_W // 2, 18, head, anchor="c", max_w=self.CAMS_W - 40)
         tw, th = self.CAMS_TILE
         cache = self.__dict__.setdefault("_turn_cache", {})
@@ -1395,9 +1400,10 @@ class App:
             left = tile["cam"].endswith("left")
             first = i == 0 if side_view else left       # side views: the upper camera on the left, the lower right
             x0, y0 = (40 if first else self.CAMS_W - 40 - tw), 110
-            key = (tile["cam"], tile["w"], tile["h"], round(tile["angle"], 3), views["where"], "calib" in tile)
+            part = tile.get("part") or views["where"]       # "sides": each picture cut towards its own side
+            key = (tile["cam"], tile["w"], tile["h"], round(tile["angle"], 3), part, "calib" in tile)
             if key not in cache:    # only what the display does not show (Trolli's pick, Dec 18), fitted whole
-                drop = (handcheck.seen_part(tile["calib"], tile["w"], tile["h"], views["where"])
+                drop = (handcheck.seen_part(tile["calib"], tile["w"], tile["h"], part)
                         if tile.get("calib") else None)
                 cache[key] = handcheck.Turn(tile["w"], tile["h"], tile["angle"], tw, th, drop)
             turn = cache[key]
@@ -1420,7 +1426,8 @@ class App:
             img.w, img.h, img.data = tw, th, bytes(rgb)
             cv.rect(x0 - 6, y0 - 6, tw + 12, th + 12, theme.PANEL, radius=12)
             cv.image(img, x0, y0)
-            name = self.CAM_NAMES.get(tile["cam"], tile["cam"]) if side_view else "Left camera" if left else "Right camera"
+            name = (self.CAM_NAMES.get(tile["cam"], tile["cam"]) if side_view or views["where"] == "sides" else
+                    "Left camera" if left else "Right camera")
             cv.text(self.a.font("card_meta"), x0 + tw // 2, y0 - 44, name, anchor="c")
 
             def at(px, py):
@@ -1456,7 +1463,8 @@ class App:
         the card, or beside it for hands out of view to the left or right (Dec 19)."""
         card_h, cams_h = theme.CARD_H / theme.CARD_W, self.CAMS_H / self.CAMS_W
         d = card_h / 2 + cams_h / 2 + 0.03
-        return {"above": (d, 0.0), "below": (-d, 0.0), "left": (0.0, -1.03), "right": (0.0, 1.03)}[where]
+        return {"above": (d, 0.0), "below": (-d, 0.0), "left": (0.0, -1.03), "right": (0.0, 1.03),
+                "sides": (-d, 0.0)}[where]      # one picture per side, under the card (Dec 20)
 
     def take_pos(self, g, shot):
         """(k, n): the shot's take is the k-th of the group's n takes for this person and posture; (0, n) if none."""
@@ -1811,6 +1819,15 @@ class App:
 
     HEAD_FRESH_S = 1.0
 
+    @staticmethod
+    def window_state(eff):
+        """The state the camera window is worked out from: a fast move has no dots (nothing to judge), so where its
+        hands mostly are stands in (moves.spots), only for picking and drawing the cameras (Dec 20)."""
+        if eff.get("targets") or not eff.get("move") or not eff.get("hands"):     # no hands: guide is off
+            return eff
+        sp = moves.spots(eff["move"])
+        return dict(eff, targets=sp) if sp else eff
+
     def live_tick(self, now=None):
         """The live hand check (handcheck.py): True when the card must be drawn again (a dot turned green or back, a
         new top-camera picture). Errors switch the check off for the run, never the run itself."""
@@ -1828,7 +1845,7 @@ class App:
             self.ghost_ok(hc.ok)
             if now - getattr(self, "live_pic_t", 0.0) >= self.INSET_S:
                 self.live_pic_t = now
-                self.show_cams(hc.views(eff, said), hc.ok)
+                self.show_cams(hc.views(self.window_state(eff), said), hc.ok)
             return changed
         except Exception as e:      # noqa: BLE001 (a check is never worth the recording)
             log(f"hand check: off ({type(e).__name__}: {e})")
@@ -2036,6 +2053,7 @@ class App:
             self.position, self.group_note = arg, None
             if not self.results:        # the quick session works both ways; drop what the posture can't do
                 self.selected = {g for g in rs.SHORT_SET if self.avail(g, arg)}
+                self._auto_pick = set(self.selected)
             self.selected = {g for g in self.selected if self.avail(g, arg)}
             self.show()
         elif kind == "use" and self.place:
@@ -2080,7 +2098,15 @@ class App:
         elif kind == "group":
             self.group_note = None
             if self.avail(arg):
-                self.selected ^= {arg}
+                auto = getattr(self, "_auto_pick", None)
+                if auto is not None and self.selected == auto:
+                    # Trolli, Dec 20: picked only 17 and the preselected quick set ran too. The first own pick
+                    # replaces the app's suggestion (also a tap on one of its groups: "only this one"); later picks
+                    # add or remove as before; the Start button names the groups.
+                    self.selected = {arg}
+                else:
+                    self.selected ^= {arg}
+                self._auto_pick = None
             elif arg in rs.TEST_ONLY_GROUPS and rs.group_available(arg, self.position):
                 self.group_note = f'Group {arg} only runs in a test set room (screen "Where are you?": This room is for).'
             else:       # visible too, not only said: "Group 3 needs you to sit down."
@@ -2100,6 +2126,9 @@ class App:
                              "focus": set(self.focus), "fam": self.selected | fam,
                              "famnone": self.selected - fam}[arg]
             self.selected = {g for g in self.selected if self.avail(g)}
+            # the app's own suggestions stay suggestions (a group tap replaces them, a new room suggests again);
+            # "all" / "none" of a family is the person's own choice: later group taps add to it
+            self._auto_pick = set(self.selected) if arg in ("short", "missing", "test", "focus") else None
             self.show()
         elif bid == "groups":
             self.selected = set()

@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""Workflow walk: every group, both postures, start to finish, the way a person goes through it (Trolli, Dec 20:
+"a simple check that checks when does what happen with the recording" would have caught tonight's issues).
+
+Must pass before ANY headset delivery (docs/DELIVERY-CHECKS.md). It walks:
+  1. the menu: pick one group the way a person does (into a family, back, into another) -> only that group runs,
+     and the Start button names it;
+  2. every take's spoken order: a hand that is not used next is told to go down, with time to do it, before the
+     next move; every fast move exists for the posture;
+  3. every step's camera window: a goal out of the view gets a window, the window's pictures come from the side the
+     hand is on (left camera left, right camera right), and fast moves over the head get one too.
+No headset, no SteamVR: fake calibration, blank camera pictures, the app's own functions."""
+import os, shutil, sys, tempfile, unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REC = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+sys.path.insert(0, REC)
+import findcheck  # noqa: E402
+import ghost as gh  # noqa: E402
+import handcheck as hck  # noqa: E402
+import handrec  # noqa: E402
+import moves  # noqa: E402
+import record_shots as rs  # noqa: E402
+import test_handrec  # noqa: E402
+from test_handrec import click_id  # noqa: E402
+
+TEST_CALIB = os.path.join(HERE, "testdata", "fake_frame_calib.json")
+POSTURES = ("sitting", "standing")
+PEOPLE = ("p1", "p2")           # odd and even person numbers run some takes in another order
+
+
+def setUpModule():
+    test_handrec.setUpModule()
+
+
+def tearDownModule():
+    test_handrec.tearDownModule()
+
+
+def group_keys():
+    return [g for g, _, _ in rs.GROUPS]
+
+
+def shots_of(take):
+    """The recorded pieces of a take, in order (a long take is split into parts)."""
+    ids = rs.PARTS.get(take) or [take]
+    return [next(x for x in rs.SHOTS if x["id"] == i) for i in ids]
+
+
+def step_states(sh):
+    """The status the recorder writes for every spoken step of a recording (as record_shots.status does)."""
+    cues = [c["text"] for c in sh.get("cues") or []]
+    tgs = sh.get("targets") or []
+    mv = sh.get("extra", {}).get("moves") or []
+    for k in range(max(len(cues), len(tgs))):
+        st = dict(shot=sh["id"], phase="recording", hands=sh["hands"], instruction=sh["text"], cues=cues, cue=k,
+                  targets=tgs[k] if k < len(tgs) else {}, since=0.0)
+        if k < len(mv) and mv[k]:
+            st.update(move=mv[k][0], move_tempo=mv[k][1])
+        yield k, st
+
+
+class MenuWalk(unittest.TestCase):
+    """1. Picking groups: what the person picks is what runs."""
+
+    def setUp(self):
+        self.td = tempfile.mkdtemp()
+        os.environ["HANDREC_RUNTIME"] = os.path.join(self.td, "rt")
+        os.environ["HANDREC_PRIVATE"] = os.path.join(self.td, "private")
+        self.ran = []
+
+    def tearDown(self):
+        shutil.rmtree(self.td, ignore_errors=True)
+        os.environ.pop("HANDREC_RUNTIME", None)
+        os.environ.pop("HANDREC_PRIVATE", None)
+
+    def app_at_groups(self, posture):
+        a = handrec.App(handrec.Assets(test_handrec.ASSETS), handrec.FakePanel(), os.path.join(self.td, "shots"),
+                        voice=False, settings=handrec.Settings(os.path.join(self.td, "s.json")),
+                        mode=handrec.FakeMode(), tracker_on=True)
+        a.start_run = lambda: self.ran.append([g for g, _, _ in rs.GROUPS if g in a.selected])
+        a.go("home")
+        click_id(a, "start")
+        click_id(a, "person:p1")
+        click_id(a, "sun:no")
+        click_id(a, "lamps:no")
+        click_id(a, f"pos:{posture}")
+        click_id(a, "consent")
+        if a.screen == "consent":
+            click_id(a, "agree")
+        self.assertEqual(a.screen, "groups")
+        return a
+
+    def start_sub(self, a):
+        a.draw_screen()
+        return next(b.sub for b in a.buttons if b.id == "go")
+
+    def test_trollis_path_picks_only_group_17(self):
+        """Dec 20: General, back, Focus, 17, Start -> Palms and Backs ran first."""
+        a = self.app_at_groups("standing")
+        click_id(a, "fam:general")
+        click_id(a, "back")
+        click_id(a, "fam:focus")
+        click_id(a, "group:17")
+        self.assertTrue(self.start_sub(a).startswith("Group 17 ·"), self.start_sub(a))
+        click_id(a, "go")
+        self.assertEqual(self.ran, [["17"]])
+
+    def test_every_group_alone(self):
+        for posture in POSTURES:
+            for g in group_keys():
+                a = self.app_at_groups(posture)
+                if not a.avail(g):
+                    continue
+                self.ran.clear()
+                click_id(a, f"fam:{rs.GROUP_FAMILY[g]}")
+                click_id(a, f"group:{g}")
+                self.assertTrue(self.start_sub(a).startswith(f"Group {g} ·"), (posture, g, self.start_sub(a)))
+                click_id(a, "go")
+                self.assertEqual(self.ran, [[g]], (posture, g))
+
+    def test_later_picks_add_and_untick(self):
+        a = self.app_at_groups("standing")
+        click_id(a, "fam:focus")
+        click_id(a, "group:17")
+        click_id(a, "group:18")
+        self.assertTrue(self.start_sub(a).startswith("Groups 17, 18 ·"))
+        click_id(a, "group:17")
+        click_id(a, "go")
+        self.assertEqual(self.ran, [["18"]])
+
+    def test_untouched_quick_session_still_runs_as_shown(self):
+        a = self.app_at_groups("sitting")
+        sub = self.start_sub(a)
+        click_id(a, "go")
+        self.assertEqual(sub.split(" ·")[0], "Groups " + ", ".join(self.ran[0]))
+
+
+class SpokenOrder(unittest.TestCase):
+    """2. What is said, in order, for every take of every group."""
+
+    def test_a_hand_not_used_next_goes_down_first_with_time(self):
+        checked = 0
+        for sh in rs.SHOTS:
+            mv = sh.get("extra", {}).get("moves")
+            if not mv:
+                continue
+            says = [c["text"] for c in sh["cues"]]
+            self.assertEqual(len(says), len(mv), sh["id"])
+            prev = set()
+            for k, m in enumerate(mv):
+                if not m:
+                    continue
+                now = rs.move_hands(m[0])
+                if prev - now and (k == 0 or mv[k - 1] is None or mv[k - 1][0] != m[0]):
+                    gone = sorted(prev - now, reverse=True)
+                    for j, side in enumerate(gone):     # the line just before the move's own line
+                        self.assertEqual(says[k + j], rs.HAND_DOWN[side], (sh["id"], k, says))
+                    checked += 1
+                if says[k] not in rs.HAND_DOWN.values():
+                    prev = now
+            times = [c["t"] for c in sh["cues"]]
+            for k, s in enumerate(says[:-1]):
+                if s in rs.HAND_DOWN.values():
+                    self.assertGreaterEqual(times[k + 1] - times[k], rs.MOVE_SWITCH_S, (sh["id"], s))
+        self.assertGreaterEqual(checked, 2)     # waves up (right -> left) and wall circles (right -> left)
+
+    def test_every_move_exists_where_its_group_runs(self):
+        for posture in POSTURES:
+            for g in group_keys():
+                if not rs.group_available(g, posture):
+                    continue
+                for take in rs.group_takes(g, posture, "p1"):
+                    for sh in shots_of(take):
+                        for m in sh.get("extra", {}).get("moves") or []:
+                            if m:
+                                self.assertTrue(moves.available(m[0], posture), (g, posture, sh["id"], m[0]))
+
+    def test_no_move_step_is_silent_about_where_to_go(self):
+        """The card says "Follow the ghost hands" and the ghost shows the move on every move step."""
+        for sh in rs.SHOTS:
+            mv = sh.get("extra", {}).get("moves") or []
+            for k, m in enumerate(mv):
+                if m:
+                    self.assertTrue(moves.paths(m[0], "standing") or moves.paths(m[0], "sitting"), (sh["id"], m))
+
+
+class CameraWindowWalk(unittest.TestCase):
+    """3. Every step of every group: is there a camera window when a hand goes out of the view, from the right side."""
+
+    def setUp(self):
+        self.td = tempfile.mkdtemp()
+        self.calib = gh.load_calibration(TEST_CALIB, device_config="/nonexistent")
+        for cam, (w, h) in (("upper_left", (640, 480)), ("upper_right", (640, 480)), ("slam_left", (1280, 1024)),
+                            ("slam_right", (1280, 1024))):
+            findcheck.write_pgm(os.path.join(self.td, f"inset_{cam}.pgm"), *findcheck.downscale(w, h, bytes(w * h)))
+
+    def tearDown(self):
+        shutil.rmtree(self.td, ignore_errors=True)
+
+    def walk(self, posture):
+        hc = hck.HandCheck(self.td, calib=self.calib)
+        hc.posture = posture
+        seen = set()
+        for g in group_keys():
+            if not rs.group_available(g, posture):
+                continue
+            for person in PEOPLE:
+                for take in rs.group_takes(g, posture, person):
+                    for sh in shots_of(take):
+                        if sh["id"] in seen:
+                            continue
+                        seen.add(sh["id"])
+                        for k, st in step_states(sh):
+                            yield g, sh, k, st, hc
+
+    def check_step(self, where_out, v, ctx):
+        if not where_out:
+            return
+        self.assertIsNotNone(v, ("no camera window", ctx, where_out))
+        tiles = v["tiles"]
+        self.assertTrue(tiles, ctx)
+        if v["where"] == "sides":
+            self.assertEqual([t["cam"].rsplit("_", 1)[1] for t in tiles], ["left", "right"], ctx)
+            for t in tiles:
+                self.assertTrue(set(t["dots"]) <= set(where_out.get(t["part"], ())), ctx)
+        elif v["where"] in ("left", "right"):
+            self.assertTrue(all(t["cam"].endswith(v["where"]) for t in tiles), ctx)
+            other = "right" if v["where"] == "left" else "left"
+            self.assertFalse(where_out.get(other), ("hands out on both sides need one picture per side", ctx))
+        else:
+            want = "upper_" if v["where"] == "above" else "slam_"
+            self.assertTrue(all(t["cam"].startswith(want) for t in tiles), ctx)
+        shown = {s for t in tiles for s in t["dots"]}
+        out_here = set(where_out.get(v["where"], ())) if v["where"] != "sides" else \
+            set(where_out.get("left", ())) | set(where_out.get("right", ()))
+        self.assertTrue(out_here <= shown, ("a hand out of the view has no dot in the window", ctx, out_here, shown))
+
+    def test_every_step_of_every_group(self):
+        counts = dict(steps=0, windows=0, moves_out=0, sides=0)
+        for posture in POSTURES:
+            for g, sh, k, st, hc in self.walk(posture):
+                eff = handrec.App.window_state(st)
+                said = handrec.App.said(st)
+                tg = eff.get("targets") or {}
+                where_out = {}
+                for side in tg:
+                    a = hc.goal_angles(side, eff, said)
+                    for w in ("above", "below", "left", "right"):
+                        if a and hck.out_of_view(a, w):
+                            where_out.setdefault(w, []).append(side)
+                v = hc.views(eff, said)
+                ctx = (posture, g, sh["id"], k, (st.get("cues") or [""])[k] if st.get("cues") else "", st.get("move"))
+                self.check_step(where_out, v, ctx)
+                counts["steps"] += 1
+                counts["windows"] += bool(v)
+                counts["moves_out"] += bool(v and st.get("move"))
+                counts["sides"] += bool(v and v["where"] == "sides")
+        self.assertGreater(counts["steps"], 300, counts)
+        self.assertGreater(counts["windows"], 20, counts)
+        self.assertGreater(counts["moves_out"], 4, counts)      # waving over the head: cameras above, both postures
+
+    def test_fast_moves_over_the_head_show_the_cameras_above(self):
+        hc = hck.HandCheck(self.td, calib=self.calib)
+        sh = next(x for x in rs.SHOTS if x["id"] == "fast_waves_up")
+        got = []
+        for k, st in step_states(sh):
+            if st.get("move"):
+                v = hc.views(handrec.App.window_state(st), handrec.App.said(st))
+                got.append(v and v["where"])
+        self.assertTrue(got and all(w == "above" for w in got), got)
+
+    def test_recorder_keeps_camera_pictures_fresh_during_moves(self):
+        """The window needs the recorder's small pictures: on during a move step even with no dots to check."""
+        class Live:
+            upper, lower = ("upper_left", "upper_right"), ("slam_left", "slam_right")
+
+            def set(self, check=False, inset=()):
+                self.check, self.inset = check, list(inset)
+        s = rs.Session.__new__(rs.Session)
+        s.live, s.resting = Live(), False
+        s.live_update(dict(phase="recording", targets={}, move="wave_up_right"))
+        self.assertEqual((s.live.check, len(s.live.inset)), (False, 4))
+        s.live_update(dict(phase="recording", targets={}))
+        self.assertEqual(s.live.inset, [])
+
+
+
+class BusyWarning(unittest.TestCase):
+    """Dec 20: a YouTube tab (Firefox 43 %, its web content 56 % of one core) set off the spoken warning on every
+    group. Now 80 % of one core per app, and said at most once per 30 minutes."""
+
+    def test_said_once_per_half_hour(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "said")
+            self.assertTrue(rs.busy_say_ok(now=1000.0, path=p))
+            self.assertFalse(rs.busy_say_ok(now=1000.0 + rs.BUSY_QUIET_S - 1, path=p))
+            self.assertTrue(rs.busy_say_ok(now=1000.0 + rs.BUSY_QUIET_S + 1, path=p))
+        self.assertGreater(rs.BUSY_LIMIT, 56)
+
+if __name__ == "__main__":
+    unittest.main()

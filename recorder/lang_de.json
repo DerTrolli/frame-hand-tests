@@ -1173,5 +1173,15 @@
  "Follow the voice": "Hör auf die Stimme",
  "not recorded": "keine Aufnahme",
  "Say \"stop\" or \"yes\"": "Sag „stopp“ oder „ja“",
- "Restart SteamVR first": "Erst SteamVR neu starten"
+ "Restart SteamVR first": "Erst SteamVR neu starten",
+ "Groups #, #": "Gruppen #, #",
+ "Groups #, #, #": "Gruppen #, #, #",
+ "Groups #, #, #, #": "Gruppen #, #, #, #",
+ "Left camera left, right camera right. Top is up.": "Linke Kamera links, rechte Kamera rechts. Oben im Bild ist oben.",
+ "Right hand down.": "Rechte Hand runter.",
+ "Left hand down.": "Linke Hand runter.",
+ "Left hand up above your head. Wave.": "Linke Hand hoch über den Kopf und winken.",
+ "Both hands up. Wave.": "Beide Hände hoch und winken.",
+ "Left index finger. Draw a circle on the wall.": "Linker Zeigefinger. Mal einen Kreis an die Wand.",
+ "Press start, or pick your own groups instead.": "Drück auf Start, oder wähl stattdessen deine eigenen Gruppen."
 }

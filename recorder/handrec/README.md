@@ -58,6 +58,10 @@ worn (proximity sensor), so press *Move* and take the headset off.
   menu (checks over SSH). `--keep-all` is the dry run with nobody in the headset: every take is kept, no retakes.
   The panel helper logs `card <shown> <degrees from the gaze>` once a second into the journal.
 
+## Before any headset delivery
+`docs/DELIVERY-CHECKS.md`: the workflow walk (`handrec/test_workflow.py`: every group, both postures, menu picks,
+spoken order, camera windows), full suite, menus, panel build. No kit goes to the headset until it passes.
+
 ## Languages
 English and German. The home screen's top-right button switches (it names the other language: "Deutsch" /
 "English"); the choice is saved as `lang` in the settings and passed to the recorder as `HANDREC_LANG`. Cards and

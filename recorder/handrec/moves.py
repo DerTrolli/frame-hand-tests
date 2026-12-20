@@ -71,6 +71,17 @@ MOVES = {
 }
 
 
+def spots(name):
+    """{side: dot target} where each hand of a move mostly is (the mean of its keys), for the camera window: a move
+    over the head gets the cameras above (Trolli, Dec 20: no camera feed while waving over the head). {} for wall
+    moves (the wall is in front, in view) and unknown names."""
+    m = MOVES.get(name)
+    if not m or m.get("wall"):
+        return {}
+    return {side: [round(sum(k[i] for k in keys) / len(keys), 3) for i in range(min(len(k) for k in keys))]
+            for side, (_, _, keys) in m["hands"].items()}
+
+
 def available(name, posture):
     return posture in MOVES[name].get("postures", ("sitting", "standing"))
 

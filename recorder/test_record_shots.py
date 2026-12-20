@@ -231,12 +231,12 @@ class Busy(unittest.TestCase):
             got = dict(rs.busy_apps(1.0, 15.0, proc=td, sleep=advance))
             self.assertEqual(set(got), {"firefox", "Isolated Web Co"})
             self.assertEqual(got["firefox"], 50)
-            # the default limit (Dec 17, Trolli: less sensitive): only the 50 % app, not 25 % or eye tracking's 15 %
+            # the default limit (Dec 20, Trolli: a YouTube tab at ~50 % is his normal): none of these
             for t in ticks.values():
                 t[1] = 0
             write()
             got = dict(rs.busy_apps(1.0, proc=td, sleep=advance))
-            self.assertEqual(set(got), {"firefox"})
+            self.assertEqual(set(got), set())
 
 
 class Ready(unittest.TestCase):

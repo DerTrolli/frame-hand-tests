@@ -159,6 +159,22 @@ class Check(unittest.TestCase):
         self.hc.head = hck.head_pose(0.0, math.radians(60), (0, 0, 0))       # looking up: the hand is below
         self.assertEqual(self.hc.views(st)["where"], "below")
 
+    def test_hands_out_on_both_sides_get_one_picture_per_side(self):
+        """Trolli, Dec 20: left hand out left, right hand out right showed both left pictures, on the left."""
+        for cam, (w, h) in (("upper_left", (640, 480)), ("upper_right", (640, 480)), ("slam_left", (1280, 1024)),
+                            ("slam_right", (1280, 1024))):
+            findcheck.write_pgm(os.path.join(self.td, f"inset_{cam}.pgm"), *findcheck.downscale(w, h, bytes(w * h)))
+        v = self.hc.views(state({"left": [-0.2, 0.5], "right": [1.2, 0.5]}))
+        self.assertEqual(v["where"], "sides")
+        self.assertEqual([t["cam"].split("_")[1] for t in v["tiles"]], ["left", "right"])   # left first = drawn left
+        self.assertEqual([t["part"] for t in v["tiles"]], ["left", "right"])
+        self.assertEqual([list(t["dots"]) for t in v["tiles"]], [["left"], ["right"]])       # each hand on its side
+        self.assertTrue(all(t["cam"].startswith("slam_") for t in v["tiles"]))              # below eye level: lower cams
+        app = handrec.App.__new__(handrec.App)
+        self.assertLess(app.cams_offset("sides")[0], 0)                                      # under the card
+        v = self.hc.views(state({"left": [-0.2, 0.5]}))                                      # one hand out: as before
+        self.assertEqual(v["where"], "left")
+
     def test_turning_puts_the_wearers_up_on_top(self):
         for cam in ("upper_left", "upper_right", "slam_left", "slam_right"):
             ang = self.hc.up_angle(cam)

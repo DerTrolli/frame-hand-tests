@@ -342,7 +342,7 @@ class Flow(unittest.TestCase):
         self.assertEqual(a.selected, {"1", "2", "3"})     # the quick session, done standing (no lap taps)
         click_id(a, "fam:general")                        # families first, then the family's groups
         click_id(a, "group:1")
-        self.assertNotIn("1", a.selected)
+        self.assertEqual(a.selected, {"1"})              # the first own pick replaces the quick session (Dec 20)
         click_id(a, "sel:famnone")
         a.draw_screen()
         self.assertNotIn("go", [b.id for b in a.buttons])        # nothing to start

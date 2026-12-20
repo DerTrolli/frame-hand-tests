@@ -721,15 +721,30 @@ SWEEPS += FREE_SHOTS
 # Each move: a slow loop to learn it (tempo 0.6), then full speed. The card shows no dots and the live hand check
 # skips these steps (moving targets).
 FASTER = "Faster now."
-MOVE_LEARN_S, MOVE_FAST_S = 4.0, 6.0
+# Dec 20 (Trolli): right hand waving, then "Now your left hand" and the right one had to guess; and no time to get the
+# hands up. A hand the next move doesn't use is told to go down first, with time to do it, and the slow loop is
+# longer: it is also the time to get the hands there.
+MOVE_LEARN_S, MOVE_FAST_S, MOVE_SWITCH_S = 5.0, 6.0, 2.0
+HAND_DOWN = {"right": "Right hand down.", "left": "Left hand down."}
+
+
+def move_hands(mv):
+    """The hands a move uses, from its name (moves.py names end in _right, _left or _both)."""
+    end = mv.rsplit("_", 1)[-1]
+    return {"left", "right"} if end == "both" else {end}
 
 
 def move_script(steps):
-    """Steps (line, move) -> the staged script and, per spoken line, [move, tempo] or None."""
-    script, moves = [("wait", 1.0), ("beep",)], []
+    """Steps (line, move) -> the staged script and, per spoken line, [move, tempo] or None. Between moves, a hand
+    that is not used next is told to go down (the ghost already shows the next move, slowly)."""
+    script, moves, prev = [("wait", 1.0), ("beep",)], [], set()
     for line, mv in steps:
+        for side in sorted(prev - move_hands(mv), reverse=True):        # right first, as the lines name it
+            script += [("say", HAND_DOWN[side]), ("wait", MOVE_SWITCH_S)]
+            moves.append([mv, 0.6])
         script += [("say", line), ("wait", MOVE_LEARN_S), ("say", FASTER), ("wait", MOVE_FAST_S)]
         moves += [[mv, 0.6], [mv, 1.0]]
+        prev = move_hands(mv)
     script += [("say", "Hands down. Rest your arms for a moment."), ("wait", 1.0)]
     return script, moves + [None]
 
@@ -737,8 +752,8 @@ def move_script(steps):
 MOVE_TAKES = [  # (id, title, hands, said before the clip, steps); the moves are the ghost thread's (moves.py)
     ("fast_waves_up", "Waves up high", {"left": "away", "right": "away"}, "Fast moves. Follow the ghost hands.",
      [("Right hand up above your head. Wave, follow the ghost.", "wave_up_right"),
-      ("Now your left hand.", "wave_up_left"),
-      ("Both hands.", "wave_up_both")]),
+      ("Left hand up above your head. Wave.", "wave_up_left"),
+      ("Both hands up. Wave.", "wave_up_both")]),
     ("fast_waves_low", "Waves lower", {"left": "away", "right": "away"}, "More fast moves. Follow the ghost hands.",
      [("Both hands at chest height. Wave.", "wave_chest_both"),
       ("Lower. Keep waving.", "wave_low_both")]),
@@ -750,7 +765,7 @@ MOVE_TAKES = [  # (id, title, hands, said before the clip, steps); the moves are
     ("wall_circles", "Circles on a wall", {"left": "away", "right": "away"},
      "Face a wall, about an arm away. Touch it with your fingertips, elbows slightly bent.",
      [("Point with your right index finger. Draw a circle on the wall.", "wall_circle_right"),
-      ("Now your left index finger.", "wall_circle_left")]),
+      ("Left index finger. Draw a circle on the wall.", "wall_circle_left")]),
     ("wall_shapes", "Shapes on a wall", {"left": "away", "right": "away"},
      "Face the wall again. Fingertips on it, elbows slightly bent.",
      [("Both hands. Draw squares.", "wall_square_both"),
@@ -1336,8 +1351,10 @@ class Session:
         if live is None:
             return
         tg = st.get("targets") or {}
-        on = st.get("phase") in self.LIVE_PHASES and bool(tg) and not getattr(self, "resting", False)
-        live.set(check=on, inset=(list(live.upper) + list(live.lower)) if on else ())
+        up = st.get("phase") in self.LIVE_PHASES and not getattr(self, "resting", False)
+        on = up and bool(tg)
+        pics = on or (up and bool(st.get("move")))      # fast moves: no dots to check, but the camera window shows
+        live.set(check=on, inset=(list(live.upper) + list(live.lower)) if pics else ())   # where they go (Dec 20)
 
     def practice(self, pause_s=2.5):
         """The practice after the brief: voice + card dots, nothing recorded; "stop" ends it at once."""
@@ -2182,7 +2199,7 @@ def calm_process(proc, pid, name):
     return any(p in os.path.basename(exe) for p in STEAMVR_PARTS)
 
 
-BUSY_LIMIT = 40.0   # % of one core per app. Dec 17 (Trolli): 15 % fired on SteamVR eye tracking (~2 % of the 8 cores);
+BUSY_LIMIT = 80.0   # % of one core per app (Dec 20: 40 fired on a YouTube tab; 8 cores, compositor has room). Dec 17 (Trolli): 15 % fired on SteamVR eye tracking (~2 % of the 8 cores);
                     # Dec 15's real problem was a Firefox tab at 60 %. Sampled over 2 s so a short spike doesn't count.
 
 
@@ -2215,6 +2232,26 @@ def busy_apps(seconds=2.0, limit=BUSY_LIMIT, proc="/proc", sleep=time.sleep):
             short = name.split("/")[0]
             per[short] = per.get(short, 0.0) + pct
     return sorted(((n, round(p)) for n, p in per.items() if p >= limit), key=lambda x: -x[1])
+
+
+BUSY_QUIET_S = 1800   # Dec 20 (Trolli): YouTube in Firefox while recording is his normal; say it once per 30 min, not per group
+
+
+def busy_say_ok(now=None, path=None):
+    """True at most once per BUSY_QUIET_S (a stamp file in the runtime dir), so the spoken warning doesn't nag."""
+    path = path or os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "handrec-busy-said")
+    now = time.time() if now is None else now
+    try:
+        if now - os.path.getmtime(path) < BUSY_QUIET_S:
+            return False
+    except OSError:
+        pass
+    try:
+        open(path, "w").close()
+        os.utime(path, (now, now))
+    except OSError:
+        pass
+    return True
 
 
 def run(args):
@@ -2252,7 +2289,7 @@ def run(args):
         if busy:
             print("WARNING: busy apps: " + ", ".join(f"{n} {p}%" for n, p in busy) + " (close them: the recording plus "
                   "these can make SteamVR glitch or crash)", file=sys.stderr, flush=True)
-            if not args.quiet:
+            if not args.quiet and busy_say_ok():
                 rp.speak(BUSY_PHRASE)
     print(f"Lighting {args.light}: {LIGHTS[args.light][0]}. {len(shots)} shots, {secs} s of recording, up to "
           f"{est / 1e9:.1f} GB before compression. Free: {free / 1e9:.1f} GB. Session: {sdir}")

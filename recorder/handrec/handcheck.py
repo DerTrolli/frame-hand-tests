@@ -212,27 +212,34 @@ class HandCheck:
         """The camera window for a step whose dots are outside the view (Trolli, Dec 18; Dec 19: also left and right,
         and from where the head looks now): two cameras on that side, each turned so the wearer's up is up. None when
         no dot is outside the view.
-        -> dict(where="above"|"below", tiles=[dict(cam, w, h, grey, angle, dots={side: (x, y)}, boxes=[(x0, y0, x1, y1,
-        usable)])]) with dots and boxes in the small picture's pixels (before turning)."""
+        Dec 20: hands out on both sides -> where="sides", the left side's camera first (drawn left), the right's second.
+        -> dict(where="above"|"below"|"left"|"right"|"sides", tiles=[dict(cam, w, h, grey, angle, part, dots={side:
+        (x, y)}, boxes=[(x0, y0, x1, y1, usable)])]) with dots and boxes in the small picture's pixels (before turning);
+        part = the way out that tile's crop shows."""
         tg = st.get("targets") or {}
         calib = self.calibration()
         if not tg or not calib:
             return None
-        where, sides = None, []
         angles = {sd: self.goal_angles(sd, st, said) for sd in tg}
-        for w in ("above", "below", "left", "right"):        # the first way out that any hand goes
-            sides = [sd for sd, a in angles.items() if a and out_of_view(a, w)]
-            if sides:
-                where = w
-                break
+        out = {w: [sd for sd, a in angles.items() if a and out_of_view(a, w)] for w in ("above", "below", "left", "right")}
+        where = next((w for w in ("above", "below", "left", "right") if out[w]), None)
         if where is None:
             return None
-        cams = {"above": UPPER, "below": LOWER, "left": ("upper_left", "slam_left"),
-                "right": ("upper_right", "slam_right")}[where]
+        if where in ("left", "right") and out["left"] and out["right"]:
+            # Trolli, Dec 20: left hand out left, right hand out right -> both left pictures showed, on the left.
+            # Now one picture per side: the left side's camera on the left, the right side's on the right.
+            where, plan = "sides", []
+            for part in ("left", "right"):
+                el = sum(angles[sd][1] for sd in out[part]) / len(out[part])
+                plan.append(((("upper_" if el > 0 else "slam_") + part), part, out[part]))
+        else:
+            cams = {"above": UPPER, "below": LOWER, "left": ("upper_left", "slam_left"),
+                    "right": ("upper_right", "slam_right")}[where]
+            plan = [(cam, where, out[where]) for cam in cams]
         read = read or (findcheck.read_pgm if findcheck else (lambda p: None))
         seen = (self.read_seen() or {}).get("cams") or {}
         tiles, edge = [], {}       # edge: side -> (overflow, tile index, point) for dots just past a picture's edge
-        for cam in cams:
+        for cam, part, sides in plan:
             if cam not in calib:
                 continue
             pic = read(os.path.join(self.sdir, f"inset_{cam}.pgm"))
@@ -255,7 +262,8 @@ class HandCheck:
             boxes = []
             for b in (seen.get(cam) or {}).get("boxes") or ():
                 boxes.append((b[0] * kx, b[1] * ky, b[2] * kx, b[3] * ky, bool(int(b[6]) & 1) or b[4] >= FIRST_SURE))
-            tiles.append(dict(cam=cam, w=w, h=h, grey=g, angle=self.up_angle(cam), dots=dots, boxes=boxes, calib=calib[cam]))
+            tiles.append(dict(cam=cam, w=w, h=h, grey=g, angle=self.up_angle(cam), dots=dots, boxes=boxes, calib=calib[cam],
+                              part=part))
         for side, (_, i, pt) in edge.items():   # a hand no camera sees inside: on the nearest picture's edge (Dec 18
             if not any(side in t["dots"] for t in tiles):   # preview: the other hand's dot pinned to the edge read as
                 tiles[i]["dots"][side] = pt                  # "the left camera wants both hands")
