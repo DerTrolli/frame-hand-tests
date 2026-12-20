@@ -29,7 +29,8 @@ if [ "$CHECK" = 1 ]; then
   grep -q "free_" "$WT/train/finder.py" && ok "free-play prepare fix" || bad "old finder.py"
   for d in "$SH3" "$SH4A" "$R/r3_full_shards2_s2" "$R/r3_all"; do [ -e "$d" ] && ok "$d" || bad "missing $d"; done
   echo "sessions to cover: $(new_sessions | wc -l); unlabelled: $(for s in $(new_sessions); do grep -qx $s $LQ/done.txt 2>/dev/null || echo $s; done | wc -l)"
-  df -BG --output=avail /var/home/trolli | tail -1 | awk '{ if ($1+0 < 100) print "FAIL disk free " $1; else print "OK   disk free " $1 }'
+  free_gb=$(df -BG --output=avail /var/home/trolli | tail -1 | tr -dc 0-9); MIN_GB=${MIN_GB:-40}   # the chain writes about 20 GB at most: labels <1, test cache <1, r4b cache ~8 + shards ~8, run folders ~1 each
+  [ "${free_gb:-0}" -ge "$MIN_GB" ] && ok "disk free ${free_gb}G (needs ~20G, limit $MIN_GB)" || bad "disk free ${free_gb}G, less than $MIN_GB"
   heavy && bad "a heavy job runs" || ok "no heavy job"
   echo "== $F problem(s)"; exit $((F>0)); fi
 say "fullnight.sh starts (pid $$)"
