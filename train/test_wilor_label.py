@@ -20,19 +20,39 @@ def test_claims(tmp_path):
     assert c.done("s", "t") and not os.path.exists(p)
 
 
+class FakeTV:
+    SKIP_TAKES = {"20261219_143536_A_p1_livingroom_g10_sweep": ("both_sweep_beyond_1",)}
+    WINDOW = {}
+
+    @staticmethod
+    def tv_blobs(gray, window=None):
+        return [(0, 50, 60, 90)]
+
+    @staticmethod
+    def box_on_tv(gray, box, blobs, sat=235, frac=1.0):
+        cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        return "blob" if any(b[0] <= cx <= b[2] and b[1] <= cy <= b[3] for b in blobs) else None
+
+
 def test_keep_rules():
     d = dict(box=[0, 0, 100, 100], score=0.9)
-    r = dict(width=1000, height=800)
+    r = dict(node=9, frame=0, role="slam_left")
     k = wl.make_keep("20261217_x", "t", exclude={"20261217_x": {"t": [[2.0, 4.0]]}})
-    assert k(r, d, 1.0) and not k(r, d, 3.0) and k(r, d, 4.5)
-    tv = (0.0, 0.5, 0.6, 1.0)
+    assert k(r, d, 1.0, None) and not k(r, d, 3.0, None) and k(r, d, 4.5, None)
     lr = "20261219_142007_A_p1_livingroom_g1_sweep"
-    k = wl.make_keep(lr, "t", tv_region=tv)
-    assert k(r, dict(box=[700, 0, 800, 100], score=0.9), 0)                 # far from the TV
-    assert not k(r, dict(box=[100, 500, 300, 700], score=0.9), 0)           # inside the TV area
-    assert not k(r, dict(box=[590, 380, 690, 480], score=0.2), 0)           # grazes it, weak score
-    assert k(r, dict(box=[590, 380, 690, 480], score=0.9), 0)               # grazes it, strong: kept
-    assert wl.make_keep("20261217_x", "t", tv_region=tv)(r, dict(box=[100, 500, 300, 700], score=0.9), 0)  # other rooms: no TV rule
+    img = np.zeros((100, 100), np.uint8)
+    k = wl.make_keep(lr, "t", tv=FakeTV)
+    assert not k(r, dict(box=[10, 55, 30, 85]), 0, img)      # centred on the TV blob
+    assert k(r, dict(box=[70, 0, 90, 20]), 0, img)
+    assert wl.make_keep("20261217_x", "t", tv=FakeTV)(r, dict(box=[10, 55, 30, 85]), 0, img)  # other rooms: no TV rule
+    assert not wl.make_keep("20261219_143536_A_p1_livingroom_g10_sweep", "both_sweep_beyond_1", tv=FakeTV)(r, d, 0, img)  # whole take skipped
+    assert wl.make_keep("20261219_143536_A_p1_livingroom_g10_sweep", "other", tv=FakeTV)(r, dict(box=[70, 0, 90, 20]), 0, img)
+
+
+def test_box_scale():
+    assert wl.box_scale("20261219_145102_A_p1_livingroom_g3_sweep", "cross_right_first_2") == 1.6
+    assert wl.box_scale("20261219_145102_A_p1_livingroom_g3_sweep", "cross_right_first_1") == 1.0
+    assert wl.box_scale("20261217_x", "cross_right_first_2") == 1.0
 
 
 def test_queue_bench_and_tv(tmp_path):
@@ -79,7 +99,7 @@ def test_work_resume_and_two_workers(tmp_path, monkeypatch):
     q = [("S", f"t{i}", f"/b/S/t{i}.jsonl") for i in range(4)]
     calls = []
 
-    def fake(root, s, t, bf, wilor, rtm, out, per_take, touch=lambda: None, keep=None):
+    def fake(root, s, t, bf, wilor, rtm, out, per_take, touch=lambda: None, keep=None, scale=1.0):
         calls.append(t)
         os.makedirs(os.path.join(out, s), exist_ok=True)
         open(os.path.join(out, s, t + ".jsonl"), "w").write("{}\n")

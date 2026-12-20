@@ -188,8 +188,9 @@ def take_dir(root, session, take):
     return hits[0]
 
 
-def collect(root, boxes, session, takes, frames, cam="slam", geom=False, keep=None):
-    """keep(record, box_dict, seconds_from_take_start) -> bool drops boxes (bystander spans, TV area, ...).
+def collect(root, boxes, session, takes, frames, cam="slam", geom=False, keep=None, box_scale=1.0):
+    """keep(record, box_dict, seconds_from_take_start, picture) -> bool drops boxes (bystander spans, TV content test, ...). box_scale > 1 widens every
+    box about its centre (takes whose boxes sit tight on the fingers).
     [(track_id, frame, crop)]; with geom=True [(track_id, frame, crop, dict(img, box, side, x0, y0, s))] for full-picture models."""
     import autolabel as al
     items = []
@@ -213,11 +214,15 @@ def collect(root, boxes, session, takes, frames, cam="slam", geom=False, keep=No
                 if img is None:
                     continue
                 for d in r["boxes"]:
-                    if d["role"] == "hand" and (keep is None or keep(r, d, (r["timestamp_ns"] - t0) / 1e9)):
-                        crop, (x0, y0, side) = square_crop(img, d["box"])
+                    if d["role"] == "hand" and (keep is None or keep(r, d, (r["timestamp_ns"] - t0) / 1e9, img)):
+                        box = d["box"]
+                        if box_scale != 1.0:
+                            cx, cy, hw, hh = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2, (box[2] - box[0]) / 2 * box_scale, (box[3] - box[1]) / 2 * box_scale
+                            box = [max(0, cx - hw), max(0, cy - hh), min(img.shape[1], cx + hw), min(img.shape[0], cy + hh)]
+                        crop, (x0, y0, side) = square_crop(img, box)
                         it = (f"{take}:{node}:{d['track']}", r["frame"], crop)
                         if geom:
-                            it += (dict(img=img, box=d["box"], side=d.get("side"), x0=x0, y0=y0, s=side),)
+                            it += (dict(img=img, box=box, side=d.get("side"), x0=x0, y0=y0, s=side),)
                         items.append(it)
             clip.close()
     return items

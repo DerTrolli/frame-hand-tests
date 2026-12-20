@@ -12,7 +12,7 @@ a half-written take is discarded and re-claimed after --stale. Two machines can 
 rsync; --order rev makes the second machine start from the other end of the queue, so they meet in the middle (a rare duplicate is harmless).
 
 Rules built in: only role "hand" boxes (no box = unknown, nothing is invented); sessions named *_bench* (frozen test set) are never labelled;
---exclude drops bystander time spans; Dec 19 living-room sessions (TV) need --tv-region and then lose hands on the TV area.
+--exclude drops bystander time spans; Dec 19 living-room sessions (TV) need --tv-filter DIR (tv_filter.py): hands centred on a lit TV are dropped, SKIP_TAKES left out whole.
 
 Output line (one hand crop): {session, take, node, track, frame, side, box[4], x0, y0, s,
   wilor[21][2], rtm[21][2], dist (mean point distance / crop side), tier ("keep" <2%, "weak" 2-5%, "drop" >5%)}   points in PICTURE pixels.
@@ -47,23 +47,40 @@ BENCH_RE = re.compile(r"_bench[a-z0-9]*(_|$)")
 TV_SESSION = ("20261219", "livingroom")
 
 
-def make_keep(session, take, exclude=None, tv_region=None, tv_min_score=0.25):
-    """Box filter for finger_probe.collect. Rules: bystander time spans (exclude.json {session: {take: [[from_s, to_s]]}}); on the
-    Dec 19 living-room sessions (TV in view) a hand box that overlaps the TV region (x0, y0, x1, y1 as 0..1 of the picture) is dropped
-    when it lies mostly inside it or scores < tv_min_score. Without a TV region those sessions are not labelled at all (see queue)."""
-    spans = (exclude or {}).get(session, {}).get(take) or []
-    tv = tv_region if is_tv_session(session) else None
+# takes whose boxes sit tight on the fingers (palm missed): widen the box before cropping (hand-finder thread, Dec 20)
+BOX_SCALE = {("20261219_145102", "cross_right_first_2"): 1.6}
 
-    def keep(r, d, sec):
+
+def box_scale(session, take):
+    return next((v for (s, t), v in BOX_SCALE.items() if session.startswith(s) and take == t), 1.0)
+
+
+def load_tv_filter(path):
+    """train/tv_filter.py from the hand-finder branch (claude/rim-and-bedtime); imported from the given folder, not copied."""
+    sys.path.insert(0, path)
+    import tv_filter
+    return tv_filter
+
+
+def make_keep(session, take, exclude=None, tv=None):
+    """Box filter for finger_probe.collect (called with the picture): bystander time spans (exclude.json {session: {take: [[from_s, to_s]]}});
+    on Dec 19 living-room sessions (tv = the tv_filter module) the window-aware blob rule of tv_filter (a hand box centred on a lit screen is
+    dropped) and tv_filter.SKIP_TAKES (whole takes). Dropped = unknown, never "no hand"."""
+    spans = (exclude or {}).get(session, {}).get(take) or []
+    use_tv = tv is not None and is_tv_session(session)
+    if use_tv and take in tv.SKIP_TAKES.get(session, ()):
+        return lambda r, d, sec, img=None: False
+    cache = {}
+
+    def keep(r, d, sec, img=None):
         if any(a <= sec <= b for a, b in spans):
             return False
-        if tv:
-            w, h = r["width"], r["height"]
-            x0, y0, x1, y1 = d["box"]
-            ix = max(0.0, min(x1 / w, tv[2]) - max(x0 / w, tv[0]))
-            iy = max(0.0, min(y1 / h, tv[3]) - max(y0 / h, tv[1]))
-            area = max(1e-9, (x1 - x0) / w * (y1 - y0) / h)
-            if ix * iy > 0 and (ix * iy / area > 0.3 or d.get("score", 1.0) < tv_min_score):
+        if use_tv and img is not None:
+            k = (r["node"], r["frame"])
+            if k not in cache:
+                cache.clear()
+                cache[k] = tv.tv_blobs(img, tv.WINDOW.get(r["role"]))
+            if tv.box_on_tv(img, d["box"], cache[k], frac=1.0):  # frac 1.0 = saturation rule off (it dropped real hands)
                 return False
         return True
     return keep
@@ -132,10 +149,10 @@ class Claims:
             pass
 
 
-def label_take(root, session, take, boxfile, wilor, rtm, out, per_take, touch=lambda: None, keep=None):
+def label_take(root, session, take, boxfile, wilor, rtm, out, per_take, touch=lambda: None, keep=None, scale=1.0):
     """Write <out>/<session>/<take>.jsonl atomically. Returns the number of labelled crops."""
     boxes_dir = os.path.dirname(os.path.dirname(boxfile))
-    items = fp.collect(root, boxes_dir, session, [take], per_take, geom=True, keep=keep)
+    items = fp.collect(root, boxes_dir, session, [take], per_take, geom=True, keep=keep, box_scale=scale)
     rows = []
     for tid, fr, crop, g in items:
         ref, _ = rtm(crop)
@@ -158,7 +175,7 @@ def label_take(root, session, take, boxfile, wilor, rtm, out, per_take, touch=la
     return len(rows)
 
 
-def work(root, q, out, claims, wilor, rtm, per_take, max_takes=None, log=print, exclude=None, tv_region=None):
+def work(root, q, out, claims, wilor, rtm, per_take, max_takes=None, log=print, exclude=None, tv=None):
     done_n = 0
     for s, t, bf in q:
         if max_takes is not None and done_n >= max_takes:
@@ -170,7 +187,7 @@ def work(root, q, out, claims, wilor, rtm, per_take, max_takes=None, log=print, 
         t0 = time.time()
         try:
             n = label_take(root, s, t, bf, wilor, rtm, out, per_take, touch=lambda: claims.touch(s, t),
-                           keep=make_keep(s, t, exclude, tv_region))
+                           keep=make_keep(s, t, exclude, tv), scale=box_scale(s, t))
         except FileNotFoundError as e:  # recording not reachable on this machine (not copied): release, someone else may have it
             log(f"skip {s}/{t}: {e}")
             try:
@@ -197,8 +214,7 @@ def main(argv=None):
     ap.add_argument("--sessions", nargs="*", help="only sessions whose name contains one of these texts")
     ap.add_argument("--max-takes", type=int)
     ap.add_argument("--exclude", help="reviewed bystander exclude.json ({session: {take: [[from_s, to_s]]}})")
-    ap.add_argument("--tv-region", type=float, nargs=4, metavar=("X0", "Y0", "X1", "Y1"),
-                    help="TV area as 0..1 of the picture; without it the Dec 19 living-room sessions are skipped")
+    ap.add_argument("--tv-filter", metavar="DIR", help="folder with tv_filter.py (hand-finder branch claude/rim-and-bedtime, PR 32); without it Dec 19 living-room sessions are skipped")
     ap.add_argument("--rot180", action="store_true")
     ap.add_argument("--device")
     a = ap.parse_args(argv)
@@ -208,11 +224,12 @@ def main(argv=None):
         rtm = fp.Rot180(rtm)
     w = wp.WiLoR(device=a.device)
     w.rot180 = a.rot180
-    q = queue(a.boxes, a.sessions, tv_ok=bool(a.tv_region))
+    tv = load_tv_filter(a.tv_filter) if a.tv_filter else None
+    q = queue(a.boxes, a.sessions, tv_ok=tv is not None)
     exclude = json.load(open(a.exclude)) if a.exclude else None
     if a.order == "rev":
         q.reverse()
-    n = work(a.root, q, a.out, Claims(a.claims, a.stale), w, rtm, a.per_take, a.max_takes, exclude=exclude, tv_region=a.tv_region)
+    n = work(a.root, q, a.out, Claims(a.claims, a.stale), w, rtm, a.per_take, a.max_takes, exclude=exclude, tv=tv)
     print(f"done: {n} takes")
 
 
