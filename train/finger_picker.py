@@ -67,6 +67,8 @@ def build(a):
     os.makedirs(os.path.join(a.out, "img"), exist_ok=True)
     key = []
     cache = {}
+    import re
+    batch = re.sub(r"[^A-Za-z0-9_-]", "_", os.path.basename(os.path.abspath(a.out)))  # own storage key + file name per batch
     for n, ((run, t), (i, d)) in enumerate(picks):
         rd = next(r for r in a.runs if os.path.basename(r.rstrip("/")) == run)
         z = cache.setdefault(rd, np.load(os.path.join(rd, "points.npz")))
@@ -80,7 +82,7 @@ def build(a):
     with open(os.path.join(a.out, "key.json"), "w") as f:
         json.dump(key, f, indent=1)
     with open(os.path.join(a.out, "index.html"), "w") as f:
-        f.write(PAGE.replace("__N__", str(len(key))))
+        f.write(PAGE.replace("__N__", str(len(key))).replace("__BATCH__", batch))
     print(f"{len(key)} items -> {a.out}/index.html")
 
 
@@ -116,13 +118,13 @@ small{color:#999}</style>
 <button id=n onclick="ans('5')">&#9995;&#8416; no hand (5)</button><button id=u onclick="undo()">&#8617; undo (Backspace)</button></div>
 <small>Click an image or press a key. "Closer" = nearer the real hand shape (not necessarily perfect). Both wrong = fingers clearly in the wrong places.</small>
 <script>
-const N=__N__;let a=JSON.parse(localStorage.getItem('fa')||'{}'),i=0;
+const N=__N__,KEY='fa_'+'__BATCH__';let a=JSON.parse(localStorage.getItem(KEY)||'{}'),i=0;
 function nxt(){while(i<N&&a[i]!==undefined)i++;show()}
-function show(){document.getElementById('p').textContent=i<N?(i+1)+' / '+N:'Done - answers.json was downloaded (also saved in this browser)';
+function show(){document.getElementById('p').textContent=i<N?(i+1)+' / '+N:'Done - answers___BATCH__.json was downloaded (also saved in this browser)';
 if(i<N){const f=String(i).padStart(3,'0');document.getElementById('l').src='img/'+f+'_a.jpg';document.getElementById('r').src='img/'+f+'_b.jpg';}
-else{const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([JSON.stringify(a)]));l.download='answers.json';l.click();}}
-function ans(k){if(i<N){a[i]=k;localStorage.setItem('fa',JSON.stringify(a));i++;show()}}
-function undo(){if(i>0){i--;delete a[i];localStorage.setItem('fa',JSON.stringify(a));show()}}
+else{const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([JSON.stringify(a)]));l.download='answers___BATCH__.json';l.click();}}
+function ans(k){if(i<N){a[i]=k;localStorage.setItem(KEY,JSON.stringify(a));i++;show()}}
+function undo(){if(i>0){i--;delete a[i];localStorage.setItem(KEY,JSON.stringify(a));show()}}
 onkeydown=e=>{if('12345'.includes(e.key))ans(e.key);else if(e.key=='Backspace')undo()};
 nxt();</script>"""
 

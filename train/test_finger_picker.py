@@ -24,3 +24,13 @@ def test_build_and_score(tmp_path):
     ans = {str(k["n"]): ("1" if k["A"] == "wilor" else "2") for k in key}
     json.dump(ans, open(tmp_path / "a.json", "w"))
     pk.main(["score", str(out / "key.json"), str(tmp_path / "a.json")])
+
+
+def test_batch_names_in_page(tmp_path):
+    r = tmp_path / "run1"
+    r.mkdir()
+    make_run(r)
+    out = tmp_path / "page3"
+    pk.main(["build", str(out), str(r), "--n", "6"])
+    html = (out / "index.html").read_text()
+    assert "KEY='fa_'+'page3'" in html and "answers_page3.json" in html and "__BATCH__" not in html and "'fa')" not in html
