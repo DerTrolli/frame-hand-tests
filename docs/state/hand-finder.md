@@ -36,9 +36,9 @@ Dec 19-20 recordings in training, r3 models did not, so the set is not equally u
 one take group** (guest p4, group 14), not the whole test room. r4_third_s1 67.2 % finds, r3_all 58.5 %,
 r3_full_shards2_s2 50.8 %. These are not test-room results.
 
-The full test-room run (7 sessions, 25 takes, take check applied, all rounds' models) was started on the PC late on
-Dec 20 (`bench_all_models.sh`). The PC was switched off around 00:50 CET on Dec 21. No `bench-*.json` from it is in
-the project folder: **result not verified, probably not finished**.
+The full test-room run (7 sessions, 25 takes, take check applied, all rounds' models, `bench_all_models.sh`) was
+requested on the PC around 00:30 CET on Dec 21; whether it started is **not verified**. The PC was switched off around
+00:50 CET. No `bench-*.json` from it is in the project folder, so there is **no full test-room result yet**.
 
 ## Data
 
