@@ -171,6 +171,7 @@ class Flow(unittest.TestCase):
         self.mode = handrec.FakeMode()
         self.settings = handrec.Settings(os.path.join(self.td, "settings.json"))
         self.settings.set("heights", {p: 1.7 for p in handrec.PERSONS})    # the height screen: test_workflow.py
+        self.settings.set("practice", False)    # the first-timer practice run: test_workflow.py PracticeRun
         self.app = handrec.App(handrec.Assets(ASSETS), self.panel, self.root,
                                recorder_args=["--quiet", "--pause", "0", "--ready-timeout", "0.3"],
                                tracker=self.tracker.append, voice=False, settings=self.settings, mode=self.mode,

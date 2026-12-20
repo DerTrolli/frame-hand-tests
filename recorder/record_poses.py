@@ -212,6 +212,7 @@ class Receiver(threading.Thread):
         self.peak = {}           # node -> recent brightest sampled level
         self.last_kept = {}      # node -> timestamp of the last kept frame
         self.recent = {}         # node -> buffer indexes of the last 3 frames (live view between clips)
+        self.discard = False     # practice run (record_shots --practice): frames are counted, never written
 
     def set_filter(self, nodes=None, lit_every_ns=0):
         with self.lock:
@@ -332,7 +333,7 @@ class Receiver(threading.Thread):
             rec_now = self.rec
             if rec_now is None:
                 return
-            if os.environ.get("FHT_DISCARD_FRAMES"):   # load test: everything up to the disk write, then nothing is written
+            if self.discard or os.environ.get("FHT_DISCARD_FRAMES"):   # practice / load test: nothing is written
                 c = rec_now["counts"]
                 c[node] = c.get(node, 0) + 1
                 tr = rec_now["ts"]

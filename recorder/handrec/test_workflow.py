@@ -95,6 +95,12 @@ class MenuWalk(unittest.TestCase):
         self.assertEqual(a.screen, "groups")
         return a
 
+    def start(self, a):
+        """Start; a new person is first offered the practice run (PracticeRun), skipped here."""
+        click_id(a, "go")
+        if a.screen == "practice":
+            click_id(a, "practice_skip")
+
     def start_sub(self, a):
         a.draw_screen()
         return next(b.sub for b in a.buttons if b.id == "go")
@@ -107,7 +113,7 @@ class MenuWalk(unittest.TestCase):
         click_id(a, "fam:focus")
         click_id(a, "group:17")
         self.assertTrue(self.start_sub(a).startswith("Group 17 ·"), self.start_sub(a))
-        click_id(a, "go")
+        self.start(a)
         self.assertEqual(self.ran, [["17"]])
 
     def test_every_group_alone(self):
@@ -120,7 +126,7 @@ class MenuWalk(unittest.TestCase):
                 click_id(a, f"fam:{rs.GROUP_FAMILY[g]}")
                 click_id(a, f"group:{g}")
                 self.assertTrue(self.start_sub(a).startswith(f"Group {g} ·"), (posture, g, self.start_sub(a)))
-                click_id(a, "go")
+                self.start(a)
                 self.assertEqual(self.ran, [[g]], (posture, g))
 
     def test_later_picks_add_and_untick(self):
@@ -130,7 +136,7 @@ class MenuWalk(unittest.TestCase):
         click_id(a, "group:18")
         self.assertTrue(self.start_sub(a).startswith("Groups 17, 18 ·"))
         click_id(a, "group:17")
-        click_id(a, "go")
+        self.start(a)
         self.assertEqual(self.ran, [["18"]])
 
     def test_height_is_asked_once_and_sets_the_ghost_arm(self):
@@ -164,7 +170,7 @@ class MenuWalk(unittest.TestCase):
     def test_untouched_quick_session_still_runs_as_shown(self):
         a = self.app_at_groups("sitting")
         sub = self.start_sub(a)
-        click_id(a, "go")
+        self.start(a)
         self.assertEqual(sub.split(" ·")[0], "Groups " + ", ".join(self.ran[0]))
 
 
@@ -664,6 +670,152 @@ class GhostPairWalk(unittest.TestCase):
                             self.assertEqual(goal.shape if goal else None, "pinch", (sh["id"], k, st["cues"][k]))
                             found += 1
         self.assertGreater(found, 0)
+
+
+class PracticeRun(unittest.TestCase):
+    """Dec 20 (Trolli): his stepdad had no "first time? try it once without recording". Someone who has never
+    recorded (or is new to VR in the test set) is offered a practice run before the first real take: the same
+    voice, ghost and steps, a grey bar instead of the red one, nothing saved, no game, and then the real run."""
+
+    def setUp(self):
+        self.td = tempfile.mkdtemp()
+        os.environ["HANDREC_RUNTIME"] = os.path.join(self.td, "rt")
+        os.environ["HANDREC_PRIVATE"] = os.path.join(self.td, "private")
+        self.root = os.path.join(self.td, "hand-shots")
+        self.records = []
+
+    def tearDown(self):
+        shutil.rmtree(self.td, ignore_errors=True)
+        for k in ("HANDREC_RUNTIME", "HANDREC_PRIVATE", "FHT_CAMTAP_SOCK", "FHT_NO_SYSTEMCTL", "FHT_IR_LED",
+                  "FHT_TEST_SECONDS"):
+            os.environ.pop(k, None)
+        gh.set_arm_scale(1.0)
+
+    def app_at_groups(self, test=False, recorder_args=None):
+        a = handrec.App(handrec.Assets(test_handrec.ASSETS), handrec.FakePanel(), self.root,
+                        recorder_args=recorder_args or [], tracker=lambda *_: None, voice=False,
+                        settings=handrec.Settings(os.path.join(self.td, "s.json")), mode=handrec.FakeMode(),
+                        tracker_on=True, is_installed=lambda t: False)
+        a.coverage_records = lambda: list(self.records)
+        a.go("home")
+        click_id(a, "start")
+        click_id(a, "person:p1")
+        if a.screen == "height":
+            click_id(a, "height:170")
+        for b in ("sun:no", "lamps:no", "pos:sitting"):
+            click_id(a, b)
+        if test:
+            click_id(a, "use:test")
+        click_id(a, "consent")
+        if a.screen == "about":
+            for b in ("hand:medium", "nails:none", "vr:none", "about_next"):
+                click_id(a, b)
+        if a.screen == "consent":
+            click_id(a, "agree")
+        self.assertEqual(a.screen, "groups")
+        return a
+
+    def test_offered_to_someone_new_not_to_someone_who_has_recorded(self):
+        a = self.app_at_groups()
+        started = []
+        a.start_run = lambda: started.append((a.practicing, a.practiced))
+        click_id(a, "go")
+        self.assertEqual((a.screen, started), ("practice", []))
+        click_id(a, "back")                                 # Back: to the groups, nothing started
+        self.assertEqual((a.screen, started), ("groups", []))
+        click_id(a, "go")
+        click_id(a, "practice_skip")                        # skip: straight into the real run, not asked again
+        self.assertEqual(started, [(False, True)])
+        self.records = [dict(session="s", person="p1", place="bedroom", light="C", position="sitting", group="1",
+                             takes=["quick_palms_1"], date="2026-12-19")]
+        b = self.app_at_groups()
+        b.start_run = lambda: started.append("real")
+        click_id(b, "go")
+        self.assertEqual(started[-1], "real")               # has recorded before: no offer
+
+    def test_a_first_timer_in_the_test_set_is_offered_it_even_with_old_takes(self):
+        self.records = [dict(session="s", person="p1", place="benchbedroom", light="C", position="sitting",
+                             group="1", takes=["quick_palms_1"], date="2026-12-19")]
+        a = self.app_at_groups(test=True)
+        a.start_run = lambda: None
+        click_id(a, "go")
+        self.assertEqual(a.screen, "practice")
+
+    def test_practice_takes_are_short_have_hands_and_exist_for_both_postures(self):
+        a = self.app_at_groups()
+        for posture in POSTURES:
+            a.position = posture
+            for groups in ([g for g in rs.SHORT_SET], ["16", "1"], ["15"], [g for g in group_keys()]):
+                g, ids = a.practice_takes(groups)
+                self.assertTrue(g and ids and ids[0] == "ref", (posture, groups))
+                shots = [next(s for s in rs.SHOTS if s["id"] == i) for i in ids[1:]]
+                self.assertTrue(all(s["hands"] for s in shots), (posture, groups, ids))
+                self.assertFalse(any(s.get("extra", {}).get("free") for s in shots))
+                self.assertLessEqual(sum(s["seconds"] for s in shots), 90, (posture, groups, ids))
+
+    def test_practice_runs_saves_nothing_then_the_real_run_records(self):
+        import threading
+        import time
+        from test_record_poses import FakeXR
+        sock = os.path.join(self.td, "camtap.sock")
+        os.environ.update(FHT_CAMTAP_SOCK=sock, FHT_NO_SYSTEMCTL="1", FHT_IR_LED=os.path.join(self.td, "none"),
+                          FHT_TEST_SECONDS="0.15")
+        done, fakes = threading.Event(), []
+
+        def feed():
+            while not done.is_set():
+                if os.path.exists(sock) and (not fakes or not fakes[-1].is_alive()):
+                    f = FakeXR(sock)
+                    f.start()
+                    fakes.append(f)
+                time.sleep(0.2)
+        threading.Thread(target=feed, daemon=True).start()
+        a = self.app_at_groups(recorder_args=["--quiet", "--pause", "0", "--ready-timeout", "0.3"])
+        a.selected = {"1"}
+        seen, cmds, bars = [], [], []
+        orig_run_one, orig_cmd, orig_card = a.run_one, a.recorder_cmd, a.show_card
+
+        def run_one(g, out, *k):
+            r = orig_run_one(g, out, *k)
+            seen.append((out, [f for _, _, fs in os.walk(out) for f in fs if f.startswith("cam")]))
+            return r
+
+        def recorder_cmd(*k):
+            c = orig_cmd(*k)
+            cmds.append(c)
+            return c
+
+        def show_card(st, pos):
+            if st.get("phase") == "recording":
+                bars.append(bool(st.get("practice")))
+            return orig_card(st, pos)
+        a.run_one, a.recorder_cmd, a.show_card = run_one, recorder_cmd, show_card
+        try:
+            click_id(a, "go")
+            click_id(a, "practice_go")
+            a.run_thread.join(timeout=300)
+            self.assertEqual(a.screen, "practice")          # back to the choice, now "Practice done"
+            self.assertTrue(a.practiced)
+            self.assertIn("--practice", cmds[0])
+            out, cams = seen[0]
+            self.assertTrue(out.startswith(os.environ["HANDREC_RUNTIME"]))
+            self.assertEqual(cams, [])                      # no camera file was written
+            self.assertFalse(os.path.exists(out))           # and the scratch folder is gone
+            self.assertFalse(os.path.isdir(self.root) and os.listdir(self.root))
+            self.assertEqual(a.results, {})
+            self.assertEqual(a.visit_sessions, [])
+            self.assertTrue(bars and all(bars), bars)       # grey practice bar while "recording"
+            bars.clear()
+            click_id(a, "practice_skip")                    # the real run
+            a.run_thread.join(timeout=300)
+            self.assertNotIn("--practice", cmds[-1])
+            self.assertEqual(len(os.listdir(self.root)), 1)
+            self.assertTrue(bars and not any(bars))
+            self.assertEqual(a.screen, "done")
+        finally:
+            done.set()
+            for f in fakes:
+                f.stop = True
 
 if __name__ == "__main__":
     unittest.main()
