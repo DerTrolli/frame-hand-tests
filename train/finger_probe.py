@@ -91,7 +91,7 @@ def metrics(per_cand):
         for tr in bytrack.values():
             tr.sort(key=lambda r: r[1])
             for a, b in zip(tr, tr[1:]):
-                if b[1] - a[1] <= 3:
+                if b[1] - a[1] <= 6:
                     jit.append(float(np.mean(np.linalg.norm(a[2] - b[2], axis=1))) / CROP)
             if len(tr) >= 3:
                 bl = np.stack([bone_lengths(r[2]) for r in tr])
@@ -162,8 +162,9 @@ def collect(root, boxes, session, takes, frames, cam="slam"):
         for node, rl in recs.items():
             clip = al.Clip(tdir, node)
             hands = [r for r in rl if any(d["role"] == "hand" for d in r["boxes"])]
-            step = max(1, len(hands) // frames)
-            for r in hands[::step][:frames]:
+            # contiguous run from the middle of the take (neighbouring frames, so jitter can be measured)
+            mid = max(0, len(hands) // 2 - frames // 2)
+            for r in hands[mid:mid + frames]:
                 seq = rows[str(node)][r["frame"]]
                 img = clip.frame(seq[2], seq[3], seq[4])
                 if img is None:
