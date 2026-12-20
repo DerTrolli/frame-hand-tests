@@ -46,6 +46,20 @@ while :; do pending=0
 touch "$LQ/STOP"; sleep "$SETTLE"; kill "$QPID" 2>/dev/null; rm -f "$LQ/STOP"
 say "labelling done: $(wc -w < "$LQ/done.txt") listed, failed $(sort -u "$LQ/failed.txt" | wc -l)"
 fi
+# 1b test-set sessions (*_bench*, never trained): label into their own folder and rebuild the test cache that evals use.
+# Skipped when BENCH_LABEL=0. One labeller at a time (nice 19). Free-play takes use the open-side rule in finder.py prepare.
+if [ "${BENCH_LABEL:-1}" = 1 ]; then
+  BBN=${BBN:-/var/home/trolli/hand-boxes-bench}; mkdir -p "$BBN"
+  for d in "$SHOTS"/2026122*; do s=$(basename "$d"); case "$s" in *_bench*) ;; *) continue;; esac
+    [ -f "$d/manifest.json" ] || continue; [ -d "$BBN/$s" ] && continue
+    [ -n "$(find "$d" -mmin -5 -type f -print -quit)" ] && { say "bench $s still being copied, skipped"; continue; }
+    say "bench labelling $s"; low python3 "$WT/train/owl_label.py" "$SHOTS" --out "$BBN" --sessions "$s" --model google/owlv2-large-patch14-ensemble \
+      --min-cover 0.15 --max-area 0.45 --stride 2 --fp16 >> "$O/log/bench_label.log" 2>&1 || say "bench labelling $s failed"; done
+  if [ -d "$BBN" ] && [ -n "$(ls -A "$BBN")" ]; then
+    rm -rf "$BENCHC.new"; low python3 "$WT/train/finder.py" prepare "$SHOTS" "$BBN" --out "$BENCHC.new" >> "$O/log/bench_prepare.log" 2>&1 \
+      && { rm -rf "$BENCHC.old"; [ -d "$BENCHC" ] && mv "$BENCHC" "$BENCHC.old"; mv "$BENCHC.new" "$BENCHC"; say "test cache rebuilt: $BENCHC"; } || say "test cache prepare failed (old one kept)"
+  fi
+fi
 # 2 boxes folder with only the new sessions + exclusions (the reviewed bystander spans only)
 rm -rf "$BB"; mkdir -p "$BB"
 python3 "$WT/train/merge_boxes.py" "$BB" "$BOXES" --only 20261219 20261220 >> "$LOG" 2>&1 || say "merge_boxes failed: no new takes?"   # also writes summary.json; leaves *_bench* out
@@ -67,6 +81,7 @@ NOTE="Dec 19 TV-edge takes (143536 sweep_beyond_1/2, 142701 cross_right_first_1)
 heavy && { say "a heavy job runs; waiting"; while heavy; do sleep 120; done; }
 rm -rf "$CACHE"; low python3 "$WT/train/finder.py" prepare "$SHOTS" "$BB" --out "$CACHE" --exclude "$EXN" >> "$O/log/r4b_prepare.log" 2>&1 || { say "prepare failed: see $O/log/r4b_prepare.log, chain stops"; exit 1; }
 low python3 "$WT/train/finder.py" shardify "$CACHE" --out "$SHB" >> "$O/log/r4b_shardify.log" 2>&1 || { say "shardify failed: chain stops"; exit 1; }
+python3 "$WT/train/tv_filter.py" "$SHOTS" "$BB" --sessions 20261220 --every 4 --out "$OUT/tvfilter-dec20.json" >> "$O/log/tvfilter.log" 2>&1 && say "tv_filter (info only): $(tail -1 "$O/log/tvfilter.log")"
 [ "${PREP_ONLY:-0}" = 1 ] && { say "PREP_ONLY: boxes, cache and shards ready in $SHB, stopping"; exit 0; }
 # 4-6 runs. Ranking after every run, so MORNING.md has results even if the night is cut short. HOLD: the finger-teacher GPU
 # trial may `touch $O/HOLD` to get the PC after the CURRENT job; it removes HOLD when done and the chain goes on.
