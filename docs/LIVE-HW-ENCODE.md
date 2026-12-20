@@ -19,6 +19,8 @@ has none of those (below). AV1 on the PC remains the smaller archive format (1.9
    upper cameras 9 and 13 are GREY 640x480, stride 640. iris wants width x128 and height x32 (`iris_venc_s_fmt_input`): 1152 and 1024 pass, 640x480
    passes. No scaling, no pad filter, no gray->NV12 swscale: only a row copy (and a constant chroma plane for GREY). This removes most of the
    27 ms/frame seen offline. (The padded width 1152 holds 96 junk columns; they are zeroed so they cost no bits, and decoders crop to 1056.)
+   *Verified Dec 20 against real data:* the per-session `manifest.json` / `g1_manifest.json`..`g3_manifest.json` (project files, Dec 19 sessions) list cameras 0 and 3 as NV12 1056x1024, stride 1152, 2 planes,
+   cameras 9 and 13 as GREY 640x480, stride 640; and `record_poses.luma_stride()` is an exact port of the camtap protocol's `luma_stride()`, which produced those strides. Still to confirm on the device in U1: the stride the camtap announces *today*.
 2. **Range.** An NV12 file from `gray->nv12` squeezes 0..255 into 16..235, and decoding to gray expands it again; our first PSNR check compared across
    that. For live frames the Y plane is passed **as is**, and `compressed.json` says `"y_range": "as_is"`; the readers decode with `setparams=range=pc`
    so Y comes back unscaled. Open: whether the hardware encoder clips to 16..235 or applies range conversion: not documented anywhere I found (the one
@@ -58,8 +60,28 @@ has none of those (below). AV1 on the PC remains the smaller archive format (1.9
 - Test-only: `FHT_LIVE_TEE_RAW=1` writes raw **and** live for the same frames (frame-by-frame comparison, test W1); `FHT_LIVE_ENCODER_ARGS` replaces the encoder (CI uses libx264);
   `FHT_LIVE_QUEUE`.
 - `tools/hwenc/live_selftest.py`: unworn synthetic test (below).
-- `recorder/test_livehw.py` (8 tests, run by CI's discovery): encode, check, unscaled read-back, receiver rows identical to raw, failing encoder fails the take and two failures
+- `recorder/test_livehw.py` (14 tests, run by CI's discovery): encode, check, unscaled read-back, receiver rows identical to raw, failing encoder fails the take and two failures
   switch to raw, queue-full drops counted, packet-count mismatch fails, tee mode, previews from a live take.
+
+## Outside reviews (Dec 20, two Sonnet reviewers without context: data integrity; device safety while worn) and what changed
+
+| Finding | Fix |
+|---|---|
+| Encoder start failure inside `submit` could kill the receiver thread | `submit` never raises; start errors are recorded and fail the take; live branch of `_on_frame` is wrapped |
+| `finish` leaked ffmpeg processes and `.part/.err` files after one exception (each process holds one of 16 encoder sessions) | per-camera try/except, `finally` cleanup, outputs staged as `.ok` and renamed only when every camera passed |
+| Encoders started lazily, start-up drops could fail short takes | encoders open in `start_recording`; 1.5 s grace counts as `startup_dropped`, which does not fail a take; queue 12 frames |
+| `finish` could block for minutes | all cameras finish together against one 15 s deadline; encoder nice 10, checks nice 15, ffmpeg checks `-threads 2` |
+| Per-frame allocation and a 1024-iteration copy loop under the receiver lock | buffer pool, padding and chroma written once, only Y rows copied |
+| Silent switch to raw | message printed, shown as an info check, `live_switched_off` in the manifest; failures counted as consecutive, reset by a good take |
+| Dead encoder noticed only at the end | `Receiver.live_dead()`; take loops in record_shots stop the take at once |
+| Tee flag read per frame | read once per take, loud warning, `tee` in the manifest |
+| Take check compared only the first two samples | first, middle and last sample decoded in one pass; frame k must fit sent frame k better than k-1/k+1 |
+| No size guard | a width/height change mid-take fails the take |
+| `codec_test.decode_ffmpeg`, `codec_files.decode_ffmpeg` read live takes uncropped/range-squeezed | both crop and set `range=pc` for `.h264_live` files |
+| `decode_compressed` trim tolerance too loose | tied to `packets - frames` of the take check |
+
+Left as is, by the reviewers' own verdict: row/submit race (correct under the lock), sentinel and count logic, bounded memory (about 160 MB), `close_fds`.
+One unexplained single failure of the first test in one reviewer run (never again in 27 later runs of the whole file, 12 of them in a loop after the fixes); the failure text is now always printed, so a repeat identifies itself.
 
 ## Failure handling (every case ends in a failed take or raw, never a silent bad file)
 
@@ -70,7 +92,8 @@ has none of those (below). AV1 on the PC remains the smaller archive format (1.9
 | packet count is not n or n+1 | take fails |
 | a stored sample decodes below 28 dB from what was sent | take fails |
 | two failed live takes in a run | `live_disabled`: the remaining takes of the run record raw; the app should show "recording without compression" |
-| ffmpeg or the encoder hangs | `finish` kills it after 60 s and fails the take |
+| ffmpeg or the encoder hangs | one 15 s deadline for all cameras, then killed; the take fails |
+| frame size changes mid-take / a frame is lost or shifted inside the encoder | take fails (size guard; first/middle/last sample must match the frame sent, not a neighbour) |
 | head tracking / compositor trouble | unchanged: `headwatch` stops the run as for raw |
 
 ## Hand-off to the app thread (recorder/handrec; nothing changed there yet)
@@ -97,12 +120,16 @@ no tracker patch). Backups are therefore not needed; remove the folder to undo.
 - U2 (3 min) `--seconds 120 --fps 45` (stress, 25 % over the real rate): no drops, no frame-count refusals; repeat 3 times; log any failure text.
 - U3 (3 min) failure injection: `--kill-at 10` must fail the take with a reason; `--stall-at 10` (3 s freeze) must either pass with under 1 % dropped or fail with "too slow", never pass with dropped frames uncounted.
 
+- U4 failure paths (3 min, no cameras): `FFMPEG=/nonexistent python3 live_selftest.py --seconds 5` must fail with a clean reason; `FHT_LIVE_QUEUE=1 ... --seconds 10` must fail with "too slow" or pass with startup drops only; after each, `pgrep -a ffmpeg` empty and no `.part/.err` in the take folder.
+- U5 interrupt (2 min): start a take, `kill -TERM` the recorder 5 s in: no ffmpeg left (`pgrep`), the encoder node free, no half file named `compressed.json`.
+
 **W, worn, short and announced (Trolli in the headset; about 25 min; each step 30-60 s, and I stop at the first tracking or compositor fault):**
 - W1 tee (about 20 s of recording): `record_shots.py run --light C --group 1 --auto --live-hw --keep-all ...` with `FHT_LIVE_TEE_RAW=1`, so the same frames go to raw and to live. Pass: take ok, frame counts equal,
   decoded live frames vs raw frame by frame (PSNR above 33, no shifted frames, check_stream.py), `agree` label agreement vs raw on the PC (target within 1 point of the offline 16M result, 98 %). 1.3 GB of raw: delete afterwards.
 - W2 live only, 5 minutes, one real group: disk MB/s (`/proc/diskstats` sampled each second; target at most 10 MB/s, raw was 65), `vrcompositor`/SteamVR journal clean (no SIGXCPU, no
   "IMU only"), head tracking state via headwatch, CPU of recorder + ffmpeg (`top`), temperature rise against the baseline, dropped frames 0, take checks all green.
 - W3 (only if W2 is clean) one 20-minute free-play session in live mode, then unworn: file sizes, `compressed.json` of every take, PC label agreement on three takes vs a raw reference from W1, checksums.
+- Numbers to watch in W2/W3 (stop above them): recorder+ffmpeg CPU over 150 % of one core for 30 s, SoC temperature over 10 K above the baseline taken before the take, disk writes over 15 MB/s, any SteamVR "IMU only"/SIGXCPU line. After every take: `pgrep -a ffmpeg` must be empty and `fuser /dev/video-enc0` free (a leftover process holds an encoder session; 16 is the limit).
 - Stop rules: any `Head tracking` fault, passthrough glitch, compositor message in the journal, a take failure other than a clean "live encode FAILED", or Trolli's word. After a stop: remove `~/live-hw-test`, the installed app is untouched.
 
 **Results table to fill (docs/STATUS.md or here):** U1 range, U1 MB/s and CPU, U2 failures, W1 agreement, W2 disk MB/s, W2 CPU and temperature, W2 compositor/tracking, W3 label agreement.

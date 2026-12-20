@@ -1500,7 +1500,7 @@ class Session:
         t0 = time.time()
         cues, k = s.get("cues") or [], 0
         try:
-            while time.time() - t0 < s["seconds"] and not self.cams_problem() and not self.cutting():
+            while time.time() - t0 < s["seconds"] and not self.cams_problem() and not self.cutting() and not self.recv.live_dead():
                 while k < len(cues) and time.time() - t0 >= cues[k]["t"]:
                     self.cue = k
                     self.status(f"{s['id']}: cue {k}", final=False)
@@ -1537,7 +1537,7 @@ class Session:
         t0, done, k = time.time(), [], 0
         try:
             for step in s["script"]:
-                if self.cams_problem() or self.cutting():
+                if self.cams_problem() or self.cutting() or self.recv.live_dead():
                     break
                 if step[0] == "say":
                     self.cue = k
@@ -1580,18 +1580,24 @@ class Session:
         if self.cutting():      # "stop"/"pause": the clip as it is, no checks or previews (B5: stop took 25 s)
             self.last = dict(res=res, grids={}, checks=[], ok=None)
             return f"Shot {s['id']}: stopped"
-        frames = clip_frames(pdir, pairs=12 if is_sweep(s) else 4, samples=res.get("samples")) if sum(res["counts"].values()) else {}
+        live_failed = bool(res.get("live")) and not res["live"]["ok"]      # a failed live take has no files left: no pictures to read
+        frames = ({} if live_failed else
+                  clip_frames(pdir, pairs=12 if is_sweep(s) else 4, samples=res.get("samples")) if sum(res["counts"].values()) else {})
         grids = clip_grids(frames)
         checks = check_shot(s, res["counts"], grids, self.ref, self.templates, read_ir(), self.light,
                             expect_cameras=(len(self.take_cams) if getattr(self, "take_cams", None)
                                             else self.expect_cameras or max(2, len(self.recv.nodes))),
                             seen=seen_fraction(frames, self.ref) if is_sweep(s) else None,
                             min_fps=getattr(self, "min_fps", 20))
-        write_preview(os.path.join(self.sdir, "preview", s["id"] + ".png"), frames)
-        write_zoom(os.path.join(self.sdir, "preview", s["id"] + "_zoom.png"), frames, grids, self.ref)
+        if not live_failed:
+            write_preview(os.path.join(self.sdir, "preview", s["id"] + ".png"), frames)
+            write_zoom(os.path.join(self.sdir, "preview", s["id"] + "_zoom.png"), frames, grids, self.ref)
         if res.get("live"):      # live hardware encode: the encoder's own verdict is a check like the others (a failed take is retaken)
             lv = res["live"]
             checks.append(("live encode", lv["ok"], f"{lv['codec']}, {lv['bytes'] / 1e6:.1f} MB" if lv["ok"] else f"FAILED: {lv['reason']}"))
+        if res.get("live_switched_off"):      # information only (not a camera problem): later takes of this run are raw
+            print("   NOTE: " + res["live_switched_off"], flush=True)
+            checks.append(("live encode off", None, res["live_switched_off"]))
         ok = all(c[1] is not False for c in checks)
         self.last = dict(res=res, grids=grids, checks=checks, ok=ok)
         self.phase = "recorded"
@@ -1654,6 +1660,9 @@ class Session:
             cameras=[str(n) for n in self.take_cams] if getattr(self, "take_cams", None) else "all",
             dropped=res.get("dropped", {}), attempt=self.attempt + 1,
             **({"live": res["live"]} if res.get("live") else {}),
+            **({"live_note": res["live_note"]} if res.get("live_note") else {}),
+            **({"live_switched_off": res["live_switched_off"]} if res.get("live_switched_off") else {}),
+            **({"tee": True} if res.get("tee") else {}),
             start_timestamp_ns=res["start_ts_ns"], end_timestamp_ns=res["end_ts_ns"],
             checks=[dict(name=c[0], ok=c[1], text=c[2]) for c in L["checks"]], check_passed=L["ok"],
             measured=dict(brightness={str(n): round(mean(g), 1) for n, g in L["grids"].items()}, ir=read_ir()),

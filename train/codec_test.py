@@ -273,7 +273,9 @@ def encode_ffmpeg(codec, src, w, h, offs, path):
 
 def decode_ffmpeg(path, w, h):
     """Yields decoded grey frames (bytes); only the Y plane is kept."""
-    p = subprocess.Popen(FFMPEG + ["-hide_banner", "-v", "error", "-i", frames_pattern(path), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+    # a live take (recorder/livehw.py) is padded to the encoder's alignment and holds Y unscaled: crop and keep the range
+    vf = ["-vf", f"crop={w}:{h}:0:0,setparams=range=pc,format=gray"] if ".h264_live" in os.path.basename(path) else []
+    p = subprocess.Popen(FFMPEG + ["-hide_banner", "-v", "error", "-i", frames_pattern(path)] + vf + ["-f", "rawvideo", "-pix_fmt", "gray", "-"],
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     n = w * h
     while True:

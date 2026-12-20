@@ -46,8 +46,11 @@ class Live(unittest.TestCase):
         os.environ["FHT_LIVE_ENCODER_ARGS"] = "-c:v libx264 -qp 8 -g 10"
         os.environ["FHT_LIVE_QUEUE"] = "500"
         self.old = livehw.MIN_PSNR
+        self.grace = livehw.STARTUP_GRACE_S
+        livehw.STARTUP_GRACE_S = 0                     # drops count as real ones unless a test tests the start-up grace
 
     def tearDown(self):
+        livehw.STARTUP_GRACE_S = self.grace
         os.environ.pop("FHT_LIVE_ENCODER_ARGS", None)
         os.environ.pop("FHT_LIVE_QUEUE", None)
         shutil.rmtree(self.tmp)
@@ -207,6 +210,124 @@ class Live(unittest.TestCase):
         self.assertEqual((disk["0"][0], disk["0"][1]), (W, H))
         self.assertEqual(len(disk["0"][2]), 2)
         self.assertEqual(len(disk["0"][2][0]), W * H)
+
+
+    # --- review fixes (Dec 20) ---
+    def test_startup_drops_do_not_fail_a_take(self):
+        livehw.STARTUP_GRACE_S = 60
+        os.environ["FHT_LIVE_QUEUE"] = "1"
+        t = livehw.LiveTake(self.tmp, bitrate="16M")
+        ok = sum(1 for k in range(40) if t.submit(0, W, H, ST, 0, Fake(camera_buffer(k)).mm))
+        self.assertLess(ok, 40)
+        res = t.finish({0: ok})
+        self.assertTrue(res["ok"], res["reason"])
+        self.assertEqual(res["startup_dropped"], {0: 40 - ok})
+        self.assertEqual(res["dropped"], {})
+
+    def test_missing_ffmpeg_fails_the_take_without_raising_or_leaking(self):
+        old = os.environ.get("FFMPEG")
+        os.environ["FFMPEG"] = "/nonexistent/ffmpeg"
+        try:
+            t = livehw.LiveTake(self.tmp, bitrate="16M", cameras={0: (W, H), 3: (W, H)})
+            self.assertIsNotNone(t.dead())
+            self.assertFalse(t.submit(0, W, H, ST, 0, Fake(camera_buffer(0)).mm))   # never raises
+            res = t.finish({})
+            self.assertFalse(res["ok"])
+            self.assertEqual([f for f in os.listdir(self.tmp) if f.startswith("cam") or f == "compressed.json"], [])
+        finally:
+            if old is None:
+                os.environ.pop("FFMPEG", None)
+            else:
+                os.environ["FFMPEG"] = old
+
+    def test_size_change_mid_take_fails_the_take(self):
+        t = livehw.LiveTake(self.tmp, bitrate="16M")
+        self.assertTrue(t.submit(0, W, H, ST, 0, Fake(camera_buffer(0)).mm))
+        self.assertFalse(t.submit(0, W + 8, H, ST, 0, Fake(camera_buffer(1, W + 8)).mm))
+        res = t.finish({0: 1})
+        self.assertFalse(res["ok"])
+        self.assertIsNotNone(t.dead())
+
+    def test_a_dead_encoder_is_reported_during_the_take(self):
+        import signal
+        t = livehw.LiveTake(self.tmp, bitrate="16M", cameras={0: (W, H)})
+        self.assertIsNone(t.dead())
+        t.cams[0].proc.send_signal(signal.SIGKILL)
+        t.cams[0].proc.wait()
+        self.assertIn("exited", t.dead())
+        res = t.finish({0: 0})
+        self.assertFalse(res["ok"])
+        self.assertEqual([f for f in os.listdir(self.tmp) if f.endswith((".part", ".err", ".ok"))], [])
+
+    def test_a_shifted_stream_is_caught(self):
+        """Decoded frame k is really frame k+1 (a frame was lost inside the encoder): the take must fail."""
+        t = livehw.LiveTake(self.tmp, bitrate="16M", cameras={0: (W, H)})
+        n = 0
+        for k in range(24):
+            n += bool(t.submit(0, W, H, ST, 0, Fake(camera_buffer(k)).mm))
+        real = livehw.decode_frames
+        def shifted(path, idx, w, h):
+            got = real(path, [min(n - 1, i + 1) for i in idx], w, h)
+            return {i: got.get(min(n - 1, i + 1)) for i in idx if got.get(min(n - 1, i + 1))}
+        livehw.decode_frames = shifted
+        try:
+            res = t.finish({0: n})
+        finally:
+            livehw.decode_frames = real
+        self.assertFalse(res["ok"])
+
+
+    def test_buffer_pool_does_not_leak_with_a_small_queue(self):
+        """The first rewrite lost one pooled buffer per frame: with the default 12-frame queue only about 15 frames were ever accepted."""
+        os.environ["FHT_LIVE_QUEUE"] = "3"
+        t = livehw.LiveTake(self.tmp, bitrate="16M")
+        ok = 0
+        for k in range(80):
+            ok += bool(t.submit(0, W, H, ST, 0, Fake(camera_buffer(k)).mm))
+            time.sleep(0.02)                                  # paced like a camera: the encoder keeps up
+        res = t.finish({0: ok})
+        self.assertTrue(res["ok"], res["reason"])
+        self.assertGreaterEqual(ok, 78)
+
+
+    def test_failed_live_take_in_a_real_run_does_not_end_the_run(self):
+        """A failed live take has no files: the run must report it and go on (found by the app thread's end-to-end walk)."""
+        import subprocess
+        from test_record_shots import FakeXR
+        td = tempfile.mkdtemp()
+        sock, out = os.path.join(td, "camtap.sock"), os.path.join(td, "s")
+        fake = FakeXR(sock)
+        fake.start()
+        env = dict(os.environ, FHT_CAMTAP_SOCK=sock, FHT_NO_SYSTEMCTL="1", FHT_IR_LED=os.path.join(td, "none"),
+                   FHT_LIVE_ENCODER_ARGS="-c:v no_such_encoder")
+        me = os.path.join(HERE, "record_shots.py")
+        p = subprocess.Popen([sys.executable, me, "run", "--light", "C", "--only", "ref,r_palm", "--out", out, "--quiet",
+                              "--no-stdin", "--live-hw"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            for _ in range(100):
+                if os.path.exists(os.path.join(out, "status.json")):
+                    break
+                time.sleep(0.1)
+            r = subprocess.run([sys.executable, me, "send", "go", "--session", out], capture_output=True, text=True, timeout=90)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            for _ in range(400):                                  # until the take is processed (or the run died)
+                try:
+                    ph = json.load(open(os.path.join(out, "status.json"))).get("phase")
+                except (OSError, ValueError):
+                    ph = None
+                if ph in ("recorded", "ended") or p.poll() is not None:
+                    break
+                time.sleep(0.1)
+            self.assertIsNone(p.poll(), "the run ended after a failed live take: " + (p.stdout.read() if p.poll() is not None else ""))
+            self.assertEqual(ph, "recorded")
+            subprocess.run([sys.executable, me, "send", "quit", "--session", out, "--wait", "30"], capture_output=True)
+            p.wait(timeout=60)
+            self.assertEqual(subprocess.run(["pgrep", "-f", "no_such_encoder"], capture_output=True).returncode, 1)
+        finally:
+            fake.stop = True
+            if p.poll() is None:
+                p.kill()
+            shutil.rmtree(td, ignore_errors=True)
 
 
 if __name__ == "__main__":
