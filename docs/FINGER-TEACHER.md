@@ -1,0 +1,50 @@
+# Finger teacher for a future small finger-correction model
+
+Status: research verdict, Dec 20 2026. **Provisional: no candidate has been run on Frame pictures yet** (the PC GPU was busy
+with the overnight run, the cloud cannot download the models). `train/finger_probe.py` is the tool that produces the numbers.
+
+## What is needed
+A model that gives 21 hand points per hand on the Frame's grey fisheye camera pictures (slam cameras, hands 30-300 px). Our own
+finder already boxes hands (`train/owl_label.py`); the teacher works on crops of those boxes and labels fingers for a small
+student. Nothing is labelled at finger level today, so a teacher is also the only way to get a score at all.
+
+## Candidates (sources checked Dec 20)
+| Candidate | Output | Size / speed | Licence (as stated by the source) | Notes |
+|---|---|---|---|---|
+| MediaPipe hand landmarker | 21 pts 2D (+ rough 3D) | tiny, CPU | Apache-2.0 | Already our baseline; weak on lap/low/IR in our data (finds 70% of hands). |
+| RTMPose-m hand5 (via rtmlib, ONNX) | 21 pts 2D, 256x256 SimCC | small, CPU ok | rtmlib [Apache-2.0](https://github.com/Tau-J/rtmlib); page warns weights from non-commercial datasets need separate review; Hand5 AUC 83.9 | Cheap second opinion. RTMW-x whole-body hand AP 66.4 on COCO-WholeBody ([RTMW paper](https://arxiv.org/html/2407.08634v1)) |
+| HaMeR | MANO mesh, project to 21 pts | ViT-H, GPU | paper/code open, needs MANO (non-commercial) ([paper](https://arxiv.org/abs/2312.05251)) | Strong on egocentric RGB; heavy. |
+| WiLoR | MANO mesh + own detector | ViT, GPU, `--fast` 1.6x | **CC-BY-NC-ND**, needs MANO, Ultralytics ([repo](https://github.com/rolpotamias/WiLoR)) | Newer than HaMeR, trained in-the-wild; 2D points come from the mesh. |
+| Sapiens-1B pose | 308 body points incl. hands | 1.2 B params, 1024x768 | CC-BY-NC-4.0 ([model card](https://huggingface.co/facebook/sapiens-pose-1b)) | Whole-body, needs a person crop; too big for hand crops; keep as optional. |
+
+Licence note: all strong 3D teachers are non-commercial. Using them privately to label our own recordings is research use; the
+student model we ship must not contain their weights. Whether labels from a CC-BY-NC-ND model are fine for an MIT-licensed
+student is **not settled** - needs Trolli's call before any label set is published (labels are not committed anyway).
+
+## Recommendation
+1. **Stage A (CPU, laptop, no GPU needed):** RTMPose-m hand vs MediaPipe on ~300 crops. Cheap, shows how hard the IR fisheye domain is.
+2. **Stage B (PC GPU, after the overnight run):** WiLoR as primary large teacher, HaMeR as second, on the same crops.
+   Keep what both agree on. Sapiens only if both fail.
+3. **Fisheye:** crop from the *rectified* picture (virtual pinhole camera aimed at the box centre) instead of the raw fisheye
+   crop; the models were trained on pinhole images. Map points back with the inverse. Try raw vs rectified in stage A/B.
+4. **Grey input:** replicate grey to 3 channels; try CLAHE and an IR-ish contrast stretch; pick by agreement/jitter, not by looks.
+
+## How labels are made and checked
+- Crops from existing teacher boxes (OWLv2 tracks, `--max-area 0.45`), stride 3, only role "hand".
+- Test-time augmentation per crop (scale 0.9/1.1, rotate +-15 deg); keep a label only if the points agree (mean distance < 5% of hand size).
+- Temporal check per track: jitter and bone-length spread (`finger_probe.py` computes both); drop frames that break the track.
+- Cross-teacher agreement (WiLoR vs HaMeR vs RTMPose) as a confidence tier: all agree = train, two agree = weak, else drop.
+- **Ground truth for scoring:** a hand-clicked check set of ~150 frames (fingertips + knuckles, covering lap, low, crossed, dark),
+  scored as PCK at 10% hand size. Needs an on-PC click tool (not built yet) and ~1 h of Trolli's time, or Sonnet-agent
+  pre-picks that Trolli confirms (agent labelling alone was unreliable, see project memory vision-agent-labels).
+- A teacher is accepted when PCK@0.1 on the check set beats MediaPipe by a clear margin and its agreement tier covers >50% of hands.
+
+## Tool and how to run stage A (laptop)
+`train/finger_probe.py` (tests: `train/test_finger_probe.py`, run offline; the models are not in the repo).
+```
+pip install rtmlib mediapipe opencv-python-headless onnxruntime   # ~/lab venv, nice -n 10
+python3 train/finger_probe.py ~/hand-shots ~/hand-boxes-r4 --session <S> --takes <take names> \
+    --rtmpose <rtmpose-m_hand5.onnx from the rtmlib zip> --mediapipe hand_landmarker.task --out ~/lab/finger-A --frames 30
+```
+Output: `metrics.json` (found rate, jitter, bone spread, agreement) and `sheet.jpg` (crops with each candidate's skeleton).
+Metrics without ground truth only rank candidates by stability; the click check set decides the winner.

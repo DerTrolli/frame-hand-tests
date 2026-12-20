@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Finger teacher probe: run candidate 21-point hand models on crops of hands that the hand finder already boxed.
+
+Why: a future small finger-correction model needs a teacher for fingertips/joints on the Frame's grey fisheye pictures.
+Nothing is hand-labelled at finger level, so this probe compares candidates without ground truth:
+  rate     share of crops with a hand found / mean score
+  jitter   mean point movement between neighbouring frames of one track (per hand size), real fingers move smoothly
+  bones    spread of the finger bone lengths over a track (a rigid hand keeps them constant in 2D roughly; large = unstable)
+  agree    mean point distance between two candidates on the same crop (per hand size); low = they agree on the same fingers
+It also writes overlay sheets (crop + 21 points per candidate) to look at by eye. Run on the laptop (CPU) or PC.
+Models are NOT in the repo: pass paths. Candidates: rtmpose (ONNX from rtmlib's release), mediapipe (hand_landmarker.task).
+
+    python3 finger_probe.py <hand-shots root> <boxes dir> --session S --takes t1 t2 --out OUT \
+        --rtmpose rtmpose-m_hand5.onnx --mediapipe hand_landmarker.task --frames 30
+"""
+import argparse
+import json
+import os
+import sys
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+CROP = 256
+FINGERS = ((1, 2, 3, 4), (5, 6, 7, 8), (9, 10, 11, 12), (13, 14, 15, 16), (17, 18, 19, 20))
+
+
+def square_crop(img, box, pad=0.35, size=CROP):
+    """Square crop around a box (x0,y0,x1,y1) padded by pad, resized to size. Returns (crop, (x0, y0, side))."""
+    import cv2
+    h, w = img.shape[:2]
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    side = max(box[2] - box[0], box[3] - box[1]) * (1 + 2 * pad)
+    x0, y0 = int(round(cx - side / 2)), int(round(cy - side / 2))
+    s = int(round(side))
+    canvas = np.zeros((s, s), np.uint8)
+    sx0, sy0, sx1, sy1 = max(0, x0), max(0, y0), min(w, x0 + s), min(h, y0 + s)
+    if sx1 > sx0 and sy1 > sy0:
+        canvas[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0] = img[sy0:sy1, sx0:sx1]
+    return cv2.resize(canvas, (size, size), interpolation=cv2.INTER_AREA), (x0, y0, s)
+
+
+class RTMPose:
+    """RTMPose-m hand (21 points, 256x256 SimCC, ONNX). Output simcc_x/simcc_y, split ratio 2."""
+    name = "rtmpose"
+
+    def __init__(self, path):
+        import onnxruntime as ort
+        self.s = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+        self.inp = self.s.get_inputs()[0].name
+
+    def __call__(self, crop):
+        x = np.repeat(crop[..., None], 3, 2).astype(np.float32)
+        x = (x - np.array([123.675, 116.28, 103.53], np.float32)) / np.array([58.395, 57.12, 57.375], np.float32)
+        sx, sy = self.s.run(None, {self.inp: x.transpose(2, 0, 1)[None]})
+        sx, sy = sx[0], sy[0]
+        px, py = sx.argmax(1) / 2.0, sy.argmax(1) / 2.0
+        sc = np.minimum(sx.max(1), sy.max(1))
+        return np.stack([px, py], 1), float(np.mean(sc))
+
+
+class MediaPipe:
+    name = "mediapipe"
+
+    def __init__(self, path):
+        import autolabel
+        self.mp, self.lm = autolabel.landmarker(path, 0.2)
+
+    def __call__(self, crop):
+        import cv2
+        rgb = cv2.cvtColor(crop, cv2.COLOR_GRAY2RGB)
+        r = self.lm.detect(self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=rgb))
+        if not r.hand_landmarks:
+            return None, 0.0
+        pts = np.array([[p.x * crop.shape[1], p.y * crop.shape[0]] for p in r.hand_landmarks[0]], np.float32)
+        return pts, float(r.handedness[0][0].score)
+
+
+def bone_lengths(pts):
+    return np.array([np.linalg.norm(pts[f[i + 1]] - pts[f[i]]) for f in FINGERS for i in range(3)])
+
+
+def metrics(per_cand):
+    """per_cand: {name: [ (track_id, frame, pts or None, score) ... ]} -> summary numbers (see module doc)."""
+    out = {}
+    for name, rows in per_cand.items():
+        found = [r for r in rows if r[2] is not None]
+        jit, spread, bytrack = [], [], {}
+        for r in found:
+            bytrack.setdefault(r[0], []).append(r)
+        for tr in bytrack.values():
+            tr.sort(key=lambda r: r[1])
+            for a, b in zip(tr, tr[1:]):
+                if b[1] - a[1] <= 3:
+                    jit.append(float(np.mean(np.linalg.norm(a[2] - b[2], axis=1))) / CROP)
+            if len(tr) >= 3:
+                bl = np.stack([bone_lengths(r[2]) for r in tr])
+                spread.append(float(np.mean(bl.std(0) / (bl.mean(0) + 1e-6))))
+        out[name] = dict(crops=len(rows), found=round(len(found) / max(1, len(rows)), 3),
+                         score=round(float(np.mean([r[3] for r in found])), 3) if found else 0.0,
+                         jitter=round(float(np.mean(jit)), 4) if jit else None,
+                         bone_spread=round(float(np.mean(spread)), 3) if spread else None)
+    names = sorted(per_cand)
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            d = []
+            for ra, rb in zip(per_cand[a], per_cand[b]):
+                if ra[2] is not None and rb[2] is not None:
+                    d.append(float(np.mean(np.linalg.norm(ra[2] - rb[2], axis=1))) / CROP)
+            out[f"agree_{a}_{b}"] = dict(both=len(d), mean_dist=round(float(np.mean(d)), 4) if d else None)
+    return out
+
+
+def sheet(crops, per_cand, path, cols=6):
+    import cv2
+    cols_c = {"rtmpose": (0, 255, 0), "mediapipe": (0, 160, 255), "wilor": (255, 80, 80)}
+    tiles = []
+    for k, c in enumerate(crops):
+        t = cv2.cvtColor(c, cv2.COLOR_GRAY2BGR)
+        for name, rows in per_cand.items():
+            pts = rows[k][2]
+            if pts is None:
+                continue
+            for f in FINGERS:
+                chain = [0] + list(f)
+                for a, b in zip(chain, chain[1:]):
+                    cv2.line(t, tuple(int(v) for v in pts[a]), tuple(int(v) for v in pts[b]), cols_c.get(name, (255, 255, 0)), 1)
+        tiles.append(t)
+    while len(tiles) % cols:
+        tiles.append(np.zeros_like(tiles[0]))
+    rows_ = [np.hstack(tiles[i:i + cols]) for i in range(0, len(tiles), cols)]
+    cv2.imwrite(path, np.vstack(rows_))
+
+
+def run(estimators, items, out=None):
+    """items: [(track_id, frame, crop)]; estimators: list of callables with .name."""
+    per = {e.name: [] for e in estimators}
+    for tid, fr, crop in items:
+        for e in estimators:
+            pts, sc = e(crop)
+            per[e.name].append((tid, fr, pts, sc))
+    m = metrics(per)
+    if out:
+        os.makedirs(out, exist_ok=True)
+        with open(os.path.join(out, "metrics.json"), "w") as f:
+            json.dump(m, f, indent=1)
+        sheet([c for _, _, c in items][:48], {k: v[:48] for k, v in per.items()}, os.path.join(out, "sheet.jpg"))
+    return m, per
+
+
+def collect(root, boxes, session, takes, frames, cam="slam"):
+    import autolabel as al
+    items = []
+    for take in takes:
+        tdir = os.path.join(root, session, take)
+        rows = al.read_index(tdir)
+        recs = {}
+        with open(os.path.join(boxes, session, take.replace("/", "_") + ".jsonl")) as f:
+            for line in f:
+                r = json.loads(line)
+                recs.setdefault(r["node"], []).append(r)
+        for node, rl in recs.items():
+            clip = al.Clip(tdir, node)
+            hands = [r for r in rl if any(d["role"] == "hand" for d in r["boxes"])]
+            step = max(1, len(hands) // frames)
+            for r in hands[::step][:frames]:
+                seq = rows[str(node)][r["frame"]]
+                img = clip.frame(seq[2], seq[3], seq[4])
+                if img is None:
+                    continue
+                for d in r["boxes"]:
+                    if d["role"] == "hand":
+                        crop, _ = square_crop(img, d["box"])
+                        items.append((f"{take}:{node}:{d['track']}", r["frame"], crop))
+            clip.close()
+    return items
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("root")
+    ap.add_argument("boxes")
+    ap.add_argument("--session", required=True)
+    ap.add_argument("--takes", nargs="+", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--rtmpose")
+    ap.add_argument("--mediapipe")
+    ap.add_argument("--frames", type=int, default=30)
+    a = ap.parse_args(argv)
+    est = []
+    if a.rtmpose:
+        est.append(RTMPose(a.rtmpose))
+    if a.mediapipe:
+        est.append(MediaPipe(a.mediapipe))
+    items = collect(a.root, a.boxes, a.session, a.takes, a.frames)
+    m, _ = run(est, items, a.out)
+    print(json.dumps(m, indent=1))
+
+
+if __name__ == "__main__":
+    main()
