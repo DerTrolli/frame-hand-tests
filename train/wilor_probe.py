@@ -2,7 +2,7 @@
 """WiLoR as finger teacher candidate, same crops and metrics as finger_probe.py. PC GPU only; run from inside the WiLoR checkout
 (~/finger/WiLoR) with its venv. MANO and the weights are NOT part of this repo.
 
-WiLoR is given our hand box and the hand side (from the label; unknown side -> both flips, the one closer to RTMPose is kept and counted).
+WiLoR is given our hand box and the hand side (from the label; unknown side -> WiLoR's own detector decides, only if it finds nothing both flips are tried and the one closer to RTMPose is kept (counted in the metrics)).
 The 21 joints (pred_keypoints_3d) are projected with the predicted camera exactly as the repo demo projects the mesh, then mapped
 into the 256 px crop frame of finger_probe so metrics()/sheet() compare all candidates.
 
@@ -42,7 +42,7 @@ class WiLoR:
     def __init__(self, fast=False, rescale=2.0, clahe=False):
         import torch
         self.torch, self.rescale, self.clahe = torch, rescale, clahe
-        self.model, self.cfg, _ = load_models()
+        self.model, self.cfg, self.det = load_models()
         self.dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.fp16 = fast
         if fast:
@@ -77,8 +77,23 @@ class WiLoR:
         res = img_size[0].cpu().numpy()
         return np.stack([p[:, 0] * float(focal) + res[0] / 2.0, p[:, 1] * float(focal) + res[1] / 2.0], 1)
 
+    def detect_side(self, img, box, min_iou=0.3):
+        """Side (1 right / 0 left) from WiLoR's own detector (class = is_right) for the detection that overlaps our box most; None if none."""
+        import cv2
+        r = self.det(cv2.cvtColor(img, cv2.COLOR_GRAY2BGR), conf=0.2, verbose=False)[0]
+        best = None
+        for d in r.boxes.data.cpu().numpy():
+            ix = max(0.0, min(box[2], d[2]) - max(box[0], d[0])) * max(0.0, min(box[3], d[3]) - max(box[1], d[1]))
+            iou = ix / ((box[2] - box[0]) * (box[3] - box[1]) + (d[2] - d[0]) * (d[3] - d[1]) - ix + 1e-9)
+            if iou >= min_iou and (best is None or iou > best[0]):
+                best = (iou, int(d[5]))
+        return None if best is None else best[1]
+
     def __call__(self, crop, geom, ref=None):
-        sides = {"right": [1], "left": [0]}.get(geom["side"], [1, 0])
+        sides = {"right": [1], "left": [0]}.get(geom["side"])
+        if sides is None:  # label has no side: ask WiLoR's detector, else try both flips
+            d = self.detect_side(geom["img"], geom["box"])
+            sides = [d] if d is not None else [1, 0]
         best = None
         for r in sides:
             pts = self.joints(geom["img"], geom["box"], r)
@@ -116,7 +131,7 @@ def main(argv=None):
         unk += both
         per["wilor"].append((tid, fr, pts, sc))
     m = fp.metrics(per)
-    m["side_unknown_resolved_by_rtmpose"] = unk
+    m["side_unknown_tried_both_flips"] = unk
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "metrics.json"), "w") as f:
         json.dump(m, f, indent=1)
