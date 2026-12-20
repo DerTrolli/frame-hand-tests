@@ -44,7 +44,7 @@ while :; do pending=0
   sleep "$POLL"; done
 touch "$LQ/STOP"; sleep "$SETTLE"; kill "$QPID" 2>/dev/null; rm -f "$LQ/STOP"
 say "labelling done: $(wc -w < "$LQ/done.txt") listed, failed $(sort -u "$LQ/failed.txt" | wc -l)"
-# 2 boxes folder with only the new sessions + exclusions (whole takes where the TV edge touched a box and the span cannot be split)
+# 2 boxes folder with only the new sessions + exclusions (the reviewed bystander spans only)
 rm -rf "$BB"; mkdir -p "$BB"; n=0
 for s in $(new_sessions); do [ -d "$BOXES/$s" ] && { ln -s "$BOXES/$s" "$BB/$s"; n=$((n+1)); }; done
 python3 - "$EX" "$EXN" <<'PY'
@@ -55,11 +55,11 @@ def add(prefix,takes):
     import glob
     for sdir in glob.glob(os.path.expanduser("/var/home/trolli/hand-boxes-r4/")+prefix+"*"):
         ex.setdefault(os.path.basename(sdir),{}).update({t:[whole] for t in takes})
-add("20261219_143536",["both_sweep_beyond_1","both_sweep_beyond_2"])       # TV at bottom centre, boxes on it in every sampled picture
-add("20261219_142701",["both_cross_right_first_1"])                        # box on the TV figure + hand, right camera
+# Trolli (Dec 20): ALL data incl. the Dec 19 TV-edge takes (TVs exist in real use); no whole-take exclusions.
 json.dump(ex,open(sys.argv[2],"w"),indent=1)
 PY
 say "boxes for $n sessions in $BB, exclusions in $EXN"
+NOTE="Dec 19 TV-edge takes (143536 sweep_beyond_1/2, 142701 cross_right_first_1) are INCLUDED as they are, by decision. Reviewers found no teacher box on a person/hand shown on the TV; one doubtful frame: 142701 cross_right_first_1 slam_left_0406 (orange box on a dark TV figure plus a real hand), not removed."
 # 3 prepare + shardify
 heavy && { say "a heavy job runs; waiting"; while heavy; do sleep 120; done; }
 rm -rf "$CACHE"; low python3 "$WT/train/finder.py" prepare "$SHOTS" "$BB" --out "$CACHE" --exclude "$EXN" >> "$O/log/r4b_prepare.log" 2>&1 || say "prepare failed"
@@ -74,8 +74,9 @@ for run in r4_full_s1 r3_full_shards2_s2 r3_all; do [ -e "$R/$run/best.pt" ] || 
   low python3 "$WT/train/finder.py" eval "$R/$run" "$SH3" "$SH4A" "$SHB" --val-only --out "$OUT/eval-$run.json" >> "$O/log/r4_eval.log" 2>&1 || say "eval $run failed"
   [ -d "$BENCHC" ] && low python3 "$WT/train/finder.py" eval "$R/$run" "$BENCHC" --out "$OUT/bench-$run.json" >> "$O/log/r4_eval.log" 2>&1; done
 say "evals done in $OUT"
-python3 "$WT/train/morning_report.py" --out "$H/MORNING.md" >> "$LOG" 2>&1
+python3 "$WT/train/morning_report.py" --out "$H/MORNING.md" >> "$LOG" 2>&1; echo -e "\n## Notes from fullnight.sh\n$NOTE" >> "$H/MORNING.md"
 # 6 second seed only if it fits
 if [ -n "$DEADLINE" ] && [ $(( $(date +%s) + JOB_LIMIT )) -lt "$DEADLINE" ]; then train r4_full_s2 2; python3 "$WT/train/morning_report.py" --out "$H/MORNING.md" >> "$LOG" 2>&1
 else say "no second seed (no DEADLINE or not enough time)"; fi
 say "fullnight.sh finished"
+echo -e "\n## Notes from fullnight.sh\n$NOTE" >> "$H/MORNING.md"
