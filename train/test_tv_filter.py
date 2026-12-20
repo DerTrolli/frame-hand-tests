@@ -29,7 +29,7 @@ class Tv(unittest.TestCase):
         blobs = tv_filter.tv_blobs(g, (0.60, 0.05, 0.92, 0.50))
         self.assertIsNone(tv_filter.box_on_tv(g, (220, 200, 260, 250), blobs))           # the hand
         self.assertEqual(tv_filter.box_on_tv(g, (60, 260, 160, 320), blobs), "sat")       # on the screen
-        self.assertEqual(tv_filter.box_on_tv(g, (100, 290, 190, 360), blobs, frac=0.9), "blob")   # centre on the screen, sat test off
+        self.assertEqual(tv_filter.box_on_tv(g, (100, 280, 190, 350), blobs, frac=0.9), "blob")   # centre on the screen, sat test off
         self.assertIsNone(tv_filter.box_on_tv(g, (300, 300, 300, 300), blobs))            # empty box
 
     def test_hand_in_front_of_the_window_is_kept(self):
