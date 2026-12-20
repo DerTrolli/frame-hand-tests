@@ -15,7 +15,7 @@ Rules built in: only role "hand" boxes (no box = unknown, nothing is invented); 
 --exclude drops bystander time spans; Dec 19 living-room sessions (TV) need --tv-filter DIR (tv_filter.py): hands centred on a lit TV are dropped, SKIP_TAKES left out whole.
 
 Output line (one hand crop): {session, take, node, track, frame, side, box[4], x0, y0, s,
-  wilor[21][2], rtm[21][2], dist (mean point distance / crop side), tier ("keep" <2%, "weak" 2-5%, "drop" >5%)}   points in PICTURE pixels.
+  wilor[21][2], rtm[21][2], rtm_score (RTMPose mean SimCC peak; low = probably not a hand), dist (mean point distance / crop side), tier ("keep" <2%, "weak" 2-5%, "drop" >5%)}   points in PICTURE pixels.
 
     cd ~/finger/WiLoR && PYTHONPATH=$PWD PYOPENGL_PLATFORM=egl nice -n 10 python /path/train/wilor_label.py ROOT --boxes B1 [B2..] \
         --out OUT --claims CLAIMS --rtmpose model.onnx [--order rev] [--rot180] [--max-takes N]
@@ -155,7 +155,7 @@ def label_take(root, session, take, boxfile, wilor, rtm, out, per_take, touch=la
     items = fp.collect(root, boxes_dir, session, [take], per_take, geom=True, keep=keep, box_scale=scale)
     rows = []
     for tid, fr, crop, g in items:
-        ref, _ = rtm(crop)
+        ref, rsc = rtm(crop)
         pts, _, side, _ = wilor(crop, g, ref)
         d = float(np.mean(np.linalg.norm(pts - ref, axis=1)) / fp.CROP)
         k = g["s"] / fp.CROP
@@ -163,7 +163,7 @@ def label_take(root, session, take, boxfile, wilor, rtm, out, per_take, touch=la
         _, node, track = tid.split(":", 2)
         rows.append(dict(session=session, take=take, node=node, track=track, frame=fr, side="right" if side else "left",
                          box=[round(float(v), 1) for v in g["box"]], x0=g["x0"], y0=g["y0"], s=g["s"],
-                         wilor=full(pts), rtm=full(ref), dist=round(d, 4), tier=tier(d)))
+                         wilor=full(pts), rtm=full(ref), rtm_score=round(float(rsc), 3), dist=round(d, 4), tier=tier(d)))
         touch()
     od = os.path.join(out, session)
     os.makedirs(od, exist_ok=True)

@@ -138,6 +138,7 @@ def save_points(per, crops, path):
     """points.npz for the picker: crops (N,256,256) uint8, tid/frame, and per candidate pts (N,21,2) (nan where not found)."""
     d = dict(crops=np.stack(crops), tid=np.array([r[0] for r in next(iter(per.values()))]), frame=np.array([r[1] for r in next(iter(per.values()))]))
     for k, rows in per.items():
+        d["score_" + k] = np.array([r[3] for r in rows], np.float32)
         d["pts_" + k] = np.stack([r[2] if r[2] is not None else np.full((21, 2), np.nan, np.float32) for r in rows]).astype(np.float32)
     np.savez_compressed(path, **d)
 
