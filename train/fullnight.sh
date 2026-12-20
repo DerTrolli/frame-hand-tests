@@ -33,7 +33,8 @@ if [ "$CHECK" = 1 ]; then
   heavy && bad "a heavy job runs" || ok "no heavy job"
   echo "== $F problem(s)"; exit $((F>0)); fi
 say "fullnight.sh starts (pid $$)"
-# 1 labelling (the queue skips done sessions: labelq19/done.txt)
+# 1 labelling (the queue skips done sessions: labelq19/done.txt); SKIP_LABEL=1 starts at step 2
+if [ "${SKIP_LABEL:-0}" != 1 ]; then
 touch "$LQ/done.txt" "$LQ/failed.txt"; rm -f "$LQ/STOP" "$LQ/PAUSE"       # a stale STOP from an earlier night would end the queue at once
 cd "$WT/train" && SHOTS=$SHOTS OUT=$BOXES Q=$LQ SINCE=20261219 SINCE2=20261220 PARTS=2 LABEL_ARGS="--stride 2 --fp16" QUIET=5 setsid nohup bash label_queue.sh >> "$LQ/queue.out" 2>&1 < /dev/null &
 QPID=$!; start=$(date +%s)
@@ -44,9 +45,11 @@ while :; do pending=0
   sleep "$POLL"; done
 touch "$LQ/STOP"; sleep "$SETTLE"; kill "$QPID" 2>/dev/null; rm -f "$LQ/STOP"
 say "labelling done: $(wc -w < "$LQ/done.txt") listed, failed $(sort -u "$LQ/failed.txt" | wc -l)"
+fi
 # 2 boxes folder with only the new sessions + exclusions (the reviewed bystander spans only)
-rm -rf "$BB"; mkdir -p "$BB"; n=0
-for s in $(new_sessions); do [ -d "$BOXES/$s" ] && { ln -s "$BOXES/$s" "$BB/$s"; n=$((n+1)); }; done
+rm -rf "$BB"; mkdir -p "$BB"
+python3 "$WT/train/merge_boxes.py" "$BB" "$BOXES" --only 20261219 20261220 >> "$LOG" 2>&1 || say "merge_boxes failed: no new takes?"   # also writes summary.json; leaves *_bench* out
+n=$(ls "$BB" | grep -vc summary.json)
 python3 - "$EX" "$EXN" <<'PY'
 import json,os,sys
 ex=json.load(open(sys.argv[1])) if os.path.exists(sys.argv[1]) else {}
@@ -62,8 +65,8 @@ say "boxes for $n sessions in $BB, exclusions in $EXN"
 NOTE="Dec 19 TV-edge takes (143536 sweep_beyond_1/2, 142701 cross_right_first_1) are INCLUDED as they are, by decision. Reviewers found no teacher box on a person/hand shown on the TV; one doubtful frame: 142701 cross_right_first_1 slam_left_0406 (orange box on a dark TV figure plus a real hand), not removed."
 # 3 prepare + shardify
 heavy && { say "a heavy job runs; waiting"; while heavy; do sleep 120; done; }
-rm -rf "$CACHE"; low python3 "$WT/train/finder.py" prepare "$SHOTS" "$BB" --out "$CACHE" --exclude "$EXN" >> "$O/log/r4b_prepare.log" 2>&1 || say "prepare failed"
-low python3 "$WT/train/finder.py" shardify "$CACHE" --out "$SHB" >> "$O/log/r4b_shardify.log" 2>&1 || say "shardify failed"
+rm -rf "$CACHE"; low python3 "$WT/train/finder.py" prepare "$SHOTS" "$BB" --out "$CACHE" --exclude "$EXN" >> "$O/log/r4b_prepare.log" 2>&1 || { say "prepare failed: see $O/log/r4b_prepare.log, chain stops"; exit 1; }
+low python3 "$WT/train/finder.py" shardify "$CACHE" --out "$SHB" >> "$O/log/r4b_shardify.log" 2>&1 || { say "shardify failed: chain stops"; exit 1; }
 # 4-6 runs. Ranking after every run, so MORNING.md has results even if the night is cut short. HOLD: the finger-teacher GPU
 # trial may `touch $O/HOLD` to get the PC after the CURRENT job; it removes HOLD when done and the chain goes on.
 hold() { [ -f "$O/HOLD" ] && { say "HOLD file: waiting for the GPU trial to finish"; while [ -f "$O/HOLD" ]; do sleep 60; done; }; }
