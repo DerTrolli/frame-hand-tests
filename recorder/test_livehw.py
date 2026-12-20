@@ -330,5 +330,30 @@ class Live(unittest.TestCase):
             shutil.rmtree(td, ignore_errors=True)
 
 
+    def test_stale_part_and_err_files_of_a_killed_take_are_removed_at_the_next_take(self):
+        for n in ("cam0.h264_live_b16.h264.part", "cam0.h264_live_b16.h264.err", "cam3.h264_live_b16.h264.ok"):
+            open(os.path.join(self.tmp, n), "wb").write(b"x")
+        t = livehw.LiveTake(self.tmp, bitrate="16M")
+        for k in range(10):
+            t.submit(0, W, H, ST, 0, Fake(camera_buffer(k)).mm)
+        res = t.finish({0: 10})
+        self.assertTrue(res["ok"], res["reason"])
+        self.assertEqual([f for f in os.listdir(self.tmp) if f.endswith((".part", ".err", ".ok"))], [])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "cam3.h264_live_b16.h264")))
+
+    def test_selftest_sigterm_ends_the_take_and_leaves_nothing(self):
+        import signal, subprocess
+        d = os.path.join(self.tmp, "st")
+        env = dict(os.environ)
+        p = subprocess.Popen([sys.executable, os.path.join(HERE, "..", "tools", "hwenc", "live_selftest.py"), "--seconds", "30",
+                              "--out", d], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        time.sleep(4)
+        p.send_signal(signal.SIGTERM)
+        out = p.communicate(timeout=60)[0]
+        self.assertEqual([f for f in os.listdir(d) if f.endswith((".part", ".err", ".ok"))], [], out)
+        self.assertEqual(subprocess.run(["pgrep", "-f", "live_h264|h264_live"], capture_output=True).returncode, 1)
+        self.assertIn("RESULT PASS", out)
+
+
 if __name__ == "__main__":
     unittest.main()

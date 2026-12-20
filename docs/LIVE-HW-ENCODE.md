@@ -121,6 +121,7 @@ no tracker patch). Backups are therefore not needed; remove the folder to undo.
 - U3 (3 min) failure injection: `--kill-at 10` must fail the take with a reason; `--stall-at 10` (3 s freeze) must either pass with under 1 % dropped or fail with "too slow", never pass with dropped frames uncounted.
 
 - U4 failure paths (3 min, no cameras): `FFMPEG=/nonexistent python3 live_selftest.py --seconds 5` must fail with a clean reason; `FHT_LIVE_QUEUE=1 ... --seconds 10` must fail with "too slow" or pass with startup drops only; after each, `pgrep -a ffmpeg` empty and no `.part/.err` in the take folder.
+- U4/U5 verdicts in the selftest: `FFMPEG=/nonexistent` must fail with a reason (PASS), a tiny `FHT_LIVE_QUEUE` must pass or fail with too slow, leftover `.part/.err/.ok` files are always a FAIL; SIGTERM ends the take cleanly (selftest handler); files of a hard-killed take (SIGKILL) are removed when the next take starts in that folder.
 - U5 interrupt (2 min): start a take, `kill -TERM` the recorder 5 s in: no ffmpeg left (`pgrep`), the encoder node free, no half file named `compressed.json`.
 
 **Unworn results, Dec 20 evening (head 229d971, on the Frame, relayed by the coordinator; full log in the main RC thread):** U0-U5 all passed.

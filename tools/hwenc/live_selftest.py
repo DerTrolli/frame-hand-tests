@@ -62,11 +62,16 @@ def main():
             f.write(buffer(k, w, h, st, kind))
             f.flush()
             pool[n].append((mmap.mmap(f.fileno(), 0, prot=mmap.PROT_READ), f))
+    import signal
+    termed = []
+    signal.signal(signal.SIGTERM, lambda *_: termed.append(1))      # U5: stop the run, still end the take (no ffmpeg or .part/.err left)
     take = livehw.LiveTake(out, bitrate=a.bitrate)
     counts = {n: 0 for n in nodes}
     t0, c0, sub = time.time(), os.times(), []
     killed, stall_until, stalled = False, None, a.stall_at is not None
     for k in range(int(a.seconds * a.fps)):
+        if termed:
+            break
         due = t0 + k / a.fps
         while time.time() < due:
             time.sleep(0.001)
@@ -117,9 +122,21 @@ def main():
               f"mean error {sum(errs) / len(errs):.2f}, PSNR {livehw.psnr(sent, got) if got else 0:.1f} dB")
     expect_ok = a.kill_at is None
     verdict = res["ok"] == expect_ok
+    why = "a kill must fail the take, a stall must pass or fail with too slow, a clean run must pass"
     if stalled:        # a 3 s freeze may pass (under 1 % dropped) or fail cleanly with the drops counted, never pass silently with losses
         verdict = res["ok"] or "too slow" in res["reason"]
-    print("RESULT", "PASS" if verdict else "FAIL (a kill must fail the take, a stall must pass or fail with too slow, a clean run must pass)")
+    if shutil.which(livehw.ffmpeg_bin()) is None:      # U4a: FFMPEG=/nonexistent: must fail cleanly with a reason, never raise
+        verdict = (not res["ok"]) and bool(res["reason"])
+        why = "a missing ffmpeg must fail the take with a reason"
+    elif os.environ.get("FHT_LIVE_QUEUE", "") in ("1", "2"):     # U4b: tiny queue: too slow, or pass with start-up drops only
+        verdict = res["ok"] or "too slow" in res["reason"]
+        why = "a tiny queue must pass or fail with too slow"
+    if termed:         # U5: the run was interrupted; the take must have been ended cleanly
+        verdict, why = True, "interrupted"
+    left = [f for f in os.listdir(out) if f.endswith((".part", ".err", ".ok"))]
+    if left:
+        verdict, why = False, f"left behind: {left}"
+    print("RESULT", "PASS" if verdict else f"FAIL ({why})")
     if not a.out:
         shutil.rmtree(out, ignore_errors=True)
     return 0 if verdict else 1
