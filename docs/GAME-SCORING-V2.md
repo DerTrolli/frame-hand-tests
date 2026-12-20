@@ -111,11 +111,22 @@ Not taken as stated: halving the streak is gone with the streak, so the "visible
 a pure 0-10 detector score, so the 35% dependence is now 0-3 of 20 (15%). Brightness check for lights stays a question
 until the recorder is shown to carry it.
 
-## 10. Open questions for other threads
-- App: which takes hold still 3-5 s; can the camera window draw pop-ups at the box centre; timbre/pan in tones;
-  does the recorder store brightness per take; can the grid come from `coverage.json`?
-- Ghost: does the ring colour arrive early enough to start the climb at glide start?
-- Finder: blind list after round 4 (hang/overhead); if they open up they leave the floor-only list.
+## 10. Answers from the app thread (code at 58136ff) and what they change
+- **Holds**: no take holds one spot 3-5 s. Each staged step is a spoken line, then a 4 s wait with fixed dots, after a
+  ~1.2 s glide: so a **step** is the unit (2-6 steps per take in groups 1-10 and 12-14). The pling climbs per step and
+  starts when the cue index changes (same moment the glide starts). True holds: group 11 (pray, folded, cover 6 s).
+  No holds and no check: groups 15, 16, 17/18 (moves), ref. Those get the spot floor of 7.
+  Spot per take is split over its steps (rounded for the pop-up, whole at the take).
+- **Pop-ups**: card = smooth rise (GL). Camera window = a static number with a green ring for about 1 s at the box
+  centre (the window is a PNG redrawn at 3 Hz, a rise would jump).
+- **Tones**: `rp.tone` is a mono sine WAV via pw-play, blocking, +120 ms, one at a time (tone_lock). A bell timbre
+  (partials 1 / 2.76 / 5.4 with exponential decay; keep partials under 2 kHz) and L/R gains are easy to add. Panning
+  on the Frame speakers is untested. 2 Hz steps fit; faster would not. Needs one announced headset check that the
+  voice listener ignores the tones.
+- **Light check**: every take has measured brightness per camera and ir_light; IR Auto changes brightness by itself, so
+  compare with that room's own earlier takes, never a fixed threshold.
+- **Grid**: feasible per take from coverage.json (person, place, light, position, group, take ids).
+- Still open: Ghost thread: does the ring colour arrive early enough; Finder: blind list after round 4.
 
 ## Sources
 Beat Saber multiplier steps and halving on a mistake (we chose not to copy halving): https://bsmg.wiki/ranking-guide.html .
