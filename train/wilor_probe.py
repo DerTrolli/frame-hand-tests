@@ -31,11 +31,11 @@ def load_models():
 class WiLoR:
     name = "wilor"
 
-    def __init__(self, fast=False, rescale=2.0, clahe=False):
+    def __init__(self, fast=False, rescale=2.0, clahe=False, device=None):
         import torch
         self.torch, self.rescale, self.clahe = torch, rescale, clahe
         self.model, self.cfg = load_models()
-        self.dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         self.fp16 = fast
         if fast:
             self.model = self.model.half()
@@ -93,10 +93,13 @@ def main(argv=None):
     ap.add_argument("--fast", action="store_true")
     ap.add_argument("--rescale", type=float, default=2.0)
     ap.add_argument("--clahe", action="store_true")
+    ap.add_argument("--device", help="cuda or cpu (default: cuda if available)")
     a = ap.parse_args(argv)
     items = fp.collect(a.root, a.boxes, a.session, a.takes or fp.all_takes(a.boxes, a.session), a.frames, geom=True)
     rtm = fp.RTMPose(a.rtmpose) if a.rtmpose else None
-    w = WiLoR(a.fast, a.rescale, a.clahe)
+    w = WiLoR(a.fast, a.rescale, a.clahe, a.device)
+    import time
+    t0 = time.time()
     per = {"wilor": [], **({"rtmpose": []} if rtm else {})}
     unk = 0
     for tid, fr, crop, geom in items:
@@ -107,11 +110,15 @@ def main(argv=None):
         pts, sc, r, both = w(crop, geom, ref)
         unk += both
         per["wilor"].append((tid, fr, pts, sc))
+    secs = time.time() - t0
     m = fp.metrics(per)
+    m["timing"] = dict(device=str(w.dev), fp16=bool(a.fast), crops=len(items), seconds=round(secs, 1), crops_per_s=round(len(items) / max(secs, 1e-9), 2),
+                       gpu_peak_mb=round(w.torch.cuda.max_memory_allocated() / 2**20) if w.dev.type == "cuda" else None)
     m["side_unknown_tried_both_flips"] = unk
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "metrics.json"), "w") as f:
         json.dump(m, f, indent=1)
+    fp.save_points(per, [c for _, _, c, _ in items], os.path.join(a.out, "points.npz"))
     fp.sheet([c for _, _, c, _ in items][:48], {k: v[:48] for k, v in per.items()}, os.path.join(a.out, "sheet.jpg"))
     print(json.dumps(m, indent=1))
 

@@ -134,6 +134,14 @@ def sheet(crops, per_cand, path, cols=6):
     cv2.imwrite(path, np.vstack(rows_))
 
 
+def save_points(per, crops, path):
+    """points.npz for the picker: crops (N,256,256) uint8, tid/frame, and per candidate pts (N,21,2) (nan where not found)."""
+    d = dict(crops=np.stack(crops), tid=np.array([r[0] for r in next(iter(per.values()))]), frame=np.array([r[1] for r in next(iter(per.values()))]))
+    for k, rows in per.items():
+        d["pts_" + k] = np.stack([r[2] if r[2] is not None else np.full((21, 2), np.nan, np.float32) for r in rows]).astype(np.float32)
+    np.savez_compressed(path, **d)
+
+
 def run(estimators, items, out=None):
     """items: [(track_id, frame, crop)]; estimators: list of callables with .name."""
     per = {e.name: [] for e in estimators}
@@ -146,6 +154,7 @@ def run(estimators, items, out=None):
         os.makedirs(out, exist_ok=True)
         with open(os.path.join(out, "metrics.json"), "w") as f:
             json.dump(m, f, indent=1)
+        save_points(per, [c for _, _, c in items], os.path.join(out, "points.npz"))
         sheet([c for _, _, c in items][:48], {k: v[:48] for k, v in per.items()}, os.path.join(out, "sheet.jpg"))
     return m, per
 
