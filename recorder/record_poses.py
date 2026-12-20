@@ -212,6 +212,10 @@ class Receiver(threading.Thread):
         self.peak = {}           # node -> recent brightest sampled level
         self.last_kept = {}      # node -> timestamp of the last kept frame
         self.recent = {}         # node -> buffer indexes of the last 3 frames (live view between clips)
+        # Live hardware encode (livehw.py, record_shots --live-hw): frames go to the encoder instead of cam<node>.raw.
+        self.live_cfg = None     # dict(bitrate="16M") or None = raw
+        self.live_disabled = False   # set after two failed live takes: the rest of the run records raw
+        self.live_failures = 0
 
     def set_filter(self, nodes=None, lit_every_ns=0):
         with self.lock:
@@ -324,6 +328,29 @@ class Receiver(threading.Thread):
                 k = f"{node}:{why}"
                 d[k] = d.get(k, 0) + 1
                 return
+        live = rec.get("live")
+        tee = bool(os.environ.get("FHT_LIVE_TEE_RAW"))     # headset test only: ALSO write the raw file, to compare frame by frame
+        if live is not None and tee:
+            with self.lock:
+                if self.rec is rec:
+                    live.submit(node, w, h, st, o, mm)
+            live = None                                      # the raw path below writes the rows and counts
+        if live is not None:
+            with self.lock:           # submit and row together: stop_recording must never see a frame without its row
+                rec_now = self.rec
+                if rec_now is None or rec_now.get("live") is not live:
+                    return
+                if not live.submit(node, w, h, st, o, mm):    # not accepted (encoder behind or failed): no row, counted in finish
+                    return
+                off = rec_now["off"].get(node, 0)
+                rec_now["off"][node] = off + w * h              # virtual offset: same layout rule as a raw file (readers check it)
+                rec_now["rows"].append((node, seq, ts, w, h, off))
+                c = rec_now["counts"]
+                c[node] = c.get(node, 0) + 1
+                tr = rec_now["ts"]
+                tr[0] = ts if tr[0] is None else min(tr[0], ts)
+                tr[1] = ts if tr[1] is None else max(tr[1], ts)
+            return
         if st == w:
             img = mm[o:o + w * h]
         else:
@@ -407,13 +434,18 @@ class Receiver(threading.Thread):
 
     def start_recording(self, d):
         os.makedirs(d, exist_ok=True)
+        live = None
+        if self.live_cfg and not self.live_disabled:
+            import livehw
+            live = livehw.LiveTake(d, bitrate=self.live_cfg.get("bitrate", "16M"))
         with self.lock:
             self.rec = dict(dir=d, files={}, off={}, rows=[], counts={}, ts=[None, None], dropped={},
-                            wake=threading.Event())
+                            wake=threading.Event(), live=live)
             rec = self.rec
             self.last_kept = {}
-        rec["flusher"] = threading.Thread(target=self._flusher, args=(rec,), daemon=True)
-        rec["flusher"].start()
+        if live is None or os.environ.get("FHT_LIVE_TEE_RAW"):      # live takes write nothing while they run: nothing to flush (tee: raw too)
+            rec["flusher"] = threading.Thread(target=self._flusher, args=(rec,), daemon=True)
+            rec["flusher"].start()
 
     def stop_recording(self):
         with self.lock:
@@ -430,8 +462,17 @@ class Receiver(threading.Thread):
             wr = csv.writer(f)
             wr.writerow(["node", "seq", "timestamp_ns", "width", "height", "file_offset", "f5", "f7", "f8", "f9", "f10"])
             wr.writerows(r["rows"])
-        return dict(counts={str(k): v for k, v in sorted(r["counts"].items())},
-                    start_ts_ns=r["ts"][0], end_ts_ns=r["ts"][1], dropped=dict(sorted(r.get("dropped", {}).items())))
+        out = dict(counts={str(k): v for k, v in sorted(r["counts"].items())},
+                   start_ts_ns=r["ts"][0], end_ts_ns=r["ts"][1], dropped=dict(sorted(r.get("dropped", {}).items())))
+        if r.get("live") is not None:
+            res = r["live"].finish(r["counts"])
+            out["live"] = dict(ok=res["ok"], reason=res["reason"], codec=res["codec"], bytes=res["bytes"], dropped=res["dropped"])
+            out["samples"] = res["samples"]
+            if not res["ok"]:
+                self.live_failures += 1
+                if self.live_failures >= 2:
+                    self.live_disabled = True        # two bad takes: the rest of the run records raw
+        return out
 
     def close(self):
         self.stop_flag = True
