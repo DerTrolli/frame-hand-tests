@@ -713,7 +713,7 @@ int main(int argc, char** argv) {
                 kb_cur = cur;
                 const vr::EVROverlayError ke = ov->ShowKeyboardForOverlay(
                     dash, vr::k_EGamepadTextInputModeNormal, vr::k_EGamepadTextInputLineModeSingleLine,
-                    vr::KeyboardFlag_Modal, kb_person == "room" ? "Name of this room" : "Name for this person", 20, cur.c_str(), 0);
+                    vr::KeyboardFlag_Modal, (kb_person == "room" || kb_person == "rename") ? "Name of this room" : "Name for this person", 20, cur.c_str(), 0);
                 if (ke != vr::VROverlayError_None) say("error keyboard: %s", ov->GetOverlayErrorNameFromEnum(ke));
                 else say("keyboard shown %s", kb_person.c_str());
             } else if (c.verb == "distance" && !c.arg.empty()) {

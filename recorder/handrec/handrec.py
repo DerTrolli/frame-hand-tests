@@ -77,7 +77,7 @@ BYTES_PER_S = 15 * 2 * rp.EST_BYTES_PER_FRAME               # guest capture at l
 class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (TT_HANDREC_CONFIG; old HANDREC_CONFIG still read;
     the folder follows TT_CONFIG / TROLLI_CONFIG, docs/SETTINGS.md)."""
-    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, heights={}, consented={}, test_rooms=[], bench_people={}, upper=True, intro=True,
+    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, heights={}, consented={}, test_rooms=[], room_labels={}, bench_people={}, upper=True, intro=True,
                     compress=True, delete_raw=False, ghost=False, lang="en", game="off", sounds=True, check=False)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
 
     def __init__(self, path=None):
@@ -663,7 +663,7 @@ class App:
             return None
         if not best:
             return None
-        return f"Most points next time · {self.room_name(best[0])} · {dict(LIGHTS)[best[1]]}"
+        return f"Most points next time · {self.room_label(best[0])} · {dict(LIGHTS)[best[1]]}"
 
     def game_chip(self, st):
         return self.game.chip(st) if self.game and self.screen == "running" else None
@@ -743,7 +743,7 @@ class App:
 
     def who(self):
         bits = [self.person and ((self.settings["names"] or {}).get(self.person) or
-                                 f"Person {self.person[1:]}"), self.place and self.room_name(self.place),
+                                 f"Person {self.person[1:]}"), self.place and self.room_label(self.place),
                 dict(LIGHTS).get(self.light), self.position]
         return " · ".join(b for b in bits if b)
 
@@ -940,19 +940,28 @@ class App:
     def screen_place(self, cv):
         y = self.header(cv, "Where are you?", self.who().split(" · ")[0] + ". A few quick questions about the room.")
         out = []
-        typing = getattr(self, "kb_for", None) == "room"
-        cv.text(self.a.font("dim"), 60, y, "Type the room's name, then press Done or Enter." if typing else
-                "Room  ·  tap the room you are in, or add a new one")     # named rooms (Trolli, Dec 17), not numbers
+        typing = getattr(self, "kb_for", None) in ("room", "rename")
+        note = getattr(self, "room_note", None)
+        cv.text(self.a.font("dim"), 60, y, note if note else "Type the room's name, then press Done or Enter." if typing
+                else "Room  ·  tap the room you are in")     # named rooms (Trolli, Dec 17), not numbers
         rooms = self.rooms()[:4]
-        cols = row([f"room:{room_slug(r)}" for r in rooms] + ["room_new"], 60, y + 34, 1160, 90, gap=16)
-        for (bid, x, yy, w, h), name in zip(cols, rooms + [None]):
-            if name is None:
-                out.append((bid, x, yy, w, h, "New room", "type its name", "on" if typing else "normal"))
-            else:
-                f, label = self.a.font("btn"), name
-                while f.width(label) > w - 24 and len(label) > 4:     # measured, not guessed
-                    label = label[:-2].rstrip() + "."
-                out.append((bid, x, yy, w, h, label, "", "on" if self.place == room_slug(name) else "normal"))
+        picked = self.place and any(room_slug(r) == self.place for r in rooms)
+        # Dec 20: New room and Rename sit small on the label line, so the room tiles keep the whole width and a long
+        # name ("Eltern-Schlafzimmer") stays readable
+        tools = [("room_new", "New room", "room")] + ([("room_rename", "Rename", "rename")] if picked else [])
+        for (bid, x, yy, w, h), (_, label, kb) in zip(row([t[0] for t in tools], 1220 - 210 * len(tools) -
+                                                          16 * (len(tools) - 1), y - 14, 210 * len(tools) +
+                                                          16 * (len(tools) - 1), 44, gap=16), tools):
+            out.append((bid, x, yy, w, h, label, "", "on" if getattr(self, "kb_for", None) == kb else "normal"))
+        f = self.a.font("btn")
+        for (bid, x, yy, w, h), name in zip(row([f"room:{room_slug(r)}" for r in rooms], 60, y + 40, 1160, 84,
+                                                gap=16), rooms):
+            label = lang.tr(self.room_label(room_slug(name)))     # cut what is shown, after translating
+            while f.width(label) > w - 24 and len(label) > 4:     # measured, not guessed
+                label = label[:-2].rstrip() + "."
+            test = room_slug(name) in (self.settings["test_rooms"] or [])   # Dec 20: a room set to test by mistake
+            out.append((bid, x, yy, w, h, label, "test set only" if test else "",   # showed nothing on its tile
+                        "on" if self.place == room_slug(name) else "normal"))
         y += 145
         for key, q, val in (("sun", "Natural light in the room? Daylight, also cloudy", self.sun),
                             ("lamps", "Artificial light on? Lamps, ceiling lights", self.lamps)):
@@ -1012,6 +1021,62 @@ class App:
         if slug == "room1":
             return "Bedroom"
         return next((r for r in self.rooms() if room_slug(r) == slug), slug)
+
+    def room_label(self, slug):
+        """What a room is called on screen. Dec 20 (Trolli): a room can get a shown name of its own ("room_labels",
+        {id: name} or {id: {lang: name}}) while its id, which is in its sessions' folder names, stays. A shown name
+        is used as typed, in every language; without one, the room's name is translated as before."""
+        lab = (self.settings["room_labels"] or {}).get("bedroom" if slug == "room1" else slug)
+        if isinstance(lab, dict):
+            lab = lab.get(lang.current() or "en") or lab.get("en") or next(iter(lab.values()), None)
+        return lab or self.room_name(slug)
+
+    def room_shown_taken(self, text, slug=None):
+        """Another room already shows this name, in this language (Dec 20: a new "Schlafzimmer" next to the
+        Bedroom that German shows as Schlafzimmer)."""
+        want = re.sub(r"\s+", " ", text.strip().lower())
+        for r in self.rooms():
+            k = room_slug(r)
+            if k == slug:
+                continue
+            shown = {self.room_label(k), lang.tr(self.room_label(k)), r}
+            if want in {re.sub(r"\s+", " ", n.strip().lower()) for n in shown if n}:
+                return True
+        return False
+
+    def room_has_takes(self, slug):
+        """A session on this headset (or in the PC's list) was recorded in this room, test set rooms included."""
+        if not slug:
+            return False
+        return any(r.get("place") in (slug, rs.BENCH_TAG + slug) for r in self.coverage_records())
+
+    def rename_room(self, slug, text):
+        """Dec 20 (Trolli): a new test room got the same name as another. A room without recordings gets the new name
+        and id (a test room stays a test room). A room with recordings keeps its id, which is in its sessions' folder
+        names, and gets the new name as its shown name (room_labels). False if refused."""
+        text = text.strip()
+        new = room_slug(text)
+        self.room_note = None
+        if not slug or not new:
+            return False
+        if (new != slug and any(room_slug(r) == new for r in self.rooms())) or self.room_shown_taken(text, slug):
+            self.room_note = "That name is taken. Pick another."
+            return False
+        labels = dict(self.settings["room_labels"] or {})
+        if self.room_has_takes(slug):
+            labels[slug] = text
+            self.settings.set("room_labels", labels)
+            log(f"room {slug}: shown name changed, id kept")
+            return True
+        self.settings.set("rooms", [text if room_slug(r) == slug else r for r in self.rooms()])
+        if slug in (self.settings["test_rooms"] or []):
+            self.settings.set("test_rooms", [new if r == slug else r for r in self.settings["test_rooms"]])
+        if slug in labels:
+            labels.pop(slug)
+            self.settings.set("room_labels", labels)
+        self.place = new
+        log(f"room renamed: {slug} -> {new}")
+        return True
 
     def place_ready(self):
         return bool(self.place) and self.sun is not None and self.lamps is not None
@@ -2089,8 +2154,15 @@ class App:
             self.show()
         elif kind == "room":
             self.place = "bedroom" if arg == "room1" else arg
+            self.room_note = None
+            self.show()
+        elif bid == "room_rename" and self.place:
+            self.room_note = None
+            self.kb_for = "rename"
+            self.panel.send("keyboard rename " + self.room_label(self.place))
             self.show()
         elif bid == "room_new":
+            self.room_note = None
             self.kb_for = "room"                # SteamVR's keyboard; the answer is "name room <text>"
             self.panel.send("keyboard room")
             self.show()
@@ -2659,12 +2731,19 @@ class App:
         elif ev[0] == "name" and len(ev) >= 2 and ev[1] == "room":
             self.kb_for = None
             text = " ".join(ev[2:]).strip()[:20]
-            if text and room_slug(text):
-                old = {room_slug(r): r for r in self.rooms()}
+            self.room_note = None
+            old = {room_slug(r): r for r in self.rooms()}
+            if text and room_slug(text) and room_slug(text) not in old and self.room_shown_taken(text):
+                self.room_note = "That name is taken. Pick another."   # Dec 20: two rooms both shown "Schlafzimmer"
+            elif text and room_slug(text):
                 self.place = room_slug(text)    # a name typed again (any case or spacing) is the same room
                 if self.place not in old:
                     self.settings.set("rooms", [text] + self.rooms())
                 log(f"room: {self.place}")
+            self.show()
+        elif ev[0] == "name" and len(ev) >= 2 and ev[1] == "rename":
+            self.kb_for = None
+            self.rename_room(self.place, " ".join(ev[2:]).strip()[:20])
             self.show()
         elif ev[0] == "name" and len(ev) >= 2 and ev[1] in PERSONS:
             self.kb_for = None

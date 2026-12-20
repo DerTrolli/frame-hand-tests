@@ -481,5 +481,99 @@ class BusyWarning(unittest.TestCase):
             self.assertTrue(rs.busy_say_ok(now=1000.0 + rs.BUSY_QUIET_S + 1, path=p))
         self.assertGreater(rs.BUSY_LIMIT, 56)
 
+
+class RoomNames(unittest.TestCase):
+    """Dec 20 (Trolli): a new test room typed as "Schlafzimmer" sat next to the Bedroom, which German also shows as
+    "Schlafzimmer", and nobody could tell them apart. Rename on the place screen; a room with recordings keeps its id
+    (it is in the session folder names) and only its shown name changes; a test room's tile says so."""
+
+    def setUp(self):
+        import lang
+        self.lang = lang
+        self.td = tempfile.mkdtemp()
+        os.environ["HANDREC_RUNTIME"] = os.path.join(self.td, "rt")
+        os.environ["HANDREC_PRIVATE"] = os.path.join(self.td, "private")
+        self.cfg = os.path.join(self.td, "s.json")
+        self.takes = []
+        a = handrec.App(handrec.Assets(test_handrec.ASSETS), handrec.FakePanel(), os.path.join(self.td, "shots"),
+                        voice=False, settings=handrec.Settings(self.cfg), mode=handrec.FakeMode(), tracker_on=True)
+        a.coverage_records = lambda: [{"place": p} for p in self.takes]
+        a.go("home")
+        click_id(a, "start")
+        click_id(a, "person:p1")
+        if a.screen == "height":
+            click_id(a, "height:170")
+        self.assertEqual(a.screen, "place")
+        self.a = a
+
+    def tearDown(self):
+        self.lang.set_current("en")
+        shutil.rmtree(self.td, ignore_errors=True)
+        os.environ.pop("HANDREC_RUNTIME", None)
+        os.environ.pop("HANDREC_PRIVATE", None)
+        gh.set_arm_scale(1.0)
+
+    def tiles(self):
+        self.a.draw_screen()
+        return {b.id: b for b in self.a.buttons if b.id.startswith("room")}
+
+    def new_room(self, name):
+        click_id(self.a, "room_new")
+        self.a.handle(["name", "room"] + name.split())
+
+    def rename(self, name):
+        n = len(self.a.panel.sent)
+        click_id(self.a, "room_rename")
+        self.assertTrue(any(x.startswith("keyboard rename ") for x in self.a.panel.sent[n:]), self.a.panel.sent[n:])
+        self.a.handle(["name", "rename"] + name.split())
+
+    def test_german_cannot_add_a_second_schlafzimmer(self):
+        self.lang.set_current("de")
+        before = self.a.rooms()
+        self.new_room("Schlafzimmer")
+        self.assertEqual(self.a.rooms(), before)
+        self.assertEqual(self.a.room_note, "That name is taken. Pick another.")
+
+    def test_rename_a_new_test_room_moves_its_id(self):
+        self.new_room("Schlafzimmer")           # English: allowed, Bedroom shows "Bedroom"
+        click_id(self.a, "room:schlafzimmer")
+        click_id(self.a, "use:test")
+        self.assertEqual(self.tiles()["room:schlafzimmer"].sub, "test set only")
+        self.rename("Eltern-Schlafzimmer")
+        self.assertIn("Eltern-Schlafzimmer", self.a.rooms())
+        self.assertNotIn("Schlafzimmer", self.a.rooms())
+        self.assertEqual(self.a.place, "elternschlafzimmer")
+        self.assertEqual(self.a.settings["test_rooms"], ["elternschlafzimmer"])
+        self.assertTrue(self.a.is_test())
+        self.assertEqual(self.tiles()["room:bedroom"].sub, "")    # the other room is still for training
+
+    def test_room_with_recordings_keeps_its_id(self):
+        self.takes = ["bedroom", "benchlivingroom"]
+        click_id(self.a, "room:bedroom")
+        self.rename("Trollis Zimmer")
+        self.assertIn("Bedroom", self.a.rooms())
+        self.assertEqual(self.a.place, "bedroom")
+        self.assertEqual(self.a.session_place(), "bedroom")
+        self.assertEqual(self.a.settings["room_labels"], {"bedroom": "Trollis Zimmer"})
+        self.assertEqual(self.tiles()["room:bedroom"].label, "Trollis Zimmer")
+        self.lang.set_current("de")
+        self.assertEqual(self.tiles()["room:bedroom"].label, "Trollis Zimmer")     # used as typed
+        self.assertIn("Trollis Zimmer", self.a.who())
+        again = handrec.Settings(self.cfg)            # the label survives a restart
+        self.assertEqual(again["room_labels"], {"bedroom": "Trollis Zimmer"})
+
+    def test_label_per_language(self):
+        self.a.settings.set("room_labels", {"bedroom": {"en": "Trolli's room", "de": "Trollis Zimmer"}})
+        self.assertEqual(self.tiles()["room:bedroom"].label, "Trolli's room")
+        self.lang.set_current("de")
+        self.assertEqual(self.tiles()["room:bedroom"].label, "Trollis Zimmer")
+
+    def test_rename_to_a_name_another_room_shows_is_refused(self):
+        click_id(self.a, "room:livingroom")
+        self.rename("Bedroom")
+        self.assertEqual(self.a.room_note, "That name is taken. Pick another.")
+        self.assertIn("Living room", self.a.rooms())
+        self.assertEqual(self.a.place, "livingroom")
+
 if __name__ == "__main__":
     unittest.main()

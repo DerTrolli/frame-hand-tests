@@ -21,6 +21,7 @@ It walks every group, sitting and standing, start to finish, the way a person go
 | The recorder keeps the camera pictures fresh during move steps | same |
 | High waves stay inside the view and the words don't say "above your head"; a move out of the view shows its whole loop in the window | Dec 20: had to tilt the head up to find the ghost; the window's dot lagged a 0.8 s wave |
 | A person's height is asked once and sets the ghost's arm; "Change height" and "Don't know" work | Dec 20: stretched crossing went past the generic arm |
+| Rooms: no new room may show the same name as another (German "Schlafzimmer" = Bedroom); Rename moves a room's id only while it has no recordings, otherwise it sets a shown name (`room_labels`, used as typed in every language); a test room's tile says "test set only" | Dec 20: two rooms both shown "Schlafzimmer", Bedroom set to test only by mistake |
 
 A new group, take, move or window rule gets its line in this test **in the same change**.
 
