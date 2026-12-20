@@ -889,9 +889,23 @@ def mean(v):
     return sum(v) / len(v) if v else 0.0
 
 
-def clip_frames(pdir, pairs=4):
+def clip_frames(pdir, pairs=4, samples=None):
     """node -> (width, height, [frame bytes]): for a few moments of the clip, the brighter of two consecutive frames
-    (the cameras alternate a normal and a very short exposure)."""
+    (the cameras alternate a normal and a very short exposure).
+    samples: from a live-encoded take (no raw file): node -> (w, h, [frames kept in memory, spread over the take]).
+    A finished live take read later is decoded from its compressed file (compressed.json)."""
+    if samples:
+        out = {}
+        for node, (w, h, fr) in samples.items():
+            if fr:
+                step = max(1, len(fr) // (2 * pairs))
+                out[str(node)] = (w, h, [max(fr[i:i + 2], key=lambda im: sum(im[::997])) for i in range(0, len(fr), 2 * step)][:pairs])
+        return out
+    if not os.path.exists(os.path.join(pdir, "frames.csv")):
+        return {}
+    if os.path.exists(os.path.join(pdir, "compressed.json")) and not any(
+            f.startswith("cam") and (f.endswith(".raw") or f.endswith(".raw.z")) for f in os.listdir(pdir)):
+        return _clip_frames_compressed(pdir, pairs)
     rows = {}
     with open(os.path.join(pdir, "frames.csv")) as f:
         for r in csv.DictReader(f):
@@ -922,6 +936,26 @@ def clip_frames(pdir, pairs=4):
             fh.close()
         if frames:
             out[node] = (rs[0][0], rs[0][1], frames)
+    return out
+
+
+def _clip_frames_compressed(pdir, pairs):
+    """clip_frames for a take that only has compressed files: the sampled frames are decoded in one pass per camera."""
+    import subprocess
+    info = json.load(open(os.path.join(pdir, "compressed.json")))
+    out = {}
+    for node, cam in info["cameras"].items():
+        n, w, h = cam["frames"], cam["width"], cam["height"]
+        idx = sorted({min(n - 1, (2 * k + 1) * n // (2 * pairs) + d) for k in range(pairs) for d in (0, 1)})
+        sel = "+".join(f"eq(n\\,{i})" for i in idx)
+        vf = f"select={sel},crop={w}:{h}:0:0" + (",setparams=range=pc" if cam.get("y_range") == "as_is" else "") + ",format=gray"
+        r = subprocess.run([os.environ.get("FFMPEG", "ffmpeg"), "-v", "error", "-nostdin", "-i", os.path.join(pdir, cam["file"]),
+                            "-vf", vf, "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                           capture_output=True, timeout=600)
+        imgs = [r.stdout[i:i + w * h] for i in range(0, len(r.stdout) - w * h + 1, w * h)]
+        pairs_ = [max(imgs[i:i + 2], key=lambda im: sum(im[::997])) for i in range(0, len(imgs), 2)]
+        if pairs_:
+            out[node] = (w, h, pairs_)
     return out
 
 
@@ -1546,7 +1580,7 @@ class Session:
         if self.cutting():      # "stop"/"pause": the clip as it is, no checks or previews (B5: stop took 25 s)
             self.last = dict(res=res, grids={}, checks=[], ok=None)
             return f"Shot {s['id']}: stopped"
-        frames = clip_frames(pdir, pairs=12 if is_sweep(s) else 4) if sum(res["counts"].values()) else {}
+        frames = clip_frames(pdir, pairs=12 if is_sweep(s) else 4, samples=res.get("samples")) if sum(res["counts"].values()) else {}
         grids = clip_grids(frames)
         checks = check_shot(s, res["counts"], grids, self.ref, self.templates, read_ir(), self.light,
                             expect_cameras=(len(self.take_cams) if getattr(self, "take_cams", None)
@@ -1555,6 +1589,9 @@ class Session:
                             min_fps=getattr(self, "min_fps", 20))
         write_preview(os.path.join(self.sdir, "preview", s["id"] + ".png"), frames)
         write_zoom(os.path.join(self.sdir, "preview", s["id"] + "_zoom.png"), frames, grids, self.ref)
+        if res.get("live"):      # live hardware encode: the encoder's own verdict is a check like the others (a failed take is retaken)
+            lv = res["live"]
+            checks.append(("live encode", lv["ok"], f"{lv['codec']}, {lv['bytes'] / 1e6:.1f} MB" if lv["ok"] else f"FAILED: {lv['reason']}"))
         ok = all(c[1] is not False for c in checks)
         self.last = dict(res=res, grids=grids, checks=checks, ok=ok)
         self.phase = "recorded"
@@ -1616,6 +1653,7 @@ class Session:
             pose_set="shots", frames=res["counts"], total_frames=sum(res["counts"].values()),
             cameras=[str(n) for n in self.take_cams] if getattr(self, "take_cams", None) else "all",
             dropped=res.get("dropped", {}), attempt=self.attempt + 1,
+            **({"live": res["live"]} if res.get("live") else {}),
             start_timestamp_ns=res["start_ts_ns"], end_timestamp_ns=res["end_ts_ns"],
             checks=[dict(name=c[0], ok=c[1], text=c[2]) for c in L["checks"]], check_passed=L["ok"],
             measured=dict(brightness={str(n): round(mean(g), 1) for n, g in L["grids"].items()}, ir=read_ir()),
@@ -2140,6 +2178,9 @@ def run(args):
         recv.set_filter(nodes=[int(n) for n in nodes] if nodes else None,
                         lit_every_ns={"all": 0, "lit": 1, "lit30": int(0.85e9 / GUEST_FPS),
                                       "lit15": int(0.85e9 / 15)}[frames])
+        if args.live_hw:       # live hardware encode instead of raw files (livehw.py, docs/LIVE-HW-ENCODE.md); raw stays the default
+            recv.live_cfg = dict(bitrate=args.live_bitrate)
+            print(f"live hardware encode on: H.264 {args.live_bitrate}, no raw files (two failed takes switch the run back to raw)")
         print(f"Waiting for the cameras on {sock_path} ...")
         if not recv.wait_connection(args.connect_timeout):
             print("ERROR: no camera connection (is the camtap shim loaded into XRService?).", file=sys.stderr)
@@ -2316,6 +2357,9 @@ def main(argv=None):
     r.add_argument("--min-free-gb", type=float, default=3.0)
     r.add_argument("--connect-timeout", type=float, default=5.0)
     r.add_argument("--no-stdin", action="store_true", help="commands only through `send` (background run)")
+    r.add_argument("--live-hw", action="store_true",
+                   help="encode the camera frames live with the hardware H.264 encoder instead of writing raw files (test branch, off by default)")
+    r.add_argument("--live-bitrate", default="16M", help="--live-hw: video bitrate, 8M or 16M tested offline (docs/HW-ENCODER.md)")
     r.add_argument("--no-compress", action="store_true",
                    help="leave the clips unpacked (about 2x the space, far less work on the headset while it is worn)")
     r.add_argument("--quiet", action="store_true", help="no voice, beeps or countdown (tests)")
