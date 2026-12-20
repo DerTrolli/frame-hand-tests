@@ -21,6 +21,7 @@ UP, DOWN = (0, 1, 0), (0, -1, 0)
 
 def setUpModule():
     th.setUpModule()          # the fonts for the fake run
+    gh.set_arm_scale(1.0)     # the app sets each person's arm scale; another test module may have left one behind
 
 
 def tearDownModule():
