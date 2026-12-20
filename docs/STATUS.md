@@ -8,7 +8,7 @@ status document has the detail; this page is the overview a newcomer reads first
 | Piece | State | Tried on a Frame? | Detail |
 |---|---|---|---|
 | Installer menu (`trolli-tools/`) 0.2.0 | Ready for a fresh headset in code and tests. The public link works only after this is on `main`. | 0.1 yes (Dec 14-15, owner's headset). 0.2.0 not yet. | [README](../trolli-tools/README.md) |
-| Live hardware-encode recording (test branch `claude/live-hw-encode`) | Built and tested offline (9 tests); raw stays the default; `--live-hw` is opt-in. Design, research, failure handling and the headset test plan: [LIVE-HW-ENCODE.md](LIVE-HW-ENCODE.md). | No. First test waits for Trolli's go. | [LIVE-HW-ENCODE.md](LIVE-HW-ENCODE.md) |
+| Live hardware-encode recording (test branch `claude/live-hw-encode`) | Built, reviewed twice, 16 offline tests; unworn U0-U5 on the Frame passed Dec 20 (range unclipped, 0 drops at 45 fps x4 cams); raw stays the default; `--live-hw` is opt-in. Design, research, failure handling and the headset test plan: [LIVE-HW-ENCODE.md](LIVE-HW-ENCODE.md). | No. Worn tests W1-W3 wait for Trolli's go. | [LIVE-HW-ENCODE.md](LIVE-HW-ENCODE.md) |
 | Frame Cord | Voice, chat, camera, Go Live with hardware encoding. frame.24 and a friend-ready installer are in open pull requests. | Yes, up to frame.23. | [frame-cord STATUS](https://github.com/DerTrolli/frame-cord/blob/main/docs/STATUS.md) |
 | 3D hands fix (UmeFrame patch 0005) | Works. | Yes (Dec 15). | [umeframe/README](../umeframe/README.md) |
 | Guide hands for recording (patch 0006) | Built, offline render checks pass. | Not yet. | [GHOST-HAND](GHOST-HAND.md) |
