@@ -1,0 +1,58 @@
+# State: driver, fork and NPU
+
+Written 2026-12-21 (cloud). Sources: GitHub (DerTrolli/trolli-hand-tracking), project memory `umeframe-port.md`,
+`finder-live.md`, the fork threads' messages.
+
+## Layout
+
+Fork of Minty245/UmeFrame. Fork `main` is meant to equal upstream; every feature is a branch with a draft PR;
+`trolli/integrated` = upstream plus the branches in `tools/sync/features.txt` ([PROMOTION-RULES](../PROMOTION-RULES.md)).
+Nothing is at stage 3 (fork `main`).
+
+## On the headset
+
+| Item | Value | Source |
+|---|---|---|
+| Build | base `trolli/integrated` 3dc2f97 (NPU on, finder always on), installed Dec 20 afternoon, backup `~/backup-before-base-20261220-1337` | project memory, Dec 20 |
+| NPU | `umetrack_backbone = cdsp_hmx`; HMX firmware drop-in enabled Dec 19 by Trolli (sudo); only `sudo cdsp_hmx_setup.sh disable` returns stock | `umeframe-port.md` |
+| Gaze, touch | in the build, off | STATUS |
+
+## Fork PRs (all draft)
+
+| PR | Feature | Stage | Last headset test |
+|---|---|---|---|
+| 1 | 3D hands (visual only, on) | 2 | Dec 18 |
+| 2 | Guide hands (stacked on 1) | 2 | Dec 19-20 recordings |
+| 3 | Menu false-pinch guard (`dashboard_arm_ms` 0 = upstream feel) | 2 | not written down |
+| 4 | Hand finder, replace mode | 2 | Dec 19 worn replace test |
+| 5 | Upstream sync workflow | 1 | n/a |
+| 6, 7 | Gaze select, touch | 2, off | not on the port |
+| 9 | Docs: stacked-PR exception, headset test log | docs | n/a |
+| 10 | NPU backbone (trial of upstream PR 14) | 2 | Dec 19 A/B |
+
+NPU A/B (Dec 19, worn, 60 s each, unplugged): power 10.64 to 9.60 W, tracker 81 % to 36 % of a core, two-hand p95
+13-14 to 9.4-10 ms (`umeframe-port.md`).
+
+## Upstream
+
+UmeFrame watch, Dec 20 08:08 CET: upstream `main` moved 95c407a to d60e63a (only `tools/fht_handview.cpp`); our 3D
+hands branch conflicts with it in that file. The fork could not be synced because fork `main` has two docs commits
+upstream lacks (promotion rules), so it cannot fast-forward. Latest upstream tag still v1.1.4.
+
+## Open decisions (Trolli)
+
+1. **Fork `main` and the two docs commits**: move them to a branch so `main` can fast-forward to upstream, or allow a
+   merge commit. Blocks every upstream sync. Recommended: move the docs to a `trolli/docs` branch; the test repo keeps
+   the full promotion rules.
+2. Promotion to fork `main` for any feature (stage 3) needs Trolli's go.
+3. Two branches can be deleted by Trolli on GitHub (cloud deletes are refused): `claude/project-thread-70r7kh`,
+   `trolli/integrated-npu` (list: `umeframe-watch/DELETED-BRANCHES.md`). A check on 2026-12-21 shows both are already
+   gone from the remote.
+
+## Next fixed tasks
+
+1. After decision 1: sync upstream d60e63a, port the 3D hands branch over the `fht_handview.cpp` conflict, rebuild
+   `trolli/integrated`, CI green.
+2. Known bugs to fix (Dec 18, base tracker): left hand jumps onto the right hand and glitches (accidental clicks, menu
+   closes); pinch with the palm facing down or away still closes the menu.
+3. Write the headset test for PR 3 (menu false-pinch) into STATUS.
