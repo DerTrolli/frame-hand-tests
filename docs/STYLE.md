@@ -237,3 +237,24 @@ single-file installers; `TT_STYLE_VERSION` says which copy).
 - A card dot outside the view box (lap, over the head) is dimmed one third towards PANEL; it still keeps its letter.
 - Take bar: 10 px high, radius 5, 12 px under the status bar.
 - Tab buttons use the card radius for buttons: 16 (outline 3 px LINE, inner 13 for "can't be picked now").
+
+## 15. Tab screens and opt-in areas (Dec 20, menu redesign)
+The tab is 1280 x 800 (640 px per metre). It follows the same tokens and type scale as the card.
+- **Visibility tiers.** Home and Settings hold only what everyone needs: how you point, hand tracking on/off,
+  language. Anything for helpers (recording, game modes, storage and their options) lives behind one opt-in area,
+  "Help improve hand tracking", reached from the last row of Settings. The area is per headset and off on a fresh one.
+  A headset that already has consents starts with it on. Its rarely used items sit one level deeper on "More options".
+- **Screen anatomy.** Title (title style) at (60, 44), Back and Close top right, an optional intro line in body
+  style, then bands: a dim 24 px label, buttons under it. Margin 60, gap 20, button heights 100-200.
+- **One primary action.** At most one ACCENT button per screen, and it is the thing a visitor came to do. GREEN means
+  on/done (hand tracking is on). Everything else is CARD. The opt-in row in Settings is plain CARD: an invitation.
+- **Intro page.** Title, one sentence, then two labelled blocks of three bullets ("What happens", "What stays
+  private"), then Not now (CARD) and Turn on (ACCENT). Bullets are 12 px DIM squares, never orange; one sentence each.
+- **Shortcut on Home.** After opting in, Home shows a small "Record" button next to Settings (CARD, not ACCENT); it can
+  be hidden again under More options.
+- **Words.** "Help improve hand tracking" and "Record my hands" on tab screens. "Training data" stays in docs and code.
+  Say what a thing is for in the small line ("help us improve", not "help"). Helpers never see test-set choices unless
+  the owner turns "Test-set rooms" on.
+- **Check before delivery.** `render_menu.py OUT` (every screen and click, overlaps, cut labels, German) and a
+  first-time-user read-through: a reader with no context goes through the pictures and the spoken script and reports
+  what they understand and where they stall (Dec 20 report: docs/MENU-REDESIGN.md).

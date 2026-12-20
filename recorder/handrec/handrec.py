@@ -78,8 +78,7 @@ class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (TT_HANDREC_CONFIG; old HANDREC_CONFIG still read;
     the folder follows TT_CONFIG / TROLLI_CONFIG, docs/SETTINGS.md)."""
     DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, heights={}, consented={}, test_rooms=[], room_labels={}, bench_people={}, upper=True, intro=True,
-                    compress=True, delete_raw=False, ghost=False, lang="en", game="off", sounds=True, check=False, help=False, help_home=True)   # help: the opt-in "Help improve hand tracking" area (Dec 20): recording, game modes, storage and their options live behind it; per headset, off on a fresh one, on for a headset that already has consents
-      # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
+                    compress=True, delete_raw=False, ghost=False, lang="en", game="off", sounds=True, check=False, practice=True, help=False, help_home=True, test_option=False)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only   # help: the opt-in "Help improve hand tracking" area (Dec 20): recording, game modes, storage and their options live behind it; per headset, off on a fresh one, on for a headset that already has consents
 
     def __init__(self, path=None):
         self.path = path or trollimode.env("TT_HANDREC_CONFIG", "HANDREC_CONFIG") or os.path.join(
@@ -569,6 +568,7 @@ class App:
         self._auto_pick = set(rs.SHORT_SET)     # what the app picked itself (replaced when the place changes)
         self.consent = None
         self.briefed = False              # the rules for every take are said once per visit, before the first take
+        self.practicing, self.practiced = False, False      # practice run (nothing recorded), once offered per visit
         self.visit_sessions = []          # session folders recorded for this person in this visit
         self.game, self.game_choice = None, None     # one game (one mode, one score) per visit
         self.results = {}                 # group -> (kept, total, outcome)
@@ -615,12 +615,56 @@ class App:
         return "seen" if any(r.get("person") == self.person and not coverage.is_bench(r.get("place", ""))
                              for r in self.coverage_records()) else "unseen"
 
+    def has_recorded(self, person):
+        """This person has a session on this headset or in the PC's list (any room, test or training)."""
+        return any(r.get("person") == person for r in self.coverage_records())
+
+    def offer_practice(self):
+        """Before the first real take of the visit, for someone new: never recorded, or new to VR in the test set.
+        Settings "practice": False turns the offer off."""
+        if self.practiced or not self.settings["practice"]:
+            return False
+        return self.first_timer() or not self.has_recorded(self.person)
+
+    def practice_takes(self, groups):
+        """(group, shot ids) for the practice run: the no-hands start and the first take with hands of the first
+        picked group that has one (free play and no-hands groups are left out), plus its second take if the first is
+        short. About a minute, like the real thing."""
+        for g in list(groups) + [g for g in rs.SHORT_SET if g not in groups]:
+            if g in rs.TEST_ONLY_GROUPS or not rs.group_available(g, self.position):
+                continue
+            ids, secs = [], 0.0
+            for t in rs.group_takes(g, self.position, self.person):
+                for sh in (s for i in rs.PARTS.get(t, [t]) for s in rs.SHOTS if s["id"] == i):
+                    if not sh["hands"] or sh.get("extra", {}).get("no_hands") or sh.get("extra", {}).get("free"):
+                        continue
+                    if ids and secs + sh["seconds"] > 75:
+                        break
+                    ids.append(sh["id"])
+                    secs += sh["seconds"]
+                if secs >= 40:
+                    break
+            if ids:
+                return g, ["ref"] + ids
+        return None, []
+
+    def screen_practice(self, cv):
+        if self.practiced:
+            y = self.header(cv, "Practice done", "Start the real recording, or practice once more. "
+                                                 "Nothing from the practice was saved.")
+            return [("practice_go", 60, y + 40, 560, 150, "Practice again", "nothing is recorded"),
+                    ("practice_skip", 660, y + 40, 560, 150, "Start recording", "the groups you picked", "on")]
+        y = self.header(cv, "First time?", "Try a short practice run first: the same voice, ghost hands and steps as "
+                                           "the real recording. Nothing is recorded.")
+        return [("practice_go", 60, y + 40, 560, 150, "Practice first", "about a minute, nothing recorded", "on"),
+                ("practice_skip", 660, y + 40, 560, 150, "Start recording", "skip the practice")]
+
     def first_timer(self):
         return self.is_test() and self.bench_person().get("vr_experience") == "none"
 
     def start_game(self):
         """At the start of a run: resolve the setting (a rotation picks the mode this person played least)."""
-        if self.is_test():          # no game in the test set (benchmark contract: nothing but the takes)
+        if self.is_test() or self.practicing:       # no game in the test set (benchmark contract) or a practice
             self.game, self.game_choice = None, None
             return
         key = self.person or "p0"
@@ -752,8 +796,8 @@ class App:
 
     # Trolli (Dec 16): with clicks broken there was no way back or out. Every screen has Back (one step up) and
     # Close (closes the tab's app) in the top right; a running recording has Stop there instead.
-    BACK = {"review": "done", "tracker_off": "home", "settings": "home", "help": "settings", "options": "help", "person": "home", "place": "person", "consent": "place",
-            "about": "place", "groups": "place", "height": "person", "done": "home", "confirm_delete": "done", "storage": "help", "games": "help", "rate": "done"}
+    BACK = {"review": "done", "tracker_off": "home", "settings": "home", "help": "settings", "options": "more", "more": "help", "person": "home", "place": "person", "consent": "place",
+            "about": "place", "groups": "place", "height": "person", "done": "home", "confirm_delete": "done", "storage": "more", "games": "help", "rate": "done", "practice": "groups"}
 
     def nav(self):
         if self.screen == "running":
@@ -799,10 +843,10 @@ class App:
         out.append(("tracker", 60, 352, tw, 150, "Hand tracking is on" if self.tracker_on else "Hand tracking is off",
                     "tap to switch off" if self.tracker_on else "tap to switch on", "done" if self.tracker_on else "warn"))
         if short:
-            out.append(("settings", 640, 352, 290, 150, "Settings", "language, help"))
+            out.append(("settings", 640, 352, 290, 150, "Settings", "help us improve"))
             out.append(("start", 950, 352, 270, 150, "Record", "help improve", "normal"))
         else:
-            out.append(("settings", 800, 352, 420, 150, "Settings", "language, help"))
+            out.append(("settings", 800, 352, 420, 150, "Settings", "language, helping"))
         y = cv.paragraph(self.a.font("body"), 60, 540, "Your hands work as controllers while tracking is on. A double "
                                                        "blink changes how you point.", theme.MENU_W - 120)
         return out
@@ -825,7 +869,7 @@ class App:
         cv.text(f, 60, 520, "Help improve hand tracking")
         out.append(("help", 60, 554, 1160, 150, "Help improve hand tracking",
                     "On. Recording, game modes and storage are in here." if self.settings["help"] else
-                    "Off. Record your hands so tracking gets better. Tap to read more."))
+                    "Optional. Tap to see what it involves."))
         return out
 
     def dot_list(self, cv, y, items):
@@ -839,30 +883,39 @@ class App:
     def screen_help(self, cv):
         if not self.settings["help"]:        # first visit: what it is, what stays private, then a choice
             y = self.header(cv, "Help improve hand tracking", "Our tracking learns from real hands. If you like, "
-                                                              "you can record yours: a few minutes, sitting or standing.")
+                                                              "you can record yours: about 12 minutes, in short parts. "
+                                                              "You can stop at any time.")
             f = self.a.font("dim")
             cv.text(f, 60, y + 4, "What happens")
-            y = self.dot_list(cv, y + 40, ["A voice and a floating card guide you.", "The cameras record your hands.",
-                                          "You do not need to type or press anything."])
+            y = self.dot_list(cv, y + 40, ["A voice and a floating card guide you.",
+                                          "The cameras record your hands and part of the room.",
+                                          "You can try a practice run first. Nothing is recorded."])
             cv.text(f, 60, y + 14, "What stays private")
-            self.dot_list(cv, y + 50, ["Recordings stay on this headset until you move them.", "No names. You pick a number.",
-                                      "You can delete a visit at any time."])
+            self.dot_list(cv, y + 50, ["No sound is recorded. Only a number, never your name.",
+                                      "Nothing is sent by itself. You can look through every take first.",
+                                      "You can delete your recording at any time."])
             return [("settings", 60, 640, 560, 130, "Not now", ""),
-                    ("help_on", 660, 640, 560, 130, "Turn on", "adds Recording to Settings", "on")]
-        y = self.header(cv, "Help improve hand tracking", "Thank you. Recording is optional and hands-free.")
+                    ("help_on", 660, 640, 560, 130, "Turn on", "then you can record", "on")]
+        y = self.header(cv, "Help improve hand tracking", "Optional. You can stop at any time.")
         f = self.a.font("dim")
-        out = [("start", 60, 200, 740, 150, "Record my hands", "pick your number, room and groups", "on"),
-               ("storage", 840, 200, 380, 150, "Storage", "and SD card")]
-        cv.text(f, 60, 380, "Make it fun")
-        out.append(("games", 60, 414, 1160, 110, "Game mode", gamemodes.LABEL.get(self.settings["game"], "Off")
-                    + " · tap to choose"))
-        cv.text(f, 60, 550, "Options")
-        out.append(("options", 60, 584, 520, 100, "Recording options", "voice, ghost, cameras"))
-        out.append(("home_short", 600, 584, 340, 100, "Home shortcut", "shown" if self.settings["help_home"] else "hidden"))
-        out.append(("help_off", 960, 584, 260, 100, "Turn off", "hides Recording"))
+        out = [("start", 60, 230, 740, 200, "Record my hands", "new here? A practice run comes first", "on"),
+               ("games", 840, 230, 380, 200, "Game mode", gamemodes.LABEL.get(self.settings["game"], "Off")
+                + " · tap to choose")]
+        out.append(("more", 60, 480, 1160, 130, "More options", "storage, voice, cameras, home shortcut, turn off"))
+        return out
+
+    def screen_more(self, cv):
+        y = self.header(cv, "More options")
+        f = self.a.font("dim")
         free = shutil.disk_usage(self.root if os.path.isdir(self.root) else os.path.expanduser("~")).free
         people = int(free / (BYTES_PER_S * sum(group_seconds(g) for g in rs.SHORT_SET)))
-        cv.text(f, 60, 712, f"Free on the headset: {free / 1e9:.0f} GB, about {people} quick sessions.")
+        out = [("storage", 60, 150, 560, 130, "Storage", "SD card and free space"),
+               ("options", 660, 150, 560, 130, "Recording options", "voice, ghost hands, cameras"),
+               ("home_short", 60, 310, 560, 130, "Home shortcut", "shown on Home" if self.settings["help_home"] else "hidden"),
+               ("test_option", 660, 310, 560, 130, "Test-set rooms", "shown when picking a room" if self.settings["test_option"]
+                else "hidden when picking a room"),
+               ("help_off", 60, 500, 560, 130, "Turn off", "hides Recording again")]
+        cv.text(f, 60, 680, f"Free on the headset: {free / 1e9:.0f} GB, about {people} quick sessions.")
         return out
 
     def screen_options(self, cv):
@@ -1033,8 +1086,10 @@ class App:
         for bid, x, yy, w, h in row(["facing:usual", "facing:turned"], 640, y - 96, 580, 80):
             out.append((bid, x, yy, w, h, "Usual way" if bid.endswith("usual") else "Turned", "",
                         "on" if getattr(self, "turned", False) == bid.endswith("turned") else "normal"))
-        cv.text(self.a.font("dim"), 60, 646, "This room is for")
-        for bid, x, yy, w, h in row(["use:train", "use:test"], 60, 680, 800, 90):
+        show_use = self.settings["test_option"] or self.is_test() or bool(self.settings["test_rooms"])   # helpers never see it
+        if show_use:
+            cv.text(self.a.font("dim"), 60, 646, "This room is for")
+        for bid, x, yy, w, h in (row(["use:train", "use:test"], 60, 680, 800, 90) if show_use else []):
             out.append((bid, x, yy, w, h, "Training" if bid.endswith("train") else "Test set only",
                         "" if bid.endswith("train") else "never used for training",
                         "on" if self.place and self.is_test() == bid.endswith("test") else "normal"))
@@ -1877,12 +1932,15 @@ class App:
                                     else "Copy the picture"),
                            }.get(st.get("hint"), ("bar_count", theme.ACCENT, "Hold still…")),
                "countdown": ("bar_count", theme.ACCENT, "3 · 2 · 1"),
-               "recording": ("bar_rec", theme.RED, "Recording · 3 · 2 · 1") if step == "count"
+               "recording": (("bar_wait", theme.CARD, "Practice · 3 · 2 · 1") if step == "count" else
+                             ("bar_wait", theme.CARD, self.cue_text(st))) if st.get("practice") else    # grey, never red
+               ("bar_rec", theme.RED, "Recording · 3 · 2 · 1") if step == "count"
                else ("bar_rec", theme.RED, self.cue_text(st)),
                "saving": ("bar_wait", theme.CARD, "Hold still · saving" if more else "Saving…"),
                "recorded": ("bar_ok", theme.GREEN, "Looks good") if st.get("ok") else ("bar_wait", theme.CARD, "Checking…"),
                "again": ("bar_count", theme.ACCENT, "Once more, please"),
-               "kept": ("bar_wait", theme.CARD, "Hold still · next part") if more else ("bar_ok", theme.GREEN, "Saved ✓"),
+               "kept": ("bar_wait", theme.CARD, "Hold still · next part") if more else
+               ("bar_ok", theme.GREEN, "Good ✓ · practice" if st.get("practice") else "Saved ✓"),
                "finished": ("bar_ok", theme.GREEN, "Group done"),
                "ended": ("bar_ok", theme.GREEN, "Group done"),
                }.get(phase, ("bar_wait", theme.CARD, "Please wait"))
@@ -2143,11 +2201,14 @@ class App:
             self.go("home")
         elif bid == "settings":
             self.go("settings")
-        elif bid in ("help", "options"):
+        elif bid in ("help", "options", "more"):
             self.go(bid)
         elif bid == "help_on" or bid == "help_off":
             self.settings.set("help", bid == "help_on")
             self.go("help" if bid == "help_on" else "settings")
+        elif bid == "test_option":
+            self.settings.set("test_option", not self.settings["test_option"])
+            self.show()
         elif bid == "home_short":
             self.settings.set("help_home", not self.settings["help_home"])
             self.show()
@@ -2327,6 +2388,15 @@ class App:
             self.selected = set()
             self.go("groups")
         elif bid == "go" and self.selected and self.consent:
+            if self.offer_practice():       # Dec 20: first time? a practice run first (nothing recorded)
+                self.go("practice", texts.PRACTICE_ASK)
+            else:
+                self.start_run()
+        elif bid == "practice_go" and self.selected and self.consent:
+            self.practicing = True
+            self.start_run()
+        elif bid == "practice_skip" and self.selected and self.consent:
+            self.practiced = True           # asked once per visit
             self.start_run()
         elif bid == "done":
             self.go("done")
@@ -2474,7 +2544,7 @@ class App:
             + (["--live-check"] if self.settings["check"] else []) \
             + (["--quiet"] + ([] if "--keep-all" in self.recorder_args else ["--read-pace"])
                  if not self.settings["voice"] else []) + (["--brief"] if self.wants_brief(g) else []) \
-            + self.test_args() + self.recorder_args
+            + self.test_args() + list(getattr(self, "extra_rec_args", None) or []) + self.recorder_args
 
     def test_args(self):
         if not self.is_test():
@@ -2504,7 +2574,16 @@ class App:
                 self.settings.set("rooms", [name] + [r for r in self.rooms() if room_slug(r) != room_slug(name)])
             self.panel.send("hide-dashboard")      # the card floats free (Trolli: the Steam menu stayed open on top)
             self.pre_listen()                       # "stop" counts from now on, also before the recorder runs
-            for line in (texts.FIRST_START_LINES if self.first_timer() else (texts.START,)):
+            practice = self.practicing
+            if practice:
+                pg, pids = self.practice_takes(groups)
+                groups = [pg] if pg else []
+                results_before = dict(self.results)
+            if self.practiced:          # the welcome was in the practice: now just start
+                lines = (texts.START_SIMPLE,) if self.first_timer() else (texts.START,)
+            else:
+                lines = texts.FIRST_START_LINES if self.first_timer() else (texts.START,)
+            for line in lines + ((texts.PRACTICE_START,) if practice else ()):
                 self.say(line)              # one short line at a time (say() replaces what is still queued)
                 self.voice_wait()
             self.game_intro()
@@ -2546,8 +2625,20 @@ class App:
                                  self.session_place(), f"g{g}") + (("sweep",) if sweep else ()) +
                                 (("turned",) if self.turned else ()) + ((rs.BENCH_TAG,) if self.is_test() else ()))
                 out = os.path.join(self.root, name)
-                outcome = self.run_one(g, out, consent_file, (k + 1, len(groups)))
+                if practice:                                    # nothing is saved: a scratch folder, removed after
+                    out = os.path.join(self.rt, "practice-" + name)
+                    self.extra_rec_args = ["--practice", "--only", ",".join(pids)]
+                try:
+                    outcome = self.run_one(g, out, consent_file, (k + 1, len(groups)))
+                finally:
+                    self.extra_rec_args = []
                 self.pre_listen()
+                if practice:
+                    shutil.rmtree(out, ignore_errors=True)
+                    self.results = results_before
+                    self.last_outcome = outcome
+                    log(f"practice run: {outcome} (group {g}, {len(pids) - 1} pieces, nothing kept)")
+                    break
                 if os.path.isdir(out) and outcome == "stopped" and not has_frames(out):
                     shutil.rmtree(out, ignore_errors=True)  # stopped before any recording: no empty folder (C8)
                     log(f"stopped before recording: removed empty session {os.path.basename(out)}")
@@ -2580,15 +2671,22 @@ class App:
                 self.tracker("start")           # the recorder normally did this already
             self.tracker_on = was_on or self.tracker_on
             self.panel.send("card-hide")
-            self.screen = "done"
-            self.show()
-            self.panel.send("open")
-            nothing = not sum(r[0] for r in self.results.values())
-            self.say(texts.HEAD_RESTART if self.last_outcome == "head tracking" else
-                     texts.STOPPED_EARLY if nothing and self.last_outcome == "stopped" else
-                     texts.NOTHING if nothing and self.last_outcome != "finished" else
-                     {"finished": texts.ALL_DONE, "no hands": texts.PAUSED,
-                      "stopped": texts.STOPPED_DONE}.get(self.last_outcome, texts.BREAK))
+            if getattr(self, "practicing", False):             # back to the choice: real recording or once more
+                self.practicing, self.practiced = False, True
+                self.screen = "practice"
+                self.show()
+                self.panel.send("open")
+                self.say(texts.HEAD_RESTART if self.last_outcome == "head tracking" else texts.PRACTICE_DONE)
+            else:
+                self.screen = "done"
+                self.show()
+                self.panel.send("open")
+                nothing = not sum(r[0] for r in self.results.values())
+                self.say(texts.HEAD_RESTART if self.last_outcome == "head tracking" else
+                         texts.STOPPED_EARLY if nothing and self.last_outcome == "stopped" else
+                         texts.NOTHING if nothing and self.last_outcome != "finished" else
+                         {"finished": texts.ALL_DONE, "no hands": texts.PAUSED,
+                          "stopped": texts.STOPPED_DONE}.get(self.last_outcome, texts.BREAK))
 
     def end_recorder(self):
         """A recorder child still running here was orphaned by an error: ask it to quit, then kill it, so it lets
@@ -2968,7 +3066,7 @@ def self_test(app, dwell=0.0, say=print):
     checks: the click lands on that control, the app reacts, and the dashboard gets a NEW picture file each time.
     Controls that stop the tracker, record, delete or move data are only hit-checked. Returns the failures."""
     fails = []
-    screens = ["home", "tracker_off", "settings", "help", "help+on", "options", "person", "height", "place", "about", "consent", "groups",
+    screens = ["home", "tracker_off", "settings", "help", "help+on", "more", "options", "person", "height", "place", "about", "consent", "groups",
                *(f"groups:{f}" for f, _ in rs.FAMILIES), "done", "confirm_delete", "storage", "games", "rate", "done:game"]
 
     def setup(screen):

@@ -1354,7 +1354,7 @@ class Session:
                   part=s and s.get("extra", {}).get("part"), parts=s and s.get("extra", {}).get("parts"),
                   piece=bool(s and continues(s)), says=len(script_texts(s.get("script") or [])) if s else 0,
                   more=bool(s and more_follow(s)), targets=self.targets_now(s), rest=getattr(self, "resting", False),
-                  **self.move_now(s))
+                  practice=bool(getattr(self, "practice_run", False)), **self.move_now(s))
         if self.phase == "practice":    # the card draws the practice's dots; both hands named, so a missing one is
             st.update(shot="practice", title="Practice", instruction=text,      # "behind your back"
                       hands={"left": "practice", "right": "practice"}, targets=getattr(self, "practice_targets", None),
@@ -1651,7 +1651,8 @@ class Session:
         if self.cutting():      # "stop"/"pause": the clip as it is, no checks or previews (B5: stop took 25 s)
             self.last = dict(res=res, grids={}, checks=[], ok=None)
             return f"Shot {s['id']}: stopped"
-        frames = clip_frames(pdir, pairs=12 if is_sweep(s) else 4) if sum(res["counts"].values()) else {}
+        frames = {} if getattr(self, "practice_run", False) else \
+            clip_frames(pdir, pairs=12 if is_sweep(s) else 4) if sum(res["counts"].values()) else {}   # practice: nothing saved
         grids = clip_grids(frames)
         checks = check_shot(s, res["counts"], grids, self.ref, self.templates, read_ir(), self.light,
                             expect_cameras=(len(self.take_cams) if getattr(self, "take_cams", None)
@@ -1660,6 +1661,8 @@ class Session:
                             min_fps=getattr(self, "min_fps", 20))
         write_preview(os.path.join(self.sdir, "preview", s["id"] + ".png"), frames)
         write_zoom(os.path.join(self.sdir, "preview", s["id"] + "_zoom.png"), frames, grids, self.ref)
+        if getattr(self, "practice_run", False):
+            checks = []     # practice: never "once more" for a missing picture
         ok = all(c[1] is not False for c in checks)
         self.last = dict(res=res, grids=grids, checks=checks, ok=ok)
         self.phase = "recorded"
@@ -2403,6 +2406,7 @@ def run(args):
             rp.systemctl("stop")
             stopped = True
         recv = rp.Receiver(sock_path)
+        recv.discard = bool(getattr(args, "practice", False))     # practice run: no frames are saved
         recv.set_filter(nodes=[int(n) for n in nodes] if nodes else None,
                         lit_every_ns={"all": 0, "lit": 1, "lit30": int(0.85e9 / GUEST_FPS),
                                       "lit15": int(0.85e9 / 15)}[frames])
@@ -2433,6 +2437,9 @@ def run(args):
             else:
                 wire_voice(sess, lis, q)
         sess.keep_all = args.keep_all
+        sess.practice_run = bool(getattr(args, "practice", False))
+        if sess.practice_run:
+            sess.manifest["practice"] = True
         threading.Thread(target=fifo_reader, args=(q, ctl, stop), daemon=True).start()
         if not args.no_stdin:
             threading.Thread(target=reader, args=(q, sys.stdin), daemon=True).start()
@@ -2596,6 +2603,9 @@ def main(argv=None):
     r.add_argument("--group", choices=[g[0] for g in GROUPS + LEGACY_GROUPS],
                    help="one shot group (the app's groups 1-6, or the old hold groups h1-h8), ref first")
     r.add_argument("--brief", action="store_true", help="say the rules for every take once, before the first take")
+    r.add_argument("--practice", action="store_true",
+                   help="practice run for a first-timer (Trolli, Dec 20): takes run as usual (voice, ghost, camera "
+                        "window) but no frames are saved, nothing is checked and nothing is retaken")
     r.add_argument("--keep-all", action="store_true", help="dry run with nobody in the headset: keep every take, no "
                    "retakes, no stop when no hand is seen")
     r.add_argument("--auto", action="store_true", help="hands-free: instruction, pause, 3-2-1, clip, check, next")

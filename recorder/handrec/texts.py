@@ -81,7 +81,13 @@ TAKEN_OFF = "The headset was taken off, so the recording stops here. What was re
 HEAD_RESTART = "Head tracking is not working right now. Please restart SteamVR before you record again."
 NEEDS_SIT = "This group needs you to sit down."
 NEEDS_STAND = "This group needs you to stand up."
-ALL = (HEIGHT_ASK, NEEDS_SIT, NEEDS_STAND, STOPPED_EARLY, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, GROUPS_ASK_MISSING, GROUPS_ASK_TEST, *FIRST_START_LINES, START, FIRST_REF, BREAK, STOPPED_DONE, PAUSED, ALL_DONE, DELETED, NOTHING,
+# Dec 20 (Trolli): his stepdad had no "first time? try it once without recording". Offered before the first
+# real take of a person who has never recorded (or is new to VR in the test set); the takes run exactly as for
+# real, nothing is saved.
+PRACTICE_ASK = "First time? Try a short practice run first. Nothing is recorded."
+PRACTICE_START = "This is a practice run. Nothing is recorded. Just do what the voice says."
+PRACTICE_DONE = "Practice done. Tap Start recording when you are ready, or practice once more."
+ALL = (PRACTICE_ASK, PRACTICE_START, PRACTICE_DONE, HEIGHT_ASK, NEEDS_SIT, NEEDS_STAND, STOPPED_EARLY, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, GROUPS_ASK_MISSING, GROUPS_ASK_TEST, *FIRST_START_LINES, START, FIRST_REF, BREAK, STOPPED_DONE, PAUSED, ALL_DONE, DELETED, NOTHING,
        STILL_THERE, TAKEN_OFF, HEAD_RESTART)
 
 

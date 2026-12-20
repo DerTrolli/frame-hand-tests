@@ -172,6 +172,7 @@ class Flow(unittest.TestCase):
         self.settings = handrec.Settings(os.path.join(self.td, "settings.json"))
         self.settings.set("heights", {p: 1.7 for p in handrec.PERSONS})    # the height screen: test_workflow.py
         self.settings.set("help", True)         # the Help area is on, as on a headset that already records (Dec 20)
+        self.settings.set("practice", False)    # the first-timer practice run: test_workflow.py PracticeRun
         self.app = handrec.App(handrec.Assets(ASSETS), self.panel, self.root,
                                recorder_args=["--quiet", "--pause", "0", "--ready-timeout", "0.3"],
                                tracker=self.tracker.append, voice=False, settings=self.settings, mode=self.mode,
@@ -241,25 +242,47 @@ class Flow(unittest.TestCase):
         self.assertEqual(a.screen, "help")
         a.draw_screen()
         ids = [b.id for b in a.buttons]
-        for want in ("start", "storage", "games", "options", "help_off", "home_short"):
+        for want in ("start", "games", "more"):
             self.assertIn(want, ids)
+        for gone in ("storage", "options", "help_off", "home_short"):
+            self.assertNotIn(gone, ids)                       # tucked into More options
         click_id(a, "games")
         click_id(a, "back")
-        self.assertEqual(a.screen, "help")                    # Game mode and Storage go back to Help, not Home
+        self.assertEqual(a.screen, "help")                    # Game mode goes back to Help, not Home
+        click_id(a, "more")
+        a.draw_screen()
+        ids = [b.id for b in a.buttons]
+        for want in ("storage", "options", "help_off", "home_short", "test_option"):
+            self.assertIn(want, ids)
+        click_id(a, "storage")
+        click_id(a, "back")
+        self.assertEqual(a.screen, "more")
         click_id(a, "options")
         click_id(a, "back")
-        self.assertEqual(a.screen, "help")
+        self.assertEqual(a.screen, "more")
         a.go("home")
         a.draw_screen()
         self.assertIn("start", [b.id for b in a.buttons])      # the small Record shortcut
-        a.go("help")
+        a.go("more")
         click_id(a, "home_short")
         a.go("home")
         a.draw_screen()
         self.assertNotIn("start", [b.id for b in a.buttons])
-        a.go("help")
+        a.go("more")
         click_id(a, "help_off")
         self.assertEqual((a.screen, a.settings["help"]), ("settings", False))
+
+    def test_test_set_choice_hidden_from_helpers(self):
+        """First-time-user review, Dec 20: "Training / Test set only" confused helpers. Hidden unless the owner turns
+        Test-set rooms on (More options) or a room is already a test room."""
+        a = self.app
+        a.settings.set("test_rooms", [])
+        a.place, a.screen = "livingroom", "place"
+        a.draw_screen()
+        self.assertNotIn("use:test", [b.id for b in a.buttons])
+        a.settings.set("test_option", True)
+        a.draw_screen()
+        self.assertIn("use:test", [b.id for b in a.buttons])
 
     def test_help_default_follows_earlier_use(self):
         """A headset that already has consents keeps its recording flow (Trolli, Dec 20); a fresh one starts off."""
@@ -453,6 +476,7 @@ class Flow(unittest.TestCase):
         click_id(a, "sun:no")
         click_id(a, "lamps:yes")
         self.assertNotIn("16", {g for g, _, _ in handrec.rs.GROUPS if a.avail(g)})    # not in a training room
+        a.settings.set("test_option", True)
         click_id(a, "use:test")
         self.assertTrue(a.is_test())
         click_id(a, "consent")
@@ -490,6 +514,7 @@ class Flow(unittest.TestCase):
         click_id(a, "person:p4")
         click_id(a, "sun:no")
         click_id(a, "lamps:yes")
+        a.settings.set("test_option", True)
         click_id(a, "use:train")
         self.assertFalse(a.is_test())
         a.go("groups")

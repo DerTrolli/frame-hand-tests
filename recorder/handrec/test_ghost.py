@@ -864,6 +864,7 @@ class FakeRun(unittest.TestCase):
         self.tracker, self.panel = [], handrec.FakePanel()
         self.settings = handrec.Settings(os.path.join(self.td, "settings.json"))
         self.settings.set("ghost", True)        # off by default until the first headset check (app thread, Dec 17)
+        self.settings.set("practice", False)    # the first-timer practice run: test_workflow.py PracticeRun
         self.app = handrec.App(handrec.Assets(th.ASSETS), self.panel, self.root,
                                recorder_args=["--quiet", "--pause", "0", "--ready-timeout", "0.3"],
                                tracker=self.tracker.append, voice=False, settings=self.settings, mode=handrec.FakeMode(),

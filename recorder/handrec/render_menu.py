@@ -112,7 +112,7 @@ def every_screen(app, out, save=True):
                *(f"groups:{f}" for f, _ in H.rs.FAMILIES), "groups/standing", "groups:general/standing",
                "groups:focus/standing", "running", "done", "confirm_delete", "storage",
                "place+test", "about+test", "groups+test", "groups:general+test",
-               *(f"games/{c}" for c in H.gamemodes.CHOICES), "rate", "done:game")
+               *(f"games/{c}" for c in H.gamemodes.CHOICES), "rate", "done:game", "practice", "practice:done")
 
     def open_screen(s):     # "groups:focus/standing" = the Focus tick list, standing; "games/beat" = Beat chosen;
         s, test = s.replace("+test", ""), "+test" in s      # "+test" = a test-set room
@@ -132,6 +132,9 @@ def every_screen(app, out, save=True):
         app.results = {"1": (3, 3, "finished")} if with_game else {}
         if with_game:
             name = name.partition(":")[0]
+        app.practiced = name == "practice:done"        # the practice choice, before and after a practice run
+        if name.startswith("practice"):
+            name = "practice"
         app.screen, _, fam = name.partition(":")
         app.family, app.position = fam or None, pos or "sitting"
         app.selected = {g for g in H.rs.SHORT_SET if H.rs.group_available(g, app.position)}
