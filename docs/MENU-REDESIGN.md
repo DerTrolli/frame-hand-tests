@@ -17,3 +17,10 @@ menu-redesign/walk1). Fixed in the menu: jargon on Home ("help" -> "help us impr
 camera/room facts on the intro page, a hub with one primary action, test-set jargon hidden. Left for the recorder and
 voice (listed to the app thread): long consent, the 38 s rules speech, "hands behind your back, now we record", how to
 stop with tracking off, progress, the end line, jargon in group names.
+
+## Rule: no switches for old versions (Trolli, Dec 20)
+Only better versions ship. An older tracker, finder or 3D-hands build is removed when its replacement wins, not kept behind
+a toggle, so the menu never offers "use the old one" and the installer carries no old payloads. Settings therefore stays
+small on purpose: language and the Help area. New switches appear only for choices between things that are both
+current (for example pointing modes), never for "better or old". (The earlier mockup's "Hands" band with 3D hands and
+improved-finder switches is dropped.)

@@ -255,6 +255,8 @@ The tab is 1280 x 800 (640 px per metre). It follows the same tokens and type sc
 - **Words.** "Help improve hand tracking" and "Record my hands" on tab screens. "Training data" stays in docs and code.
   Say what a thing is for in the small line ("help us improve", not "help"). Helpers never see test-set choices unless
   the owner turns "Test-set rooms" on.
+- **No switch for an older version.** Only the better version ships and the old one is removed (Trolli, Dec 20), so a
+  setting never reads "use the old one". Switches are for choices between current things.
 - **Check before delivery.** `render_menu.py OUT` (every screen and click, overlaps, cut labels, German) and a
   first-time-user read-through: a reader with no context goes through the pictures and the spoken script and reports
   what they understand and where they stall (Dec 20 report: docs/MENU-REDESIGN.md).
