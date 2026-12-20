@@ -326,7 +326,7 @@ FREE_SCRIPT = 2      # free play prompt list (manifest poses[].free_script; sess
 # Dec 20 (Trolli, first test-set run): one hint every 15 s left him not knowing what to do. Now a short, concrete
 # prompt about every 7 s (still no ghost hands, no dots: the hands move their own way), and "faster" now and then.
 FREE_PLAY_CUES = ((5.0, "Wave to someone in front of you."),
-                  (12.0, "Keep waving, and turn slowly to one side, then back."),
+                  (12.0, "Keep waving, and turn your upper body to one side, then back."),
                   (20.0, "Both hands above your head. Wave."),
                   (27.0, "Hands in front of your hips. Tap your fingers, like typing."),
                   (34.0, "Now faster."),

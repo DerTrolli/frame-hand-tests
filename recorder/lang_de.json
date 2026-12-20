@@ -193,8 +193,8 @@
  "Combo x#.": "Bonus x#.",
  "Copy the picture": "Bild kopieren",
  "Cross again.": "Nochmal kreuzen.",
- "Cross again. Backs facing you. Right hand higher.": "Kreuz sie nochmal, Handrücken zu dir, diesmal die rechte Hand höher.",
- "Cross again. Palms facing you. Left hand higher.": "Kreuz sie nochmal, Handflächen zu dir, diesmal die linke Hand höher.",
+ "Cross again. Backs facing you. Right hand higher.": "Kreuz sie wieder, Handrücken zu dir, diesmal die rechte Hand höher.",
+ "Cross again. Palms facing you. Left hand higher.": "Kreuz sie wieder, Handflächen zu dir, diesmal die linke Hand höher.",
  "Cross and uncross": "Kreuzen und lösen",
  "Cross your hands.": "Kreuze die Hände.",
  "Cross your hands. Backs facing you. Left hand higher.": "Kreuze die Hände, Handrücken zu dir, die linke Hand höher.",
@@ -1230,7 +1230,6 @@
  "test set only": "nur Testsatz",
  "Room  ·  tap the room you are in": "Raum  ·  tipp auf den Raum, in dem du bist",
  "Wave to someone in front of you.": "Wink jemandem vor dir zu.",
- "Keep waving, and turn slowly to one side, then back.": "Wink dabei und dreh dich langsam zur Seite, dann zurück.",
  "Both hands above your head. Wave.": "Beide Hände über den Kopf und winken.",
  "Hands in front of your hips. Tap your fingers, like typing.": "Hände vor die Hüften. Tipp mit den Fingern, wie beim Schreiben.",
  "Now faster.": "Jetzt schneller.",
@@ -1244,9 +1243,10 @@
  "Keep moving. Wave, point, or count.": "Bleib in Bewegung. Winken, zeigen oder zählen.",
  "Keep going. Hands in front of you.": "Bleib dran. Hände vor dir.",
  "Turn your hands over and back.": "Dreh die Hände um und wieder zurück.",
- "Free play. For one minute, I'll suggest what to do. Move your hands your own way. Leave the room light as it is. I'll ask when to switch it.": "Frei bewegen. Eine Minute lang sage ich dir, was du machen kannst. Beweg die Hände so, wie du magst. Lass das Licht im Raum, wie es ist. Ich sage dir, wann du es schalten sollst.",
+ "Free play. For one minute, I'll suggest what to do. Move your hands your own way. Leave the room light as it is. I'll ask when to switch it.": "Frei bewegen. Eine Minute lang sage ich dir, was du machen kannst. Beweg die Hände so, wie du magst. Lass das Licht im Raum, wie es ist. Fass den Lichtschalter erst an, wenn ich es sage.",
  "Faster moves. Follow my suggestions, only as fast as feels comfortable.": "Schnellere Bewegungen. Mach mit, was ich sage, nur so schnell, wie es angenehm ist.",
  "Now a test with the room light. I'll say when to switch it off, and later on again. A helper switches it. If you are alone, switch it yourself. It can get dark for a moment.": "Jetzt ein Test mit dem Licht im Raum. Ich sage, wann es aus und später wieder an soll. Eine helfende Person schaltet es. Wenn du allein bist, schalte es selbst. Es kann kurz dunkel werden.",
  "Now please switch the light off.": "Jetzt bitte das Licht ausschalten.",
- "Now please switch the light on again.": "Jetzt bitte das Licht wieder einschalten."
+ "Now please switch the light on again.": "Jetzt bitte das Licht wieder einschalten.",
+ "Keep waving, and turn your upper body to one side, then back.": "Wink dabei und dreh den Oberkörper langsam zur Seite, dann zurück."
 }

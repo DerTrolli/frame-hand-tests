@@ -467,7 +467,7 @@ class FirstTimerGerman(unittest.TestCase):
                 for sh in shots_of(take):
                     lines += [sh["text"]] + [c["text"] for c in sh.get("cues") or []]
         for line in lines:
-            self.assertNotRegex(self.de(line).lower(), r"\bweiter\b", line)
+            self.assertNotRegex(self.de(line).lower(), r"\b(weiter|nochmal)\b", line)   # Dec 20 review: nochmal too
 
 class BusyWarning(unittest.TestCase):
     """Dec 20: a YouTube tab (Firefox 43 %, its web content 56 % of one core) set off the spoken warning on every
