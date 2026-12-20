@@ -170,6 +170,7 @@ class Flow(unittest.TestCase):
         self.panel = handrec.FakePanel()
         self.mode = handrec.FakeMode()
         self.settings = handrec.Settings(os.path.join(self.td, "settings.json"))
+        self.settings.set("heights", {p: 1.7 for p in handrec.PERSONS})    # the height screen: test_workflow.py
         self.app = handrec.App(handrec.Assets(ASSETS), self.panel, self.root,
                                recorder_args=["--quiet", "--pause", "0", "--ready-timeout", "0.3"],
                                tracker=self.tracker.append, voice=False, settings=self.settings, mode=self.mode,
@@ -990,6 +991,8 @@ class Names(unittest.TestCase):
             a.handle(["name", "p1", "Trolli"])
             self.assertEqual(handrec.Settings(os.path.join(td, "s.json"))["names"], {"p1": "Trolli"})
             a.act("person:p1")
+            self.assertEqual((a.person, a.screen), ("p1", "height"))     # asked once per person (Dec 20)
+            a.act("height:170")
             self.assertEqual((a.person, a.screen), ("p1", "place"))
             self.assertTrue(a.who().startswith("Trolli"))
             a.place = "room1"

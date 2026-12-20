@@ -751,8 +751,8 @@ def move_script(steps):
 
 MOVE_TAKES = [  # (id, title, hands, said before the clip, steps); the moves are the ghost thread's (moves.py)
     ("fast_waves_up", "Waves up high", {"left": "away", "right": "away"}, "Fast moves. Follow the ghost hands.",
-     [("Right hand up above your head. Wave, follow the ghost.", "wave_up_right"),
-      ("Left hand up above your head. Wave.", "wave_up_left"),
+     [("Right hand up, top of your view. Wave with the ghost.", "wave_up_right"),
+      ("Left hand up, top of your view. Wave.", "wave_up_left"),
       ("Both hands up. Wave.", "wave_up_both")]),
     ("fast_waves_low", "Waves lower", {"left": "away", "right": "away"}, "More fast moves. Follow the ghost hands.",
      [("Both hands at chest height. Wave.", "wave_chest_both"),

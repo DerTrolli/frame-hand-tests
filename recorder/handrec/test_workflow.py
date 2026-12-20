@@ -83,6 +83,8 @@ class MenuWalk(unittest.TestCase):
         a.go("home")
         click_id(a, "start")
         click_id(a, "person:p1")
+        if a.screen == "height":
+            click_id(a, "height:170")
         click_id(a, "sun:no")
         click_id(a, "lamps:no")
         click_id(a, f"pos:{posture}")
@@ -129,6 +131,34 @@ class MenuWalk(unittest.TestCase):
         click_id(a, "group:17")
         click_id(a, "go")
         self.assertEqual(self.ran, [["18"]])
+
+    def test_height_is_asked_once_and_sets_the_ghost_arm(self):
+        """Ghost thread, Dec 20: the generic arm is a median woman's; Trolli's stretched crossing went past it."""
+        a = handrec.App(handrec.Assets(test_handrec.ASSETS), handrec.FakePanel(), os.path.join(self.td, "shots"),
+                        voice=False, settings=handrec.Settings(os.path.join(self.td, "h.json")),
+                        mode=handrec.FakeMode(), tracker_on=True)
+        try:
+            a.go("home")
+            click_id(a, "start")
+            click_id(a, "person:p2")
+            self.assertEqual(a.screen, "height")
+            click_id(a, "height:190")
+            self.assertEqual(a.screen, "place")
+            self.assertAlmostEqual(gh.arm_scale, gh.arm_scale_for_height(1.90))
+            click_id(a, "back")
+            click_id(a, "person:p2")                        # asked once: straight on to the room
+            self.assertEqual(a.screen, "place")
+            click_id(a, "back")
+            click_id(a, "height_person")                    # changing it later
+            click_id(a, "person:p2")
+            self.assertEqual(a.screen, "height")
+            click_id(a, "height:0")                         # "Don't know": the generic arm, not asked again
+            self.assertEqual((a.screen, gh.arm_scale), ("place", 1.0))
+            click_id(a, "back")
+            click_id(a, "person:p2")
+            self.assertEqual(a.screen, "place")
+        finally:
+            gh.set_arm_scale(1.0)
 
     def test_untouched_quick_session_still_runs_as_shown(self):
         a = self.app_at_groups("sitting")
@@ -259,19 +289,38 @@ class CameraWindowWalk(unittest.TestCase):
                 counts["sides"] += bool(v and v["where"] == "sides")
         self.assertGreater(counts["steps"], 300, counts)
         self.assertGreater(counts["windows"], 20, counts)
-        self.assertGreater(counts["moves_out"], 0, counts)      # moves out of the view (low waves) open the window
+        self.assertGreater(counts["moves_out"], 1, counts)      # low waves standing: cameras below, with the loop
 
-    def test_fast_waves_up_stay_in_the_view(self):
-        """Dec 20: the "up" waves moved from over the head to the top of the view (Trolli had to tilt his head up to
-        see them), so they need no camera window."""
-        hc = hck.HandCheck(self.td, calib=self.calib)
+    def test_high_waves_stay_in_view(self):
+        """Dec 20: Trolli had to tilt his head up to find the waving ghost. The high waves now play at the top of
+        the view (ghost thread PR 44), so no window and no looking up; the words say so."""
         sh = next(x for x in rs.SHOTS if x["id"] == "fast_waves_up")
-        got = []
-        for k, st in step_states(sh):
-            if st.get("move"):
-                v = hc.views(handrec.App.window_state(st), handrec.App.said(st))
-                got.append(v and v["where"])
-        self.assertTrue(got and not any(got), got)
+        self.assertFalse(any("above your head" in c["text"] for c in sh["cues"]))
+        for posture in POSTURES:
+            hc = hck.HandCheck(self.td, calib=self.calib)
+            hc.posture = posture
+            for k, st in step_states(sh):
+                if st.get("move"):
+                    eff = handrec.App.window_state(st)
+                    for side in eff["targets"]:
+                        el = hc.goal_angles(side, eff, handrec.App.said(st))[1]
+                        self.assertLess(el, hck.OUT_DEG[1], (posture, st["move"], side, el))
+
+    def test_a_move_out_of_view_shows_its_loop(self):
+        """The window draws the move's whole loop (the ghost's own goals), not one spot that lags a fast hand."""
+        hc = hck.HandCheck(self.td, calib=self.calib)
+        hc.posture = "standing"
+        st = dict(shot="fast_waves_low", phase="recording", hands={"left": "away", "right": "away"},
+                  instruction="", cues=["Lower. Keep waving."], cue=0, targets={}, since=0.0,
+                  move="wave_low_both", move_tempo=1.0)
+        v = hc.views(handrec.App.window_state(st), handrec.App.said(st))
+        self.assertIsNotNone(v)
+        for t in v["tiles"]:
+            self.assertEqual(set(t["tracks"]), set(t["dots"]))
+            for pts in t["tracks"].values():
+                self.assertGreaterEqual(len(pts), 2)
+                xs = [p[0] for p in pts]
+                self.assertGreater(max(xs) - min(xs), 1.0)          # it swings: the ends are apart
 
     def test_recorder_keeps_camera_pictures_fresh_during_moves(self):
         """The window needs the recorder's small pictures: on during a move step even with no dots to check."""
