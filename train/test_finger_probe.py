@@ -29,3 +29,11 @@ def test_crop_edges():
     img = np.full((100, 120), 200, np.uint8)
     c, (x0, y0, s) = fp.square_crop(img, (0, 0, 40, 30))
     assert c.shape == (fp.CROP, fp.CROP) and s > 40 and x0 < 0 and c.max() == 200 and c[0, 0] == 0
+
+
+def test_all_takes_skips_rejected(tmp_path):
+    d = tmp_path / "S"
+    d.mkdir()
+    for n in ("both_palms.jsonl", "rejected_l_palm_take1.jsonl", "r_back.jsonl", "notes.txt"):
+        (d / n).write_text("")
+    assert fp.all_takes(str(tmp_path), "S") == ["both_palms", "r_back"]

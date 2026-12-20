@@ -104,3 +104,13 @@ tangled web, WiLoR stays a sane hand shape on the same spot. So WiLoR is the mor
 (per crop > 5% of the crop) is a usable flag for "do not trust". Caveats: WiLoR's mesh prior always draws a plausible hand, even
 where fingers are not visible at the fisheye rim, so agreement alone does not prove correctness there; tuning variants differ by
 less than the noise (no reason to leave the defaults; rescale 1.5 and CLAHE marginally better). Ground truth (click set) still decides.
+
+## Stage C: all takes of three sessions (Dec 20, 40 frames per take, ~40-50 s per session, GPU peak 5.5 GB)
+| session (condition) | WiLoR jitter / bone | RTMPose jitter / bone | agree mean (p50 / p90 / p99) | share > 5% apart |
+|---|---|---|---|---|
+| g5 turned, bedroom, lap | 0.034 / 0.145 | 0.039 / 0.225 | 0.026 (0.018 / 0.037 / 0.188) | 6.6% |
+| g3 crossed hands | 0.020 / 0.059 | 0.023 / 0.136 | 0.022 (0.014 / 0.037 / 0.164) | 8.1% |
+| g17 fast waves (Dec 20) | 0.024 / 0.102 | 0.025 / 0.136 | 0.033 (0.015 / 0.124 / 0.172) | 13.1% |
+WiLoR is steadier than RTMPose in all three (bone spread 35-60% lower, jitter a bit lower). Models agree within ~1.5% of the crop for
+half of all crops; 7-13% of crops disagree by more than 5% (most in fast moves, where motion blur is highest): those are the
+frames the filter would drop or send to the check set. Note: `all_takes` had a bug (rejected takes; fixed, test added).

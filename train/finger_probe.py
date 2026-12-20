@@ -153,7 +153,7 @@ def run(estimators, items, out=None):
 def all_takes(boxes, session):
     """Take names that have a box file for the session (name = file name without .jsonl)."""
     d = os.path.join(boxes, session)
-    return sorted(n[:-6] for n in os.listdir(d) if n.endswith(".jsonl"))
+    return sorted(n[:-6] for n in os.listdir(d) if n.endswith(".jsonl") and not n.startswith("rejected_"))  # rejected takes live in <S>/rejected/
 
 
 def collect(root, boxes, session, takes, frames, cam="slam", geom=False):
