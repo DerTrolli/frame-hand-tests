@@ -621,5 +621,49 @@ class FreePlayScript(unittest.TestCase):
                 self.assertNotEqual(de, line, line)
                 self.assertNotRegex(de.lower(), r"\b(weiter|stopp|stop|pause|nochmal|ja)\b", line)
 
+
+class GhostPairWalk(unittest.TestCase):
+    """Dec 20 (Trolli, test room): crossed stretched arms showed the higher hand behind, thumbs clipped with the backs
+    facing, hands lay on each other at the hips, and group 14's pinch had no ghost. Every step of every group, both
+    postures: two ghost hands never come closer than HAND_CLEAR_M, and every "Pinch" step shows a pinch."""
+
+    def test_no_two_ghost_hands_touch_in_any_step(self):
+        n = 0
+        for posture in POSTURES:
+            seen = set()
+            for g in group_keys():
+                if not rs.group_available(g, posture):
+                    continue
+                for person in PEOPLE:
+                    for take in rs.group_takes(g, posture, person):
+                        for sh in shots_of(take):
+                            if sh["id"] in seen:
+                                continue
+                            seen.add(sh["id"])
+                            for k, st in step_states(sh):
+                                st = handrec.App.window_state(st) or st
+                                goals = gh.goal_pair(st, posture, handrec.App.said(st))
+                                if len(goals) == 2 and goals["left"].frame == goals["right"].frame:
+                                    self.assertGreaterEqual(gh.hands_gap(goals), gh.HAND_CLEAR_M - 1e-6,
+                                                            (g, sh["id"], k, posture))
+                                    n += 1
+        self.assertGreater(n, 100)
+
+    def test_pinch_steps_show_a_pinch(self):
+        found = 0
+        for posture in POSTURES:
+            if not rs.group_available("14", posture):
+                continue
+            for take in rs.group_takes("14", posture, "p1"):
+                for sh in shots_of(take):
+                    for k, st in step_states(sh):
+                        if not st["cues"] or "Pinch" not in st["cues"][k]:
+                            continue
+                        for side in (st.get("targets") or {}):
+                            goal = gh.goal_for(st, side, posture)
+                            self.assertEqual(goal.shape if goal else None, "pinch", (sh["id"], k, st["cues"][k]))
+                            found += 1
+        self.assertGreater(found, 0)
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,7 @@ It walks every group, sitting and standing, start to finish, the way a person go
 | The recorder keeps the camera pictures fresh during move steps | same |
 | High waves stay inside the view and the words don't say "above your head"; a move out of the view shows its whole loop in the window | Dec 20: had to tilt the head up to find the ghost; the window's dot lagged a 0.8 s wave |
 | A person's height is asked once and sets the ghost's arm; "Change height" and "Don't know" work | Dec 20: stretched crossing went past the generic arm |
+| Ghost pairs: in every step of every group, both postures, the two ghost hands stay at least `HAND_CLEAR_M` (3.5 cm) apart; every "Pinch" step shows a pinch | Dec 20 test room: thumbs clipped with backs facing, hands lay on each other at the hips, group 14 pinch had no ghost |
 | Free play: a short, concrete prompt at least every 8 s that fits before the next one, no ghost or dots, the light announced in the first take, the light take says who switches and cues exactly at `light_switch`, every line German without command words, takes carry `free_script` | Dec 20: one hint per 15 s, Trolli didn't know what to do and switched the light himself |
 | Rooms: no new room may show the same name as another (German "Schlafzimmer" = Bedroom); Rename moves a room's id only while it has no recordings, otherwise it sets a shown name (`room_labels`, used as typed in every language); a test room's tile says "test set only" | Dec 20: two rooms both shown "Schlafzimmer", Bedroom set to test only by mistake |
 
