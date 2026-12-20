@@ -388,6 +388,43 @@ class FirstTimerGerman(unittest.TestCase):
         rs.run_brief(Sess())                      # training rooms: the skip offer stays (Trolli, Dec 17)
         self.assertEqual(said[0], rs.SKIP_HINT)
 
+    def test_german_listener_takes_her_four_words(self):
+        """Dec 20 review (MUST): "ja", "stopp", "Pause", "weiter" work in a German run, also right after the app's own
+        voice (the own-voice guard holds stop/pause only while a line plays plus a short tail)."""
+        import io
+        import lang
+        import time
+        import voicecmd
+        old = lang.current()
+        lang.set_current("de")
+        try:
+            for word, want in (("ja", "yes"), ("stopp", "stop"), ("pause", "pause"), ("weiter", "next"),
+                               ("Ja", "yes"), ("Stopp", "stop")):
+                self.assertEqual(voicecmd.pick(word), want, word)
+            hits = []
+            lis = voicecmd.Listener(recognizer=lambda d: None, audio=io.BytesIO(b""))
+            lis.on_stop = lambda: hits.append("stop")
+            lis.on_pause = lambda: hits.append("pause")
+            lis.on_next = lambda: hits.append("next")
+            lis.ask()
+            lis.inject("ja")
+            self.assertEqual(lis.wait(0.5), "yes")
+            for w in ("stopp", "pause", "weiter"):
+                lis.inject(w)
+            self.assertEqual(hits, ["stop", "pause", "next"])
+            # after a line of our own: the guard ends with its tail, then her "stopp" counts again
+            got = []
+            lis2 = voicecmd.Listener(recognizer=lambda d: ("stopp", ""), audio=io.BytesIO(b"x" * 4000))
+            lis2.on_stop = lambda: got.append(1)
+            lis2.speaking(True, guard=["stop", "pause"])
+            lis2.speaking(False, guard=["stop", "pause"])
+            self.assertLess(lis2.guard_until - time.monotonic(), 3.0)      # a short tail, not the rest of the run
+            lis2.guard_until = time.monotonic() - 0.01                     # the tail is over
+            lis2._run()
+            self.assertEqual(got, [1])
+        finally:
+            lang.set_current(old)
+
     def test_light_cues_name_the_helper(self):
         for cue in (rs.LIGHTS_OFF_CUE, rs.LIGHTS_ON_CUE):
             self.assertTrue(self.de(cue).startswith("An die Person am Lichtschalter"), self.de(cue))

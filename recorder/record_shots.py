@@ -207,8 +207,8 @@ STOP_ASK = "I stopped this take. Your finished takes are kept. Say stop again to
 # Dots at y 0.72 = chest height (Trolli, Dec 18: "chest height" showed at eye height with y 0.5).
 PRACTICE = (("Let's practise once. Nothing is recorded.", {}),
             # palm, fingers, height and distance named (fresh-reader check, Dec 17: practice gave none of them)
-            ("Right hand in, at chest height. Palm facing you, fingers up. Elbow bent, about a forearm away.",
-             {"right": [0.67, 0.72]}),
+            ("Right hand in, at chest height. Palm facing you, fingers up.", {"right": [0.67, 0.72]}),
+            ("Elbow bent, about a forearm away.", {"right": [0.67, 0.72]}),     # split: 26 words in German (Dec 20)
             ("Left hand in, palm facing you. Same height, same distance.", {"left": [0.33, 0.72], "right": [0.67, 0.72]}),
             ("Now stretch your arms out in front, almost straight. Palms still facing you.",
              {"left": [0.33, 0.72, 0.6], "right": [0.67, 0.72, 0.6]}),
@@ -340,8 +340,8 @@ FREE_SHOTS = [
      "Faster moves. Move your hands a little faster, only as fast as feels comfortable. For example wave or swipe.",
      FREE_FAST_CUES, {"motion": "free_fast", "free": True, "test_motion": "fast"}),
     ("free_lights", "Light off and on", 60, {}, None,
-     "Now a test with the room light. Your helper switches it off, and later on again. You don't need to do "
-     "anything. Just keep moving your hands. It can get dark for a moment. That is normal.",
+     "Now a test with the room light. Your helper switches it off, and later on again. "
+     "Just keep moving your hands. It can get dark for a moment. That is normal.",
      FREE_LIGHT_CUES, {"motion": "free_lights", "free": True, "test_motion": "free",
                        "light_switch": [{"t_s": 20.0, "state": "dark"}, {"t_s": 40.0, "state": "bright"}]}),
 ]

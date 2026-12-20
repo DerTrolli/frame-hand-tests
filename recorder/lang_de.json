@@ -250,7 +250,7 @@
  "Each shot starts": "Jede Pose beginnt",
  "Earlier takes are kept.": "Frühere Durchgänge bleiben gespeichert.",
  "Earn points for every kept take.": "Für jeden gespeicherten Durchgang gibt es Punkte.",
- "Elbow bent, about a forearm away.": "Ellbogen gebeugt, etwa eine Unterarmlänge entfernt.",
+ "Elbow bent, about a forearm away.": "Ellbogen gebeugt, die Hand etwa eine Unterarmlänge vor dir.",
  "Elbows bent again, a forearm away.": "Ellbogen wieder gebeugt, eine Unterarmlänge entfernt.",
  "Elbows bent again, a forearm away. That is the normal distance.": "Beug die Ellbogen wieder, sodass die Hände eine Unterarmlänge vor dir sind. Das ist der normale Abstand.",
  "Elbows bent again.": "Ellbogen wieder gebeugt.",
@@ -1219,5 +1219,9 @@
  "Nine parts.": "Neun Teile.",
  "Ten parts.": "Zehn Teile.",
  "To the helper at the light switch: please switch the light off now.": "An die Person am Lichtschalter: Bitte jetzt das Licht ausschalten.",
- "To the helper at the light switch: please switch the light on again.": "An die Person am Lichtschalter: Bitte das Licht wieder einschalten."
+ "To the helper at the light switch: please switch the light on again.": "An die Person am Lichtschalter: Bitte das Licht wieder einschalten.",
+ "Right hand in, at chest height. Palm facing you, fingers up.": "Halte die rechte Hand ins Bild, auf Brusthöhe. Die Handfläche zeigt zu dir, die Finger nach oben.",
+ "Just listen for now, with your hands down. Every take starts with your hands behind your back.": "Hör erst nur zu, die Hände unten. Jeder Teil beginnt mit den Händen hinter dem Rücken.",
+ "The cameras see more than you do, also your lap. Keep each hand shape until I name a new one.": "Die Kameras sehen mehr als du, auch deinen Schoß. Lass die Hand so, bis ich etwas anderes sage.",
+ "This room is for the test set. The test set is picked. Press start.": "Heute machen wir die Testaufnahme. Drück auf Start."
 }
