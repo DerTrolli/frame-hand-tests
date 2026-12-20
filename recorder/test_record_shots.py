@@ -367,7 +367,7 @@ class VoiceCommands(unittest.TestCase):
         means next" and our own sentence blocked every any-time word. Now only the words a sentence says wait."""
         import voicecmd
         self.assertNotIn("next", rs.spoken_commands(rs.BRIEF_MAIN))
-        for line in [rs.BRIEF_MAIN, rs.ANYTIME_HINT] + [p[0] for p in rs.PRACTICE]:
+        for line in [*rs.BRIEF_LINES, rs.ANYTIME_HINT] + [p[0] for p in rs.PRACTICE]:
             skips = []
 
             class Audio:
@@ -445,7 +445,7 @@ class VoiceCommands(unittest.TestCase):
 
             def speak(text):
                 said.append(text)
-                if text == rs.BRIEF_MAIN:           # the person says "next" while the brief plays
+                if text == rs.BRIEF_LINES[0]:           # the person says "next" while the brief plays
                     with open(fifo, "w") as f:
                         f.write("next\n")
                     t0 = time.time()
@@ -465,6 +465,7 @@ class VoiceCommands(unittest.TestCase):
             self.assertTrue(sess.skip_intro, log)
             self.assertIn("heard: next", log)
             self.assertNotIn(rs.ANYTIME_HINT, said)             # the rest of the brief is skipped
+            self.assertNotIn(rs.BRIEF_LINES[1], said)
             self.assertFalse(any(p[0] in said for p in rs.PRACTICE))   # and the practice
             self.assertIn("say: Hands behind your back", log)
             self.assertNotIn("(muted)", log)                  # every later line is really spoken

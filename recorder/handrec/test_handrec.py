@@ -1237,7 +1237,7 @@ class Voice(unittest.TestCase):
                         self.assertIn(s["text"], have, sid)
                     for t in rs.script_texts(s.get("script") or []):
                         self.assertIn(t, have, sid)
-        for t in (texts.START, texts.ALL_DONE, texts.PAUSED, texts.BREAK, texts.STOPPED_DONE, rs.BRIEF_MAIN, rs.ANYTIME_HINT, rs.STOPPED_EARLY, rs.CAMERA_LOST,
+        for t in (texts.START, texts.ALL_DONE, texts.PAUSED, texts.BREAK, texts.STOPPED_DONE, *rs.BRIEF_LINES, rs.ANYTIME_HINT, rs.STOPPED_EARLY, rs.CAMERA_LOST,
                   rs.CAMERA_BACK, "Three.", "Two.", "One.", "Go.", "Check passed.", "Group done.",
                   "Once more, please."):
             self.assertIn(t, have)

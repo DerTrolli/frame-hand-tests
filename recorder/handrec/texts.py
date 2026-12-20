@@ -23,6 +23,10 @@ FIRST_TIME = ("Welcome. This is easy. I will tell you every step. Just listen, a
               "If you want to stop, just say stop.")
 START_SIMPLE = "Let's start. If you have long hair, please tuck it behind your ears."
 FIRST_START = FIRST_TIME + " " + START_SIMPLE
+# Said in three lines, one after the other (script review, Dec 20: 41 words at once was too long)
+FIRST_START_LINES = ("Welcome. This is easy. I will tell you every step.",
+                     "Just listen, and move your hands the way I say. If you want to stop, just say stop.",
+                     START_SIMPLE)
 GROUPS_ASK_TEST = "This room is for the test set. The test set is picked. Press start."
 STOPPED_EARLY = "Okay, stopped. Nothing was recorded."      # "stop" before the first take (Trolli, Dec 16)
 FIRST_REF = "First, look straight ahead and put both hands down, out of view."
@@ -36,8 +40,12 @@ NUMBERS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight
            "thirteen", "fourteen", "fifteen")
 
 
-def group_intro(key, title, shots, sweep=False):
-    """Spoken before a group; the card shows the same."""
+def group_intro(key, title, shots, sweep=False, plain=False):
+    """Spoken before a group; the card shows the same. plain (test set, Dec 20 script review): no group number, no
+    "takes": "Free play. Three parts." """
+    if plain:
+        n = NUMBERS[shots].capitalize() if shots < len(NUMBERS) else str(shots)
+        return f"{title}. {n} part{'' if shots == 1 else 's'}."
     n = NUMBERS[int(key)] if key.isdigit() and int(key) < len(NUMBERS) else key
     how = ("Follow the voice and the card." if sweep     # small groups (Dec 16): the brief explains the rest once
            else "For each one, copy the pose on the card, in front of your chest, and hold still.")
@@ -61,8 +69,8 @@ def group_is_sweep(ids):
 
 def group_intros():
     import record_shots as rs
-    return tuple(group_intro(k, t, len(rs.group_takes(k, pos)), group_is_sweep(rs.group_ids(k, posture=pos)))
-                 for k, t, ids in rs.GROUPS for pos in ("sitting", "standing"))
+    return tuple(group_intro(k, t, len(rs.group_takes(k, pos)), group_is_sweep(rs.group_ids(k, posture=pos)), plain)
+                 for k, t, ids in rs.GROUPS for pos in ("sitting", "standing") for plain in (False, True))
 
 
 NOTHING = "Nothing was recorded this time. Hand tracking is back on."
@@ -73,7 +81,7 @@ TAKEN_OFF = "The headset was taken off, so the recording stops here. What was re
 HEAD_RESTART = "Head tracking is not working right now. Please restart SteamVR before you record again."
 NEEDS_SIT = "This group needs you to sit down."
 NEEDS_STAND = "This group needs you to stand up."
-ALL = (HEIGHT_ASK, NEEDS_SIT, NEEDS_STAND, STOPPED_EARLY, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, GROUPS_ASK_MISSING, GROUPS_ASK_TEST, FIRST_START, START, FIRST_REF, BREAK, STOPPED_DONE, PAUSED, ALL_DONE, DELETED, NOTHING,
+ALL = (HEIGHT_ASK, NEEDS_SIT, NEEDS_STAND, STOPPED_EARLY, CONSENT, WELCOME, CONSENT_ASK, GROUPS_ASK, GROUPS_ASK_MISSING, GROUPS_ASK_TEST, *FIRST_START_LINES, START, FIRST_REF, BREAK, STOPPED_DONE, PAUSED, ALL_DONE, DELETED, NOTHING,
        STILL_THERE, TAKEN_OFF, HEAD_RESTART)
 
 

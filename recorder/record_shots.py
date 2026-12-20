@@ -190,6 +190,12 @@ BRIEF_MAIN = ("Just listen for now, with your hands down. Every take starts with
               "The cameras see more than you do, also your lap. Keep each hand shape until I name a new one. "
               "A high beep starts each move, two low beeps mean done.")   # no "next": it is a command (Dec 17)
 ANYTIME_HINT = "Say pause to rest, or stop to end, at any time."
+# Said as short lines, one after the other (training thread's script review, Dec 20: a 68-word block is too much for
+# a first-timer; at most ~20 words a line). The card still shows BRIEF whole.
+BRIEF_LINES = ("Just listen for now, with your hands down. Every take starts with your hands behind your back.",
+               "Keep elbows bent, hands about a forearm away, until I say stretch.",
+               "The cameras see more than you do, also your lap. Keep each hand shape until I name a new one.",
+               "A high beep starts each move, two low beeps mean done.")
 BRIEF = BRIEF_MAIN + " " + ANYTIME_HINT     # the card; said as two lines, so "stop" counts during the first one
 STOPPED_EARLY = "Okay, stopped. Nothing was recorded."
 STOPPED_KEPT = "Okay, stopped. Your finished takes are kept."
@@ -319,9 +325,10 @@ LOOK_SHOTS = [(f"none_look_{k}", f"No hands ({k}/3)", 56, {}, None, LOOK_INTRO i
 FREE_PLAY_CUES = ((15.0, "Good. Now try both hands together."), (30.0, "Now one hand at a time."),
                   (45.0, "Anything you like. Some slow, some quick."), (55.0, "Almost done."))
 FREE_FAST_CUES = ((15.0, "A bit faster, if it feels okay."), (30.0, "Both hands, in all directions in front of you."))
-LIGHTS_OFF_CUE = "Helper, please switch the light off now. Keep moving your hands."
-LIGHTS_ON_CUE = "Helper, please switch the light on again."
-FREE_LIGHT_CUES = ((5.0, "Keep moving your hands."), (20.0, LIGHTS_OFF_CUE), (40.0, LIGHTS_ON_CUE),
+LIGHTS_OFF_CUE = "To the helper at the light switch: please switch the light off now."
+LIGHTS_ON_CUE = "To the helper at the light switch: please switch the light on again."
+FREE_LIGHT_CUES = ((5.0, "Keep moving your hands."), (20.0, LIGHTS_OFF_CUE), (26.0, "Keep moving your hands."),
+                   (40.0, LIGHTS_ON_CUE),
                    (50.0, "Keep moving."))
 # Plain words for people new to VR (fresh-reader review, Dec 18): what to do, how long, nothing scary.
 FREE_SHOTS = [
@@ -862,7 +869,7 @@ CAMERA_LOST = "The cameras paused. Look around a little. I'll wait."     # no "s
 CAMERA_BACK = "The cameras are back. We'll do that take again."
 # Dec 17 (CVP hang, headwatch.py): head tracking broke during a run and the run went on for ten more minutes.
 HEAD_LOST = "Head tracking stopped working, so I stopped the recording. Your finished takes are saved."
-PHRASES = (SKIP_HINT, BRIEF_MAIN, ANYTIME_HINT, STOPPED_EARLY, STOPPED_KEPT, STOP_ASK, "Hands behind your back. Say yes when you're ready.", *(p[0] for p in PRACTICE), "Ready? Say yes.", "Paused. Hands down and rest. We do this part again.",
+PHRASES = (SKIP_HINT, *BRIEF_LINES, ANYTIME_HINT, STOPPED_EARLY, STOPPED_KEPT, STOP_ASK, "Hands behind your back. Say yes when you're ready.", *(p[0] for p in PRACTICE), "Ready? Say yes.", "Paused. Hands down and rest. We do this part again.",
            "Hands down. Rest your arms for a moment.", "Take your time. Say yes when you're ready.", "Say yes when you're ready. Or say next to skip.", "Stopped. That take was not saved.", BUSY_PHRASE, "3, 2, 1.", "Three.", "Two.", "One.", "Go.", "Check passed.", "Please check this one.", "Kept.", "Again.", "Skipped.",
            "That was the last shot. Thank you.", "Once more, please.", "Look straight ahead. Both hands down, out of view.",
            "Group done.", "Hold still.", CAMERA_LOST, CAMERA_BACK, HEAD_LOST,
@@ -1937,8 +1944,9 @@ def wire_voice(sess, lis, q):
     sess.on_skip = on_skip
 
 
-def run_brief(sess, quiet=False):
-    """The rules once per visit, then the practice; "next" skips both (Trolli, Dec 17)."""
+def run_brief(sess, quiet=False, offer_skip=True):
+    """The rules once per visit, then the practice; "next" skips both (Trolli, Dec 17). The test set doesn't offer the
+    skip (Dec 20: a first-timer hears "know this already?" before knowing anything)."""
     lis_ = getattr(sess, "listener", None)
     if lis_ is not None and getattr(sess, "on_skip", None):
         lis_.on_next = sess.on_skip     # "next" skips brief + practice (Trolli, Dec 17)
@@ -1946,9 +1954,12 @@ def run_brief(sess, quiet=False):
     sess.status(BRIEF, final=False)
     try:
         if not quiet:
-            sess.speak(SKIP_HINT)           # names "next" itself: guarded
-            if not sess.abort and not sess.skip_intro:
-                sess.speak(BRIEF_MAIN)      # "stop" counts here (Trolli, Dec 16: nothing worked in the brief)
+            if offer_skip:
+                sess.speak(SKIP_HINT)       # names "next" itself: guarded
+            for line in BRIEF_LINES:        # "stop" counts here (Trolli, Dec 16: nothing worked in the brief)
+                if sess.abort or sess.skip_intro:
+                    break
+                sess.speak(line)
             if not sess.abort and not sess.skip_intro:
                 sess.speak(ANYTIME_HINT)    # names the words itself: guarded
         if not sess.abort and not sess.skip_intro:
@@ -2406,7 +2417,7 @@ def run(args):
         if not args.no_stdin:
             threading.Thread(target=reader, args=(q, sys.stdin), daemon=True).start()
         if args.brief:
-            run_brief(sess, args.quiet)
+            run_brief(sess, args.quiet, offer_skip=not is_test(args))
         while args.auto:
             try:
                 cmd = q.get_nowait().strip().lower()

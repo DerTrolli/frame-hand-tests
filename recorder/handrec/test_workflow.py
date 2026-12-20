@@ -339,6 +339,70 @@ class CameraWindowWalk(unittest.TestCase):
 
 
 
+class FirstTimerGerman(unittest.TestCase):
+    """Dec 20 (Trolli): his mum (German only, first time in VR) must understand the test set by just listening.
+    Script review: no line over ~20 words in the welcome and the rules, no "skip" offer, no group numbers, light cues
+    plainly for the helper."""
+
+    def de(self, t):
+        import lang
+        return lang.tr(t, "de")
+
+    def test_welcome_and_rules_are_short_german_lines(self):
+        for line in (*handrec.texts.FIRST_START_LINES, *rs.BRIEF_LINES, rs.ANYTIME_HINT):
+            de = self.de(line)
+            self.assertNotEqual(de, line, line)                  # translated
+            self.assertLessEqual(len(de.split()), 20, de)
+
+    def test_group_start_in_the_test_set_is_plain_and_german(self):
+        for g in rs.SHORT_SET + rs.TEST_ONLY_GROUPS:
+            for posture in POSTURES:
+                if not rs.group_available(g, posture):
+                    continue
+                title = next(t for k, t, _ in rs.GROUPS if k == g)
+                t = handrec.texts.group_intro(g, title, len(rs.group_takes(g, posture)), True, plain=True)
+                de = self.de(t)
+                self.assertNotIn("Gruppe", de)
+                self.assertFalse(any(c.isdigit() for c in de), de)
+                self.assertFalse(any(w in de for w in ("parts", "part.", "Group")), de)     # nothing left in English
+
+    def test_no_skip_offer_in_the_test_set(self):
+        said = []
+
+        class Sess:
+            listener, abort, skip_intro, phase = None, False, False, None
+
+            def status(self, *a, **k):
+                pass
+
+            def speak(self, t):
+                said.append(t)
+
+            def practice(self):
+                said.append("<practice>")
+        rs.run_brief(Sess(), offer_skip=False)
+        self.assertNotIn(rs.SKIP_HINT, said)
+        self.assertEqual(said[:len(rs.BRIEF_LINES)], list(rs.BRIEF_LINES))
+        self.assertEqual(said[-1], "<practice>")
+        said.clear()
+        rs.run_brief(Sess())                      # training rooms: the skip offer stays (Trolli, Dec 17)
+        self.assertEqual(said[0], rs.SKIP_HINT)
+
+    def test_light_cues_name_the_helper(self):
+        for cue in (rs.LIGHTS_OFF_CUE, rs.LIGHTS_ON_CUE):
+            self.assertTrue(self.de(cue).startswith("An die Person am Lichtschalter"), self.de(cue))
+            self.assertNotIn("weiter", self.de(cue).lower())       # a command word: never in the voice
+
+    def test_no_command_word_in_any_test_set_line(self):
+        """ "weiter" / "stopp" / "pause" in a spoken German line would trigger the listener (Dec 19 self-stop)."""
+        lines = [*handrec.texts.FIRST_START_LINES[:1], *rs.BRIEF_LINES, *(p[0] for p in rs.PRACTICE)]
+        for g in rs.SHORT_SET + rs.TEST_ONLY_GROUPS:
+            for take in rs.group_takes(g, "sitting", "p1"):
+                for sh in shots_of(take):
+                    lines += [sh["text"]] + [c["text"] for c in sh.get("cues") or []]
+        for line in lines:
+            self.assertNotRegex(self.de(line).lower(), r"\bweiter\b", line)
+
 class BusyWarning(unittest.TestCase):
     """Dec 20: a YouTube tab (Firefox 43 %, its web content 56 % of one core) set off the spoken warning on every
     group. Now 80 % of one core per app, and said at most once per 30 minutes."""

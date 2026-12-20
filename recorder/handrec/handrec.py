@@ -2366,8 +2366,9 @@ class App:
                 self.settings.set("rooms", [name] + [r for r in self.rooms() if room_slug(r) != room_slug(name)])
             self.panel.send("hide-dashboard")      # the card floats free (Trolli: the Steam menu stayed open on top)
             self.pre_listen()                       # "stop" counts from now on, also before the recorder runs
-            self.say(texts.FIRST_START if self.first_timer() else texts.START)
-            self.voice_wait()
+            for line in (texts.FIRST_START_LINES if self.first_timer() else (texts.START,)):
+                self.say(line)              # one short line at a time (say() replaces what is still queued)
+                self.voice_wait()
             self.game_intro()
             # The recorder stops the tracker itself, right before it opens the camera socket, and starts it again when
             # it ends (the Dec 14 path that worked). Dec 15 the app stopped the tracker 20+ s before the recorder
@@ -2390,7 +2391,7 @@ class App:
                 # turned view is another setting; rooms and directions are separate sessions).
                 ids = rs.group_ids(g, self.person, self.position)
                 intro = texts.group_intro(g, GROUP_TITLE[g], len(rs.group_takes(g, self.position)),
-                                          texts.group_is_sweep(ids))
+                                          texts.group_is_sweep(ids), plain=self.is_test())
                 self.show_card(dict(group=g, phase="intro", shot=ids[1], total=len(ids), index=0, kept=0,
                                     hands={}, staged=True, instruction=intro), (k + 1, len(groups)))
                 shown_t = time.time()
