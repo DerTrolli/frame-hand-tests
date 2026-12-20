@@ -28,9 +28,16 @@ class Tv(unittest.TestCase):
         g = pic()
         blobs = tv_filter.tv_blobs(g, (0.60, 0.05, 0.92, 0.50))
         self.assertIsNone(tv_filter.box_on_tv(g, (220, 200, 260, 250), blobs))           # the hand
-        self.assertEqual(tv_filter.box_on_tv(g, (60, 260, 160, 320), blobs), "sat")       # on the screen
+        self.assertEqual(tv_filter.box_on_tv(g, (60, 260, 160, 320), blobs, frac=0.15), "sat")   # on the screen (rule off by default)
         self.assertEqual(tv_filter.box_on_tv(g, (100, 280, 190, 350), blobs, frac=0.9), "blob")   # centre on the screen, sat test off
         self.assertIsNone(tv_filter.box_on_tv(g, (300, 300, 300, 300), blobs))            # empty box
+
+    def test_saturation_rule_is_off_by_default(self):
+        g = pic()
+        g[200:250, 220:260] = 120
+        g[210:220, 225:255] = 250                                        # a hand with the lit screen showing through
+        self.assertIsNone(tv_filter.box_on_tv(g, (220, 200, 260, 250), []))
+        self.assertIn("20261219_143536_A_p1_livingroom_g10_sweep", tv_filter.SKIP_TAKES)
 
     def test_hand_in_front_of_the_window_is_kept(self):
         g = pic()

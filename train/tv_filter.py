@@ -3,7 +3,7 @@
 
 The TV moves with the head (a small bright rectangle, 4-6% of the picture, anywhere in the lower half), so no fixed region
 works. Two content tests per box instead, on the full-resolution grey picture:
-  sat   : more than --frac (default 0.15) of the box's pixels are above --sat (default 235). A lit screen saturates, a hand
+  sat   : (OFF by default since Dec 20, see --frac) more than --frac of the box's pixels are above --sat (default 235). A lit screen saturates, a hand
           in IR is mid-grey.
   blob  : the box centre lies inside a bright connected blob (grey > --bright 200, 1-8% of the picture, roughly
           rectangular, filled) that is NOT the window. The window is a static bright blob; --window X0 Y0 X1 Y1
@@ -16,6 +16,10 @@ import argparse
 import json
 import os
 import sys
+
+# Takes to leave out of finger work whole (a TV face/actor inside the hand box, seen on full-resolution dumps, Dec 20): the filter
+# cannot find them, so they are listed. _2 has not been looked at, so it is left out with _1 until somebody does.
+SKIP_TAKES = {"20261219_143536_A_p1_livingroom_g10_sweep": ("both_sweep_beyond_1", "both_sweep_beyond_2")}
 
 WINDOW = {"slam_left": (0.60, 0.05, 0.92, 0.50)}      # measured on Dec 19 overlays (centre 0.67-0.85 x, 0.17-0.35 y); right camera: none seen
 
@@ -47,7 +51,7 @@ def sat_frac(gray, box, sat=235):
     return float((gray[y0:y1, x0:x1] > sat).mean()) if x1 > x0 and y1 > y0 else 0.0
 
 
-def box_on_tv(gray, box, blobs, sat=235, frac=0.15):
+def box_on_tv(gray, box, blobs, sat=235, frac=1.0):
     """'sat', 'blob' or None for one box (x0, y0, x1, y1 in pixels)."""
     h, w = gray.shape
     x0, y0, x1, y1 = (max(0, int(box[0])), max(0, int(box[1])), min(w, int(box[2])), min(h, int(box[3])))
@@ -148,7 +152,7 @@ def main(argv=None):
     ap.add_argument("--sessions", nargs="+", required=True, help="session name contains one of these (benchmark sessions are always skipped)")
     ap.add_argument("--every", type=int, default=4, help="look at every n-th labelled frame")
     ap.add_argument("--sat", type=int, default=235)
-    ap.add_argument("--frac", type=float, default=0.15)
+    ap.add_argument("--frac", type=float, default=1.0, help="saturation rule: drop boxes with more than this share of pixels above --sat. Default 1.0 = OFF: calibrated Dec 20 on Dec 19 frames, real hands in front of the screen and a TV face both have 15-35%% white, the rule cannot tell them apart")
     ap.add_argument("--out", help="json report")
     ap.add_argument("--dump", help="folder for one picture per dropped box (whole frame + 3x zoom), up to --dump-max per take")
     ap.add_argument("--dump-max", type=int, default=12)
