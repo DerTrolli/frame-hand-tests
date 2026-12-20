@@ -98,8 +98,14 @@ open(md,"w").write(t+"\n".join(L)+"\n")
 PY
 }
 # s1: all frames 20 epochs (the headset-model recipe); then two cheaper seeds, every 3rd frame 60 epochs (same number of steps, ~1.5 h each)
+if [ "${WINDOW:-0}" = 1 ]; then      # a 4 h window (Dec 20 cinema): two cheap runs that fit, the long one only if DEADLINE allows
+train r4_third_s1 1 6500 --epochs 60 --every 3;      evals r4_third_s1 r3_full_shards2_s2 r3_all; python3 "$WT/train/morning_report.py" --out "$H/MORNING.md" >> "$LOG" 2>&1; rank
+train r4_third_s2 2 6500 --epochs 60 --every 3;      evals r4_third_s2; rank
+train r4_full_s1 1 11000 --epochs 20;                evals r4_full_s1; rank
+else
 train r4_full_s1 1 11000 --epochs 20;                evals r4_full_s1 r3_full_shards2_s2 r3_all; python3 "$WT/train/morning_report.py" --out "$H/MORNING.md" >> "$LOG" 2>&1; rank
 train r4_third_s2 2 6500 --epochs 60 --every 3;      evals r4_third_s2; rank
 train r4_third_s3 3 6500 --epochs 60 --every 3;      evals r4_third_s3; rank
 train r4_full_s2 2 11000 --epochs 20;                evals r4_full_s2; rank
+fi
 say "fullnight.sh finished"
