@@ -183,9 +183,13 @@ class StartStopPause(unittest.TestCase):
         for t in (rs.BRIEF, rs.ANYTIME_HINT):
             self.assertIn("pause", t.lower())
             self.assertIn("stop", t.lower())
-        for t in (rs.BRIEF_MAIN, texts.START):      # said unguarded, so "stop" counts while they play
+        start = [t for t in texts.START_LINES if "stop" not in t.lower()]
+        for t in (rs.BRIEF_MAIN, *start):           # no "stop" in them, so a real "stop" counts while they play
             self.assertNotIn("stop", t.lower())
             self.assertNotIn("pause", t.lower())
+        named = [t for t in texts.START_LINES if "stop" in t.lower()]     # Dec 20 walkthrough: say how to stop,
+        self.assertEqual(len(named), 1)                                    # in a line of its own, guarded
+        self.assertEqual(rs.spoken_commands(named[0]), ("stop",))
         src = open(os.path.join(HERE, "handrec", "handrec.py")).read()
         self.assertIn('Say "pause" to rest, or "stop" to end, at any time.', src)
         for t in make_voice.all_texts():
@@ -352,7 +356,7 @@ class StartStopPause(unittest.TestCase):
             app = rm.make_app(td)
             app.person, app.place, app.light, app.position = "p2", "room1", "C", "sitting"
             app.consent = dict(person="p2")
-            app.say = lambda t: (said.append(t), app.stop_requested or t != texts.START or setattr(
+            app.say = lambda t: (said.append(t), app.stop_requested or t != texts.START_LINES[0] or setattr(
                 app, "stop_requested", True))
             said, runs = [], []
             app.run_one = lambda *a: runs.append(a) or "finished"
@@ -844,8 +848,9 @@ class Posture(unittest.TestCase):
 class DistanceAndCounts(unittest.TestCase):
     """Trolli, Dec 16 15:26: say the normal distance (half an arm's length) before "stretch"; one unit for counts."""
 
-    def test_brief_names_the_normal_distance(self):
-        self.assertIn("about a forearm away", rs.BRIEF_MAIN)
+    def test_practice_names_the_normal_distance(self):
+        """Dec 20 walkthrough: three rules in the brief; the practice teaches the distance by doing it."""
+        self.assertTrue(any("about a forearm away" in p[0] for p in rs.PRACTICE))
 
     def test_brief_says_hands_stay_down_while_listening(self):
         """Alex, Dec 16: unsure during the brief whether to put his hands out already."""
@@ -880,7 +885,7 @@ class DistanceAndCounts(unittest.TestCase):
         self.assertIn("Nothing is recorded", lines[0])
         self.assertTrue(any("forearm away" in t for t in lines))
         self.assertTrue(any("stretch" in t.lower() for t in lines))
-        self.assertIn("behind your back", lines[-1])
+        self.assertIn("behind you, out of view", lines[-1])
         s = object.__new__(rs.Session)
         s.abort, s.quiet = False, False
         seen, said = [], []
@@ -1008,7 +1013,7 @@ class StopIsSafe(unittest.TestCase):
         self.assertIn('STOPPED_EARLY if getattr(sess, "phase_before_stop", None) in ("brief", "practice")', src)
 
     def test_ask_starts_behind_the_back(self):
-        self.assertTrue(rs.Session.ASK.startswith("Hands behind your back."))
+        self.assertTrue(rs.Session.ASK.startswith("Hands behind you, out of view."))
 
 
 class FalseStops(unittest.TestCase):
