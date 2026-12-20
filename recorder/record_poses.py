@@ -348,7 +348,7 @@ class Receiver(threading.Thread):
                         return
                     off = rec_now["off"].get(node, 0)
                     rec_now["off"][node] = off + w * h              # virtual offset: same layout rule as a raw file (readers check it)
-                    rec_now["rows"].append((node, seq, ts, w, h, off))
+                    rec_now["rows"].append((node, seq, ts, w, h, off) + extra)   # same columns as raw
                     c = rec_now["counts"]
                     c[node] = c.get(node, 0) + 1
                     tr = rec_now["ts"]
