@@ -101,3 +101,16 @@ Go/no-go stays the label-agreement check against raw on the same two sweep sessi
 
 Reading: hardware rate control is roughly constant-bitrate, so the ratio is fixed (32x at 8 M) whatever the picture, while AV1 reaches 357x on static content. AV1 stays the smallest option; hardware H.264 wins on CPU and energy while it runs. 16 M matches AV1 crf25 quality; 8 M is within ~2 points on S1 and equal on S2; 4 M and 2 M lose 2-3 points on S1.
 Failures are intermittent (2 of 14 takes at 16 M, 1 of 42 take-encodes in the sweep, a different take each run, none when re-run alone), the error text was lost. `encode_session.py` now keeps `encode.log` in every session (one block per attempt with the full ffmpeg error), retries a hardware take once, then falls back to AV1 when `--fallback` is given.
+
+## Real footage, Dec 20 2026 afternoon (8 sessions, 38.7 GB raw, h264_hw_b16, headset on charger, unworn)
+
+Files: `hwenc-today-agree-b16-20261220.json`, `hwenc-today-enc-logs-20261220.tar.gz`.
+- Size 10.5x on every session (38.7 GB -> 3.68 GB): hardware rate control is ~constant bitrate, so no gain on static scenes. Earlier AV1 crf25 gave 43x (S1) to 357x (S2) on sweeps.
+- Speed 67-77 camera frames/s per session; 54-134 s wall, ~2 cores busy, ~27 ms CPU per camera frame, temperature 40-48 -> 56-63 C. 1 failure in 70 takes ("decoder finds 661 frames, frames.csv lists 662", g14 both_top_near_1), fine on the automatic retry.
+- Agreement "same" 96.2-98.7 %, PSNR 33-39.5, IoU 0.93-0.96 except living g9 0.837.
+
+**The "same" metric is dominated by empty pictures.** `same_as_raw` counts every picture, including those where neither version finds a hand (94 % of g9's pictures). Lost/extra are normalised by the *raw hand count*, which is small: g9 has 0.058 hands per picture = ~180 hands over 3088 pictures, so "15.2 % lost" is ~27 hands and the IoU 0.837 is a mean over those 180. Hand counts per picture agree (g9 0.058 vs 0.053, g8 0.122 vs 0.130), so there is no systematic loss, only flicker around the 0.3 threshold on rare, probably small or edge hands. The honest comparison is the same session through AV1 crf25: if AV1 shows the same g9 lost/IoU, it is the finder, not the codec.
+
+**Why 27 ms CPU per frame, not 0.7 ms.** The 0.7 ms was ffmpeg alone, reading a prepared NV12 file (step F). `encode_session.py` also: decompresses `.raw.z` in Python, pipes 1.1 MB frames to ffmpeg, lets ffmpeg pad and convert gray to NV12, then runs the safety check = a full software H.264 decode (`-count_frames`), three spot decodes (each decodes from the start) and a second pass over the raw file; plus sha256. encode.log now prints encode and check ms per frame separately (commit after 5b8b2cf), so the split is measured on the next run. Expected: the hardware encoder is a small share; the check costs about as much as encoding.
+
+At ~2 cores, this pipeline is not lighter than AV1 with one thread (115 % CPU, 46 fps, Dec 16). The hardware advantage (18x energy, 32x CPU per frame) only exists on a path that feeds camera frames to the encoder without zlib, conversions or a decode check.

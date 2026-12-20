@@ -193,6 +193,15 @@ def sha256(path):
     return h.hexdigest()
 
 
+STAGES = []     # per-camera cost lines for encode.log (where the CPU goes: docs/HW-ENCODER.md)
+
+
+def _cpu():
+    """CPU seconds of this process and its finished children (ffmpeg)."""
+    t = os.times()
+    return t.user + t.system + t.children_user + t.children_system
+
+
 def do_take(tdir, a):
     """True when the take is compressed and checked (raw removed unless --keep-raw)."""
     idx = read_index(tdir)
@@ -211,8 +220,13 @@ def do_take(tdir, a):
             raise RuntimeError(f"camera {node}: no raw file and no finished output")
         t0 = time.time()
         part = out + ".part"
+        c0, w0 = _cpu(), time.time()
         encode(src, w, h, n, part, a.codec, a.threads, a.cpus, max(120, n * a.timeout_per_frame) if a.timeout_per_frame else None)
+        c1, w1 = _cpu(), time.time()
         spot = check(part, src, w, h, n, CODECS[a.codec][3], a.min_psnr)
+        c2, w2 = _cpu(), time.time()
+        STAGES.append(f"cam{node} {n} frames: encode {w1 - w0:.1f}s wall {c1 - c0:.1f}s cpu ({1000 * (c1 - c0) / n:.1f} ms/frame; python+zlib+ffmpeg), "
+                      f"check {w2 - w1:.1f}s wall {c2 - c1:.1f}s cpu ({1000 * (c2 - c1) / n:.1f} ms/frame; full decode + 3 spot decodes + raw re-read)")
         os.replace(part, out)
         cams[node] = dict(file=os.path.basename(out), frames=n, width=w, height=h, bytes=os.path.getsize(out),
                           raw_bytes=n * w * h, sha256=sha256(out), spot_psnr=spot, seconds=round(time.time() - t0, 1))
@@ -287,11 +301,13 @@ def main(argv=None):
             t0 = time.time()
             try:
                 do_take(tdir, argparse.Namespace(**{**vars(a), "codec": codec}))
-                note(t, codec, attempt, True, time.time() - t0)
+                note(t, codec, attempt, True, time.time() - t0, "\n".join(STAGES))
+                del STAGES[:]
                 ok = True
                 break
             except Exception as e:            # keep the raw files of this take, go on with the others
                 note(t, codec, attempt, False, time.time() - t0, e)
+                del STAGES[:]
                 print(f"FAILED {t} ({codec}, attempt {attempt}): {str(e)[:300]}", flush=True)
                 _clean_partial(tdir, codec)
                 if attempt < len(plan):
