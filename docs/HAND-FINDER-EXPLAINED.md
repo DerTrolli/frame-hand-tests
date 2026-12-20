@@ -7,18 +7,18 @@ Scores are measured against a teacher model's boxes, not hand-checked truth, unl
 
 ## The whole chain in one picture
 
-```
- HEADSET                         PC (RTX 4090) + NAS                                   HEADSET
- -------                         ---------------------                                 -------
- 1 Record     2 Copy      3 Label      4 Check      5 Build       6 Train     7 Score      8 Export     9 Run live
- Hand         Frame ->    teacher      other        training      small       on never-    ONNX file    fht-trackerd
- Recording    PC, then    draws hand   people?      pictures      finder      seen         + threshold  asks our
- app          NAS         boxes        remove       (shards)      model       sessions                  finder first
- |            |           |            |            |             |           |            |            |
- raw camera   checksum    boxes +      reviewed     .npy per      model.onnx  finds /      finder.onnx  replace mode:
- video per    verified,   left/right   exclude      take on SSD   metrics     boxes /      + finder.json our boxes
- take         Frame copy  per frame    list                                   side         threshold    feed MediaPipe
-              deleted                                                                                   landmarks + side
+```mermaid
+flowchart LR
+  n1["1 Record<br/>Hand Recording app, raw camera video"]
+  n2["2 Copy<br/>Frame to PC, then NAS, checksum verified"]
+  n3["3 Label<br/>teacher draws hand boxes"]
+  n4["4 Check<br/>other people? exclude list"]
+  n5["5 Build<br/>training pictures, .npy per take"]
+  n6["6 Train<br/>small finder model, seeds"]
+  n7["7 Score<br/>sessions it never saw"]
+  n8["8 Export<br/>finder.onnx + threshold"]
+  n9["9 Run live<br/>fht-trackerd asks our finder first"]
+  n1 --> n2 --> n3 --> n4 --> n5 --> n6 --> n7 --> n8 --> n9
 ```
 
 The model is small on purpose: 141 thousand weights, it looks at a grey 384 x 384 picture and answers three things:
@@ -50,14 +50,14 @@ where hands are (a heat map), which side each is (left or right), and a box arou
 Nobody draws boxes by hand. A large model, OWLv2 (`google/owlv2-large-patch14-ensemble`), is asked for
 "a photo of a human hand" on every picture.
 
-```
- take video --> OWLv2 teacher --> boxes per frame --> rules --> labels
-                (threshold 0.12,   (stride 2, fp16,    |        box + "left" / "right"
-                 --max-area 0.45)   2 parts at once)   |        or "unknown side" or "skip"
-                                                       v
-                           rules (finder.py prepare): which box is the hand of the pose, using
-                           the session's reference shot (resting hand spots = the other hand),
-                           time filters for moving takes, ambiguous sides left open
+```mermaid
+flowchart LR
+  n1["Take video<br/>from the recording"]
+  n2["OWLv2 teacher<br/>threshold 0.12, max area 0.45"]
+  n3["Boxes per frame<br/>stride 2, fp16, 2 parts"]
+  n4["Rules (prepare)<br/>which box is the pose hand"]
+  n5["Labels<br/>left / right / unknown / skip"]
+  n1 --> n2 --> n3 --> n4 --> n5
 ```
 
 - `label_queue.sh` labels each new session as soon as it is finished, one job at a time (about 2 minutes a take with
@@ -89,11 +89,14 @@ Nobody draws boxes by hand. A large model, OWLv2 (`google/owlv2-large-patch14-en
 
 ## 6. Training (finder.py train)
 
-```
- pictures --> augment: shift up to 8%, turn up to 15 deg, mirror (mirror swaps left/right label)
-          --> small CenterNet-style net --> heat map + side + box
-          --> loss on each --> 60 epochs, batch 64 --> best epoch picked on the check pictures
-                                                       (score = f1 + 0.5 x side accuracy)
+```mermaid
+flowchart LR
+  n1["Pictures<br/>384 px grey"]
+  n2["Augment<br/>shift 8%, turn 15 deg, mirror swaps side"]
+  n3["Small net<br/>heat map + side + box"]
+  n4["Train<br/>60 epochs, batch 64"]
+  n5["Best epoch<br/>f1 + 0.5 x side accuracy"]
+  n1 --> n2 --> n3 --> n4 --> n5
 ```
 
 - **Check set**: either every 5th take of the sessions it trains on (easy, optimistic), or `--holdout`: whole
@@ -123,12 +126,14 @@ Nobody draws boxes by hand. A large model, OWLv2 (`google/owlv2-large-patch14-en
 
 ## 8. ONNX export and running live on the headset
 
-```
- best.pt --export--> finder.onnx (opset 17) + finder.json (threshold) --copy--> Frame
-   ~/.local/share/frame-hand-tracking/models/trolli/
-
- camera picture --> squeeze to 384 grey exactly like training (OpenCV INTER_AREA, C++ copy, tested equal)
-                --> ONNX Runtime 1.23.1 (C library the tracker already ships) --> boxes + side
+```mermaid
+flowchart LR
+  n1["best.pt<br/>trained model"]
+  n2["finder.onnx<br/>opset 17, plus finder.json threshold"]
+  n3["Camera picture<br/>squeezed like training"]
+  n4["ONNX Runtime<br/>1.23.1 C library in the tracker"]
+  n5["Boxes + side<br/>feed the tracker"]
+  n1 --> n2 --> n3 --> n4 --> n5
 ```
 
 How the tracker uses it ([FINDER-LIVE](FINDER-LIVE.md)):
@@ -159,13 +164,14 @@ is measured.
 network. It was trained on other cameras (research report: models do not transfer between camera rigs; on HOT3D
 UmeTrack's error fell from 24 to 26 mm to 11 to 15 mm after joint training on the target rig). On the Frame it mixes up fingers.
 
-```
- camera pictures --> [our finder: box + side] --> UmeTrack crop --> UmeTrack joints (21 points)
-                                                                          |
-                                         NEW: finger correction model  <--+  (same crop + UmeTrack's joints)
-                                                  |
-                                                  v
-                                   corrected finger angles --> tracker --> SteamVR hand
+```mermaid
+flowchart LR
+  n1["Camera pictures"]
+  n2["Our finder<br/>box + side"]
+  n3["UmeTrack<br/>crop, 21 joints"]
+  n4["Finger correction<br/>NEW, proposed"]
+  n5["SteamVR hand<br/>corrected fingers"]
+  n1 --> n2 --> n3 --> n4 --> n5
 ```
 
 **Proposed shape.** A small model that sees the same hand crop the tracker already cuts out, plus UmeTrack's joint
