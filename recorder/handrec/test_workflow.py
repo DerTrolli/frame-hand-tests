@@ -259,9 +259,11 @@ class CameraWindowWalk(unittest.TestCase):
                 counts["sides"] += bool(v and v["where"] == "sides")
         self.assertGreater(counts["steps"], 300, counts)
         self.assertGreater(counts["windows"], 20, counts)
-        self.assertGreater(counts["moves_out"], 4, counts)      # waving over the head: cameras above, both postures
+        self.assertGreater(counts["moves_out"], 0, counts)      # moves out of the view (low waves) open the window
 
-    def test_fast_moves_over_the_head_show_the_cameras_above(self):
+    def test_fast_waves_up_stay_in_the_view(self):
+        """Dec 20: the "up" waves moved from over the head to the top of the view (Trolli had to tilt his head up to
+        see them), so they need no camera window."""
         hc = hck.HandCheck(self.td, calib=self.calib)
         sh = next(x for x in rs.SHOTS if x["id"] == "fast_waves_up")
         got = []
@@ -269,7 +271,7 @@ class CameraWindowWalk(unittest.TestCase):
             if st.get("move"):
                 v = hc.views(handrec.App.window_state(st), handrec.App.said(st))
                 got.append(v and v["where"])
-        self.assertTrue(got and all(w == "above" for w in got), got)
+        self.assertTrue(got and not any(got), got)
 
     def test_recorder_keeps_camera_pictures_fresh_during_moves(self):
         """The window needs the recorder's small pictures: on during a move step even with no dots to check."""
