@@ -54,6 +54,18 @@ def sw(a):
     json.dump(rows, open(os.path.join(a.out, "sw_arms.json"), "w"))
 
 
+def enc(a):
+    """One software arm on the same pictures: --codec x265 (preset medium) or av1, --crf N, --stream OUT.mkv (gray -> yuv420p as the recorder)."""
+    w, h, _ = T.index(a.take, a.node)
+    os.makedirs(os.path.dirname(os.path.abspath(a.stream)), exist_ok=True)
+    gray = a.stream + ".ref.gray"
+    with open(gray, "wb") as g:
+        for b in T.frames(a.take, a.node, w, h, a.every, a.max): g.write(b)
+    c = (["-c:v", "libx265", "-preset", "medium", "-x265-params", "log-level=error"] if a.codec == "x265" else ["-c:v", "libsvtav1", "-preset", "10"]) + ["-crf", str(a.crf)]
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{w}x{h}", "-r", "10", "-i", gray, "-pix_fmt", "yuv420p"] + c + [a.stream], check=True)
+    os.remove(gray); print(a.stream, os.path.getsize(a.stream), "B")
+
+
 def build(a):
     w, h, rows = T.index(a.take, a.node)
     y = decode_y(a.stream, a.kind, w, h); n = len(y)
@@ -78,10 +90,10 @@ def compare(a):
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(); ap.add_argument("mode", choices=("sw", "build", "compare")); ap.add_argument("take", nargs="?")
+    ap = argparse.ArgumentParser(); ap.add_argument("mode", choices=("sw", "build", "compare", "enc")); ap.add_argument("take", nargs="?")
     ap.add_argument("--node", default="0"); ap.add_argument("--every", type=int, default=3); ap.add_argument("--max", type=int, default=150)
     ap.add_argument("--hevc-dir"); ap.add_argument("--out"); ap.add_argument("--stream"); ap.add_argument("--kind", choices=("hw", "gray"), default="hw")
-    ap.add_argument("--arm-dir"); ap.add_argument("--train-dir"); ap.add_argument("test", nargs="?")
+    ap.add_argument("--codec", default="x265"); ap.add_argument("--crf", type=int, default=22); ap.add_argument("--arm-dir"); ap.add_argument("--train-dir"); ap.add_argument("test", nargs="?")
     a = ap.parse_args()
     if a.mode == "compare": a.ref, a.test = a.take, a.test or a.out
-    {"sw": sw, "build": build, "compare": compare}[a.mode](a)
+    {"sw": sw, "build": build, "compare": compare, "enc": enc}[a.mode](a)

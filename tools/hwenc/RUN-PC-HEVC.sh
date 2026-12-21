@@ -26,4 +26,14 @@ case "$1" in
      PYTHONPATH=$PWD PYOPENGL_PLATFORM=egl nice -n 19 "$PYBIN" $WT/train/wilor_label.py $W/$arm --boxes $W/boxes --out $W/out-$arm --claims $W/claims-$arm \
        --rtmpose "$ONNX" --per-take 2000 --exclude "$F/exclude.reviewed.json" 2>&1 | tee -a $W/label-$arm.log | tail -3; done ;;
 4) for arm in $ARMS; do echo "== $arm vs raw (decoded frames only, all takes pooled)"; "$PY" -I $H/hevc_arms.py compare $W/out-raw $W/out-$arm --every $EVERY --max $MAX --train-dir $WT/train | tee $W/result-$arm.txt; done ;;
+5) # archive-codec arm (decided Dec 21: software x265 medium crf22): encode + build next to the other arms, same takes, same boxes
+   for st in $TAKES; do S=${st%/*}; T=${st#*/}; SD=$(takedir $S); [ -n "$SD" ] || { echo "session $S not found"; exit 2; }
+     nice -n 19 "$PY" -I $H/hevc_arms.py enc "$SD/$T" --node $NODE --every $EVERY --max $MAX --codec x265 --crf 22 --stream $W/sw/$T/x265_crf22.mkv
+     nice -n 19 "$PY" -I $H/hevc_arms.py build "$SD/$T" --node $NODE --every $EVERY --max $MAX --stream $W/sw/$T/x265_crf22.mkv --kind gray --arm-dir $W/sw_x265_m_crf22/$S/$T
+     ls -lL $W/raw/$S/$T/cam$NODE.raw* $W/sw_x265_m_crf22/$S/$T/cam$NODE.raw* | awk '{print $5, $9}'; done ;;
+6) command -v ffmpeg >/dev/null || { echo "no ffmpeg on PATH (host shim)"; exit 2; }
+   arm=sw_x265_m_crf22; cd ~/finger/WiLoR; rm -rf $W/claims-$arm; mkdir -p $W/claims-$arm
+   PYTHONPATH=$PWD PYOPENGL_PLATFORM=egl nice -n 19 "$PYBIN" $WT/train/wilor_label.py $W/$arm --boxes $W/boxes --out $W/out-$arm --claims $W/claims-$arm \
+     --rtmpose "$ONNX" --per-take 2000 --exclude "$F/exclude.reviewed.json" 2>&1 | tee -a $W/label-$arm.log | tail -3 ;;
+7) arm=sw_x265_m_crf22; echo "== $arm vs raw (decoded frames only, all takes pooled)"; "$PY" -I $H/hevc_arms.py compare $W/out-raw $W/out-$arm --every $EVERY --max $MAX --train-dir $WT/train | tee $W/result-$arm.txt ;;
 esac
