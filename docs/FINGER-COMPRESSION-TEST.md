@@ -1,0 +1,35 @@
+# Finger labels on compressed recordings: test plan (Dec 21 2026)
+
+Question (Trolli): hand finding survived compression (see COMPRESSION-DECISION.md); do finger labels? If yes, store training data compressed only
+(maybe only every 3rd frame) and keep full-size raw only for the test set.
+
+## What is measured so far (not verified again today; from project memory and docs)
+- Hand boxes: retrained finders on HEVC / AV1 matched raw within seed noise up to 835x; finder agreement raw vs AV1 crf25 94-95%, vs H.264 HW 16M 95-96%.
+- Fingers: **never tested.** COMPRESSION-DECISION.md keeps FFV1 masters "until fingers are tested on compressed frames". All finger labels so far
+  (WiLoR + RTMPose, `wilor_label.py`) were made on raw / lossless frames. So the honest answer today is: not measured yet.
+- Why fingers can differ: fingertips are a few pixels wide; codecs smooth fine texture and motion-blurred fast moves lose most. The finder only needs a box.
+
+## Test (label level, one GPU job of ~minutes per arm; PC only after the dense pass finishes)
+Same boxes, same frames, three frame sources, then compare the label files.
+1. Pick sessions that stress fingers: g5 turned (lap rim), g3 crossed, g17 fast waves, one dark/low-light session, one normal sitting session.
+2. Work on a COPY of each session (encode_session deletes raw unless `--keep-raw`; never point it at the originals):
+   `cp -r SESSION /scratch/ft/S_av1 && python recorder/encode_session.py /scratch/ft/S_av1 --codec av1_crf25` (production codec); arm B = `--codec ffv1`
+   (control: must give ~0 shift); arm C optional = H.264 HW 16M (`h264_hw_b16`, PR 39 branch only).
+3. Label each copy with the same command as the bulk pass, `--sessions` limited, `--per-take` as in the raw run, own `--out` and `--claims` dirs
+   (so the shared queue is untouched). Raw reference = existing output of the dense pass for the same takes (or relabel raw into its own out dir).
+4. `python train/finger_codec_compare.py REF_OUT TEST_OUT --json result.json` (tool + test in this PR).
+Output: shift of the 21 points and of the fingertips (fraction of crop side, same unit as the teacher-vs-teacher `dist`), tier flips, keep survival.
+
+## Decision rule (written before any number exists; proposal, Trolli can change it)
+Reference scale: WiLoR vs RTMPose differ by p50 1.4-1.8% of the crop (FINGER-TEACHER.md), keep band is <2%. A codec shift must be well under that.
+Compressed-only storage is accepted for a session class when, for AV1 crf25 on that class:
+- WiLoR all-point shift: p50 <= 0.5% and p90 <= 2%; fingertips p90 <= 3%;
+- keep -> keep >= 90% and keep -> drop <= 3%;
+- the FFV1 control shows p90 < 0.3% (otherwise the pipeline, not the codec, causes differences and the test is invalid).
+A class that fails (likely fast waves or lap rim) stays FFV1; the rest can go AV1. Per class, not one global yes/no.
+Weak spot: shift against a teacher is a proxy. The real check is a student trained on compressed labels/frames and scored on the raw check set (stage 2, once a finger student exists).
+
+## Every 3rd frame (separate question, not answered by the label test)
+Dense labels already use stride-3 boxes, so labels do not need the in-between frames. But the finder trains on all frames; dropping 2 of 3 is untested for it.
+Cheap test (PC, ~12 min per run like r1): finder retrain on a cache with every 3rd frame only vs all frames, same split, 3 seeds, scored on raw test sessions.
+Accept when inside seed spread (hard holdouts +-5 points). Finger student: same comparison later. Until then no frames are removed, and nothing is deleted without Trolli's explicit go.
