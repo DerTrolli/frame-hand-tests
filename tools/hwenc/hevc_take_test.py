@@ -72,9 +72,9 @@ def frame_mode(a):
     w, h, rows = index(a.take, a.node)
     aw, ah = align(w, 128), align(h, 32)
     os.makedirs(a.out, exist_ok=True)
-    fmt = subprocess.run(["v4l2-ctl", "-d", ENC, f"--set-fmt-video-out=width={aw},height={ah},pixelformat=NV12"],
-                         capture_output=True, text=True)
-    g = subprocess.run(["v4l2-ctl", "-d", ENC, "--get-fmt-video-out"], capture_output=True, text=True).stdout
+    # one v4l2-ctl call: the format lives only as long as the open device, so set and read back in the same process
+    g = subprocess.run(["v4l2-ctl", "-d", ENC, f"--set-fmt-video-out=width={aw},height={ah},pixelformat=NV12",
+                        "--get-fmt-video-out"], capture_output=True, text=True).stdout
     si = int(re.search(r"Size Image\s*:\s*(\d+)", g).group(1)); bpl = int(re.search(r"Bytes per Line\s*:\s*(\d+)", g).group(1))
     need = aw * ah * 3 // 2
     print(f"camera {a.node}: {w}x{h} -> encoder input {aw}x{ah}, sizeimage {si}, bytesperline {bpl}, my frame {need}")
