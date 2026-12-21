@@ -41,3 +41,18 @@ Accept when inside seed spread (hard holdouts +-5 points). Finger student: same 
 - The handtrain box has no ffmpeg: without it every FFV1/AV1 take is skipped ("No such file: 'ffmpeg'"). Put a shim on PATH (`exec distrobox-host-exec /usr/bin/ffmpeg "$@"`, host ffmpeg 9.0.3); RUN-PC.sh step 3 now refuses to start without ffmpeg on PATH.
 - Raw arm wrote 6358 rows for 16 takes (the 8347 above counts crops before the 400-per-take cap); the comparison only uses rows present in both arms.
 - Control that the FFV1 pipeline is lossless: `train/check_lossless.py RAW_TAKE FFV1_TAKE` (RUN-PC.sh step 5) compares decoded FFV1 with the raw bytes frame by frame. Unit-checked on a synthetic take (0 frames differ); real takes not run yet.
+
+## Result (Dec 21, PC, 4 sessions, 16 takes, 6358 rows per arm; tool at 0f72cb8)
+Shift vs raw as fraction of crop side. FFV1 arm: exactly 0 in every session, and 0 differing frames in the bit-exact check (control valid).
+AV1 crf25 (WiLoR; rule: p50 <= .005, p90 <= .02, tips p90 <= .03, keep->keep >= .90, keep->drop <= .03):
+| Session (kind) | rows | all p50 | all p90 | tips p90 | keep->keep | keep->drop | rule |
+|---|---|---|---|---|---|---|---|
+| sitting-g1 (normal) | 2729 | .0045 | .0173 | .0208 | .958 | .0012 | pass |
+| g3 sweep (crossed, dark D) | 1255 | .0022 | .0103 | .0099 | 1.0 | 0 | pass |
+| g5 turned (lap rim, dark D) | 1579 | .0040 | .0189 | .0228 | .955 | 0 | pass |
+| g17 sweep (fast waves) | 795 | .0049 | .0144 | .0193 | .958 | 0 | pass (p50 close to limit) |
+| pooled | 6358 | .0040 | .0161 | .0197 | .968 | .0006 | pass |
+Not in the rule but noted: RTMPose fingertips on g5 lap rim p90 .0378 (above 3%), RTM all-points p90 .0282 there; tier changes 13% on g5 and g17 (crops sitting near the 2% line move across it); tails p99 .09-.12 pooled.
+Sizes of the 16 takes: raw 19 GB, FFV1 12 GB, AV1 crf25 1.9 GB (10x smaller than raw here).
+Limits: 4 sessions, one person (nail polish), no H.264 HW arm, shift against the teacher is a proxy (no finger student yet), every-3rd-picture test not run.
+Verdict: by the pre-set rule AV1 crf25 is acceptable for finger-training data in all four kinds. Nothing is deleted without Trolli's explicit go; test sets stay raw/FFV1.
