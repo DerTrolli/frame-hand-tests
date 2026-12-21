@@ -15,7 +15,7 @@ takedir() { for r in "$REC2" "$REC"; do [ -n "$r" ] || continue; d=$(ls -d "$r"/
 die() { echo "STOP: $*"; exit 2; }
 case "$1" in
 check)
-  command -v ffmpeg >/dev/null || die "no ffmpeg"; ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx265 || die "ffmpeg has no libx265"
+  command -v ffmpeg >/dev/null || die "no ffmpeg"; [[ "$(ffmpeg -hide_banner -encoders 2>/dev/null)" == *libx265* ]] || die "ffmpeg has no libx265"
   [ -x "$PY" ] || die "no python at $PY"; "$PY" -c "import numpy" || die "no numpy in $PY"
   [ -f "$WT/wilor_label.py" ] || die "no $WT/wilor_label.py (the fht clone on the lab is missing or too old; need the PR 53 branch claude/project-thread-ahmkdy or newer)"
   grep -q -- "--order" "$WT/wilor_label.py" || die "$WT/wilor_label.py is too old for --claims/--exclude options; update it from PR 53"
