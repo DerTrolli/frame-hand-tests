@@ -6,6 +6,7 @@ set -euo pipefail
 NAS=/mnt/nas/Trolli; [ -d "$NAS" ] || NAS=/var/mnt/nas/Trolli
 F="$NAS/Handtracking Data/finger-labels"; REC="$NAS/Handtracking Data/recordings"
 WT=/var/home/trolli/wt-ftest        # clone of branch claude/project-thread-ahmkdy (has finger_codec_compare.py, wilor_label.py)
+PYBIN=${PYBIN:-$HOME/finger/w/bin/python}   # WiLoR interpreter; override: PYBIN=/path/to/python bash RUN-PC.sh 3
 W=~/finger/codec-test; ONNX="$F/rtmpose-m-hand5.onnx"
 case "$1" in
 0) git -C /var/home/trolli/wt-finger fetch -q origin claude/project-thread-ahmkdy
@@ -25,11 +26,12 @@ case "$1" in
      # encode_session removes the raw files of ITS COPY after a verified encode, which is what makes Clip read the compressed file
      for c in ffv1 av1_crf25; do nice -n 19 python3 $WT/recorder/encode_session.py $W/$c/$S --codec $c --threads 4 2>&1 | tee -a $W/encode-$c.log | tail -3; done
    done ;;
-3) # GPU job: label each arm with the SAME boxes; own claims/out dirs. ~minutes.
+3) [ -x "$PYBIN" ] || { echo "no interpreter at $PYBIN (set PYBIN=)"; exit 2; }
+   # GPU job: label each arm with the SAME boxes; own claims/out dirs. ~minutes.
    cd ~/finger/WiLoR
    for arm in raw ffv1 av1_crf25; do
      rm -rf $W/claims-$arm; mkdir -p $W/claims-$arm
-     PYTHONPATH=$PWD PYOPENGL_PLATFORM=egl nice -n 19 ~/finger/w/bin/python $WT/train/wilor_label.py $W/$arm --boxes $W/boxes \
+     PYTHONPATH=$PWD PYOPENGL_PLATFORM=egl nice -n 19 "$PYBIN" $WT/train/wilor_label.py $W/$arm --boxes $W/boxes \
        --out $W/out-$arm --claims $W/claims-$arm --rtmpose "$ONNX" --per-take 400 --exclude "$F/exclude.reviewed.json" 2>&1 | tee -a $W/label-$arm.log | tail -3
    done ;;
 4) cd $WT/train
