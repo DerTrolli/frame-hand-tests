@@ -9,7 +9,7 @@ F="$NAS/Handtracking Data/finger-labels"; REC="$NAS/Handtracking Data/recordings
 WT=${WT:-/var/home/trolli/wt-ftest}; H=${H:-$(dirname "$0")}; W=${W:-$HOME/finger/hevc-test}
 NODE=${NODE:-0}; EVERY=${EVERY:-3}; MAX=${MAX:-150}
 PY=${PY:-$HOME/handtrain/venv/bin/python}; PYBIN=${PYBIN:-$HOME/finger/w/bin/python}; ONNX="$F/rtmpose-m-hand5.onnx"
-SD=$(ls -d "$REC"/*/$S "$REC"/$S 2>/dev/null | head -1); TK="$SD/$T"
+SD=$(ls -d "$REC"/*/$S "$REC"/$S 2>/dev/null | head -1 || true); [ -n "$SD" ] || { echo "session $S not found under $REC"; exit 2; }; TK="$SD/$T"
 ARMS="hevc_qp26 hevc_qp30 hevc_qp34 av1_crf25 av1_crf30 av1_crf35"
 case "$1" in
 1) mkdir -p $W; nice -n 19 "$PY" -I $H/hevc_arms.py sw "$TK" --node $NODE --every $EVERY --max $MAX --hevc-dir "$HW" --out $W/sw | tee $W/sw-table.txt ;;
