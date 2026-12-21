@@ -132,6 +132,15 @@ recordings:
 The file holds only person numbers, room slugs, light codes, positions, group numbers and dates. If the quick set is
 already done here, its picks are replaced by the missing groups; picks a person already changed are kept.
 
+## Still open (Dec 21)
+Help area -> "Still open": over every training room, the four light states of the place screen (natural light only,
+natural + lamps, lamps only, dark) and both postures, the settings with the fewest recordings come first, each with
+the groups nobody has recorded there (`coverage.still_open`; focus groups first, about 10 minutes, standing never lists
+lap groups, free play and test rooms never count; sessions with the old light codes B and E count as natural light
+only and lamps only). It reads the same list as the group screen. The last line says what was counted, and says
+"Not verified" when `coverage.json` has not been copied from the PC, because then only the headset's own sessions are
+known. `coverage.py scan` writes the date it was made into the file; copy a fresh one after every transfer to the PC.
+
 ## Tests
 
 `python3 -m pytest recorder/handrec/test_handrec.py` draws every screen, checks the guest frame filter against the

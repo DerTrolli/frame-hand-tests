@@ -24,3 +24,7 @@ a toggle, so the menu never offers "use the old one" and the installer carries n
 small on purpose: language and the Help area. New switches appear only for choices between things that are both
 current (for example pointing modes), never for "better or old". (The earlier mockup's "Hands" band with 3D hands and
 improved-finder switches is dropped.)
+
+## Still open (Dec 21)
+The Help hub has a second row: "Still open" (left) and "More options" (right). The Still open screen is a read-only
+list (see recorder/handrec/README.md, "Still open"); Back returns to the Help hub.

@@ -99,3 +99,60 @@ class Suggest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StillOpen(unittest.TestCase):
+    """The "Still open" list (Trolli, Dec 20): room + light + posture + the groups nobody has recorded there."""
+
+    def rec(self, place, light, position, group, person="p1", n=[0]):
+        n[0] += 1
+        return dict(session=f"s{n[0]}", person=person, place=place, light=light, position=position, group=group,
+                    takes=["x"], date="2026-12-20")
+
+    def test_nothing_recorded_everything_open_standing_has_no_lap_groups(self):
+        rows, n_open, n_all = coverage.still_open([], ["bedroom", "livingroom"])
+        self.assertEqual((n_open, n_all), (16, 16))
+        stand = next(r for r in rows if r["position"] == "standing")
+        self.assertFalse({"5", "6"} & set(stand["groups"]), "lap groups can't run standing")
+        for r in rows:
+            self.assertTrue(all(rs.group_available(g, r["position"]) for g in r["groups"]))
+            self.assertNotIn("16", r["groups"])         # free play is test-set only
+            self.assertLessEqual(len(r["groups"]), coverage.MOST)
+
+    def test_done_groups_drop_out_and_a_finished_setting_is_not_listed(self):
+        gs = [g for g, _, _ in rs.GROUPS if g not in rs.TEST_ONLY_GROUPS and rs.group_available(g, "sitting")]
+        recs = [self.rec("bedroom", "D", "sitting", g) for g in gs] + [self.rec("bedroom", "C", "sitting", "1")]
+        rows, n_open, n_all = coverage.still_open(recs, ["bedroom"])
+        self.assertEqual(n_all, 8)
+        self.assertEqual(n_open, 7)         # bedroom, dark, sitting is complete
+        self.assertFalse([r for r in rows if (r["light"], r["position"]) == ("D", "sitting")])
+        c = next(r for r in rows if (r["light"], r["position"]) == ("C", "sitting"))
+        self.assertNotIn("1", c["groups"])
+        self.assertEqual(c["runs"], 1)
+
+    def test_old_light_codes_count_as_their_state_and_the_test_set_never_counts(self):
+        recs = [self.rec("bedroom", "B", "sitting", "5"), self.rec("benchelternschlafzimmer", "C", "sitting", "5"),
+                self.rec("bedroom", "E", "sitting", "5")]
+        rows, _, _ = coverage.still_open(recs, ["bedroom", "elternschlafzimmer"], focus={"5"})
+        a = next(r for r in rows if (r["place"], r["light"], r["position"]) == ("bedroom", "A", "sitting"))
+        c = next(r for r in rows if (r["place"], r["light"], r["position"]) == ("bedroom", "C", "sitting"))
+        self.assertNotIn("5", a["groups"])      # B = daylight only
+        self.assertNotIn("5", c["groups"])      # E = lamps only
+        e = next(r for r in rows if (r["place"], r["light"], r["position"]) == ("elternschlafzimmer", "C", "sitting"))
+        self.assertIn("5", e["groups"])         # the bench session in that room's slug does not count
+
+    def test_focus_first_least_recorded_setting_first(self):
+        recs = [self.rec("bedroom", "C", "sitting", "1"), self.rec("bedroom", "C", "sitting", "2")]
+        rows, _, _ = coverage.still_open(recs, ["bedroom"], focus={"9"})
+        self.assertEqual(rows[-1]["runs"], 2)      # the most recorded setting is last
+        self.assertEqual(rows[0]["runs"], 0)
+        self.assertIn("9", rows[0]["groups"])      # a focus group is always among those shown
+
+    def test_scan_writes_the_date_it_was_made(self):
+        with tempfile.TemporaryDirectory() as td:
+            write(td, "s1", man())
+            out = os.path.join(td, "c.json")
+            coverage.main(["scan", td, "--out", out])
+            d = json.load(open(out))
+            self.assertRegex(d["made"], r"^\d{4}-\d\d-\d\d$")
+            self.assertEqual(len(coverage.load(out)), 1)

@@ -13,6 +13,7 @@ first, then never done by this person at all, then the ones the hand model needs
 the fewest runs here by anyone; it picks them in that order until about ten minutes are filled.
 """
 import argparse
+import datetime
 import json
 import os
 import sys
@@ -123,6 +124,56 @@ def suggest(records, person, place, light, position, focus=(), minutes=None, tar
     return sorted(pick, key=int), c
 
 
+# The light states a person can pick on the place screen (natural light yes/no x lamps yes/no). Older sessions with
+# B (daylight, back to the window) count as daylight only, E (dim, one lamp) as lamps only.
+OPEN_LIGHTS = ("A", "S", "C", "D")
+LIGHT_STATE = {"A": "A", "S": "S", "C": "C", "D": "D", "B": "A", "E": "C"}
+SHOW_ROWS = 5
+
+
+def still_open(records, rooms, focus=(), minutes=None, target=TARGET_MIN, most=MOST, positions=("sitting", "standing")):
+    """What would help most, over every training room x light state x posture ("Still open" screen).
+    A group is open in a setting when nobody has a finished run of it there. Returns (rows, n_settings_open, n_total):
+    rows = dicts(place, light, position, groups, runs, open) best first: fewest runs in the setting, then the room
+    order given, the light order A S C D, sitting before standing. The groups of a row are the open ones, the focus
+    groups first, about `target` minutes and never more than `most` (the same fill as suggest()). The frozen test
+    set (bench rooms and bench-only groups) never counts."""
+    records = [r for r in records if not is_bench(r.get("place", ""))]
+    done = {}                       # (place, light state, position) -> {group: runs}
+    for r in records:
+        k = (r.get("place"), LIGHT_STATE.get(r.get("light")), r.get("position", "sitting"))
+        done.setdefault(k, {})
+        done[k][r["group"]] = done[k].get(r["group"], 0) + 1
+    rows = []
+    total = 0
+    for ri, place in enumerate(rooms):
+        for li, light in enumerate(OPEN_LIGHTS):
+            for pi, pos in enumerate(positions):
+                total += 1
+                have = done.get((place, light, pos), {})
+                gs = [g for g, _, _ in rs.GROUPS if rs.group_available(g, pos) and g not in rs.TEST_ONLY_GROUPS]
+                miss = [g for g in gs if not have.get(g)]
+                if not miss:
+                    continue
+                ranked = sorted(miss, key=lambda g: (g not in focus, int(g)))
+                pick, mins = [], 0.0
+                for g in ranked:
+                    m = minutes(g, pos) if minutes else 3.0
+                    if pick and mins + m > target + 1.0:
+                        continue
+                    pick.append(g)
+                    mins += m
+                    if mins >= target or len(pick) >= most:
+                        break
+                rows.append(dict(place=place, light=light, position=pos, groups=sorted(pick, key=int),
+                                 runs=sum(have.values()), open=len(miss),
+                                 _order=(sum(have.values()), ri, li, pi)))
+    rows.sort(key=lambda r: r["_order"])
+    for r in rows:
+        del r["_order"]
+    return rows, len(rows), total
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -142,7 +193,7 @@ def main(argv=None):
         recs = scan(a.dirs)
         tmp = a.out + ".tmp"
         with open(tmp, "w") as f:
-            json.dump(dict(version=1, records=recs), f, indent=1)
+            json.dump(dict(version=1, made=datetime.date.today().isoformat(), records=recs), f, indent=1)
         os.replace(tmp, a.out)
         print(f"{len(recs)} group runs from {len({r['person'] for r in recs})} people -> {a.out}")
         return 0

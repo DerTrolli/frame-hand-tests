@@ -782,7 +782,10 @@ class App:
         return cv
 
     def header(self, cv, title, sub=None):
-        cv.text(self.a.font("title"), 60, 44, title, max_w=760)
+        big = self.a.font("title")
+        small = self.a.font("h2")       # a long title (German is longer) shrinks instead of ending in "..."
+        long_ = big.width(lang.tr(title)) > 790
+        cv.text(small if long_ else big, 60, 44 + (big.h - small.h) // 2 if long_ else 44, title, max_w=790)
         y = 44 + self.a.font("title").h + 14
         if sub:
             y = cv.paragraph(self.a.font("body"), 60, y, sub, theme.MENU_W - 120)
@@ -796,7 +799,7 @@ class App:
 
     # Trolli (Dec 16): with clicks broken there was no way back or out. Every screen has Back (one step up) and
     # Close (closes the tab's app) in the top right; a running recording has Stop there instead.
-    BACK = {"review": "done", "tracker_off": "home", "settings": "home", "help": "settings", "options": "more", "more": "help", "person": "home", "place": "person", "consent": "place",
+    BACK = {"review": "done", "tracker_off": "home", "settings": "home", "help": "settings", "options": "more", "more": "help", "open": "help", "person": "home", "place": "person", "consent": "place",
             "about": "place", "groups": "place", "height": "person", "done": "home", "confirm_delete": "done", "storage": "more", "games": "help", "rate": "done", "practice": "groups"}
 
     def nav(self):
@@ -901,8 +904,49 @@ class App:
         out = [("start", 60, 230, 740, 200, "Record my hands", "new here? A practice run comes first", "on"),
                ("games", 840, 230, 380, 200, "Game mode", gamemodes.LABEL.get(self.settings["game"], "Off")
                 + " · tap to choose")]
-        out.append(("more", 60, 480, 1160, 130, "More options", "storage, voice, cameras, home shortcut, turn off"))
+        out.append(("open", 60, 470, 560, 130, "Still open", "which recordings help most"))
+        out.append(("more", 660, 470, 560, 130, "More options", "storage, voice, cameras"))
         return out
+
+    # Trolli (Dec 20): "a 'still open' option that lists what would actually help: living room, dark, standing,
+    # groups 1, 3, 5". Computed from every recording the headset knows about (coverage.py), never typed in by hand.
+    LIGHT_WORDS = {"A": "natural light", "S": "natural + lamps", "C": "lamps only", "D": "dark"}
+
+    def open_rows(self):
+        """(rows, settings open, settings in all, the status line) for the Still open screen."""
+        test = set(self.settings["test_rooms"] or [])
+        rooms = [room_slug(r) for r in self.rooms() if room_slug(r) not in test]
+        pc_path = os.path.join(private_dir(), coverage.FILE)
+        pc = coverage.load(pc_path)
+        here = [r for r in (coverage.record_of(n, m) for n, _, m in sessions(self.root)) if r]
+        recs = coverage.merge(pc, here)
+        rows, n_open, n_all = coverage.still_open(recs, rooms, focus=set(self.focus), minutes=group_minutes)
+        only_here = len({r["session"] for r in here} - {r["session"] for r in pc})
+        if pc:
+            status = f"Counted: {len(pc)} group runs from the PC list and {only_here} only on this headset."
+        else:
+            status = (f"Not verified: the PC has not sent its list yet. Only this headset's recordings are counted "
+                      f"({len(here)} group runs), so more may look open than really is.")
+        return rows, n_open, n_all, status
+
+    def screen_open(self, cv):
+        rows, n_open, n_all, status = self.open_rows()
+        y = self.header(cv, "Still open", "Where a new recording helps most: the room, the light, sitting or "
+                                          "standing, and the groups nobody has recorded there yet.")
+        fb, fd = self.a.font("h2"), self.a.font("dim")
+        if not rows:
+            cv.text(fd, 60, y + 20, "Every group is recorded in every room, light and posture.")
+        for k, r in enumerate(rows[:coverage.SHOW_ROWS]):
+            top = y + k * 84
+            head = " · ".join(lang.tr(b) for b in (self.room_label(r["place"]), self.LIGHT_WORDS[r["light"]], r["position"]))
+            sub = lang.tr("Groups") + " " + ", ".join(r["groups"]) + " · " + ", ".join(lang.tr(GROUP_TITLE[g]) for g in r["groups"])
+            lang.mark([head, sub])          # already in this language: Canvas.text must not look them up again
+            cv.text(fb, 60, top, head, max_w=theme.MENU_W - 120)
+            cv.text(fd, 60, top + fb.h + 6, sub, max_w=theme.MENU_W - 120)
+        if n_open > coverage.SHOW_ROWS:
+            cv.text(fd, 60, theme.MENU_H - 150, f"{n_open - coverage.SHOW_ROWS} more settings are open too.")
+        cv.paragraph(fd, 60, theme.MENU_H - 110, status, theme.MENU_W - 120)
+        return []
 
     def screen_more(self, cv):
         y = self.header(cv, "More options")
@@ -1359,10 +1403,10 @@ class App:
         if self.game and self.game.takes:        # the game's lines, and a way to rate it (Trolli, Dec 18)
             for ln in self.game.summary(tip=self.game_tip())[:4]:
                 y = cv.paragraph(self.a.font("body"), 60, y + 4, ln, theme.MENU_W - 120)
-            bid = [("groups", 60, 440, 560, 110, "Record more groups", "same person and room"),
-                   ("finish", 660, 440, 560, 110, "Save and finish", "sent once the headset is set down", "on")]
+            bid = [("groups", 60, 490, 560, 110, "Record more groups", "same person and room"),
+                   ("finish", 660, 490, 560, 110, "Save and finish", "sent once the headset is set down", "on")]
             bid += [(b, x, yy, w, 100, t, sub, k) for (b, x, yy, w, _), (t, sub, k) in zip(
-                row(["review", "rate", "delete"], 60, 580, 1160, 100),
+                row(["review", "rate", "delete"], 60, 630, 1160, 100),
                 [("Check the takes", "look through them", "normal"),
                  ("Rate the game", "and pick a favourite", "normal"), ("Delete mine", "this visit", "warn")])]
             return bid
@@ -2204,7 +2248,7 @@ class App:
             self.go("home")
         elif bid == "settings":
             self.go("settings")
-        elif bid in ("help", "options", "more"):
+        elif bid in ("help", "options", "more", "open"):
             self.go(bid)
         elif bid == "help_on" or bid == "help_off":
             self.settings.set("help", bid == "help_on")
@@ -3079,7 +3123,7 @@ def self_test(app, dwell=0.0, say=print):
     Controls that stop the tracker, record, delete or move data are only hit-checked. Returns the failures."""
     fails = []
     screens = ["home", "tracker_off", "settings", "help", "help+on", "more", "options", "person", "height", "place", "about", "consent", "groups",
-               *(f"groups:{f}" for f, _ in rs.FAMILIES), "done", "confirm_delete", "storage", "games", "rate", "done:game"]
+               *(f"groups:{f}" for f, _ in rs.FAMILIES), "done", "confirm_delete", "storage", "games", "rate", "done:game", "open"]
 
     def setup(screen):
         with_game = screen == "done:game"                   # the done screen after a game run (scores, rating)
@@ -3419,7 +3463,7 @@ def cmd_render(args):
         app.game.observe(dict(phase="kept", shot=f"t{i}", group="1", ok=True, failed=[], attempt=0))
     app.rating = 4
     for s in ("home", "tracker_off", "settings", "help", "options", "person", "height", "place", "about", "consent", "groups", "running", "done",
-              "confirm_delete", "storage", "games", "rate"):
+              "confirm_delete", "storage", "games", "rate", "open"):
         app.screen = s
         app.draw_screen().png(os.path.join(args.out, f"screen_{s}.png"), level=6)
     st = dict(group="1", shot="r_back", index=3, total=5, kept=2, seconds=5, hands={"right": "away"},

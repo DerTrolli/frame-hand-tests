@@ -917,3 +917,65 @@ class GuestWords(unittest.TestCase):
                   texts.CONSENT_ASK, *rs.BRIEF_LINES, rs.PRACTICE[-1][0], "Done · practice"):
             lang.tr(t, "de")
         self.assertEqual(sorted(lang.MISSES), [])
+
+
+class StillOpenScreen(unittest.TestCase):
+    """Dec 21 (Trolli): a "Still open" screen in the Help area lists where a recording helps most: room, light,
+    sitting or standing, and the groups. It is read from the same list the group screen uses (headset sessions + the
+    PC's coverage.json) and says plainly when the PC has not sent its list."""
+
+    def setUp(self):
+        import lang
+        self.lang = lang
+        self.td = tempfile.mkdtemp()
+        os.environ["HANDREC_RUNTIME"] = os.path.join(self.td, "rt")
+        os.environ["HANDREC_PRIVATE"] = os.path.join(self.td, "private")
+        os.makedirs(os.environ["HANDREC_PRIVATE"])
+        self.a = handrec.App(handrec.Assets(test_handrec.ASSETS), handrec.FakePanel(), os.path.join(self.td, "shots"),
+                             voice=False, settings=settings_on(os.path.join(self.td, "s.json")),
+                             mode=handrec.FakeMode(), tracker_on=True)
+        self.a.settings.set("help", True)
+        self.a.settings.set("rooms", ["Bedroom", "Living room", "Eltern-Schlafzimmer"])
+        self.a.settings.set("test_rooms", ["elternschlafzimmer"])
+        self.a.go("home")
+
+    def tearDown(self):
+        self.lang.set_current("en")
+        shutil.rmtree(self.td, ignore_errors=True)
+        os.environ.pop("HANDREC_RUNTIME", None)
+        os.environ.pop("HANDREC_PRIVATE", None)
+
+    def test_reached_from_help_and_back(self):
+        click_id(self.a, "settings")
+        click_id(self.a, "help")
+        click_id(self.a, "open")
+        self.assertEqual(self.a.screen, "open")
+        self.a.draw_screen()
+        click_id(self.a, "back")
+        self.assertEqual(self.a.screen, "help")
+
+    def test_lists_training_rooms_only_and_says_when_the_pc_list_is_missing(self):
+        rows, n_open, n_all, status = self.a.open_rows()
+        self.assertEqual({r["place"] for r in rows}, {"bedroom", "livingroom"})      # never the test room
+        self.assertEqual(n_all, 16)
+        self.assertTrue(status.startswith("Not verified"), status)
+
+    def test_reads_the_pcs_list_and_counts_it(self):
+        import json
+        recs = [dict(session="a", person="p1", place="bedroom", light="D", position="standing", group="1", takes=["x"],
+                     date="2026-12-20")]
+        json.dump(dict(version=1, made="2026-12-21", records=recs),
+                  open(os.path.join(os.environ["HANDREC_PRIVATE"], "coverage.json"), "w"))
+        rows, n_open, n_all, status = self.a.open_rows()
+        self.assertTrue(status.startswith("Counted: 1 group runs from the PC list"), status)
+        d = next(r for r in rows if (r["place"], r["light"], r["position"]) == ("bedroom", "D", "standing"))
+        self.assertNotIn("1", d["groups"])
+        self.assertEqual(d["runs"], 1)
+
+    def test_draws_in_both_languages_without_untranslated_lines(self):
+        self.lang.reset()
+        for code in ("en", "de"):
+            self.lang.set_current(code)
+            self.a.screen = "open"
+            self.a.draw_screen()
+        self.assertFalse(sorted(self.lang.MISSES), "Still open lines without German")
