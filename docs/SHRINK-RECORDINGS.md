@@ -9,7 +9,7 @@ Status: tool built and unit-tested (synthetic take, AV1 and x265). Not yet run o
 4. Only after the result and Trolli's go: delete the losing set. The tool never deletes anything.
 
 ## What is kept
-The labeller's own frame picks (`autolabel.pick_frames`, stride 3), plus every frame number named in the take's label files in ALL label folders (`labels/` and `finger-labels/` on the NAS; finger rows can sit on frames the every-3rd picks do not contain). `train/shrink_label_loss.py ARCHIVE LABEL_DIR...` counts, read-only, how many label rows would lose their picture. The picks are NOT a fixed phase: a skipped dark exposure shifts the following picks (test: kept = 0, 3, 7, 10, ... after dark frame 6). A fixed `index % 3` cut would lose labelled frames, so it is not used.
+The labeller's own frame picks (`autolabel.pick_frames`, stride 3), plus every frame number named in the take's label files in the folders given with `--labels` (the bulk script gives `labels/`). `finger-labels/` is NOT kept by default: its dense pass has about one row per frame in places, so keeping every named frame would undo the every-3rd decision (`KEEP_FINGER_FRAMES=1` opts in). `train/shrink_label_loss.py ARCHIVE LABEL_DIR...` counts, read-only, how many label rows (per sub-folder: boxes, canon, finger ...) would lose their picture; Trolli decides on that number before any deletion. The picks are NOT a fixed phase: a skipped dark exposure shifts the following picks (test: kept = 0, 3, 7, 10, ... after dark frame 6). A fixed `index % 3` cut would lose labelled frames, so it is not used.
 
 ## Format (backward compatible)
 - `frames.csv` is copied unchanged with ALL rows, so frame numbers, seq and timestamps of old boxes and labels stay valid.

@@ -7,14 +7,17 @@ cd ~/lab/shrink
 CODEC=${CODEC:-hevc_sw_crf22}; JOBS=${JOBS:-2}; THREADS=${THREADS:-2}
 PY=${PY:-$HOME/lab/finger/w/bin/python}
 SRC=~/lab/shrink/data/recordings; OUT=~/lab/shrink/compressed/$CODEC/recordings
-NASD="/mnt/nas/trolli/Handtracking Data"; LABELS="$NASD/labels"; FLABELS="$NASD/finger-labels"
-[ -d "$LABELS" ] && [ -d "$FLABELS" ] || { echo "ABORT: labels or finger-labels folder missing"; exit 2; }
+NASD="/mnt/nas/trolli/Handtracking Data"; LABELS="$NASD/labels"
+# KEEP_FINGER_FRAMES=1 also keeps every frame named in finger-labels/ (about one row per frame in places: that would keep nearly
+# all frames). Default OFF: only labels/ names extra frames. Trolli decides after shrink_label_loss.py shows the numbers.
+FLABELS=""; [ "${KEEP_FINGER_FRAMES:-0}" = 1 ] && FLABELS="$NASD/finger-labels"
+[ -d "$LABELS" ] || { echo "ABORT: labels folder missing"; exit 2; }
 mkdir -p "$OUT" logs
 [ -s copy_list.txt ] || { echo "no copy_list.txt"; exit 2; }
 grep -qE '_bench[a-z0-9]*(_|/|$)' copy_list.txt && { echo "ABORT: a bench session is in copy_list.txt"; exit 2; }
 one() {
   S="$1"; L="logs/$(echo "$S" | tr '/' '_').log"
-  nice -n 10 "$PY" -I code/train/shrink_session.py "$SRC/$S" "$OUT/$S" --codec "$CODEC" --labels "$LABELS" "$FLABELS" --threads "$THREADS" > "$L" 2>&1
+  nice -n 10 "$PY" -I code/train/shrink_session.py "$SRC/$S" "$OUT/$S" --codec "$CODEC" --labels "$LABELS" ${FLABELS:+"$FLABELS"} --threads "$THREADS" > "$L" 2>&1
   echo "$S rc=$? ok=$(grep -c ': ok$' "$L") skipped=$(grep -c ': skip$' "$L") failed=$(grep -c '^FAILED' "$L")"
 }
 export -f one; export SRC OUT LABELS FLABELS CODEC THREADS PY

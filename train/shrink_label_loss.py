@@ -41,10 +41,12 @@ def main(argv=None):
     for root in a.labels:
         tot = ok = lost = no_take = bad = 0
         by_session = collections.Counter()
+        by_group = collections.defaultdict(lambda: [0, 0])      # sub-folder of the label root -> [rows, rows that lose their picture]
         for r, _, fs in os.walk(root):
             for f in sorted(fs):
                 if not f.endswith(".jsonl"):
                     continue
+                grp = os.path.dirname(os.path.relpath(r, root)) or "."      # <group>/<session>/<take>.jsonl
                 kept = idx.get((os.path.basename(r), f[:-6]))
                 for ln in open(os.path.join(r, f)):
                     try:
@@ -54,14 +56,18 @@ def main(argv=None):
                         bad += 1
                         continue
                     tot += 1
+                    by_group[grp][0] += 1
                     if kept is None:
                         no_take += 1
                     elif frame in kept.get(node, ()):
                         ok += 1
                     else:
                         lost += 1
+                        by_group[grp][1] += 1
                         by_session[os.path.basename(r)] += 1
         print(f"{root}: rows {tot}, keep their picture {ok}, LOSE their picture {lost}, take not in archive {no_take}, unreadable rows {bad}")
+        for g, (n, l) in sorted(by_group.items()):
+            print(f"    folder {g}: rows {n}, lose their picture {l}")
         for s, n in by_session.most_common(10):
             print(f"    {s}: {n} rows lose their picture")
         lost_total += lost
