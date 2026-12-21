@@ -1,0 +1,30 @@
+# H.265 (HEVC) hardware encode on the Steam Frame: research and test plan
+
+Status: research done Dec 21 (cloud, no device access); **nothing run on the headset yet**. Owner: thread "Get H.265 hardware encoding working on the headset".
+Rule: every number below is either cited or marked "not verified yet".
+
+## 1. What is known from our own tests (docs/HW-ENCODER.md, PR 39; docs/LIVE-HW-ENCODE.md, PR 47)
+- Encoder node `/dev/video-enc0` -> video23, driver iris. Rate control only VBR/CBR, HEVC QP 1..51 listed, bitrate 1..245 M.
+- `hevc_v4l2m2m` (ffmpeg n8.0.1) segfaults in userspace right after the header, nothing in dmesg. A one-off take did run (HEVC 16 M = 5.3 MB vs H.264 4.9 MB on the same take).
+- With ffmpeg, HEVC size ignored QP (identical 16.0 MB). H.264 HW 16 M is as accurate as AV1 crf25 (95.1/96.3 % vs 95.2/94.2 %), but AV1 crf25 is 1.9x smaller.
+
+## 2. Why ffmpeg's HEVC path is the likely culprit (not the hardware)
+- A working open-source recorder runs **HEVC (default) and H.264 on this very encoder** (qcom iris, V4L2), directly, with no ffmpeg or GStreamer: [cryptofyre/framecorder](https://github.com/cryptofyre/framecorder) (README, `docs/how-it-works.md`, `src/encoder.rs`; read via fetch tool Dec 21, summary only). Its settings: capture queue HEVC/H.264 fourcc set first, raw queue NV12 (BT.709, limited range), crop rectangle if the driver pads, luma rows padded to 32 lines with chroma at `stride x aligned_height`, header mode 0 (separate), no B-frames, GOP = 2 x fps, **HEVC profile Main, tier and level computed from size/fps/bitrate (Annex A)**, VBR with peak 1.5x target (cap 245 M), or **fixed QP: frame rate control disabled and I/P QP set (HEVC ids 602/603)**, 4 MMAP buffers on the coded side, DMABUF or MMAP on the raw side, drain with the encoder stop command.
+- ffmpeg's `libavcodec/v4l2_m2m_enc.c` (master, read Dec 21) only sets header mode SEPARATE, bitrate, frame-level rate control and GOP for HEVC. Profile, level and QP limits are set for H.264 but fall into `default: return 0` for HEVC. So iris is never told profile/tier/level for HEVC, which framecorder always does. That is a hypothesis for the encoder misbehaving; the segfault itself is in ffmpeg userspace and needs a backtrace (not verified yet).
+- QP: framecorder's fixed-QP path suggests HEVC QP works when frame-level rate control is off; ffmpeg leaves it on, which would explain "size ignores QP". Not verified yet.
+- Kernel side: the iris encoder (H.264 + HEVC, NV12 in) is upstream since 2025 and was tested with `v4l2-ctl` and GStreamer ([LWN cover letter](https://lwn.net/Articles/1034939/)). Hence the first test is `v4l2-ctl` streaming, no ffmpeg.
+- Known side reports: HEVC hardware decode problems on the Frame at 7200x3600 ([SteamOS #3174](https://github.com/ValveSoftware/SteamOS/issues/3174), Main10 [#2946](https://github.com/ValveSoftware/SteamOS/issues/2946)); these are decode issues at VR video sizes, not our 1056x1024 grey encode.
+
+## 3. Test plan (all encode tests announced, headset unworn, 1-2 min each)
+1. `tools/hwenc/hevc_probe.sh` (read-only): exact control names, coded formats, debugger availability.
+2. `tools/hwenc/hevc_direct.sh`: HEVC through `v4l2-ctl` on 1280x720 (aligned): VBR 8 M / 2 M and fixed QP 24 / 34, CPU decode check, PSNR, frame count. Pass = 90/90 frames, PSNR > 35 dB, QP changes size.
+3. `tools/hwenc/hevc_ffmpeg_bt.sh`: backtrace of the ffmpeg crash (for the record and an upstream report; not needed if step 2 works).
+4. If step 2 passes: 1056x1024 padded to stride 1152 on real takes, then size + label agreement vs AV1 crf25 and H.264 with the PR 53 harness (`train/finger_codec_compare.py`, `tools/finger-codec/RUN-PC.sh`) and PSNR / box agreement (`tools/hwenc/check_stream.py`, PR 39). A small C or Python V4L2 tool (like framecorder's encoder.rs) is the fallback if `v4l2-ctl` cannot set a control.
+5. Verdict "near 1:1 replacement for AV1 crf25" only after step 4: same sessions, same metrics, size ratio and finger-shift rule from FINGER-COMPRESSION-TEST.md.
+
+## 4. Why no AV1 encode (hardware), and is there a route?
+- The Frame's SoC is a Snapdragon 8 Gen 3 (`qcom,sm8650`, node `qcom,sm8650-iris`), video device `/dev/video-dec0` ([SteamOS #2954](https://github.com/ValveSoftware/SteamOS/issues/2954)).
+- Qualcomm's 8 Gen 3 product brief lists only decode for AV1 ("Hardware-accelerated H.265, VP9, AV1 decoder") and **HEVC** for video capture/encode; AV1 encode is not listed ([product brief](https://docs.qualcomm.com/bundle/publicresource/87-71408-1_REV_C_Snapdragon_8_gen_3_Mobile_Platform_Product_Brief.pdf); the product page only says "AV1 codec for video playback").
+- Android Authority (Snapdragon 8 Elite Gen 5 launch): only Pixel 10 phones support AV1 encoding for video capture, "neither Qualcomm nor MediaTek supports this option" ([article](https://www.androidauthority.com/qualcomm-snapdragon-8-elite-gen-5-3599341/)). Qualcomm's newer chip adds APV capture instead. So it is a Qualcomm product decision (no AV1 encode block in this VPU generation), not a Valve driver gap.
+- On the Frame, even AV1 **decode** is not exposed by Valve's iris fork (kernel 6.18), although mainline iris has it since Linux 7.0 and the firmware `vpu33_4v.mbn` contains AV1 decoder functions ([#2954](https://github.com/ValveSoftware/SteamOS/issues/2954)). The same issue gives no hint of an AV1 **encoder** in the firmware; "no encoder block" is the reading from Qualcomm's own lists, not verified on the device (a `strings` check of the firmware for `av1Enc` is a cheap read-only test, not run yet).
+- Routes: (a) none for true hardware AV1 encode; a driver change cannot add a missing hardware block. (b) GPU/compute encode is not a realistic route (no AV1 encode path on Adreno in Mesa/Vulkan; not verified in depth). (c) HEVC hardware encode is the practical hardware path; AV1 stays a PC job (our PC encodes in ~70 s) or SVT-AV1 on the Frame CPU (56.7 mJ and 22.6 ms CPU per frame measured Dec 20, vs 3.1 mJ and 0.7 ms for H.264 HW).
