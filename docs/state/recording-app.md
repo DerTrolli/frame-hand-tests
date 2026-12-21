@@ -14,7 +14,7 @@ named rooms and light levels. Docs: [recorder/handrec/README](../../recorder/han
 
 | Item | Value | Source |
 |---|---|---|
-| App | 09f51c7, kit sha256 starts 29a5a088, installed Dec 20 16:29 CET (free-play script 2, rooms rename and labels, ghost PR 46) | project memory `hand-recording-fast-moves.md` |
+| App | kit b01a7df (frame-hand-tests PR 51), kit sha256 starts 93701d8a, installed Dec 21 14:32 CET: new "Still open" screen; consent still v4. Not worn-tested yet. Previous app kept as `handrec.before-mon21` | install report (coordinator, Dec 21), `hand-tests/handrec/INSTALL-MON-DEC21.md` |
 | Start and stop | `~/.local/share/trolli-tools/handrec/trolli-tab run|stop|status` (no systemd unit; never `systemctl`, never `pkill -f` with a pattern that matches the ssh command) | same |
 | Test rooms | one test room only (the frozen benchmark room) | `hand-recording-rooms.md`, Dec 20 15:23 CET |
 
@@ -28,8 +28,8 @@ named rooms and light levels. Docs: [recorder/handrec/README](../../recorder/han
 | PR 43 | Game scoring 2 (grid-cell board) | Trolli's review |
 | PR 48 | Live hardware encode, app side | test branch, do not merge (see [hw-encoder.md](hw-encoder.md)) |
 
-The thread "Prepare Monday headset update" is building the Dec 21 kit with a new "Still open" screen (room + light +
-posture + groups that would help most). What goes into that kit is decided there.
+The Dec 21 kit (b01a7df) added the "Still open" screen (room + light + posture + groups that would help most). Which of
+the commits above it contains is listed in `INSTALL-MON-DEC21.md` section 1; consent v5 is not in it.
 
 ## Code and branches
 

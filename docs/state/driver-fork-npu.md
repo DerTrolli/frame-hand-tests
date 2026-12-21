@@ -13,7 +13,9 @@ Nothing is at stage 3 (fork `main`).
 
 | Item | Value | Source |
 |---|---|---|
-| Build | base `trolli/integrated` 3dc2f97 (NPU on, finder always on), installed Dec 20 afternoon, backup `~/backup-before-base-20261220-1337` | project memory, Dec 20 |
+| Build | UmeFrame 1.2 port, fork PR 12 (branch `claude/project-thread-eeztht`, head 9fdda88 = upstream v1.2.0 plus our features), `dev-9fdda88`, fht-trackerd 687ef625e87c1d8c, installed Dec 21 14:32 CET. Not worn-tested yet. | install report (coordinator, Dec 21), `hand-tests/umeframe-port/INSTALL-UMEFRAME-1.2.md` |
+| Rollback | `~/backup-before-umeframe12-20261221-1426` holds the 3dc2f97 state (driver, bin, viewer, conf, `driver.txt`; the config tar failed) | install report |
+| Before | base `trolli/integrated` 3dc2f97, Dec 20 to Dec 21 | project memory |
 | NPU | `umetrack_backbone = cdsp_hmx`; HMX firmware drop-in enabled Dec 19 by Trolli (sudo); only `sudo cdsp_hmx_setup.sh disable` returns stock | `umeframe-port.md` |
 | Gaze, touch | in the build, off | STATUS |
 
@@ -29,6 +31,7 @@ Nothing is at stage 3 (fork `main`).
 | 6, 7 | Gaze select, touch | 2, off | not on the port |
 | 9 | Docs: stacked-PR exception, headset test log | docs | n/a |
 | 10 | NPU backbone (trial of upstream PR 14) | 2 | Dec 19 A/B |
+| 12 | Port of our features to UmeFrame 1.2 (installed Dec 21) | test build | installed, not worn-tested |
 
 NPU A/B (Dec 19, worn, 60 s each, unplugged): power 10.64 to 9.60 W, tracker 81 % to 36 % of a core, two-hand p95
 13-14 to 9.4-10 ms (`umeframe-port.md`).
@@ -50,6 +53,9 @@ upstream lacks (promotion rules), so it cannot fast-forward. Latest upstream tag
    gone from the remote.
 
 ## Next fixed tasks
+
+0. Announced worn minute on the 1.2 port (runbook step 6: hands in/out, left, right, both, menu pinch, crossing).
+   The PC has no fht driver, so nothing can be checked on the PC side.
 
 1. After decision 1: sync upstream d60e63a, port the 3D hands branch over the `fht_handview.cpp` conflict, rebuild
    `trolli/integrated`, CI green.

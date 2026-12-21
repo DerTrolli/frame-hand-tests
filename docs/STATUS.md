@@ -5,16 +5,18 @@ Each area has a state doc in [docs/state](state/README.md) with sources, open de
 How work is planned and checked: [GUIDEBOOK](GUIDEBOOK.md). Fork features and headset tests are listed here as
 [PROMOTION-RULES](PROMOTION-RULES.md) asks (same state as the fork pull requests).
 
-## On the headset (last install records, 2026-12-20)
+## On the headset (installed 2026-12-21 14:32 CET, none of it worn-tested yet)
 
 | Piece | Build | Source |
 |---|---|---|
-| Hand tracking | `trolli/integrated` 3dc2f97 (NPU backbone on, finder always on in replace mode), installed Dec 20 afternoon | install record in project memory |
-| Finder model | r3_full_shards2 (sha256 33ec8407...), set Dec 19 17:08 CET; not re-read after the Dec 20 install | [state/hand-finder](state/hand-finder.md) |
-| Hand Recording | app 09f51c7, installed Dec 20 16:29 CET | [state/recording-app](state/recording-app.md) |
-| Frame Cord | frame.23 last confirmed; frame.24 published Dec 20 and installs on the next app start | [state/frame-cord](state/frame-cord.md) |
+| Hand tracking | UmeFrame 1.2 port, fork PR 12 `dev-9fdda88` (fht-trackerd 687ef625e87c1d8c), NPU backbone `cdsp_hmx`, finder replace + always on | install report |
+| Finder model | r4_third_s1 (sha256 ae8b1171..., threshold 0.40) | install report; bench in [state/hand-finder](state/hand-finder.md) |
+| Hand Recording | app kit b01a7df (kit sha256 93701d8a...), new "Still open" screen, consent still v4 | install report |
+| Frame Cord | frame.23 last confirmed; frame.24 released Dec 20 and installs on the next app start | [state/frame-cord](state/frame-cord.md) |
 
-A combined update for Dec 21 is being prepared in its own thread; its runbook replaces this table once installed.
+Rollback points on the Frame: `~/backup-before-umeframe12-20261221-1426` (driver, bin, viewer, `handtracking.conf` and
+`driver.txt`; the config tar in that step failed), `handrec.before-mon21` (app), `finder.onnx.shards2` (model).
+Sources: install report (coordinator, Dec 21) and runbooks `hand-tests/handrec/INSTALL-MON-DEC21.md` sections 0 and 8, `hand-tests/umeframe-port/INSTALL-UMEFRAME-1.2.md`.
 
 ## Versions
 
@@ -23,7 +25,7 @@ A combined update for Dec 21 is being prepared in its own thread; its runbook re
 | Trolli Tools installer menu | 0.2.0 (`trolli-tools/VERSION`) | `main` of this repository |
 | Hand Recording (Trolli Tools tab) | 0.4.1; the installed app 09f51c7 and newer work live on the app branch (PR 28, 48 commits ahead of `main`) | app branch |
 | Gaze tools | 0.6.0 (`gaze/VERSION`) | `main`; the headset uses the fork port instead |
-| Hand tracking (our UmeFrame fork) | `trolli/integrated` 3dc2f97 | [trolli-hand-tracking](https://github.com/DerTrolli/trolli-hand-tracking) |
+| Hand tracking (our UmeFrame fork) | UmeFrame 1.2 port, fork PR 12 dev-9fdda88 (on the headset since Dec 21) | [trolli-hand-tracking](https://github.com/DerTrolli/trolli-hand-tracking) |
 | Frame Cord | frame.24 released Dec 20; frame.25 in PR 4 | [frame-cord](https://github.com/DerTrolli/frame-cord) |
 | Eye calibration (Babble fork) | pull requests 1 to 3, not merged | [Babble-Frame-Runtime](https://github.com/DerTrolli/Babble-Frame-Runtime) |
 
@@ -93,6 +95,7 @@ Every headset test of a fork feature is written here. Newest first.
 
 | Date | Build | What was tested | Result |
 |---|---|---|---|
+| 2026-12-21 14:32 CET | UmeFrame 1.2 port dev-9fdda88 + app kit b01a7df + model r4_third_s1 | Install with unworn checks | Installed. No worn test yet (announced worn minute and the finder replace test are next). |
 | 2026-12-20 afternoon | Base `trolli/integrated` 3dc2f97 (NPU on, finder always on) + Hand Recording 4c389e1, later 09f51c7 | Install, then the day's recordings (test room and living room) | Installed; no separate feature test was written down. |
 | 2026-12-19 eve | NPU test layer (`trolli/integrated-npu` 9555db5) | NPU backbone A/B, worn | Trolli chose NPU on for daily use. New base 3dc2f97 (integrated + NPU + finder `--always`) built, waits for the headset. |
 | 2026-12-19 17:08 CET | `trolli/integrated` 23fb7fa + Hand Recording update 6 | Finder replace mode, worn, model r3_full_shards2 vs r3_all | 68 own-hand finds vs 43, fewer false boxes, 0 false hands; side views still weak. |
@@ -105,7 +108,7 @@ Not yet recorded: menu false-pinch (PR 3), gaze select (PR 6) and touch (PR 7) o
 
 ## Open pull requests (2026-12-21)
 
-This repository (all drafts): 28 (app branch), 32 (training chain), 35 (docs), 37 (finder compare), 39 (hardware
+This repository (all drafts unless noted): 28 (app branch), 51 (Monday update kit, installed Dec 21), 32 (training chain), 35 (docs), 37 (finder compare), 39 (hardware
 encoder), 41 (explainer), 42 and 43 (game scoring), 45 (finger teacher), 47 and 48 (live hardware encode, test
-branches), 49 (menu redesign). Fork: 1 to 7, 9, 10. Frame Cord: 4. Babble fork: 1 to 3. Owner and next step of each:
+branches), 49 (menu redesign). Fork: 1 to 7, 9, 10, 12 (UmeFrame 1.2 port, installed Dec 21). Frame Cord: 4. Babble fork: 1 to 3. Owner and next step of each:
 [docs/state](state/README.md).

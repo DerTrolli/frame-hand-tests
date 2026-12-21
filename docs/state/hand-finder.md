@@ -14,11 +14,28 @@ the boxes. Pipeline explained in [HAND-FINDER-EXPLAINED](https://github.com/DerT
 
 | Item | Value | Source |
 |---|---|---|
-| Active model | r3_full_shards2, sha256 starts 33ec8407, threshold 0.40 | Install log Dec 19 17:08 CET ([STATUS](../STATUS.md) test log). Not re-read after the Dec 20 base install. |
-| Mode | replace, always on (`trolli_finder_always=1`) in base build 3dc2f97 | Install Dec 20 afternoon (project memory). |
-| Monday update | The thread "Prepare Monday headset update" picks the model for the Dec 21 kit. | That thread's runbook. |
+| Active model | r4_third_s1, sha256 starts ae8b1171, threshold 0.40, installed Dec 21 14:32 CET | install report (coordinator, Dec 21) |
+| Mode | replace, always on (`finder.sh allow replace --always`) on the UmeFrame 1.2 port | same |
+| Previous model | r3_full_shards2 (33ec8407), kept on the Frame as `finder.onnx.shards2` (one-line rollback in `INSTALL-MON-DEC21.md` 5.4) | runbook |
+| Worn test | **Not done yet.** Next: worn replace test in 30 s windows, compared with the Dec 19 shards2 table | runbook 5.5 |
 
-## Latest numbers (read from the files on 2026-12-21)
+## Full test-room benchmark (Dec 21 14:22 CET)
+
+All 7 test sessions, 25 takes, 9,219 pictures (256 empty), threshold 0.4, same cache for all models, no take check
+(`bench-full2-<run>.json`, checked against the files on 2026-12-21):
+
+| Run | F1 | Recall | Precision | Side right | Empty-room alarms | False boxes |
+|---|---|---|---|---|---|---|
+| r4_third_s1 (installed Dec 21) | 89.38 | 83.2 | 96.6 | 2051 of 2056 | 4 of 256 | 443 |
+| r3_full_shards2 (previous) | 88.28 | 80.5 | 97.7 | 1969 of 2024 | 4 of 256 | 278 |
+| r3_full_shards2_s2 | 86.47 | 77.9 | 97.2 | 1770 of 1975 | 3 of 256 | 342 |
+| r3_all | 81.46 | 74.2 | 90.4 | 1904 of 1974 | 2 of 256 | 1183 |
+
+The 1.1-point F1 lead of r4_third_s1 is inside seed noise (two seeds of the shards2 recipe differ by 1.8). It is better
+on side and on recall in 6 of 7 sessions, worse on guest p4 group 14 (recall 67.2 vs 77.9) and has more false boxes.
+r1 and r2 models are not in this run. 4,308 frames without a teacher box were skipped (from the runbook, not re-checked).
+
+## Earlier numbers (Dec 20, read from the files on 2026-12-21)
 
 **Check set** = 41,439 pictures from all recording days, 1,464 of them empty, threshold 0.4
 (`fullnight-dec20-eval-<run>.json` in the project folder):
@@ -36,9 +53,7 @@ Dec 19-20 recordings in training, r3 models did not, so the set is not equally u
 one take group** (guest p4, group 14), not the whole test room. r4_third_s1 67.2 % finds, r3_all 58.5 %,
 r3_full_shards2_s2 50.8 %. These are not test-room results.
 
-The full test-room run (7 sessions, 25 takes, take check applied, all rounds' models, `bench_all_models.sh`) was
-requested on the PC around 00:30 CET on Dec 21; whether it started is **not verified**. The PC was switched off around
-00:50 CET. No `bench-*.json` from it is in the project folder, so there is **no full test-room result yet**.
+The full test-room result is the Dec 21 table above.
 
 ## Data
 
@@ -62,15 +77,14 @@ call for all bench sessions) was pushed to PR 32. GitHub shows no commit after 0
 
 ## Open decisions (Trolli)
 
-1. Which model goes on the headset (the Monday update thread proposes; pick rule: best on the full test room).
+1. Keep r4_third_s1 after the worn test, or roll back to shards2.
 2. Old models: no switch back (Trolli, Dec 21); only the best one is installed.
 
 ## Next fixed tasks
 
 1. Push or redo the bench-step fix in `train/fullnight.sh` (one `owl_label` call for all bench sessions, or merge
    through `merge_boxes`), with a test.
-2. Run the full test-room benchmark for every round's model (r1, r2_all, r3_all, r3_full_shards2, _s2, r4_third_s1)
-   on the PC at low priority; publish one table with finds, boxes, side and false alarms per model and per session.
+2. Add r1 and r2 models to the test-room table; add a second r4 seed so the gap can be told from seed noise.
 3. Night of Dec 21: transfer Monday's recordings, label, train r4_full_s1 and a second r4 seed, then benchmark.
 4. Merge PR 32 and PR 37 to main once green, so the PC runs from `main`, not from a draft branch.
 5. Side errors on fast entries and back-of-hand fists are a data problem, not a rule problem (Dec 19 worn test):
