@@ -38,17 +38,21 @@ class ShrinkTest(unittest.TestCase):
             t, frames = make_take(d)
             lab = os.path.join(d, "labels", "sess")
             os.makedirs(lab)
+            fl = os.path.join(d, "finger-labels", "sess")                # finger rows also name frames (here 5)
+            os.makedirs(fl)
+            with open(os.path.join(fl, "take1.jsonl"), "w") as f:
+                f.write(json.dumps(dict(session="sess", take="take1", node="7", track="0", frame=5)) + "\n")
             with open(os.path.join(lab, "take1.jsonl"), "w") as f:       # a label on frame 4, which the stride does not pick
                 f.write(json.dumps(dict(node="7", role="x", frame=4, hands=[])) + "\n")
             out = os.path.join(d, "out", "sess")
-            rc = ss.main([os.path.join(d, "sess"), out, "--codec", codec, "--labels", os.path.join(d, "labels")])
+            rc = ss.main([os.path.join(d, "sess"), out, "--codec", codec, "--labels", os.path.join(d, "labels"), os.path.join(d, "finger-labels")])
             self.assertEqual(rc, 0)
             cj = json.load(open(os.path.join(out, "take1", "compressed.json")))
             cam = cj["cameras"]["7"]
             kept = cam["kept"]
             self.assertIn(4, kept)                                      # labelled frame is never lost
             self.assertNotIn(6, kept)                                   # dark exposure not picked
-            self.assertEqual(kept, [0, 3, 4, 7, 10, 13, 16, 19, 22])    # phase shifts after the skipped dark frame 6, as in the labeller
+            self.assertEqual(kept, [0, 3, 4, 5, 7, 10, 13, 16, 19, 22])    # phase shifts after the skipped dark frame 6, as in the labeller
             self.assertEqual(open(os.path.join(out, "take1", "frames.csv")).read(), open(os.path.join(t, "frames.csv")).read())
             clip = al.Clip(os.path.join(out, "take1"), "7")              # old readers: original frame number -> picture
             for k in kept:
@@ -75,3 +79,21 @@ class ShrinkTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LossTest(unittest.TestCase):
+    def test_counts_rows_without_picture(self):
+        import shrink_label_loss as sl
+        with tempfile.TemporaryDirectory() as d:
+            t = os.path.join(d, "arch", "place", "sess", "take1")
+            os.makedirs(t)
+            json.dump(dict(cameras={"7": dict(kept=[0, 3])}), open(os.path.join(t, "compressed.json"), "w"))
+            fl = os.path.join(d, "fl", "sess")
+            os.makedirs(fl)
+            with open(os.path.join(fl, "take1.jsonl"), "w") as f:
+                for fr in (0, 3, 4):
+                    f.write(json.dumps(dict(node="7", frame=fr)) + "\n")
+            os.makedirs(os.path.join(d, "fl", "other"))
+            open(os.path.join(d, "fl", "other", "x.jsonl"), "w").write(json.dumps(dict(node="7", frame=1)) + "\n")
+            self.assertEqual(sl.main([os.path.join(d, "arch"), os.path.join(d, "fl"), "--fail-on-loss"]), 1)
+            self.assertEqual(sl.main([os.path.join(d, "arch"), os.path.join(d, "fl")]), 0)

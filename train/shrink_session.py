@@ -18,7 +18,6 @@ Run with nice; needs ffmpeg, ffprobe, numpy.
 """
 import argparse
 import csv
-import glob
 import hashlib
 import json
 import os
@@ -60,15 +59,28 @@ def sha256(path):
     return h.hexdigest()
 
 
+_INDEX = {}
+
+
+def label_index(roots):
+    """(session folder name, file stem) -> [label files]; each root is walked once per process."""
+    if roots not in _INDEX:
+        idx = {}
+        for root in roots:
+            for r, _, fs in os.walk(root):
+                for f in fs:
+                    if f.endswith(".jsonl"):
+                        idx.setdefault((os.path.basename(r), f[:-6]), []).append(os.path.join(r, f))
+        _INDEX[roots] = idx
+    return _INDEX[roots]
+
+
 def labelled_frames(labels, session, take, node, role):
-    """Frame numbers any label file under `labels` has for this take and camera (autolabel / owl / finger formats all
-    carry session-or-file name, take and a 'frame' key)."""
+    """Frame numbers any label file under any folder of `labels` (labels/, finger-labels/, boxes ...) has for this take and
+    camera. All formats are <folder>/<session>/<take with / as _>.jsonl with a 'node' and a 'frame' key per line."""
     out = set()
-    if not labels:
-        return out
-    stem = take.replace("/", "_")
-    for p in glob.glob(os.path.join(labels, "**", session, stem + "*.jsonl"), recursive=True) + \
-            glob.glob(os.path.join(labels, "**", session + "*", stem + "*.jsonl"), recursive=True):
+    paths = label_index(tuple(labels or [])).get((session, take.replace("/", "_")), [])
+    for p in paths:
         with open(p) as f:
             for ln in f:
                 try:
@@ -204,7 +216,7 @@ def main(argv=None):
     ap.add_argument("out")
     ap.add_argument("--codec", default="av1_crf25")
     ap.add_argument("--stride", type=int, default=3)
-    ap.add_argument("--labels", help="folder with label .jsonl files; every frame they name is kept too")
+    ap.add_argument("--labels", nargs="*", default=[], help="folders with label .jsonl files (labels, finger-labels, ...); every frame they name is kept too")
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--min-psnr", type=float, default=MIN_PSNR)
     ap.add_argument("--only", nargs="*", help="take folders (relative to SRC) to do; default all")
