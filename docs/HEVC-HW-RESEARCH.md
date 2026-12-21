@@ -37,3 +37,19 @@ Rule: every number below is either cited or marked "not verified yet".
 
 ## 6. Real-frame test (Trolli's ask, Dec 21): every 3rd camera picture, HW HEVC on the headset, vs AV1
 Tool: `tools/hwenc/hevc_take_test.py` (frame step on the Frame, pc step on the PC). It takes one raw take (gray w x h per frame, as recorded), keeps every 3rd picture (like r4_third_s1's cache), pads to the encoder layout (1056x1024 -> 1152x1024, checked against the layout `v4l2-ctl` reports, stops on mismatch), encodes with the iris encoder directly (fixed QP 22/26/30/34, VBR 4/8/16 M), then the PC decodes, compares the Y plane to the original (median/min PSNR per picture), and encodes the same pictures as AV1 crf25 and crf30 (libsvtav1 preset 10, as the recorder). Offline check with a synthetic take and software x265 stand-ins passed the PC step (the Frame step is untested until run). Not yet included: finder box agreement and finger shift on the decoded pictures (next, with the PR 53 harness, after sizes and PSNR look sane). AV1 here is encoded from the every-3rd pictures too, so the size comparison is like for like; note that the every-3rd stream has 3x larger motion between pictures than the recorder's normal stream, which can change both codecs' sizes.
+
+## 7. Real take results and usability plan (Dec 21)
+Take g5 both_lap_rest_1, node 0, every 3rd picture, 150 pictures 1056x1024 (raw gray 162,201,600 B). Headset hardware HEVC (fixed QP, via v4l2-ctl, encode CPU 0.08-0.12 s for all 150 pictures) vs AV1 (libsvtav1 preset 10 as the recorder), Y-plane PSNR per picture, median / min:
+| arm | bytes | ratio | PSNR p50 / min |
+|---|---|---|---|
+| hevc qp22 | 41,877,450 | 3.9x | 36.80 / 36.32 |
+| hevc qp26 | 26,197,424 | 6.2x | 33.51 / 33.32 |
+| av1 crf25 | 27,536,000 | 5.9x | 33.53 / 33.10 |
+| av1 crf30 | 17,491,164 | 9.3x | 31.43 / - |
+| hevc qp30 | 12,981,402 | 12.5x | 30.70 / 30.60 |
+| hevc vbr16 | 10,327,428 | 15.7x | 29.35 / - |
+| hevc vbr8 | 5,379,361 | 30.2x | 28.27 / - |
+| hevc qp34 | 3,758,888 | 43.2x | 28.47 / 28.36 |
+| hevc vbr4 | 2,952,210 | 54.9x | 27.23 / - |
+Reading: qp26 equals av1 crf25 in size and PSNR on this take; fixed QP is better than VBR at the same size (vbr8 5.4 MB 28.27 dB vs qp34 3.8 MB 28.47 dB). One take, PSNR only.
+Next: `tools/hwenc/RUN-PC-HEVC.sh` (steps 1-4): software x265 / AV1 crf35-45 arms on the same pictures, then finger shift + tier (WiLoR + RTMPose, PR 53 tools) on decoded frames only, for hevc qp26/30/34 vs av1 crf25/30/35 against raw, with the PR 53 rule set (p50<=.005, p90<=.02, tips p90<=.03, keep->keep>=.90, keep->drop<=.03). Box agreement (finder) is a separate step via finder eval on the same arm folders.
