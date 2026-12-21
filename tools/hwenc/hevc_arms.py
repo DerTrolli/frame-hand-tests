@@ -72,7 +72,7 @@ def build(a):
 
 def compare(a):
     sys.path.insert(0, a.train_dir); import finger_codec_compare as F
-    keep = lambda r: {k: v for k, v in r.items() if k[4] % a.every == 0 and k[4] < a.every * a.max}
+    keep = lambda r: {k: v for k, v in r.items() if k[4] % a.every == 0 and (a.max == 0 or k[4] < a.every * a.max)}
     ref, test = keep(F.load(a.ref)), keep(F.load(a.test))
     print(json.dumps(F.compare(ref, test), indent=1))
 

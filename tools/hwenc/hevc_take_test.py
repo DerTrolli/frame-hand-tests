@@ -43,6 +43,7 @@ def frames(tdir, node, w, h, every, maxn):
             p = os.path.join(tdir, name)
     if not p:
         sys.exit(f"no cam{node}.raw[.z] in {tdir}")
+    maxn = maxn or 10 ** 9                      # 0 = the whole take
     size, k, got = w * h, 0, 0
     d, buf = zlib.decompressobj(), b""
     with open(p, "rb") as f:
