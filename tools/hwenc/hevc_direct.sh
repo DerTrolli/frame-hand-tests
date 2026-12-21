@@ -14,14 +14,14 @@ run() { # name  extra --set-ctrl list
   timeout 60 v4l2-ctl -d $E \
     --set-fmt-video-out=width=$W,height=$H,pixelformat=NV12 \
     --set-fmt-video=width=$W,height=$H,pixelformat=HEVC \
-    --set-ctrl=header_mode=0,video_b_frames=0,video_gop_size=60 "$@" \
+    --set-ctrl=sequence_header_mode=0,video_b_frames=0,video_gop_size=60 "$@" \
     --stream-mmap=4 --stream-out-mmap=4 --stream-from=in.nv12 --stream-to="$n.hevc" 2>&1 | tail -6
   echo "rc=$? size=$(stat -c%s "$n.hevc" 2>/dev/null)"
 }
 run vbr8   --set-ctrl=video_bitrate_mode=0,video_bitrate=8000000
 run vbr2   --set-ctrl=video_bitrate_mode=0,video_bitrate=2000000
-run qp24   --set-ctrl=frame_level_rate_control_enable=0,hevc_i_frame_qp=24,hevc_p_frame_qp=24
-run qp34   --set-ctrl=frame_level_rate_control_enable=0,hevc_i_frame_qp=34,hevc_p_frame_qp=34
+run qp24   --set-ctrl=frame_level_rate_control_enable=0,hevc_i_frame_qp_value=24,hevc_p_frame_qp_value=24
+run qp34   --set-ctrl=frame_level_rate_control_enable=0,hevc_i_frame_qp_value=34,hevc_p_frame_qp_value=34
 # decode check on the CPU (also proves the stream is valid): PSNR vs source
 for f in vbr8 vbr2 qp24 qp34; do [ -s $f.hevc ] && ffmpeg -hide_banner -loglevel error -y -i $f.hevc -f rawvideo -pix_fmt nv12 $f.dec.nv12 \
  && echo "$f frames=$(( $(stat -c%s $f.dec.nv12) / (W*H*3/2) ))/$N psnr: $(ffmpeg -hide_banner -f rawvideo -pix_fmt nv12 -s ${W}x${H} -i in.nv12 -f rawvideo -pix_fmt nv12 -s ${W}x${H} -i $f.dec.nv12 -lavfi psnr -f null - 2>&1 | grep -o 'average:[0-9.]*')"; done
