@@ -66,3 +66,15 @@ The first run used both_lap_rest_1 (4 labelled crops, 1 on a decoded frame, n=1)
 - cross_right_first_1 (271 pictures, raw 293,044,224 B): hw qp26 47.8 MB 33.46 vs av1 crf25 50.8 MB 33.73; hw qp30 24.1 MB 30.66 vs av1 crf30 32.9 MB 31.41 (crf35 16.2 MB 29.15); hw qp34 7.4 MB 28.34 vs av1 crf40 6.7 MB 27.87.
 - both_palms (180 pictures, raw 194,641,920 B; little motion): hw qp26 3.18 MB 36.41 vs av1 crf25 2.07 MB 36.05; hw qp30 0.62 MB 35.49 vs av1 crf35 0.35 MB 35.63 and crf30 0.76 MB 35.82; hw qp34 0.217 MB 34.84 vs av1 crf40 0.221 MB 35.49.
 Reading: on the two moving takes hardware HEVC is about equal to AV1 at the crf25-equivalent point and somewhat smaller than AV1 crf30-35 at equal PSNR; on the nearly static take AV1 is clearly smaller (about 1.5-1.8x at the same PSNR). Finger/box results still pending.
+
+## 8. Finger check, hardware HEVC vs AV1 (PC, Dec 21 19:47): 1,258 matched rows pooled over three takes
+Reference: raw frames, same boxes, WiLoR + RTMPose, decoded every-3rd pictures only. Rule set (fixed before the result, FINGER-COMPRESSION-TEST.md): p50<=.005, p90<=.02, tips p90<=.03, keep->keep>=.90, keep->drop<=.03.
+| arm (size-matched pair) | WiLoR p50 / p90 | fingertips p90 | keep->keep | keep->drop | tier changed |
+|---|---|---|---|---|---|
+| hw hevc qp26 | .0011 / .0165 | .0184 | .9956 | 0 | 1.59 % |
+| av1 crf25 | .0010 / .0169 | .0191 | .9947 | 0 | 1.59 % |
+| hw hevc qp30 | .0023 / .0166 | .0183 | .9885 | 0 | 2.23 % |
+| av1 crf30 | .0016 / .0170 | .0199 | .9921 | 0 | 2.15 % |
+| hw hevc qp34 | .0031 / .0186 | .0212 | .9735 | 0 | 3.50 % |
+| av1 crf35 | .0025 / .0182 | .0206 | .9815 | 0 | 3.50 % |
+**Verdict (qp26 vs crf25):** hardware HEVC qp26 is indistinguishable from AV1 crf25 on finger labels (differences in the third decimal, tier changes identical) and passes every rule; qp30 and qp34 also pass but drift a little more than their AV1 partners in p50 and keep->keep. Together with the PSNR results (equal on moving takes, AV1 about 1.5-1.8x smaller on a near-static take) hardware HEVC qp26 is a usable near-1:1 replacement for AV1 crf25 for what the finger labeller sees. Limits: three takes, one person, proxy teacher (no finger student yet), finder box agreement not yet run, p50 values are lower than the Dec 21 AV1 test because only decoded every-3rd pictures with labelled rows are compared (not verified to be the only reason). Steps 6-7 (software x265 medium crf22, the archive codec) pending.

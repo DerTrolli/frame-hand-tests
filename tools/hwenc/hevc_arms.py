@@ -66,6 +66,13 @@ def enc(a):
     os.remove(gray); print(a.stream, os.path.getsize(a.stream), "B")
 
 
+def check(a):
+    """Arm folder sanity: cam<node>.raw must be exactly rows x w x h bytes of frames.csv (works whatever the original was, raw or raw.z)."""
+    w, h, rows = T.index(a.take, a.node)
+    p = os.path.join(a.take, f"cam{a.node}.raw"); got = os.path.getsize(p) if os.path.exists(p) else -1
+    print(("OK      " if got == len(rows) * w * h else "MISMATCH"), a.take, got, "expected", len(rows) * w * h)
+
+
 def build(a):
     w, h, rows = T.index(a.take, a.node)
     y = decode_y(a.stream, a.kind, w, h); n = len(y)
@@ -90,10 +97,10 @@ def compare(a):
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(); ap.add_argument("mode", choices=("sw", "build", "compare", "enc")); ap.add_argument("take", nargs="?")
+    ap = argparse.ArgumentParser(); ap.add_argument("mode", choices=("sw", "build", "compare", "enc", "check")); ap.add_argument("take", nargs="?")
     ap.add_argument("--node", default="0"); ap.add_argument("--every", type=int, default=3); ap.add_argument("--max", type=int, default=150)
     ap.add_argument("--hevc-dir"); ap.add_argument("--out"); ap.add_argument("--stream"); ap.add_argument("--kind", choices=("hw", "gray"), default="hw")
     ap.add_argument("--codec", default="x265"); ap.add_argument("--crf", type=int, default=22); ap.add_argument("--arm-dir"); ap.add_argument("--train-dir"); ap.add_argument("test", nargs="?")
     a = ap.parse_args()
     if a.mode == "compare": a.ref, a.test = a.take, a.test or a.out
-    {"sw": sw, "build": build, "compare": compare, "enc": enc}[a.mode](a)
+    {"sw": sw, "build": build, "compare": compare, "enc": enc, "check": check}[a.mode](a)

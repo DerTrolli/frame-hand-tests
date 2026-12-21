@@ -19,7 +19,7 @@ case "$1" in
      mkdir -p $W/boxes/$S; cp "$F/boxes/canon/$S/$T.jsonl" $W/boxes/$S/; mkdir -p $W/raw/$S; [ -e $W/raw/$S/$T ] || cp -r "$TK" $W/raw/$S/$T
      for q in 26 30 34; do nice -n 19 "$PY" -I $H/hevc_arms.py build "$TK" --node $NODE --every $EVERY --max $MAX --stream "$HWROOT/$T/qp$q.hevc" --kind hw --arm-dir $W/hevc_qp$q/$S/$T; done
      for c in 25 30 35; do nice -n 19 "$PY" -I $H/hevc_arms.py build "$TK" --node $NODE --every $EVERY --max $MAX --stream $W/sw/$T/av1_crf$c.mkv --kind gray --arm-dir $W/av1_crf$c/$S/$T; done
-     echo "cam$NODE.raw sizes must be IDENTICAL in every arm (frames x w x h):"; ls -lL $W/*/$S/$T/cam$NODE.raw* | awk '{print $5, $9}'; done ;;
+     for arm in $ARMS; do "$PY" -I $H/hevc_arms.py check $W/$arm/$S/$T --node $NODE; done; done ;;
 3) command -v ffmpeg >/dev/null || { echo "no ffmpeg on PATH (host shim)"; exit 2; }
    cd ~/finger/WiLoR
    for arm in raw $ARMS; do rm -rf $W/claims-$arm; mkdir -p $W/claims-$arm
@@ -30,7 +30,7 @@ case "$1" in
    for st in $TAKES; do S=${st%/*}; T=${st#*/}; SD=$(takedir $S); [ -n "$SD" ] || { echo "session $S not found"; exit 2; }
      nice -n 19 "$PY" -I $H/hevc_arms.py enc "$SD/$T" --node $NODE --every $EVERY --max $MAX --codec x265 --crf 22 --stream $W/sw/$T/x265_crf22.mkv
      nice -n 19 "$PY" -I $H/hevc_arms.py build "$SD/$T" --node $NODE --every $EVERY --max $MAX --stream $W/sw/$T/x265_crf22.mkv --kind gray --arm-dir $W/sw_x265_m_crf22/$S/$T
-     ls -lL $W/raw/$S/$T/cam$NODE.raw* $W/sw_x265_m_crf22/$S/$T/cam$NODE.raw* | awk '{print $5, $9}'; done ;;
+     "$PY" -I $H/hevc_arms.py check $W/sw_x265_m_crf22/$S/$T --node $NODE; done ;;
 6) command -v ffmpeg >/dev/null || { echo "no ffmpeg on PATH (host shim)"; exit 2; }
    arm=sw_x265_m_crf22; cd ~/finger/WiLoR; rm -rf $W/claims-$arm; mkdir -p $W/claims-$arm
    PYTHONPATH=$PWD PYOPENGL_PLATFORM=egl nice -n 19 "$PYBIN" $WT/train/wilor_label.py $W/$arm --boxes $W/boxes --out $W/out-$arm --claims $W/claims-$arm \
