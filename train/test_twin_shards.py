@@ -45,6 +45,7 @@ class TwinTest(unittest.TestCase):
             self.assertLess(np.abs(twin.astype(int) - orig.astype(int)).mean(), 8)      # same pictures, only codec noise
             self.assertTrue(os.path.islink(os.path.join(view, "c__a.npy")))
             self.assertEqual(json.load(open(os.path.join(view, "index.json")))["takes"][0]["take"], "take1")
+            self.assertEqual(tw.main(["relink", view, "--shards", sh]), 0)
             self.assertEqual(tw.main(["compare", view, "--every", "3", "--out", out]), 0)
             # a shard picture that is not the raw frame leaves the take out of both arms
             bad = np.load(os.path.join(sh, "c__a.npy"))

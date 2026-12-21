@@ -4,6 +4,7 @@
     python3 twin_shards.py plan   SHARDS --every 3                                  (read-only: pictures, bytes)
     python3 twin_shards.py verify SHARDS --every 3 --shots RAW --archive ARCH       (read-only: finds every picture again)
     python3 twin_shards.py build  SHARDS --every 3 --shots RAW --archive ARCH --out TWIN --rawview VIEW
+    python3 twin_shards.py relink VIEW --shards SHARDS   (points VIEW's symlinks at the shards on THIS machine)
     python3 twin_shards.py compare VIEW --every 3 --out TWIN        (before training: same takes, labels, boxes, picture count)
 
 SHARDS = a shardify output (index.json with session/take/file/labels_file; labels carry frame and role), e.g. hand-shards-r4b.
@@ -131,7 +132,7 @@ def compare(view, twin, every):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("mode", choices=["plan", "verify", "build", "compare"])
+    ap.add_argument("mode", choices=["plan", "verify", "build", "compare", "relink"])
     ap.add_argument("shards")
     ap.add_argument("--every", type=int, default=3)
     ap.add_argument("--shots")
@@ -139,7 +140,20 @@ def main(argv=None):
     ap.add_argument("--out")
     ap.add_argument("--rawview")
     ap.add_argument("--max-takes", type=int, default=0)
+    ap.add_argument("--shards", dest="relink_to")
     a = ap.parse_args(argv)
+    if a.mode == "relink":
+        n = 0
+        for fn in sorted(os.listdir(a.shards)):
+            p = os.path.join(a.shards, fn)
+            if os.path.islink(p):
+                os.remove(p)
+                os.symlink(os.path.join(os.path.abspath(a.relink_to), fn), p)
+                n += 1
+                if not os.path.exists(p):
+                    raise SystemExit(f"{fn}: not found in {a.relink_to}")
+        print(f"{n} links now point into {a.relink_to}")
+        return 0
     idx = load(a.shards)
     size = idx["size"]
     takes = idx["takes"][:a.max_takes] if a.max_takes else idx["takes"]
