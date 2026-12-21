@@ -60,3 +60,9 @@ Reading: the hardware encoder is not worse than software x265 medium at the same
 
 ### Step 2-4 first run unusable, rerun plan (Dec 21)
 The first run used both_lap_rest_1 (4 labelled crops, 1 on a decoded frame, n=1). Rerun on takes with many labelled rows: g5 sweep_turned both_low_use_1 (858) and both_low_use_2 (713), g3_sweep both_cross_right_first_1 (757), sitting-g1 both_palms (717); the whole take is encoded (MAX=0) so every labelled row can fall on a decoded frame (every 3rd). Run sheet now takes TAKES="session/take ..." and HWROOT/<take>/qp*.hevc. Open: av1_crf25 arm folder was 1.3 GB vs 621 MB for the others (unexplained; the run sheet now prints the cam raw size of every arm, which must be identical).
+
+### Step 1 on three whole takes (PC, Dec 21 19:13), PSNR p50 / bytes
+- low_use_1 (199 pictures, raw 215,187,456 B): hw qp26 35.6 MB 33.52 dB vs av1 crf25 37.7 MB 33.61; hw qp30 18.0 MB 30.67 vs av1 crf30 24.2 MB 31.39 (av1 crf35 11.6 MB 29.12); hw qp34 5.4 MB 28.36 vs av1 crf40 4.8 MB 27.90.
+- cross_right_first_1 (271 pictures, raw 293,044,224 B): hw qp26 47.8 MB 33.46 vs av1 crf25 50.8 MB 33.73; hw qp30 24.1 MB 30.66 vs av1 crf30 32.9 MB 31.41 (crf35 16.2 MB 29.15); hw qp34 7.4 MB 28.34 vs av1 crf40 6.7 MB 27.87.
+- both_palms (180 pictures, raw 194,641,920 B; little motion): hw qp26 3.18 MB 36.41 vs av1 crf25 2.07 MB 36.05; hw qp30 0.62 MB 35.49 vs av1 crf35 0.35 MB 35.63 and crf30 0.76 MB 35.82; hw qp34 0.217 MB 34.84 vs av1 crf40 0.221 MB 35.49.
+Reading: on the two moving takes hardware HEVC is about equal to AV1 at the crf25-equivalent point and somewhat smaller than AV1 crf30-35 at equal PSNR; on the nearly static take AV1 is clearly smaller (about 1.5-1.8x at the same PSNR). Finger/box results still pending.
