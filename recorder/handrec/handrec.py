@@ -1235,11 +1235,15 @@ class App:
         return bool(self.place) and self.sun is not None and self.lamps is not None
 
     def screen_consent(self, cv):
-        y = self.header(cv, "Before we start")
-        for point in texts.CONSENT_POINTS:      # one short point per line, the room first (Dec 20 walkthrough)
-            f = self.a.font("body")
+        y0 = self.header(cv, "Before we start")
+        body, dim = self.a.font("body"), self.a.font("dim")
+        # German is longer: when the points would run into the I agree button (y 640), use the smaller font
+        lines = sum(len(body._wrap(lang.tr(p), theme.MENU_W - 155)) for p in texts.CONSENT_POINTS)
+        f = body if y0 + int(lines * body.h * 1.0) + 8 * len(texts.CONSENT_POINTS) <= 630 else dim
+        y = y0
+        for point in texts.CONSENT_POINTS:      # one short point per line
             cv.rect(66, y + f.h // 2 - 6, 12, 12, theme.DIM, radius=6)     # the card's bullet: not orange (no hand dot)
-            y = cv.paragraph(self.a.font("body"), 95, y, point, theme.MENU_W - 155, gap=1.35) + 8
+            y = cv.paragraph(f, 95, y, point, theme.MENU_W - 155, gap=1.0) + 8
         cv.text(self.a.font("dim"), 60, y + 10, self.who())
         return [("agree", 800, 640, 420, 120, "I agree", "and want to record", "on")]
 

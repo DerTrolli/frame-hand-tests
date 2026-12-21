@@ -882,14 +882,14 @@ class GuestWords(unittest.TestCase):
     def test_a_guest_hears_no_jargon_and_plain_group_names(self):
         a, said = self.run_mocked(["1", "2"])
         for s in said:
-            if s in (texts.ALL_DONE,):
+            if s in (texts.ALL_DONE,) or texts.CONSENT in s:     # v4 consent words keep "infrared"/"take" until v5 is approved
                 continue
             for w in self.JARGON:
                 self.assertNotRegex(s, rf"\b{w}\b", s)
         self.assertIn("Palms. Two parts.", said)
         a, said = self.run_mocked(["1"], recorded_before=True)          # someone who has recorded: group numbers
         self.assertTrue(any(s.startswith("Group one:") for s in said), said)
-        for s in (texts.HEIGHT_ASK, *texts.CONSENT_POINTS, texts.CONSENT_ASK, *rs.BRIEF_LINES, *texts.START_LINES):
+        for s in (texts.HEIGHT_ASK, texts.CONSENT_ASK, *rs.BRIEF_LINES, *texts.START_LINES):
             for w in self.JARGON:
                 self.assertNotRegex(s, rf"\b{w}\b", s)
 
@@ -901,12 +901,15 @@ class GuestWords(unittest.TestCase):
         self.assertNotIn("behind your back. Now we record", last)
         self.assertNotIn("Hands behind your back. Say yes", " ".join(rs.PHRASES))
 
-    def test_consent_starts_with_the_room_in_short_points(self):
-        first = texts.CONSENT_POINTS[0]
-        self.assertIn("cameras", first)
-        self.assertIn("room", first)
-        self.assertTrue(all(len(p.split()) <= 26 for p in texts.CONSENT_POINTS))
-        self.assertGreaterEqual(texts.CONSENT_VERSION, 5)               # new words: everyone agrees once more
+    def test_consent_stays_v4_word_for_word_until_trolli_approves_v5(self):
+        import subprocess
+        old = subprocess.run(["git", "show", "09f51c7:recorder/handrec/texts.py"], capture_output=True, text=True,
+                             cwd=os.path.dirname(HERE))
+        if old.returncode == 0:         # the installed (v4) wording, when the history is there
+            ns = {}
+            exec(old.stdout.split("WELCOME =")[0], ns)
+            self.assertEqual(texts.CONSENT, ns["CONSENT"])
+        self.assertEqual(texts.CONSENT_VERSION, 4)      # v5 needs Trolli's OK of the wording first (Dec 21)
         for fact in ("No sound", "stop", "delete", "never published", "number", "Trolli's computer"):
             self.assertIn(fact, texts.CONSENT)
 

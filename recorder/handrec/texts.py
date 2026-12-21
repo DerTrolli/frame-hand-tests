@@ -1,22 +1,23 @@
 """Every sentence the app speaks (make_voice.py renders them all to WAV, so the headset needs no speech engine)."""
 
-CONSENT_VERSION = 5     # 2 (Dec 16): all four cameras, review before sending, stop deletes the take
+CONSENT_VERSION = 4     # 2 (Dec 16): all four cameras, review before sending, stop deletes the take
                         # 3 (Dec 18): a given name stays on the headset only, never in the clips (review S1)
                         # 4 (Dec 18 eve): "improve and test" (the test set is used for testing, not training)
-                        # 5 (Dec 20, first-time walkthrough): the same facts, the room first, short points, no
-                        #   "infrared"/"take"; the screen shows one point per line
-CONSENT_POINTS = ("The headset's four cameras film your hands, and parts of the room too. No sound is recorded.",
-                  "Saying stop while it records deletes that part.",
-                  "Before anything is sent, you can look through all of it and delete any of it. Nothing is sent "
-                  "by itself.",
-                  "It goes only to Trolli's computer and home server, to make the headset's hand tracking better and "
-                  "to test it. It is never published.",
-                  "It is stored under a number, never your name. A name you give stays on this headset, and "
+                        # v5 (short points, the room first) is written (git 49f2b52) but NOT shipped: Trolli has not
+                        # approved its wording (Dec 21). The words below are exactly v4, only split into four lines
+                        # for the screen; everyone who agreed to v4 is not asked again.
+CONSENT_POINTS = ("This records short infrared video clips from the headset's four cameras, to see your hands. "
+                  "They also see parts of the room. No sound is recorded.",
+                  "Saying stop during a take deletes that take. Before anything is sent, you can look through every "
+                  "take and delete any of it. Nothing is sent by itself.",
+                  "The clips go to Trolli's computer and home server and are used only to improve and test the "
+                  "headset's hand tracking. They are never published.",
+                  "The clips carry only a number, never your name. A name you give stays on this headset, and "
                   "deleting your recording deletes it too.")
 CONSENT = " ".join(CONSENT_POINTS)
 WELCOME = "Hand recording. Pick your number, then the room and the light."
 HEIGHT_ASK = "How tall are you? Tap the closest. The guide hands then reach as far as your arms."   # once per person
-CONSENT_ASK = "Before we start: how your recording is used. If you agree, press I agree."
+CONSENT_ASK = "Please listen to how your recording is used. If you agree, press I agree."
 GROUPS_ASK = ("The quick session is already picked. Press start, or pick your own groups instead.")   # Dec 20: own pick replaces it
 GROUPS_ASK_MISSING = "The groups still missing here are picked. Press start, or pick your own groups instead."
 # no minutes in the voice: the Start button shows the time for what is picked (Dec 17: a fixed number went stale)
