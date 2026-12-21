@@ -27,3 +27,13 @@ Decoder frame count = kept; every kept frame at least 28 dB from raw (same floor
 - Irreversible once the raw is deleted. No temporal or motion model on consecutive frames afterwards.
 - Every-3rd-picture finder training was compared once (one holdout, one seed; RUN-STRIDE.md); the overnight test is the real check.
 - Finger labels were tested on AV1 crf25 only, 4 sessions.
+
+## Bulk run (laptop) and NAS copy
+`tools/shrink/shrink_all.sh` (CODEC, JOBS; resumable, per-session logs, summary at the end) and `tools/shrink/to_nas.sh` (copies to a NEW NAS folder `recordings-<codec>-thinned`, never into `recordings/`, then a checksum dry-run). The raw copy under `~/lab/shrink/data` is never written.
+
+## Overnight test: do compressed (thinned) caches train like raw caches? (rule set before the result)
+What is held equal: the finder recipe of r4_third_s1 (caches r3 + r4a + r4b, `--every 3`, 60 epochs, same flags, seed 1), the same boxes/labels/exclusions, the same frozen bench (raw frames, `finder.py eval`, bench-full2 files). Only the pictures in the three training caches change: they are rebuilt with `finder.py prepare` from the thinned archive instead of the raw sessions.
+Why this isolates the codec: `prepare` takes exactly the frames the label files name, and the archive keeps all of them (`labelled_not_picked` is recorded), so both caches hold the same frames; only the codec noise differs. Before training, per take the picture count of the new cache must equal the old cache's (index.json); any difference is reported and decides nothing until explained.
+Runs: A1 = r4_third_s1 (exists, bench f1 89.38). B1 = same recipe on compressed caches, seed 1. A2 = r4_third_s2 (raw, seed 2). B2 = compressed, seed 2.
+Pass (same as RUN-STRIDE.md): mean bench f1 of B (B1, B2) is no more than 1.8 points below mean of A (A1, A2), AND recall and side accuracy are not lower by more than their own seed spreads (A1 vs A2). If A1 and A2 differ by more than 1.8 f1, add a third seed before deciding. Fingers are NOT covered by this test (finder only); the finger check on the codec is separate (PR 53 for AV1; x265 crf22 on the PC).
+Logged training time: r4_third_s1 105.7 min (RUN-STRIDE.md). Not verified yet: time of the three `prepare` runs from the archive and of the B runs; read the first log lines before reporting "running".
