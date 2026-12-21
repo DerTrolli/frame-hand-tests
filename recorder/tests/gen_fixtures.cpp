@@ -1,8 +1,10 @@
 // Writes known hand packets, encoded by UmeFrame's own code (output/packet.cpp), for the Python decoder test.
 //   g++ -std=c++17 -I$UME/src -I$UME/include gen_fixtures.cpp $UME/src/output/packet.cpp -o gen_fixtures
 //   ./gen_fixtures fixtures.bin
-// File: repeated [u32 n][n bytes] triples per packet: raw v2 (1802 B), compact v3 (930 B), and read_packet(compact)
-// re-serialised as a raw packet (what UmeFrame's own decoder makes of the compact bytes).
+// File: repeated [u32 n][n bytes] triples per packet: the Packet struct as it is in memory (1802 B), the packet as it
+// goes on the network (compact: v3, 930 B with UmeFrame up to 1.1; v5, 1400 B with 1.2), and read_packet(compact)
+// re-serialised as that struct (what UmeFrame's own decoder makes of the compact bytes).
+// With UmeFrame 1.2 (kCompactVersion 5) a fourth packet carries upsampler motion samples (held + upsampled hands).
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -87,6 +89,34 @@ int main(int argc, char** argv) {
         put(f, buf, n);
         put(f, &back, sizeof(back));
     }
+#ifdef FHT_PACKET_V5
+    {   // 1.2: both hands upsampled (the right one a held sample), with made-up motion samples
+        wire::Packet p = make_packet(sets[2].first, sets[2].second, seq++, 123456789012345LL + seq);
+        p.flags = wire::kRoomSpace | wire::kPcStreaming;
+        p.hands[0].flags = wire::kUpsampled | wire::kControllerHeld | (2u << wire::kUpsamplerPresetShift);
+        p.hands[1].flags = wire::kUpsampled | wire::kHeldSample | wire::kUpsamplerRestart;
+        wire::UpsamplerPacket u;
+        u.send_ns = 987654321098LL;
+        for (int s = 0; s < 2; ++s) {
+            wire::UpsamplerHand& h = u.hands[s];
+            h.root = {0.1f * (s + 1), -0.2f, -0.4f, 0.9f, 0.1f, 0.3f, 0.3f};
+            h.velocity = {0.5f * (s + 1), -0.25f, 1.5f};
+            h.angular_velocity = {0.1f, 0.2f, -0.3f * (s + 1)};
+            for (int j = 0; j < wire::kHandJoints; ++j) {
+                h.joint_rates[j] = {0.001f * j, -0.002f * j, 0.5f - 0.01f * j};
+                h.time_to_limit_ms[j] = static_cast<uint8_t>(j * 9);
+            }
+        }
+        uint8_t buf[kWireBytes];
+        int n = encode_packet(p, buf, u);
+        if (n != kWireBytes) return 5;
+        wire::Packet back;
+        if (!read_packet(buf, n, back)) return 6;
+        put(f, &p, sizeof(p));
+        put(f, buf, n);
+        put(f, &back, sizeof(back));
+    }
+#endif
     std::fclose(f);
     return 0;
 }

@@ -5,8 +5,8 @@
 //              [--models DIR] [--backend name] [--stats stats.json] [--max-sets N]
 //
 // Same pieces as trackerd.cpp: ExposureClassifier (16x16 brightness grid) -> FrameSetBuilder (set_expected = cameras seen
-// in the last second of STREAM time) -> resolve_backend/make_backend, init on the first set's rig, fallback_backend
-// chain when init fails, head_valid=false. Not reproduced: wall-clock start-up drop (first 500 ms), fast_hands_max_rate.
+// in the last second of STREAM time) -> make_tracker + select_tracking_model (UmeFrame 1.2; older: resolve_backend), init on the first set's rig, public-UmeTrack fallback
+// when Quest models fail, head_valid=false (so 1.2's room-space motion filter and upsampling are not exercised). Not reproduced: wall-clock start-up drop (first 500 ms), fast_hands_max_rate.
 #include <zlib.h>
 
 #include <algorithm>
@@ -327,28 +327,21 @@ int main(int argc, char** argv) {
                             c.calibrated = false;
                         }
                     }
-                std::string note, e;
-                {
-                    Config probe = cfg;
-                    std::string name = resolve_backend(backend_choice, probe, note);
-                    backend = make_backend(name);
-                }
-                std::string choice = backend_choice;
-                if (!backend) { std::fprintf(stderr, "fht_replay: backend not built; using null\n"); backend = make_backend("null"); }
+                // As trackerd does it (UmeFrame 1.2): the tracker is always UmeTrack's backend; `backend` only picks the
+                // model files (auto | meta | umetrack), or a test source (null | synthetic).
+                std::string e;
+                const bool test_source = backend_choice == "synthetic" || backend_choice == "null";
+                backend = test_source ? make_test_tracker(backend_choice == "synthetic") : make_tracker();
+                if (!backend) { std::fprintf(stderr, "fht_replay: tracker not built; using null\n"); backend = make_test_tracker(false); }
                 Config bcfg = cfg;
-                std::string unused;
-                resolve_backend(choice, bcfg, unused);
+                const bool meta = backend->name() == "umetrack" && select_tracking_model(backend_choice, bcfg);
                 bool started = backend->init(r, bcfg, e);
-                while (!started) {
-                    std::string next = fallback_backend(backend->name(), bcfg);
-                    std::unique_ptr<Backend> nb = next.empty() ? nullptr : make_backend(next);
-                    if (!nb) break;
-                    std::fprintf(stderr, "fht_replay: %s didn't start (%s); falling back to %s\n", backend->name().c_str(),
-                                 e.c_str(), next.c_str());
-                    choice = next;
-                    backend = std::move(nb);
+                if (!started && meta) {
+                    std::fprintf(stderr, "fht_replay: Quest models failed (%s), trying public UmeTrack\n", e.c_str());
+                    backend = make_tracker();
                     bcfg = cfg;
-                    resolve_backend(choice, bcfg, unused);
+                    bcfg.set("umetrack_model", "int8");
+                    select_tracking_model("umetrack", bcfg);
                     e.clear();
                     started = backend->init(r, bcfg, e);
                 }

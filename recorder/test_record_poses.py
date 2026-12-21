@@ -108,9 +108,11 @@ class T(unittest.TestCase):
 # ==========================================================================
 # --live: decoder, scoring, conf handling, fake tracker over UDP
 # ==========================================================================
-def load_fixtures():
-    """tests/fixtures.bin (tests/gen_fixtures.cpp, UmeFrame's own encoder): [(raw v2, compact v3, read_packet(compact))]."""
-    d = open(os.path.join(HERE, "tests", "fixtures.bin"), "rb").read()
+def load_fixtures(name="fixtures.bin"):
+    """tests/fixtures.bin (tests/gen_fixtures.cpp, UmeFrame's own encoder): [(raw v2, compact v3, read_packet(compact))];
+    tests/fixtures_v5.bin: the same from UmeFrame 1.2 (struct, compact v5, read_packet(compact)), plus a 4th set with
+    motion samples."""
+    d = open(os.path.join(HERE, "tests", name), "rb").read()
     out, o = [], 0
     while o < len(d):
         trip = []
@@ -123,6 +125,7 @@ def load_fixtures():
 
 
 FIX = load_fixtures()    # 0: L open, R fist | 1: L untracked, R only-middle-up | 2: both open
+FIX5 = load_fixtures("fixtures_v5.bin")    # the same three, from UmeFrame 1.2, and 3: both upsampled (right one held)
 CONF = (b"# my settings\r\nbackend = umetrack   # inline\r\numetrack_model = int8\n\tpc_host = 192.168.1.77\n"
         b"pc_driver_port=27870\nlocal_driver = 1\numetrack_backbone = ncnn_int8\nodd = \xff\xfe no trailing newline")
 BASE_TS = 5_000_000_000
@@ -263,6 +266,85 @@ class Decoder(unittest.TestCase):
         self.assertIsNone(fht_wire.decode(FIX[0][1][:-1]))
         bad = bytearray(FIX[0][1])
         bad[4] = 9                                                # unknown version
+        self.assertIsNone(fht_wire.decode(bytes(bad)))
+
+
+class DecoderV5(unittest.TestCase):
+    """UmeFrame 1.2's compact v5 packet (1400 bytes), against bytes its own encoder made."""
+
+    def test_sizes(self):
+        self.assertEqual([(len(a), len(b), len(c)) for a, b, c in FIX5], [(1802, 1400, 1802)] * 4)
+
+    def test_equals_cpp_read_packet(self):
+        for struct_, comp, back in FIX5:
+            a, b = fht_wire.decode(comp), fht_wire.decode_struct(back)
+            self.assertEqual((a["version"], b["version"]), (5, 5))
+            self.assertEqual((a["sequence"], a["flags"], a["timestamp_ns"]), (b["sequence"], b["flags"], b["timestamp_ns"]))
+            for ha, hb in zip(a["hands"], b["hands"]):
+                for k in ("tracked", "side", "buttons", "flags", "gestures"):
+                    self.assertEqual(ha[k], hb[k], k)
+                self.assertAlmostEqual(ha["confidence"], hb["confidence"], places=6)
+                for x, y in zip(list(ha["pinch"]) + list(ha["aim"]) + [ha["grip"]], list(hb["pinch"]) + list(hb["aim"]) + [hb["grip"]]):
+                    self.assertAlmostEqual(x, y, places=5)
+                for ja, jb in zip(ha["joints"], hb["joints"]):
+                    for x, y in zip(ja, jb):
+                        self.assertAlmostEqual(x, y, places=6)
+                for qa, qb in zip(ha["jquats"], hb["jquats"]):
+                    for x, y in zip(qa, qb):
+                        self.assertAlmostEqual(x, y, places=5)
+
+    def test_close_to_the_encoded_packet(self):
+        struct_, comp, _ = FIX5[0]
+        a, b = fht_wire.decode(comp), fht_wire.decode_struct(struct_)
+        for ha, hb in zip(a["hands"], b["hands"]):
+            for ja, jb in zip(ha["joints"], hb["joints"]):
+                for x, y in zip(ja, jb):
+                    self.assertAlmostEqual(x, y, delta=2e-5)       # 0.02 mm steps
+            self.assertAlmostEqual(ha["confidence"], hb["confidence"], delta=1 / 255)
+
+    def test_same_hand_as_v3(self):
+        # the hand layout did not change between v3 and v5: the same made-up hands decode to the same joints
+        for (_, c3, _b), (_s, c5, _b5) in zip(FIX[:3], FIX5[:3]):
+            a, b = fht_wire.decode(c3), fht_wire.decode(c5)
+            for ha, hb in zip(a["hands"], b["hands"]):
+                self.assertEqual((ha["tracked"], ha["buttons"], ha["gestures"]), (hb["tracked"], hb["buttons"], hb["gestures"]))
+                for ja, jb in zip(ha["joints"], hb["joints"]):
+                    for x, y in zip(ja, jb):
+                        self.assertAlmostEqual(x, y, places=6)
+
+    def test_motion_samples_and_flags(self):
+        d = fht_wire.decode(FIX5[3][1], upsampler=True)
+        self.assertEqual(d["send_ns"], 987654321098)
+        self.assertEqual(d["flags"], 1 | 8)                         # room space, PC streaming
+        L, R = d["hands"]
+        self.assertTrue(L["upsampled"] and R["upsampled"])
+        self.assertFalse(L["held_sample"])
+        self.assertTrue(R["held_sample"])
+        self.assertEqual(L["flags"] & 1, 1)                         # a controller is in this hand
+        for s, h in enumerate((L, R)):
+            u = h["upsampler"]
+            self.assertAlmostEqual(u["velocity"][0], 0.5 * (s + 1), places=6)
+            self.assertAlmostEqual(u["velocity"][2], 1.5, places=6)
+            self.assertAlmostEqual(u["angular_velocity"][2], -0.3 * (s + 1), places=6)
+            self.assertAlmostEqual(u["root"][0], 0.1 * (s + 1), places=6)
+            self.assertAlmostEqual(u["root"][2], -0.4, places=6)
+            for j in (0, 5, 25):
+                for got, want in zip(u["joint_rates"][j], (0.001 * j, -0.002 * j, 0.5 - 0.01 * j)):
+                    self.assertAlmostEqual(got, want, delta=6e-4)  # 0.001 rad/s steps
+            self.assertEqual(u["time_to_limit_ms"][:4], [0, 9, 18, 27])
+        self.assertNotIn("upsampler", fht_wire.decode(FIX5[3][1])["hands"][0])    # only when asked for
+
+    def test_without_room_space_no_sample_flags(self):
+        bad = bytearray(FIX5[3][1])
+        bad[12:16] = struct.pack("<I", 0)                           # packet flags: not room space
+        d = fht_wire.decode(bytes(bad))
+        self.assertFalse(d["hands"][0]["upsampled"])
+
+    def test_garbage_and_old_sizes(self):
+        self.assertIsNone(fht_wire.decode(FIX5[0][1][:-1]))
+        self.assertIsNone(fht_wire.decode(b"\0" * 1400))
+        bad = bytearray(FIX5[0][1])
+        bad[4] = 3                                                  # a v3 header on a v5 body
         self.assertIsNone(fht_wire.decode(bytes(bad)))
 
 
