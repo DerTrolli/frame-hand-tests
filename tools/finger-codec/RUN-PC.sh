@@ -26,7 +26,9 @@ case "$1" in
      # encode_session removes the raw files of ITS COPY after a verified encode, which is what makes Clip read the compressed file
      for c in ffv1 av1_crf25; do nice -n 19 python3 $WT/recorder/encode_session.py $W/$c/$S --codec $c --threads 4 2>&1 | tee -a $W/encode-$c.log | tail -3; done
    done ;;
-3) [ -x "$PYBIN" ] || { echo "no interpreter at $PYBIN (set PYBIN=)"; exit 2; }
+3) # ffmpeg is NOT in the handtrain box: put a shim on PATH (exec distrobox-host-exec /usr/bin/ffmpeg "$@") or the compressed arms skip every take
+   command -v ffmpeg >/dev/null || { echo "no ffmpeg on PATH: add the host shim first"; exit 2; }
+   [ -x "$PYBIN" ] || { echo "no interpreter at $PYBIN (set PYBIN=)"; exit 2; }
    # GPU job: label each arm with the SAME boxes; own claims/out dirs. ~minutes.
    cd ~/finger/WiLoR
    for arm in raw ffv1 av1_crf25; do
@@ -34,6 +36,9 @@ case "$1" in
      PYTHONPATH=$PWD PYOPENGL_PLATFORM=egl nice -n 19 "$PYBIN" $WT/train/wilor_label.py $W/$arm --boxes $W/boxes \
        --out $W/out-$arm --claims $W/claims-$arm --rtmpose "$ONNX" --per-take 400 --exclude "$F/exclude.reviewed.json" 2>&1 | tee -a $W/label-$arm.log | tail -3
    done ;;
+5) # lossless check: FFV1 decode must equal raw byte for byte (one take per session, run where ffmpeg is on PATH)
+   cd $WT/train; for S in $SESSIONS; do t=$(ls $W/ffv1/$S | head -1); SD=$(ls -d "$REC"/*/$S | head -1)
+     echo "$S/$t"; python3 -I check_lossless.py "$SD/$t" $W/ffv1/$S/$t; done ;;
 4) cd $WT/train
    for arm in ffv1 av1_crf25; do echo "== $arm vs raw"; python3 finger_codec_compare.py $W/out-raw $W/out-$arm --json $W/result-$arm.json | tee $W/result-$arm.txt; done
    # per session: rerun the compare with a one-session folder if a session class looks different (python3 -c in finger_codec_compare.load takes any out dir)

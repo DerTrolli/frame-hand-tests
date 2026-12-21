@@ -38,3 +38,6 @@ Accept when inside seed spread (hard holdouts +-5 points). Finger student: same 
 - `~/finger/w/bin/python` is a symlink into the `handtrain` distrobox (python 3.12, torch 2.16.0+cu132); it resolves only inside the box. Run step 3 with `distrobox enter handtrain -- ...` (the PC used a user unit at nice 19).
 - Step 2 ran with N=4 takes per session (77 GB free): raw 19 GB, FFV1 12 GB, AV1 crf25 1.9 GB. One g3 take is the no-hands ref take.
 - Crops per arm: sitting-g1 2729, g3 2268, g5 2555, g17 795 = 8347 (25041 over three arms). Measured labelling rate about 965 rows/min (18:45-18:47 CET).
+- The handtrain box has no ffmpeg: without it every FFV1/AV1 take is skipped ("No such file: 'ffmpeg'"). Put a shim on PATH (`exec distrobox-host-exec /usr/bin/ffmpeg "$@"`, host ffmpeg 9.0.3); RUN-PC.sh step 3 now refuses to start without ffmpeg on PATH.
+- Raw arm wrote 6358 rows for 16 takes (the 8347 above counts crops before the 400-per-take cap); the comparison only uses rows present in both arms.
+- Control that the FFV1 pipeline is lossless: `train/check_lossless.py RAW_TAKE FFV1_TAKE` (RUN-PC.sh step 5) compares decoded FFV1 with the raw bytes frame by frame. Unit-checked on a synthetic take (0 frames differ); real takes not run yet.
