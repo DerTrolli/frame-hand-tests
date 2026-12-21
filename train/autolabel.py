@@ -61,14 +61,16 @@ def compressed_cameras(tdir):
 
 
 def decode_compressed(tdir, node):
-    """The whole camera as raw grey bytes in the recorder's layout (frame k at k * width * height)."""
+    """The camera as raw grey bytes. A full take: the recorder's layout (frame k at k * width * height). A thinned take
+    (compressed.json entry has "kept", see train/shrink_session.py): only the kept frames, one after another;
+    Clip.frame maps the original frame offset to its place."""
     import subprocess
     cam = compressed_cameras(tdir).get(str(node))
     if not cam:
         raise FileNotFoundError(f"{tdir}: no raw or compressed file for camera {node}")
     r = subprocess.run([os.environ.get("FFMPEG", "ffmpeg"), "-v", "error", "-nostdin", "-i", os.path.join(tdir, cam["file"]),
                         "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True)
-    want = cam["frames"] * cam["width"] * cam["height"]
+    want = len(cam["kept"] if "kept" in cam else range(cam["frames"])) * cam["width"] * cam["height"]
     if len(r.stdout) != want:
         raise ValueError(f"{tdir} camera {node}: decoded {len(r.stdout)} bytes, expected {want}")
     return r.stdout
@@ -79,7 +81,7 @@ class Clip:
 
     def __init__(self, tdir, node):
         raw = os.path.join(tdir, f"cam{node}.raw")
-        self.fh, self.data = None, None
+        self.fh, self.data, self.pos = None, None, None
         if os.path.exists(raw):
             self.fh = open(raw, "rb")
         elif os.path.exists(raw + ".z"):
@@ -87,12 +89,20 @@ class Clip:
                 self.data = zlib.decompress(f.read())
         else:
             self.data = decode_compressed(tdir, node)
+            kept = compressed_cameras(tdir).get(str(node), {}).get("kept")
+            if kept is not None:                       # thinned take: original frame index -> place in the decoded stream
+                self.pos = {k: i for i, k in enumerate(kept)}
 
     def frame(self, w, h, off):
         if self.fh:
             self.fh.seek(off)
             b = self.fh.read(w * h)
         else:
+            if self.pos is not None:
+                i = self.pos.get(off // (w * h))
+                if i is None or off % (w * h):
+                    return None                        # a frame that was thinned out is not stored
+                off = i * w * h
             b = self.data[off:off + w * h]
         if len(b) != w * h:
             return None

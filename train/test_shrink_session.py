@@ -1,0 +1,77 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import autolabel as al  # noqa: E402
+import shrink_session as ss  # noqa: E402
+
+W, H, N = 128, 96, 24
+
+
+def make_take(root, name="take1"):
+    t = os.path.join(root, "sess", name)
+    os.makedirs(t)
+    rng = np.random.default_rng(1)
+    base = np.linspace(40, 200, W)[None, :].repeat(H, 0)
+    frames = []
+    with open(os.path.join(t, "cam7.raw"), "wb") as f, open(os.path.join(t, "frames.csv"), "w") as c:
+        c.write("node,seq,timestamp_ns,width,height,file_offset\n")
+        for k in range(N):
+            im = np.clip(base + rng.normal(0, 2, base.shape) + 10 * np.sin(np.arange(W) / 9 + k / 3)[None, :], 0, 255).astype(np.uint8)
+            if k == 6:
+                im = (im * 0.2).astype(np.uint8)            # a dark exposure the labeller skips
+            frames.append(im)
+            f.write(im.tobytes())
+            c.write(f"7,{1000 + k},{k * 33_000_000},{W},{H},{k * W * H}\n")
+    return t, frames
+
+
+class ShrinkTest(unittest.TestCase):
+    def run_codec(self, codec):
+        with tempfile.TemporaryDirectory() as d:
+            t, frames = make_take(d)
+            lab = os.path.join(d, "labels", "sess")
+            os.makedirs(lab)
+            with open(os.path.join(lab, "take1.jsonl"), "w") as f:       # a label on frame 4, which the stride does not pick
+                f.write(json.dumps(dict(node="7", role="x", frame=4, hands=[])) + "\n")
+            out = os.path.join(d, "out", "sess")
+            rc = ss.main([os.path.join(d, "sess"), out, "--codec", codec, "--labels", os.path.join(d, "labels")])
+            self.assertEqual(rc, 0)
+            cj = json.load(open(os.path.join(out, "take1", "compressed.json")))
+            cam = cj["cameras"]["7"]
+            kept = cam["kept"]
+            self.assertIn(4, kept)                                      # labelled frame is never lost
+            self.assertNotIn(6, kept)                                   # dark exposure not picked
+            self.assertEqual(kept, [0, 3, 4, 7, 10, 13, 16, 19, 22])    # phase shifts after the skipped dark frame 6, as in the labeller
+            self.assertEqual(open(os.path.join(out, "take1", "frames.csv")).read(), open(os.path.join(t, "frames.csv")).read())
+            clip = al.Clip(os.path.join(out, "take1"), "7")              # old readers: original frame number -> picture
+            for k in kept:
+                im = clip.frame(W, H, k * W * H)
+                self.assertIsNotNone(im)
+                self.assertLess(np.abs(im.astype(int) - frames[k].astype(int)).mean(), 8)
+            self.assertIsNone(clip.frame(W, H, 1 * W * H))              # thinned-out frame
+            self.assertTrue(os.path.isfile(os.path.join(t, "cam7.raw")))  # source untouched
+            self.assertEqual(rc, 0)
+            self.assertEqual(ss.main([os.path.join(d, "sess"), out, "--codec", codec]), 0)   # rerun skips finished takes
+            self.assertEqual(len(open(os.path.join(out, "manifest.jsonl")).read().splitlines()), 1)
+
+    def test_av1(self):
+        self.run_codec("av1_crf25")
+
+    def test_hevc_switch(self):
+        self.run_codec("hevc_sw_crf24")
+
+    def test_same_folder_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(SystemExit):
+                ss.main([d, d])
+
+
+if __name__ == "__main__":
+    unittest.main()
