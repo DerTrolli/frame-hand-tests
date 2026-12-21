@@ -156,3 +156,17 @@ class StillOpen(unittest.TestCase):
             d = json.load(open(out))
             self.assertRegex(d["made"], r"^\d{4}-\d\d-\d\d$")
             self.assertEqual(len(coverage.load(out)), 1)
+
+
+class LegacyRoom(unittest.TestCase):
+    def test_room1_is_the_bedroom_in_new_and_old_lists(self):
+        with tempfile.TemporaryDirectory() as td:
+            write(td, "s1", man(place="room1"))
+            self.assertEqual(coverage.scan([td])[0]["place"], "bedroom")
+            f = os.path.join(td, "c.json")
+            json.dump(dict(version=1, records=[dict(session="a", place="room1", person="p1", light="C",
+                                                    position="sitting", group="1")]), open(f, "w"))
+            self.assertEqual(coverage.load(f)[0]["place"], "bedroom")
+            rows, _, _ = coverage.still_open(coverage.load(f), ["bedroom"])
+            c = next(r for r in rows if (r["light"], r["position"]) == ("C", "sitting"))
+            self.assertNotIn("1", c["groups"])

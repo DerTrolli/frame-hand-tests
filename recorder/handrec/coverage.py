@@ -33,12 +33,19 @@ def light_family(code):
     return "natural" if code in ("S", "A", "B") else "dark" if code == "D" else "artificial"
 
 
+LEGACY_PLACE = {"room1": "bedroom"}      # sessions of Dec 14-17 say room1: that was the bedroom (Trolli, Dec 17)
+
+
+def norm_place(place):
+    return LEGACY_PLACE.get(place, place)
+
+
 def record_of(name, man):
     """One record from a session manifest, None when it holds no kept take (a stop before the first take)."""
     takes = sorted({p["id"] for p in man.get("poses", []) if p.get("id") and p["id"] != "ref"})
     if not takes or not man.get("group"):
         return None
-    return dict(session=name, person=str(man.get("person") or ""), place=str(man.get("place") or ""),
+    return dict(session=name, person=str(man.get("person") or ""), place=norm_place(str(man.get("place") or "")),
                 light=str(man.get("light") or ""), position=str(man.get("position") or "sitting"),
                 group=str(man["group"]), takes=takes, date=str(man.get("started") or "")[:10])
 
@@ -63,7 +70,8 @@ def scan(dirs):
 def load(path):
     try:
         d = json.load(open(path))
-        return [r for r in d.get("records", []) if isinstance(r, dict) and r.get("session")]
+        return [dict(r, place=norm_place(r.get("place"))) for r in d.get("records", [])
+                if isinstance(r, dict) and r.get("session")]
     except (OSError, ValueError, AttributeError):
         return []
 
