@@ -2,7 +2,7 @@
 # Finger labels on raw vs FFV1 vs AV1 crf25, plus finder "every 3rd picture" retrain. PC only, one GPU job at a time, nice 19.
 # Plan + decision rule: frame-hand-tests docs/FINGER-COMPRESSION-TEST.md (PR 53, branch claude/project-thread-ahmkdy). NOTHING is deleted or
 # modified outside ~/finger/codec-test (copies only). Usage:  bash RUN-PC.sh <step>      steps: 0 pull | 1 pick | 2 copy+encode | 3 label | 4 compare
-set -eu
+set -euo pipefail
 NAS=/mnt/nas/Trolli; [ -d "$NAS" ] || NAS=/var/mnt/nas/Trolli
 F="$NAS/Handtracking Data/finger-labels"; REC="$NAS/Handtracking Data/recordings"
 WT=/var/home/trolli/wt-ftest        # clone of branch claude/project-thread-ahmkdy (has finger_codec_compare.py, wilor_label.py)
@@ -18,8 +18,8 @@ case "$1" in
    mkdir -p $W/boxes
    for S in $SESSIONS; do
      mkdir -p $W/boxes/$S; SD=$(ls -d "$REC"/*/$S "$REC"/$S 2>/dev/null | head -1)   # NAS layout recordings/<day>/<session>
-     for b in $(ls "$F/boxes/canon/$S"/*.jsonl | grep -v rejected_ | head -${N:-6}); do
-       t=$(basename $b .jsonl); cp $b $W/boxes/$S/
+     ls "$F/boxes/canon/$S"/*.jsonl | grep -v rejected_ | head -${N:-6} | while IFS= read -r b; do
+       t=$(basename "$b" .jsonl); cp "$b" $W/boxes/$S/
        for arm in raw ffv1 av1_crf25; do mkdir -p $W/$arm/$S; cp -r "$SD/$t" $W/$arm/$S/$t; done   # take dir = frames.csv + cam files
      done
      # encode_session removes the raw files of ITS COPY after a verified encode, which is what makes Clip read the compressed file
