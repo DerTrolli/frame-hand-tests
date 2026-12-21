@@ -7,6 +7,7 @@ NAS=/mnt/nas/Trolli; [ -d "$NAS" ] || NAS=/var/mnt/nas/Trolli
 F="$NAS/Handtracking Data/finger-labels"; REC="$NAS/Handtracking Data/recordings"
 WT=/var/home/trolli/wt-ftest        # clone of branch claude/project-thread-ahmkdy (has finger_codec_compare.py, wilor_label.py)
 PYBIN=${PYBIN:-$HOME/finger/w/bin/python}   # WiLoR interpreter; ~/finger/w/bin/python is a symlink into the handtrain distrobox: it only resolves INSIDE the box (run step 3 via `distrobox enter handtrain -- ...`). Override: PYBIN=/path/to/python bash RUN-PC.sh 3
+PY=${PY:-python3}   # needs numpy: use PY=$HOME/handtrain/venv/bin/python on the PC
 W=~/finger/codec-test; ONNX="$F/rtmpose-m-hand5.onnx"
 case "$1" in
 0) git -C /var/home/trolli/wt-finger fetch -q origin claude/project-thread-ahmkdy
@@ -38,9 +39,9 @@ case "$1" in
    done ;;
 5) # lossless check: FFV1 decode must equal raw byte for byte (one take per session, run where ffmpeg is on PATH)
    cd $WT/train; for S in $SESSIONS; do t=$(ls $W/ffv1/$S | head -1); SD=$(ls -d "$REC"/*/$S | head -1)
-     echo "$S/$t"; python3 -I check_lossless.py "$SD/$t" $W/ffv1/$S/$t; done ;;
+     echo "$S/$t"; "$PY" -I check_lossless.py "$SD/$t" $W/ffv1/$S/$t; done ;;
 4) cd $WT/train
-   for arm in ffv1 av1_crf25; do echo "== $arm vs raw"; python3 finger_codec_compare.py $W/out-raw $W/out-$arm --json $W/result-$arm.json | tee $W/result-$arm.txt; done
+   for arm in ffv1 av1_crf25; do echo "== $arm vs raw"; "$PY" finger_codec_compare.py $W/out-raw $W/out-$arm --by-session --json $W/result-$arm.json | tee $W/result-$arm.txt; done
    # per session: rerun the compare with a one-session folder if a session class looks different (python3 -c in finger_codec_compare.load takes any out dir)
    echo "sizes:"; for arm in raw ffv1 av1_crf25; do echo "$arm $(du -sh $W/$arm | cut -f1)"; done
    mkdir -p /var/home/trolli/finger/codec-test/send; cp $W/result-*.json $W/result-*.txt $W/encode-*.log /var/home/trolli/finger/codec-test/send/ ;;

@@ -65,8 +65,14 @@ def main(argv=None):
     ap.add_argument("ref")
     ap.add_argument("test")
     ap.add_argument("--json")
+    ap.add_argument("--by-session", action="store_true", help="also print the comparison per session")
     a = ap.parse_args(argv)
-    res = compare(load(a.ref), load(a.test))
+    ref, test = load(a.ref), load(a.test)
+    res = compare(ref, test)
+    if a.by_session:
+        res["by_session"] = {}
+        for sess in sorted({k[0] for k in ref}):
+            res["by_session"][sess] = compare({k: v for k, v in ref.items() if k[0] == sess}, {k: v for k, v in test.items() if k[0] == sess})
     print(json.dumps(res, indent=1))
     if a.json:
         with open(a.json, "w") as f:

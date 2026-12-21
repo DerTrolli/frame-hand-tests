@@ -26,3 +26,11 @@ def test_compare(tmp_path):
     assert abs(res["shift_all_points"]["wilor"]["mean"] - 0.015) < 1e-9   # 2/200 and 4/200
     assert res["shift_all_points"]["rtm"]["mean"] == 0
     assert res["tier_changed"] == 0.5 and res["keep_still_keep"] == 0.5 and res["keep_became_drop"] == 0.5
+
+
+def test_by_session(tmp_path, capsys):
+    write(str(tmp_path / "a"), [row(0, 0)])
+    write(str(tmp_path / "b"), [row(0, 2)])
+    assert fcc.main([str(tmp_path / "a"), str(tmp_path / "b"), "--by-session"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["by_session"]["S"]["matched"] == 1
