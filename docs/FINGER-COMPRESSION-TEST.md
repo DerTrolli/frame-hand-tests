@@ -33,3 +33,8 @@ Weak spot: shift against a teacher is a proxy. The real check is a student train
 Dense labels already use stride-3 boxes, so labels do not need the in-between frames. But the finder trains on all frames; dropping 2 of 3 is untested for it.
 Cheap test (PC, ~12 min per run like r1): finder retrain on a cache with every 3rd frame only vs all frames, same split, 3 seeds, scored on raw test sessions.
 Accept when inside seed spread (hard holdouts +-5 points). Finger student: same comparison later. Until then no frames are removed, and nothing is deleted without Trolli's explicit go.
+
+## Run notes (Dec 21, PC)
+- `~/finger/w/bin/python` is a symlink into the `handtrain` distrobox (python 3.12, torch 2.16.0+cu132); it resolves only inside the box. Run step 3 with `distrobox enter handtrain -- ...` (the PC used a user unit at nice 19).
+- Step 2 ran with N=4 takes per session (77 GB free): raw 19 GB, FFV1 12 GB, AV1 crf25 1.9 GB. One g3 take is the no-hands ref take.
+- Crops per arm: sitting-g1 2729, g3 2268, g5 2555, g17 795 = 8347 (25041 over three arms). Measured labelling rate about 965 rows/min (18:45-18:47 CET).

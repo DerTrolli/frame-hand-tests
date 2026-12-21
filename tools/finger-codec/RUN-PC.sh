@@ -6,7 +6,7 @@ set -euo pipefail
 NAS=/mnt/nas/Trolli; [ -d "$NAS" ] || NAS=/var/mnt/nas/Trolli
 F="$NAS/Handtracking Data/finger-labels"; REC="$NAS/Handtracking Data/recordings"
 WT=/var/home/trolli/wt-ftest        # clone of branch claude/project-thread-ahmkdy (has finger_codec_compare.py, wilor_label.py)
-PYBIN=${PYBIN:-$HOME/finger/w/bin/python}   # WiLoR interpreter; override: PYBIN=/path/to/python bash RUN-PC.sh 3
+PYBIN=${PYBIN:-$HOME/finger/w/bin/python}   # WiLoR interpreter; ~/finger/w/bin/python is a symlink into the handtrain distrobox: it only resolves INSIDE the box (run step 3 via `distrobox enter handtrain -- ...`). Override: PYBIN=/path/to/python bash RUN-PC.sh 3
 W=~/finger/codec-test; ONNX="$F/rtmpose-m-hand5.onnx"
 case "$1" in
 0) git -C /var/home/trolli/wt-finger fetch -q origin claude/project-thread-ahmkdy
