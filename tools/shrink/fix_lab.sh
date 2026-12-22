@@ -16,7 +16,7 @@ pgrep -f shrink_session.py > /dev/null && stop "a conversion is still running"
 rm -rf labels_shards; $PY -I $C/shard_labels.py shards/hand-shards-r3 shards/hand-shards-r4a shards/hand-shards-r4b --every 3 --out labels_shards | tee -a "$ST"
 $PY -I $C/shrink_label_loss.py $V1 labels_shards --raw data/recordings --takes-file redo_takes.txt > loss_before.txt 2>&1; head -8 loss_before.txt | tee -a "$ST"
 [ -s redo_takes.txt ] || stop "no takes lack frames (unexpected after the twin build said otherwise): see loss_before.txt"
-say "takes to redo: $(wc -l < redo_takes.txt) of $(find $V1 -name compressed.json | wc -l)"
+say "takes to redo: $(wc -l < redo_takes.txt) of $(find "$V1" -name compressed.json | wc -l)"
 redo() {   # redo <place/session/take rel path>
   local rel="$1" ps take; ps=$(echo "$rel" | cut -d/ -f1,2); take=$(echo "$rel" | cut -d/ -f3-)
   while [ "$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)" -lt 6 ]; do sleep 30; done      # memory floor: 6 GB available
@@ -41,7 +41,7 @@ say "reconversion done: $(grep -c ' rc=0 ' redo.log) takes rc=0, $(grep -vc ' rc
 # 5: merge by hardlinks (no extra space): V1 + V2 replacing the redone takes
 rm -rf "$FIN"; mkdir -p "$(dirname $FIN)"; cp -al $V1 $FIN || stop "cp -al V1"
 while read -r rel; do rm -rf "$FIN/$rel"; mkdir -p "$(dirname "$FIN/$rel")"; cp -al "$V2/$rel" "$FIN/$rel" || stop "merge $rel"; done < redo_takes.txt
-say "final tree $FIN: $(find $FIN -name compressed.json | wc -l) takes (V1 had $(find $V1 -name compressed.json | wc -l))"
+say "final tree $FIN: $(find "$FIN" -name compressed.json | wc -l) takes (V1 had $(find "$V1" -name compressed.json | wc -l))"
 # 5b: the hardlinked session manifest.jsonl files are V1's: rebuild them from each take's compressed.json (new files, V1 stays untouched)
 $PY -I code_check/tools/shrink/rebuild_manifest.py $FIN || stop "rebuild_manifest"
 # 6: gates on the final tree

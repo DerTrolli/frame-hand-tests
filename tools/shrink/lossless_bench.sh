@@ -12,7 +12,7 @@ say "bench sessions found: ${#SES[@]} (expected 7)"; [ ${#SES[@]} -eq 7 ] || { s
 du -sb "${SES[@]}" | awk '{s+=$1} END {print "raw bytes on the NAS:", s}' | tee -a "$ST"
 case "${1:-}" in
   size)
-    S=${SES[0]}; T=$(find "$S" -name frames.csv | head -1 | xargs dirname); rel=${T#$S/}
+    S=${SES[0]}; T=$(dirname "$(find "$S" -name frames.csv | head -1)"); rel=${T#$S/}
     mkdir -p "$W/size/src/$rel"; for f in "$T"/*; do ln -sf "$f" "$W/size/src/$rel/"; done
     for c in ffv1 ffv1_ctx x265_lossless; do
       t0=$SECONDS; nice -n 10 "$PY" "$CODE/tools/shrink/lossless_copy.py" copy "$W/size/src" "$W/size/$c" --codec $c --threads 2 2>&1 | tail -2 | tee -a "$ST"; say "$c took $((SECONDS - t0)) s"

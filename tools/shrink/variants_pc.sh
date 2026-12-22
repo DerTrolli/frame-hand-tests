@@ -29,6 +29,6 @@ run_variant() {   # run_variant NAME ROOT   (ROOT = folder of session folders)
   done; say "$n: scored by A2 and B2"
 }
 run_variant raw "$RAWSHOTS"
-for v in $(ls -d "$VARIANTS"/*/ | xargs -n1 basename); do run_variant "$v" "$VARIANTS/$v"; done
+for vd in "$VARIANTS"/*/; do v=$(basename "$vd"); run_variant "$v" "${vd%/}"; done
 python3 "$CODE/tools/shrink/variant_table.py" "$VARIANTS" --eval "$OUT/evals" | tee "$OUT/variant_table.txt" | tail -14
 say "done: $OUT/variant_table.txt"

@@ -45,3 +45,25 @@ class Lossless(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BenchScriptWithSpaces(unittest.TestCase):
+    """lossless_bench.sh and variants_pc.sh must work when the NAS path has a space ('Handtracking Data')."""
+    def test_size_and_variants_with_space_in_path(self):
+        import subprocess
+        sh = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "shrink", "lossless_bench.sh")
+        with tempfile.TemporaryDirectory() as td:
+            nas = os.path.join(td, "Handtracking Data", "recordings")
+            for i in range(7):
+                take(os.path.join(nas, "pl", f"20261220_x_benchroom{i}"), "t1", n=12)
+            boxes = os.path.join(td, "my boxes")
+            for i in range(7):
+                os.makedirs(os.path.join(boxes, f"20261220_x_benchroom{i}")); open(os.path.join(boxes, f"20261220_x_benchroom{i}", "t1.jsonl"), "w").write('{"node":"3","role":"x","frame":4,"boxes":[]}\n')
+            env = dict(os.environ, NAS=nas, W=os.path.join(td, "out dir"), PY=sys.executable, CODEC_TMP=os.path.join(td, "tmp"), BOXES=boxes)
+            r = subprocess.run(["bash", sh, "size"], env=env, capture_output=True, text=True)
+            self.assertIn("ffv1: ", r.stdout); self.assertNotIn("bytes of 0 raw", r.stdout, r.stdout + r.stderr)
+            self.assertIn("x265_lossless:", r.stdout)
+            r = subprocess.run(["bash", sh, "variants"], env=env, capture_output=True, text=True)
+            self.assertNotIn("FAILED", r.stdout, r.stdout + r.stderr)
+            self.assertTrue(os.path.exists(os.path.join(td, "out dir", "variants", "a_ffv1", "20261220_x_benchroom0", "t1", "compressed.json")), r.stdout + r.stderr)
+            self.assertTrue(os.path.exists(os.path.join(td, "out dir", "variants", "b_ffv1", "20261220_x_benchroom0", "t1", "compressed.json")))
