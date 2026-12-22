@@ -9,7 +9,7 @@
 set -u
 H=${H:-/var/home/trolli}; R=$H/hand-runs; CODE=${CODE:-$(cd "$(dirname "$0")/../.." && pwd)}; PILOT=${PILOT:-$H/hand-pilot-relabel}; RL=${RL:-$H/hand-relabel}
 ST=$RL/chain.status; LAB=${LAB:-lab}; LABROOT=lab/shrink/compressed/hevc_sw_crf22/recordings; LABRAW=lab/shrink/data/recordings
-PARTS=${PARTS:-2}; SLICE=${SLICE:-20}; SIZE=${SIZE:-384}; EVERY_NEW=${EVERY_NEW:-2}; EVERY_MAP=${EVERY_MAP:-'^12-1[56]_=1;^12-14_=3'}; MINRATIO=${MINRATIO:-0.90}
+PARTS=${PARTS:-2}; SLICE=${SLICE:-20}; SIZE=${SIZE:-384}; EVERY_NEW=${EVERY_NEW:-2}; EVERY_MAP=${EVERY_MAP:-'(^|/)(2026)?12-?1[56]_=1;(^|/)(2026)?12-?14_=3'}; MINRATIO=${MINRATIO:-0.90}
 OLD_SHARDS=${OLD_SHARDS:-"$H/hand-shards-r3 $H/hand-shards-r4a $H/hand-shards-r4b"}
 EXCLUDES=${EXCLUDES:-"$H/handtrain/exclude.reviewed.json $H/handtrain/exclude.r4b.json"}
 BENCH=${BENCH:-$H/hand-cache-bench-full2}; EVAL_PREFIX=${EVAL_PREFIX:-python3 $CODE/train/finder.py eval}

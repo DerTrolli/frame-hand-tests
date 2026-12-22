@@ -41,6 +41,9 @@ def main(argv=None):
     a = ap.parse_args(argv)
     old, new = count(a.old, a.old_every), count(a.new, a.new_every, parse_every_map(a.new_every_map))
     bad = []
+    for rx, n in parse_every_map(a.new_every_map):          # a rule that matches no session is a wrong pattern, not a harmless one
+        if not any(rx.search(x) for x in new):
+            bad.append(f"every-map rule {rx.pattern!r} matches no session of the new set")
     print(f"{'session':44} {'pics old':>9} {'pics new':>9} {'ratio':>6} {'hands old':>10} {'hands new':>10} {'ratio':>6}")
     for s in sorted(old):
         o, n = old[s], new.get(s)
