@@ -881,6 +881,13 @@ def train(a):
     steps = max(1, a.epochs * len(dl))
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=steps, pct_start=0.1)
     scaler = torch.amp.GradScaler(device, enabled=device == "cuda")
+    ema = None
+    if a.ema > 0:
+        import copy
+        ema = copy.deepcopy(model).to(device)
+        for q in ema.parameters():
+            q.requires_grad_(False)
+        print(f"EMA of the weights, decay {a.ema} per step: horizon about {1 / (1 - a.ema) / max(1, len(dl)):.2f} epochs of {len(dl)} steps; ema.pt = the EMA at the last epoch", flush=True)
     thrs = (0.2, 0.3, 0.4, 0.5, 0.6)
     best, history, t0 = None, [], time.time()
     for ep in range(1, a.epochs + 1):
@@ -898,6 +905,12 @@ def train(a):
             scaler.step(opt)
             scaler.update()
             sched.step()
+            if ema is not None:
+                with torch.no_grad():
+                    torch._foreach_mul_(list(ema.parameters()), a.ema)
+                    torch._foreach_add_(list(ema.parameters()), [q.detach() for q in model.parameters()], alpha=1 - a.ema)
+                    for be, b in zip(ema.buffers(), model.buffers()):
+                        be.copy_(b)
             for k, v in parts.items():
                 agg[k] = agg.get(k, 0.0) + v
             nb += 1
@@ -908,7 +921,7 @@ def train(a):
             sheets(os.path.join(a.out, "live"), va, vout, float(thr), size, n=24, seed=a.seed)
             # one number to pick the epoch: finding hands counts fully, naming the side half (later epoch wins a tie)
             row.update(thr=float(thr), recall=m["recall"], precision=m["precision"], side_acc=m["side_acc"], f1=m["f1"],
-                       pick=round(m["f1"] + 0.5 * m["side_acc"], 4))
+                       pick=round(m["f1"] + 0.5 * m["side_acc"] - a.pick_alarm * m["empty_alarm"] / max(1, m["empty_frames"]), 4))
             if best is None or row["pick"] >= best["pick"]:
                 best = dict(row)
                 torch.save(dict(model=model.state_dict(), width=a.width, size=size, thr=float(thr)), os.path.join(a.out, "best.pt"))
@@ -917,6 +930,13 @@ def train(a):
         with open(os.path.join(a.out, "history.json"), "w") as f:
             json.dump(history, f, indent=1)
         write_progress(a.out, history, a.epochs, info)
+    ema_info = None
+    if ema is not None:                                    # the averaged weights at the last epoch: no checkpoint choice, so no choice noise
+        table_e, _ = evaluate(ema, va, size, device, thrs)
+        thr_e, m_e = max(table_e.items(), key=lambda kv: kv[1]["f1"])
+        torch.save(dict(model=ema.state_dict(), width=a.width, size=size, thr=float(thr_e)), os.path.join(a.out, "ema.pt"))
+        ema_info = dict(threshold=float(thr_e), check=m_e)
+        print(f"ema.pt: threshold {thr_e}, check f1 {m_e['f1']}, side {m_e['side_acc']}, false alarm in {m_e['empty_alarm']}/{m_e['empty_frames']} no-hands pictures", flush=True)
     ck = torch.load(os.path.join(a.out, "best.pt"), map_location=device)
     model.load_state_dict(ck["model"])
     table, out = evaluate(model, va, size, device, thrs)
@@ -940,7 +960,7 @@ def train(a):
         onnx_note = f"not written: {e!r}"
     metrics = dict(best_epoch=best["epoch"], threshold=ck["thr"], check=table[str(ck["thr"])], check_by_threshold=table,
                    train_sample=train_table[str(ck["thr"])], weights=params, picture=size, pc_cpu_ms_one_thread=cpu_ms,
-                   training_pictures=len(tr), check_pictures=len(va), onnx=onnx_note, minutes=round((time.time() - t0) / 60, 1),
+                   ema=ema_info, training_pictures=len(tr), check_pictures=len(va), onnx=onnx_note, minutes=round((time.time() - t0) / 60, 1),
                    args={k: v for k, v in vars(a).items() if k != "fn"})
     with open(os.path.join(a.out, "metrics.json"), "w") as f:
         json.dump(metrics, f, indent=1)
@@ -959,7 +979,7 @@ def evaluate_run(a):
     sessions, checked on a new person's sessions. One row per session."""
     import torch
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
-    ck = torch.load(os.path.join(a.run, "best.pt"), map_location=device)
+    ck = torch.load(os.path.join(a.run, a.ckpt), map_location=device)
     size, items = load_cache(a.cache, a.sessions, None, allow_benchmark=True)
     if not items:
         print("no pictures match", file=sys.stderr)
@@ -1060,6 +1080,9 @@ def main(argv=None):
     t.add_argument("--workers", type=int, default=8)
     t.add_argument("--every", type=int, default=0, help="keep every n-th picture of each take (0 = automatic, only when the pictures exceed --mem-gb)")
     t.add_argument("--noise-sigma", type=float, default=0.0, help="extra Gaussian noise (gray levels, 0..255) added to training pictures before turn and brightness; 0 = off. Value: twin_stats.py extra_sigma of the TRAINING takes")
+    t.add_argument("--ema", type=float, default=0.0, help="keep an exponential moving average of the weights (decay per step, e.g. 0.999; 0 = off) and write it as ema.pt next to best.pt; "
+                   "best.pt is unchanged, so one run gives both models")
+    t.add_argument("--pick-alarm", type=float, default=0.0, help="choose the epoch by f1 + 0.5 side - W * (false alarms / no-hands pictures) on the check pictures; 0 = old rule")
     t.add_argument("--every-map", default="", help="own --every per session: 'REGEX=N;REGEX=N' on the session name, first match wins, others use --every")
     t.add_argument("--mem-gb", type=float, default=12.0, help="most GB of pictures to hold in memory (loader workers and the driver need the rest)")
     t.add_argument("--eval-every", type=int, default=5)
@@ -1072,6 +1095,7 @@ def main(argv=None):
     e.add_argument("--out", required=True, help="json file to write")
     e.add_argument("--sessions", nargs="*", help="only sessions whose name contains one of these")
     e.add_argument("--sheets", help="file name start for pictures with the model's boxes, e.g. <folder>/check")
+    e.add_argument("--ckpt", default="best.pt", help="checkpoint file of the run folder (ema.pt = the averaged weights of a run trained with --ema)")
     e.add_argument("--device", default=None)
     e.set_defaults(fn=evaluate_run)
     b = sub.add_parser("baseline")
