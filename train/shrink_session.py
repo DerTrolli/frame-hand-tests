@@ -13,7 +13,7 @@ Which frames are kept: the labeller's own picks (autolabel.pick_frames with --st
 plus every frame number found in the label files of the take under --labels (so no labelled frame is ever lost).
 A take is "ok" only when: the decoder finds exactly len(kept) frames; every kept frame is at least --min-psnr dB
 from its raw frame; source frame count equals frames.csv. A failed take leaves no output and exit status 1.
-The codec is a switch: any name of recorder/encode_session.py CODECS (av1_crf25 ...) or hevc_sw_crf<N> (libx265 on CPU).
+The codec is a switch: any name of recorder/encode_session.py CODECS (av1_crf25 ...) or hevc_sw_crf<N> (libx265 on CPU) or hevc_sw_lossless (libx265 lossless, gray). ffv1 is lossless too.
 Run with nice; needs ffmpeg, ffprobe, numpy.
 """
 import argparse
@@ -45,6 +45,8 @@ def codec_spec(name):
         crf = int(name[len("hevc_sw_crf"):])
         return "mkv", ["-pix_fmt", "yuv420p", "-c:v", "libx265", "-preset", "medium", "-crf", str(crf),
                        "-x265-params", "log-level=error"], False
+    if name == "hevc_sw_lossless":                       # libx265 lossless on CPU: the decoded pictures equal the raw ones (psnr inf in compressed.json)
+        return "mkv", ["-pix_fmt", "gray", "-c:v", "libx265", "-preset", "medium", "-x265-params", "lossless=1:log-level=error"], False
     ext, opts, tkind, lossless = es.CODECS[name]
     if ext != "mkv":
         raise SystemExit(f"{name}: only Matroska codecs can be used here")

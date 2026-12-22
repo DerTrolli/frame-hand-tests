@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lossless copy of a session into a NEW folder: every camera stream as one lossless video, EVERY frame checked bit-exact against the raw file.
 
-    python3 lossless_copy.py copy   SRC_SESSION OUT_SESSION [--codec ffv1|ffv1_ctx|x265_lossless] [--threads 2] [--only TAKE ...]
+    python3 lossless_copy.py copy   SRC_SESSION OUT_SESSION [--codec ffv1|ffv1_ctx|x265_lossless] [--threads 2] [--only TAKE_PATH ...] [--allow-loss]
     python3 lossless_copy.py verify SRC_SESSION OUT_SESSION                 (decodes the copy again, also through autolabel.Clip, and compares with the source; writes nothing)
 
 For every take (a folder with frames.csv) and camera (cam<node>.raw or cam<node>.raw.z): frames must lie one after another in frames.csv order.
@@ -28,6 +28,9 @@ CODECS = {
     "x265_lossless": ["-c:v", "libx265", "-preset", "medium", "-x265-params", "lossless=1:log-level=error"],
 }
 EXT = {"ffv1": "ffv1.mkv", "ffv1_ctx": "ffv1ctx.mkv", "x265_lossless": "x265ll.mkv"}
+for _crf in (4, 6, 8, 10, 12, 16, 20):                      # near-lossless: needs --allow-loss; max/mean pixel difference are measured and stored
+    CODECS[f"x265_crf{_crf}"] = ["-c:v", "libx265", "-preset", "medium", "-crf", str(_crf), "-x265-params", "log-level=error"]
+    EXT[f"x265_crf{_crf}"] = f"x265crf{_crf}.mkv"
 
 
 def tmpfile(suffix):
@@ -101,7 +104,23 @@ def decode_to(video, out):
     run(FFMPEG + ["-v", "error", "-nostdin", "-y", "-i", video, "-f", "rawvideo", "-pix_fmt", "gray", out])
 
 
-def copy_take(src, dst, codec, threads):
+def pixel_stats(a, b, frame_bytes):
+    """Largest and mean absolute difference of two raw streams, share of pixels differing by more than 1 and by more than 4 (numpy, chunked by frames)."""
+    import numpy as np
+    mx, tot, n, g1, g4 = 0, 0, 0, 0, 0
+    step = frame_bytes * max(1, (1 << 24) // frame_bytes)
+    with open(a, "rb") as fa, open(b, "rb") as fb:
+        while True:
+            x, y = fa.read(step), fb.read(step)
+            if not x and not y:
+                break
+            d = np.abs(np.frombuffer(x, np.uint8).astype(np.int16) - np.frombuffer(y, np.uint8).astype(np.int16))
+            mx, tot, n = max(mx, int(d.max())), tot + int(d.sum()), n + d.size
+            g1, g4 = g1 + int((d > 1).sum()), g4 + int((d > 4).sum())
+    return dict(max_abs_diff=mx, mean_abs_diff=round(tot / max(1, n), 5), share_diff_gt1=round(g1 / max(1, n), 6), share_diff_gt4=round(g4 / max(1, n), 6))
+
+
+def copy_take(src, dst, codec, threads, allow_loss=False):
     done = os.path.join(dst, "compressed.json")
     if os.path.exists(done):
         return "skipped"
@@ -119,11 +138,15 @@ def copy_take(src, dst, codec, threads):
             run(FFMPEG + ["-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{w}x{h}", "-r", "30", "-i", rawp,
                           "-threads", str(threads)] + CODECS[codec] + ["-pix_fmt", "gray", os.path.join(part, name)])
             decode_to(os.path.join(part, name), dec)
-            if not same_bytes(rawp, dec):
+            if os.path.getsize(dec) != n * w * h:
+                raise ValueError(f"{src} camera {node}: decoded {os.path.getsize(dec)} bytes, expected {n * w * h}")
+            exact = same_bytes(rawp, dec)
+            if not exact and not allow_loss:
                 raise ValueError(f"{src} camera {node}: the decoded stream is NOT identical to the raw stream")
+            ps = pixel_stats(rawp, dec, w * h)
             cams[node] = dict(file=name, width=w, height=h, frames=n, bytes=os.path.getsize(os.path.join(part, name)),
-                              sha256=sha(os.path.join(part, name)), source_sha256=sha(rawp), codec=codec, lossless=True,
-                              source_bytes=os.path.getsize(rawp))
+                              sha256=sha(os.path.join(part, name)), source_sha256=sha(rawp), codec=codec, lossless=exact,
+                              source_bytes=os.path.getsize(rawp), **ps)
         finally:
             os.remove(dec)
             if tmp:
@@ -133,7 +156,7 @@ def copy_take(src, dst, codec, threads):
         if os.path.isfile(p) and not (f.startswith("cam") and (f.endswith(".raw") or f.endswith(".raw.z"))):
             shutil.copy2(p, os.path.join(part, f))
     with open(os.path.join(part, "compressed.json"), "w") as f:
-        json.dump(dict(version=1, codec=codec, lossless=True, cameras=cams), f, indent=1)
+        json.dump(dict(version=1, codec=codec, lossless=all(c["lossless"] for c in cams.values()), cameras=cams), f, indent=1)
     shutil.rmtree(dst, ignore_errors=True)               # only a leftover EMPTY or half-made OUT take can be here: it has no compressed.json
     os.rename(part, dst)
     return "done"
@@ -147,6 +170,7 @@ def takes_of(root):
 
 def verify_take(src, dst):
     cj = json.load(open(os.path.join(dst, "compressed.json")))["cameras"]
+    near = not all(c.get("lossless") for c in cj.values())       # a near-lossless copy is verified by its stored numbers, not by equality
     for node, (w, h, n) in sorted(index(src).items()):
         c = cj.get(node)
         if not c or c["frames"] != n or (c["width"], c["height"]) != (w, h):
@@ -157,6 +181,11 @@ def verify_take(src, dst):
         dec = tmpfile(".raw")
         try:
             decode_to(os.path.join(dst, c["file"]), dec)
+            if near:
+                ps = pixel_stats(rawp, dec, w * h)
+                if any(abs(ps[k] - c.get(k, -1)) > 1e-9 for k in ps):
+                    return f"camera {node}: decoded now differs from the numbers stored at copy time"
+                continue
             if not same_bytes(rawp, dec):
                 return f"camera {node}: decoded frames differ from the raw frames"
             sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "train"))
@@ -185,17 +214,18 @@ def main(argv=None):
     ap.add_argument("--codec", default="ffv1", choices=list(CODECS))
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--only", nargs="*")
+    ap.add_argument("--allow-loss", action="store_true", help="near-lossless codecs (x265_crf<N>): do not require equality; measure and store max/mean difference instead")
     a = ap.parse_args(argv)
     if os.path.realpath(a.src) == os.path.realpath(a.out):
         sys.exit("OUT must not be SRC")
     bad = 0
-    takes = [t for t in sorted(takes_of(a.src)) if not a.only or any(o in t for o in a.only)]
+    takes = [t for t in sorted(takes_of(a.src)) if not a.only or t in a.only]
     for t in takes:
         src, dst = os.path.join(a.src, t), os.path.join(a.out, t)
         try:
             if a.mode == "copy":
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
-                print(f"{t}: {copy_take(src, dst, a.codec, a.threads)}", flush=True)
+                print(f"{t}: {copy_take(src, dst, a.codec, a.threads, a.allow_loss)}", flush=True)
             else:
                 why = verify_take(src, dst) if os.path.exists(os.path.join(dst, "compressed.json")) else "not copied"
                 print(f"{t}: {'OK, every frame identical' if why is None else 'FAIL: ' + why}", flush=True)
