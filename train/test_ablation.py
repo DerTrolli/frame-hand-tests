@@ -132,3 +132,31 @@ class BatchPath(unittest.TestCase):
                 a = ol.main([os.path.join(td, "shots"), "--out", os.path.join(td, f"o{k}"), "--stride", "1", "--min-cover", "0.1", "--batch", str(b)], det=det, det_many=many)
                 outs.append(open(os.path.join(td, f"o{k}", "S1", "r_palm.jsonl")).read())
             self.assertEqual(outs[0], outs[1]); self.assertEqual(calls, [4, 4, 2])
+
+
+class CoverAndTrial(unittest.TestCase):
+    def test_boxes_cover_and_finger_trial_boxes(self):
+        import io, contextlib
+        sys.path.insert(0, SH)
+        import boxes_cover as bc, finger_trial_boxes as ftb
+        with tempfile.TemporaryDirectory() as d:
+            t = f"{d}/arch/pl/20261220_S/t1"; os.makedirs(t)
+            json.dump({"cameras": {"3": {"kept": [0, 3, 6, 9]}}}, open(f"{t}/compressed.json", "w"))
+            os.makedirs(f"{d}/boxes/20261220_S")
+            with open(f"{d}/boxes/20261220_S/t1.jsonl", "w") as f:
+                for i in (0, 3, 6, 8):                                  # frame 9 has no box, frame 8 is not in the archive
+                    f.write(json.dumps(dict(node="3", role="slam_left", frame=i, boxes=[dict(role="hand", box=[1, 1, 2, 2])])) + "\n")
+            os.makedirs(f"{d}/sl/20261220_S")
+            with open(f"{d}/sl/20261220_S/t1.jsonl", "w") as f:
+                for i in (0, 3, 6, 9):
+                    f.write(json.dumps(dict(session="20261220_S", take="t1", role="slam_left", frame=i)) + "\n")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                bc.main([f"{d}/arch", f"{d}/boxes", "--shard-labels", f"{d}/sl"])
+            out = buf.getvalue()
+            self.assertIn("shard pictures: 4; with a hand box 3; with a picture in the archive 4; both 3", out); self.assertIn("COVER INCOMPLETE", out)
+            open(f"{d}/takes.txt", "w").write("20261220_S/t1\n")
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(ftb.main([f"{d}/boxes", f"{d}/arch", f"{d}/out", "--takes", f"{d}/takes.txt"]), 0)
+            rows = [json.loads(x) for x in open(f"{d}/out/20261220_S/t1.jsonl")]
+            self.assertEqual([r["frame"] for r in rows], [0, 3, 6])      # frame 8 is not in the archive
