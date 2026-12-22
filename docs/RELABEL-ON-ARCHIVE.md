@@ -47,3 +47,24 @@ Tested without the PC: the stop paths (no flags file, no/failed/stale pilot verd
 ## 8. Density per day (CORRECTION, Dec 22, from shard_spacing.py on r3/r4a/r4b)
 
 The old labels are not at one spacing. Pictures used by the old recipe (`--every 3` on the shards): Dec 15/16 labelled 1 apart, so 3 original frames apart; Dec 17-20 labelled 2 apart, so 6 apart; Dec 14 labelled 3 apart, so 9 apart. The archive is 3 apart everywhere, so a single `--every 2` would halve Dec 15/16 (38,179 of 70,773 training pictures). The chain therefore uses `EVERY_MAP` (default `(^|/)(2026)?12-?1[56]_=1;(^|/)(2026)?12-?14_=3`, matching names like 20261216_151302_S_p1_room1_g1_sweep; a rule that matches no session fails the set gate, base `--every 2` for Dec 17-20): `finder.py train --every-map` and `set_compare.py --new-every-map`, matched on the session name, first match wins. Dec 14 keeps today's density (9 apart); using 1 there would give 3x more, a change of the recipe, not done. Tested on synthetic shards only (train/test_every_map.py).
+
+## 9. Ablation after the failed pilot (Dec 22)
+
+Pilot result (PC, ~/hand-pilot-relabel/pilot_eval.txt, relayed): fast agree 0.680 / share diff 0.321, crossed 0.661 / 0.214, lap 0.920 / 0.026; 0.254 s per frame; 3 takes of Dec 20 (g17) and 6 of Dec 17 (g3). The pilot changed four things at once, so it says nothing about the cause.
+
+**Design** (same 9 takes, same model and flags in every arm except where the factor says otherwise):
+
+| Arm | Pictures | Frames | Flags |
+|---|---|---|---|
+| C | raw | the old run's own frames | old (Dec 17 unknown) |
+| R2 | raw | exactly C's frames (`frames_file.py --boxes`) | pilot's |
+| R3 | raw | exactly the archive's kept frames (`frames_file.py --archive`) | pilot's |
+| P | archive | archive's kept frames | pilot's |
+
+Factors: flags/determinism = R2 vs C (same pictures, same frames); spacing = R3 vs R2 (same pictures, compared on common frames); compression = P vs R3 (same frames, same flags); pilot = P vs C. `train/owl_label.py --frames-file` labels exactly the listed frames; `tools/shrink/ablation_pc.sh` runs R3 and R2 (nothing deleted, new folder, one unit after the GPU is free) and reuses the pilot's boxes as P.
+
+**Rules, fixed before the numbers.** Per factor and class (fast, crossed, lap): mean union_agree >= 0.90 and mean |all_share difference| <= 0.05 (the pilot's limits). PASS only when all three classes have data and pass; INCOMPLETE when none fails but a class has no data. Reading: if compression passes, the pilot failure is not caused by the codec; if flags fails, C cannot serve as a reference for those takes (Dec 17 flags unknown, fp16 unknown for P) and the pilot says nothing yet; if spacing fails, the time filter must be made spacing-aware before the archive is relabelled (candidate settings below), judged again on this table, never on the test room.
+
+**Fairness of the old comparison** (`compare_labels.py`, used by `pilot_eval.py`): (1) `agree` only counts frames where BOTH runs have a hand box, so a hand one run lost is invisible; `ablation_eval.py` uses union_agree (frames where EITHER has a box, a lost hand counts 0). (2) `all share` compares each run with the largest box count seen in EITHER run: a spurious second box in one run makes the other run's one-hand frames look like losses, which can give a share of 0.00 for a run with perfectly good single hands. `ablation_eval.py` uses the hand count of the take's manifest. (3) A take-camera row needs frames both labelled; a take with no such frames silently has no row (probable reason for fast_waves_up, not verified): `ablation_eval.py` lists every row it does not count, with the reason.
+
+**Time filter** (`owl_label.link`): the gap limit is 3 POSITIONS in the list of analysed frames, so it bridges 6 original frames at stride 2 but 9 at stride 3, and min_iou 0.25 is asked between neighbours that are now 3 frames apart instead of 2. `tools/shrink/filter_replay.py` replays link+choose on the stored pre-filter detections (`raw` in every row) with 'now', 'gap2', 'iou15', 'frames6' and 'frames9' (gap in original frame numbers) and prints the step IoU by frame distance. Read-only; the settings are candidates only.

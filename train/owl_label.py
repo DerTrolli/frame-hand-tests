@@ -104,7 +104,17 @@ def label_take(job, det, a):
                 continue
             clip = al.Clip(tdir, node)
             try:
-                frames = al.pick_frames(rows, clip, a.stride)
+                if getattr(a, "frames_map", None) is not None:       # exactly these frames (see tools/shrink/frames_file.py), no picking
+                    want_idx = a.frames_map.get(session, {}).get(name, {}).get(str(node), [])
+                    frames = []
+                    for i in want_idx:
+                        if i < len(rows):
+                            _, _, fw, fh, off = rows[i]
+                            im = clip.frame(fw, fh, off)
+                            if im is not None:
+                                frames.append((i, im))
+                else:
+                    frames = al.pick_frames(rows, clip, a.stride)
             finally:
                 clip.close()
             if not frames:
@@ -207,6 +217,8 @@ def main(argv=None, det=None):
     ap.add_argument("--model", default=None, help="another OWLv2 checkpoint, e.g. google/owlv2-large-patch14-ensemble")
     ap.add_argument("--fp16", action="store_true", help="half precision on the GPU (faster; compare with compare_labels.py first)")
     ap.add_argument("--device", default=None)
+    ap.add_argument("--frames-file", default=None, help="JSON {session: {take: {node: [frame indexes]}}}: label exactly these frames of each camera "
+                    "instead of picking every --stride-th (ablation tests: tools/shrink/frames_file.py)")
     ap.add_argument("--resume", action="store_true", help="with --part: skip takes already in this part's rows file and keep those rows (resumable runs)")
     ap.add_argument("--limit", type=int, default=0, help="label at most this many takes in this run (with --resume: slices a long run so it can be paused between slices); prints REMAINING <n>")
     ap.add_argument("--part", default=None, metavar="K/N",
@@ -215,6 +227,7 @@ def main(argv=None, det=None):
                          "Each writes its rows to <out>/parts/ and the summary is rebuilt from all of them.")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
+    a.frames_map = json.load(open(a.frames_file)) if a.frames_file else None
     jobs = al.jobs_of(a.root, a)
     if a.takes:
         jobs = [j for j in jobs if any(t in j[2] for t in a.takes)]
