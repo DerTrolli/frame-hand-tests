@@ -87,9 +87,9 @@ def labelled_frames(labels, session, take, node, role):
                     r = json.loads(ln)
                 except ValueError:
                     continue
-                if str(r.get("node", node)) == str(node) or r.get("role") == role:
-                    if "frame" in r:
-                        out.add(int(r["frame"]))
+                mine = str(r["node"]) == str(node) if "node" in r else (bool(role) and r.get("role") == role)   # rows without a node are matched by camera role
+                if mine and "frame" in r:
+                    out.add(int(r["frame"]))
     return out
 
 
@@ -169,10 +169,11 @@ def do_take(sdir, odir, rel, a, manifest):
     shutil.rmtree(part, ignore_errors=True)
     os.makedirs(part)
     cams = {}
-    roles = {}
+    roles = {}                                           # node -> role, from the session manifest.json (as autolabel.jobs_of does)
     try:
-        roles = {k: v.get("role", "") for k, v in json.load(open(os.path.join(tdir, "cameras.json"))).items()} \
-            if os.path.isfile(os.path.join(tdir, "cameras.json")) else {}
+        mp = os.path.join(sdir, "manifest.json")
+        if os.path.isfile(mp):
+            roles = {str(k): v.get("role", "") for k, v in json.load(open(mp)).get("cameras", {}).items()}
     except (ValueError, AttributeError):
         pass
     ext, _, _ = codec_spec(a.codec)
@@ -181,13 +182,13 @@ def do_take(sdir, odir, rel, a, manifest):
         src = src_raw(tdir, node)
         if src is None:
             raise RuntimeError(f"camera {node}: no raw file")
-        kept, npick, nlab, nextra = kept_frames(tdir, node, rows, a.stride, a.labels, session, rel, roles.get(node, f"node{node}"))
+        kept, npick, nlab, nextra = kept_frames(tdir, node, rows, a.stride, a.labels, session, rel, roles.get(node, ""))
         if not kept:
             raise RuntimeError(f"camera {node}: no frames kept")
         out = os.path.join(part, f"cam{node}.{a.codec}.{ext}")
         encode_kept(tdir, node, rows, kept, out, a.codec, a.threads)
         pmin, pmean = verify(tdir, node, rows, kept, out, a.min_psnr)
-        cams[node] = dict(file=os.path.basename(out), frames=len(rows), kept=kept, width=rows[0][2], height=rows[0][3],
+        cams[node] = dict(role=roles.get(node, ""), file=os.path.basename(out), frames=len(rows), kept=kept, width=rows[0][2], height=rows[0][3],
                           bytes=os.path.getsize(out), sha256=sha256(out), source=os.path.basename(src),
                           source_bytes=os.path.getsize(src), source_sha256=sha256(src), psnr_min=pmin, psnr_mean=pmean,
                           picked=npick, labelled=nlab, labelled_not_picked=nextra, seconds=round(time.time() - t0, 1))

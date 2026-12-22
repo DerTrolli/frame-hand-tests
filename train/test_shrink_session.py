@@ -102,3 +102,29 @@ class LossTest(unittest.TestCase):
             self.assertIn("unique extra frames 1, raw 0.00 GB", buf.getvalue())                  # frame 4 only, 10x10 raw bytes
             self.assertIn("estimated compressed", buf.getvalue())
             self.assertEqual(sl.main([os.path.join(d, "arch"), os.path.join(d, "fl")]), 0)
+
+
+class RoleLabelTest(unittest.TestCase):
+    def test_labels_with_role_only_are_kept_and_counted(self):
+        import io, contextlib, shard_labels as sl_, shrink_label_loss as ll
+        with tempfile.TemporaryDirectory() as d:
+            t, frames = make_take(os.path.join(d, "raw", "place"))
+            json.dump(dict(cameras={"7": dict(role="slam_left")}), open(os.path.join(d, "raw", "place", "sess", "manifest.json"), "w"))
+            sh = os.path.join(d, "shards")
+            os.makedirs(sh)
+            labs = [dict(pos=[], ign=[], role="slam_left", frame=k) for k in (1, 2, 5, 9)]       # frames the picks do not contain
+            json.dump(labs, open(os.path.join(sh, "a.json"), "w"))
+            json.dump(dict(size=8, npy=True, takes=[dict(file="a.npy", labels_file="a.json", session="sess", take="take1", frames=4)]), open(os.path.join(sh, "index.json"), "w"))
+            lab = os.path.join(d, "shard_labels")
+            self.assertEqual(sl_.main([sh, "--out", lab]), 0)
+            out = os.path.join(d, "arch", "place", "sess")
+            self.assertEqual(ss.main([os.path.join(d, "raw", "place", "sess"), out, "--codec", "av1_crf25", "--labels", lab]), 0)
+            kept = json.load(open(os.path.join(out, "take1", "compressed.json")))["cameras"]["7"]
+            self.assertEqual(kept["role"], "slam_left")
+            for k in (1, 2, 5, 9):
+                self.assertIn(k, kept["kept"])
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = ll.main([os.path.join(d, "arch"), lab, "--raw", os.path.join(d, "raw"), "--fail-on-loss"])
+            self.assertEqual(rc, 0, buf.getvalue())
+            self.assertIn("LOSE their picture 0", buf.getvalue())

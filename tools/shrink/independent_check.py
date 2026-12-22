@@ -163,12 +163,15 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--samples", type=int, default=30)
     ap.add_argument("--full-sha", action="store_true")
+    ap.add_argument("--only", nargs="*", help="take folders (relative to the session) to check; default all")
     a = ap.parse_args()
     takes = sorted(os.path.relpath(r, a.raw) for r, _, fs in os.walk(a.raw) if "frames.csv" in fs)
+    if a.only:
+        takes = [t for t in takes if t in a.only]
     problems, notes = [], []
     for t in takes:
         check_take(a.raw, a.out, t, a, problems, notes)
-    extra = sorted(os.path.relpath(r, a.out) for r, _, fs in os.walk(a.out) if "frames.csv" in fs and os.path.relpath(r, a.out) not in takes)
+    extra = [] if a.only else sorted(os.path.relpath(r, a.out) for r, _, fs in os.walk(a.out) if "frames.csv" in fs and os.path.relpath(r, a.out) not in takes)
     for e in extra:
         problems.append(f"PROBLEM {e}: output take that is not in the raw session")
     print(f"takes checked: {len(takes)}; notes: {len(notes)}; problems: {len(problems)}")

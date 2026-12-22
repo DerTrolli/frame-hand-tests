@@ -19,9 +19,11 @@ import os
 import sys
 
 
-def archive_index(root):
+def archive_index(root, raw=None):
     """(session, take stem) -> {node: (kept set, width, height, compressed bytes per kept frame)}"""
     out = {}
+    paths = archive_index.paths = {}
+    roles = archive_index.roles = {}
     for r, _, fs in os.walk(root):
         if "compressed.json" not in fs:
             continue
@@ -30,6 +32,10 @@ def archive_index(root):
             continue
         session, take = parts[1], "_".join(parts[2:])
         cams = json.load(open(os.path.join(r, "compressed.json"))).get("cameras", {})
+        paths[(session, take)] = os.path.relpath(r, root)
+        if raw and session not in roles:             # camera role -> node, from the raw session's manifest.json (as autolabel does)
+            mp = os.path.join(raw, parts[0], session, "manifest.json")
+            roles[session] = {v.get("role"): str(k) for k, v in json.load(open(mp)).get("cameras", {}).items()} if os.path.isfile(mp) else {}
         out[(session, take)] = {str(n): (set(c["kept"]), c["width"], c["height"], c["bytes"] / max(1, len(c["kept"])))
                                 for n, c in cams.items() if "kept" in c}
     return out
@@ -50,10 +56,13 @@ def main(argv=None):
     ap.add_argument("archive")
     ap.add_argument("labels", nargs="+")
     ap.add_argument("--fail-on-loss", action="store_true")
+    ap.add_argument("--raw", help="raw root (<place>/<session>/manifest.json): needed for label rows that carry a camera role and no node (shard_labels.py)")
+    ap.add_argument("--takes-file", help="write the archive path (place/session/take) of every take that has rows losing their picture")
     ap.add_argument("--combine", action="append", default=[], metavar="GROUP,GROUP")
     a = ap.parse_args(argv)
-    idx = archive_index(a.archive)
+    idx = archive_index(a.archive, a.raw)
     lost_total = 0
+    lost_takes = set()
     for root in a.labels:
         tot = ok = lost = no_take = bad = 0
         by_session = collections.Counter()
@@ -69,7 +78,8 @@ def main(argv=None):
                 for ln in open(os.path.join(r, f)):
                     try:
                         row = json.loads(ln)
-                        node, frame = str(row["node"]), int(row["frame"])
+                        node = str(row["node"]) if "node" in row else archive_index.roles.get(sess, {})[row["role"]]
+                        frame = int(row["frame"])
                     except (ValueError, KeyError, TypeError):
                         bad += 1
                         continue
@@ -86,6 +96,7 @@ def main(argv=None):
                         by_group[grp][1] += 1
                         by_session[sess] += 1
                         frames[grp].add((sess, take, node, frame))
+                        lost_takes.add((sess, take))
         print(f"{root}: rows {tot}, keep their picture {ok}, LOSE their picture {lost}, take not in archive {no_take}, unreadable rows or unknown camera {bad}")
         for g, (n, l) in sorted(by_group.items()):
             fr, rb, eb = cost(frames[g], idx) if frames[g] else (0, 0, 0)
@@ -99,6 +110,11 @@ def main(argv=None):
         for s, n in by_session.most_common(5):
             print(f"    {s}: {n} rows lose their picture")
         lost_total += lost
+    if a.takes_file:
+        with open(a.takes_file, "w") as f:
+            for k in sorted(lost_takes):
+                f.write(archive_index.paths[k] + "\n")
+        print(f"{len(lost_takes)} takes with rows that lose their picture -> {a.takes_file}")
     return 1 if (a.fail_on_loss and lost_total) else 0
 
 
