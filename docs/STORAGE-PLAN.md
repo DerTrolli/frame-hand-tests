@@ -6,7 +6,7 @@
 | Fact | Status |
 |---|---|
 | Plain every-3rd archive hevc_sw_crf22: 490,196,226,519 B raw -> 9,242,024,914 B, 1,232 camera tracks, failed 0 (coordinator report from the lab) | reported, not re-measured by this thread |
-| About 2.4 GB more for the frames the training shards need | an ESTIMATE of `shrink_label_loss.py` (camera's average bytes per kept frame). The size of the fixed archive (`..._final`) is not verified yet |
+| Final archive `hevc_sw_crf22_final` (with the training frames): 11,611,332,578 B | measured on the lab (coordinator, Dec 22). The earlier 2.4 GB figure was only a tool estimate |
 | Raw test: A1 f1 0.894, A2 0.889, B1 (twin) 0.833, B2 0.917, N1 (twin + noise 1.38) 0.869 on 9,219 raw test-room pictures | relayed by the coordinator |
 | Does more compressed data make up for the loss | **not measured**; see section 4 |
 | Size of the test-room (bench) recordings | **not measured**: 7 sessions are excluded from the copy; command in section 3 |
@@ -15,7 +15,7 @@
 ## 1. What still needs the raw copies, and what to save first
 Raw stays on the NAS (and the laptop copy) until each item is done AND Trolli says go.
 1. **Ablation, 9 takes** (R2, R3 arms need raw pictures: the laptop copy `~/lab/shrink/data`). Needed only until `ablation_eval.txt` exists.
-2. **Finger labels.** 313,643 of 531,202 rows (including boxes/canon) have no picture in the plain archive (coordinator, lab run). Two ways: keep their frames (`KEEP_FINGER_FRAMES=1`, price not reported yet: `shrink_label_loss.py ... --combine`), or relabel fingers on the archive (no pilot yet). Decide before deletion; the old finger rows are lost otherwise.
+2. **Finger labels.** 228,259 of 531,202 rows (including boxes/canon) have no picture in the FINAL archive (coordinator, measured; 313,643 was the first every-3rd archive). Two ways: keep their frames (`KEEP_FINGER_FRAMES=1`, price not reported yet: `shrink_label_loss.py ... --combine`), or relabel fingers on the archive (no pilot yet). Decide before deletion; the old finger rows are lost otherwise.
 3. **Labels and derived data that exist only on the PC**: the box files of Dec 15 onward (hand-boxes-r3*, r4*), finger-labels, the shards r3 / r4a / r4b (25.1 + 1.1 + 5.2 GB, checksum-verified on the laptop), exclude files, the frozen bench cache. Copy them to the NAS next to the archive first. The shards cannot be rebuilt from the archive at other frame picks, because only the kept frames exist there.
 4. **Archive gates** (not done): independent check of EVERY take (not a sample), `to_nas.sh` copy with checksum dry-run to `recordings-hevc_sw_crf22-thinned`, a restore test (decode a take from the NAS copy only).
 5. **Test-room (bench) sessions** stay raw, see section 3.
