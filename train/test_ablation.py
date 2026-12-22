@@ -160,3 +160,35 @@ class CoverAndTrial(unittest.TestCase):
                 self.assertEqual(ftb.main([f"{d}/boxes", f"{d}/arch", f"{d}/out", "--takes", f"{d}/takes.txt"]), 0)
             rows = [json.loads(x) for x in open(f"{d}/out/20261220_S/t1.jsonl")]
             self.assertEqual([r["frame"] for r in rows], [0, 3, 6])      # frame 8 is not in the archive
+
+
+class ArchiveVsRaw(unittest.TestCase):
+    def test_archive_vs_raw_alignment(self):
+        import io, contextlib
+        sys.path.insert(0, SH)
+        import archive_vs_raw as avr
+        import numpy as np
+        rng = np.random.default_rng(1)
+        w = h = 16
+        frames = [rng.integers(0, 255, (h, w)).astype(np.uint8) for _ in range(6)]
+        with tempfile.TemporaryDirectory() as d:
+            rt, at = f"{d}/raw/S1/t1", f"{d}/arch/pl/S1/t1"
+            os.makedirs(rt); os.makedirs(at)
+            for t in (rt, at):
+                with open(f"{t}/frames.csv", "w", newline="") as f:
+                    f.write("node,seq,timestamp_ns,width,height,file_offset\n" + "".join(f"3,{i},{i},{w},{h},{i * w * h}\n" for i in range(6)))
+            open(f"{rt}/cam3.raw", "wb").write(b"".join(x.tobytes() for x in frames))
+            kept = [0, 2, 4]
+            noisy = [np.clip(x.astype(int) + 1, 0, 255).astype(np.uint8) for x in frames]       # same layout as the raw take; the real archive path (ffmpeg) is covered elsewhere
+            open(f"{at}/cam3.raw", "wb").write(b"".join(x.tobytes() for x in noisy))
+            for name in ("ref", "test"):
+                os.makedirs(f"{d}/{name}/S1")
+                with open(f"{d}/{name}/S1/t1.jsonl", "w") as f:
+                    for i in kept:
+                        f.write(json.dumps(dict(session="S1", take="t1", node="3", track="0", frame=i, box=[0, 0, 8, 8], x0=0, y0=0, s=8)) + "\n")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                avr.main([f"{d}/raw", f"{d}/arch", f"{d}/ref", f"{d}/test"])
+            out = buf.getvalue()
+            self.assertIn("rows checked 3, archive frame missing 0, crop/box differs between arms 0, frames.csv entry differs 0", out)
+            self.assertIn("0/0/3/0/0", out.replace(" ", ""))
