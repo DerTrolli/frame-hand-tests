@@ -5,7 +5,7 @@
     python3 filter_v2_replay.py eye    R3=BOXES --raw RAW_ROOT --variant fuse_motion --out DIR [--n 40]
     python3 filter_v2_replay.py score  DIR/judge.tsv
 
-Arms as in ablation_eval.py (C old labels, R2 raw at C's frames, R3 raw at the archive frames, P archive pictures; same flags). Variants: old, fuse, motion, fuse_motion (train/track_filter.py).
+Arms as in ablation_eval.py (C old labels, R2 raw at C's frames, R3 raw at the archive frames, P archive pictures; same flags). Variants: old, fuse, motion, fuse_motion, perframe (train/track_filter.py).
 diag prints (1) WHAT differs: for the OLD filter, P vs R3 (compression), the best overlap between the kept boxes of the two arms where both have one: <0.1 = another object,
 0.1-0.7 = same place, other extent, >= 0.7 = same; and how often the strongest RAW box is the same in both arms (is the detector itself stable?).
 (2) per variant the STABILITY rule, fixed before the numbers: S1 compression = filter(P.raw) vs filter(R3.raw), S2 spacing = filter(R3.raw) vs filter(R2.raw) on the common frames;
@@ -43,7 +43,7 @@ def load(folder):
         for line in open(f):
             r = json.loads(line)
             rows.setdefault((ses, stem, r["role"]), []).append((r["frame"], r["node"], r.get("raw", []),
-                                                                [d["box"] for d in r["boxes"] if d["role"] == "hand"]))
+                                                                [d["box"] for d in r["boxes"] if d["role"] == "hand"], [d["score"] for d in r["boxes"] if d["role"] == "hand"]))
     try:
         for r in json.load(open(os.path.join(folder, "summary.json"))):
             want[(r["session"], r["take"].replace("/", "_"))] = len(r.get("hands") or {})
@@ -55,13 +55,17 @@ def load(folder):
     return rows, want, takes
 
 
-def run_filter(rows, want, variant, min_cover):
+def run_filter(rows, want, variant, min_cover, s_hi=0.0):
     """key -> {frame: (hand boxes, raw)} as ablation_eval's arms"""
     out = {}
     for key, seq in rows.items():
         w = want.get(key[:2], 0)
         idx = [x[0] for x in seq]
         raw = [x[2] for x in seq]
+        if variant == "perframe":
+            kept = tf.perframe(raw, w, s_hi)
+            out[key] = {f: (kept[t], raw[t]) for t, f in enumerate(idx)}
+            continue
         if variant == "old":
             tracks = ol.link(raw)
         else:
@@ -77,7 +81,7 @@ def run_filter(rows, want, variant, min_cover):
 
 
 def as_arm(rows):
-    return {k: {f: (hands, raw) for f, _, raw, hands in v} for k, v in rows.items()}
+    return {k: {f: (hands, raw) for f, _, raw, hands, _s in v} for k, v in rows.items()}
 
 
 def class_table(A, B, wa, wb, x, y, ref=False):
@@ -117,9 +121,14 @@ def diag(a):
     print(f"strongest RAW box the same (IoU >= 0.7) in P and R3: {top_same}/{top_n} frames = {top_same / max(1, top_n):.3f}")
     # (2) variants
     verdict = []
-    for v in ("old", "fuse", "motion", "fuse_motion"):
-        fP, fR3, fR2 = (run_filter(x[0], x[1], v, a.min_cover) for x in (P, R3, R2))
-        print(f"\n== variant {v}")
+    # per-frame variant: threshold FIXED by this rule before the numbers = the 10th percentile of the scores of the hand boxes the OLD filter kept on the raw arm R3
+    sc = sorted(x for seq in R3[0].values() for *_, scs in seq for x in scs)
+    s_hi = sc[len(sc) // 10] if sc else 0.0
+    print(f"per-frame threshold s_hi = {s_hi:.3f} (10th percentile of {len(sc)} kept hand-box scores of R3)")
+    for v in ("old", "fuse", "motion", "fuse_motion", "perframe"):
+        fP, fR3, fR2 = (run_filter(x[0], x[1], v, a.min_cover, s_hi) for x in (P, R3, R2))
+        share = lambda arm: sum(bool(h) for k in arm for h, _ in arm[k].values()) / max(1, sum(len(arm[k]) for k in arm))
+        print(f"\n== variant {v}   (frames with a hand box: P {share(fP):.2f}, R3 {share(fR3):.2f}, R2 {share(fR2):.2f})")
         s1 = class_table(fP, fR3, P[1], R3[1], "P", "R3")
         s2 = class_table(fR3, fR2, R3[1], R2[1], "R3", "R2")
         if "C" in arms:
@@ -139,7 +148,7 @@ def eye(a):
     old, new = run_filter(rows, want, "old", a.min_cover), run_filter(rows, want, a.variant, a.min_cover)
     cand = collections.defaultdict(list)
     for key in rows:
-        for f, node, _, _ in rows[key]:
+        for f, node, _, _, _s in rows[key]:
             ha, hb = old[key][f][0], new[key][f][0]
             if (ha or hb) and (cl.match(ha, hb) < max(len(ha), len(hb))):
                 cls = next((c for c, rx in CLASSES.items() if re.search(rx, key[0] + "/" + key[1])), None)

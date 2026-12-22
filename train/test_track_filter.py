@@ -69,3 +69,13 @@ class Replay(unittest.TestCase):
             with contextlib.redirect_stdout(buf):
                 self.assertEqual(fr.main(["score", f"{out}/judge.tsv"]), 0)
             self.assertIn("EYE CHECK PASS", buf.getvalue())
+
+
+class PerFrame(unittest.TestCase):
+    def test_threshold_and_count(self):
+        raw = [[[10, 10, 50, 50, 0.6], [12, 12, 70, 70, 0.4], [200, 10, 240, 50, 0.5]], [[10, 10, 50, 50, 0.2]], [[10, 10, 50, 50, 0.9]]]
+        one = tf.perframe(raw, 1, 0.3)
+        self.assertEqual([len(x) for x in one], [1, 0, 1])            # frame 1: best score 0.2 < 0.3: no label
+        two = tf.perframe(raw, 2, 0.3)
+        self.assertEqual([len(x) for x in two], [2, 0, 0])            # frame 2 has only one hand box: left out, not labelled with one
+        self.assertEqual(tf.perframe(raw, 0, 0.0), [[], [], []])      # a take without hands gets no hand boxes here

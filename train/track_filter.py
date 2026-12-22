@@ -84,3 +84,19 @@ def link2(frames, idx, max_gap_frames=9, gate=1.5, size_ratio=2.0, motion=True):
             if j not in used_b:
                 tracks.append([(t, b)]); vel.append((0.0, 0.0))
     return tracks
+
+
+def perframe(raw, want, s_hi, iou_thr=0.3):
+    """No time filter at all. Per frame: fuse overlapping boxes, take the `want` strongest that do not overlap each other; the frame is LABELLED only if there are `want` of
+    them and the weakest has score >= s_hi, otherwise it gets no hand box (finder.py prepare leaves a frame without its hand out of the training set). A frame's label then depends
+    on that frame's detections only, so a small change of the pictures can only move a frame across the threshold, never re-route a whole take."""
+    out = []
+    for boxes in raw:
+        sel = []
+        for b in sorted(fuse(boxes), key=lambda b: -b[4]):
+            if all(iou(b, c) < iou_thr for c in sel):
+                sel.append(b)
+            if len(sel) == want:
+                break
+        out.append([b[:4] for b in sel] if want and len(sel) == want and sel[-1][4] >= s_hi else [])
+    return out
