@@ -6,7 +6,7 @@
 #        3 WAIT until the night chain has ended and no GPU job runs   4 owl_label --stride 1   5 pilot_eval.py (limits in docs/RELABEL-ON-ARCHIVE.md)
 # The flags of the run that made CUR (model, --max-area, --min-cover, --thr) are NOT recorded in the repo: pass them in MODEL/MAXAREA/MINCOVER or the comparison mixes two things.
 set -u
-H=/var/home/trolli; R=$H/hand-runs; CODE=${CODE:-$H/code_check}; PILOT=${PILOT:-$H/hand-pilot-relabel}; ST=$PILOT/pilot.status
+H=${H:-/var/home/trolli}; R=$H/hand-runs; CODE=${CODE:-$(cd "$(dirname "$0")/../.." && pwd)}; PILOT=${PILOT:-$H/hand-pilot-relabel}; ST=$PILOT/pilot.status   # CODE defaults to the clone this script lives in
 LABROOT=lab/shrink/compressed/hevc_sw_crf22/recordings; LABRAW=lab/shrink/data/recordings; PER=${PER_CLASS:-3}
 : "${CUR:?set CUR to the current boxes folder (summary.json + <session>/<take>.jsonl)}"
 mkdir -p $PILOT; say() { echo "$(date -Is) $*" | tee -a "$ST"; }; stop() { say "STOP: $*"; exit 1; }
@@ -36,7 +36,11 @@ while read -r rel; do
 done < $PILOT/pilot_takes.txt
 say "fetched: $(du -sh $PILOT/shots | cut -f1)"
 say "waiting for the night chain to end and the GPU to be free"
-t=0; until { grep -qE 'chain finished|STOP' $R/chain_pc.status 2>/dev/null || [ ! -f $R/chain_pc.status ]; } && ! pgrep -f "finder.py (train|prepare|shardify|eval)|owl_label.py|label_queue.sh" > /dev/null; do
+# Only lines written AFTER this wait starts count (the status file is appended to: an old STOP or "chain finished" must not trigger it). If the chain
+# is not running at all (no new lines, file untouched for 30 min) and no GPU job runs, the wait ends too.
+CS=$R/chain_pc.status; base=$(wc -l < "$CS" 2>/dev/null || echo 0); t=0
+gpu_idle() { ! pgrep -f "finder.py (train|prepare|shardify|eval)|owl_label.py|label_queue.sh" > /dev/null; }
+until gpu_idle && { [ ! -f "$CS" ] || tail -n +$((base + 1)) "$CS" | grep -qE 'chain finished|STOP' || [ -z "$(find "$CS" -mmin -30)" ]; }; do
   sleep 120; t=$((t+120)); [ $t -lt ${MAX_WAIT_S:-50400} ] || stop "waited 14 h for the GPU"; done
 say "GPU free, labelling"
 export FFMPEG=${FFMPEG:-$H/bin/ffmpeg-host} CODEC_TMP=${CODEC_TMP:-$H/handtrain/tmp}; mkdir -p "$CODEC_TMP"

@@ -179,3 +179,39 @@ class CompareLabels(unittest.TestCase):
         self.assertEqual(r["both"], 1)
         self.assertEqual(r["agree"], 1.0)
         self.assertEqual(cl.match([[0, 0, 10, 10]], [[50, 50, 60, 60]]), 0)
+
+
+class ResumeTest(unittest.TestCase):
+    def test_limit_and_resume_slice_a_run_and_keep_every_row(self):
+        with tempfile.TemporaryDirectory() as td:
+            sdir = os.path.join(td, "shots", "20261214_000000_C_test")
+            w, h = 320, 240
+            for take in ("t1", "t2", "t3"):
+                d = os.path.join(sdir, take)
+                os.makedirs(d)
+                rows = []
+                with open(os.path.join(d, "cam3.raw"), "wb") as f:
+                    for i in range(12):
+                        rows.append(("3", i, i * 11_000_000, w, h, f.tell()))
+                        f.write(np.full((h, w), 110, np.uint8).tobytes())
+                with open(os.path.join(d, "frames.csv"), "w", newline="") as f:
+                    wr = csv.writer(f)
+                    wr.writerow(["node", "seq", "timestamp_ns", "width", "height", "file_offset"])
+                    wr.writerows(rows)
+            with open(os.path.join(sdir, "manifest.json"), "w") as f:
+                json.dump(dict(cameras={"3": {"role": "slam_left"}}, rejected=[],
+                               poses=[dict(id=t, extra=dict(hands={"right": "cameras"})) for t in ("t1", "t2", "t3")]), f)
+            det = lambda img, thr: [[100.0, 80.0, 150.0, 130.0, 0.25]]
+            out = os.path.join(td, "boxes")
+            import io, contextlib
+            seen = []
+            for _ in range(4):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    ol.main([os.path.join(td, "shots"), "--out", out, "--stride", "1", "--part", "1/1", "--resume", "--limit", "2"], det=det)
+                seen.append([l for l in buf.getvalue().splitlines() if l.startswith("REMAINING")][-1])
+                if seen[-1] == "REMAINING 0":
+                    break
+            self.assertEqual(seen[:2], ["REMAINING 1", "REMAINING 0"])            # 3 takes: 2 then 1
+            rows = json.load(open(os.path.join(out, "summary.json")))
+            self.assertEqual(sorted(r["take"] for r in rows), ["t1", "t2", "t3"])  # rows of the first slice survive the second

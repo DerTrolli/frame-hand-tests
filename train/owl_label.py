@@ -207,6 +207,8 @@ def main(argv=None, det=None):
     ap.add_argument("--model", default=None, help="another OWLv2 checkpoint, e.g. google/owlv2-large-patch14-ensemble")
     ap.add_argument("--fp16", action="store_true", help="half precision on the GPU (faster; compare with compare_labels.py first)")
     ap.add_argument("--device", default=None)
+    ap.add_argument("--resume", action="store_true", help="with --part: skip takes already in this part's rows file and keep those rows (resumable runs)")
+    ap.add_argument("--limit", type=int, default=0, help="label at most this many takes in this run (with --resume: slices a long run so it can be paused between slices); prints REMAINING <n>")
     ap.add_argument("--part", default=None, metavar="K/N",
                     help="label only every N-th take, starting at the K-th (1..N). Start N of these side by side, same "
                          "--out, to share one GPU: the picture preparation runs on the CPU and is the slow part. "
@@ -226,6 +228,9 @@ def main(argv=None, det=None):
         jobs = jobs[k - 1::n]
         os.makedirs(os.path.join(a.out, "parts"), exist_ok=True)
         tag = re.sub(r"[^A-Za-z0-9_.-]+", "_", "-".join(a.sessions or ["all"]))
+        if len(tag) > 80:                                   # many sessions: a short stable name
+            import hashlib
+            tag = "grp" + hashlib.sha1(tag.encode()).hexdigest()[:12]
         part_file = os.path.join(a.out, "parts", f"{tag}_{k}of{n}.json")
     if not jobs:
         print("no takes found under " + a.root, file=sys.stderr)
@@ -237,6 +242,17 @@ def main(argv=None, det=None):
         det = d.boxes
         print(f"{d.name} on {d.device}", flush=True)
     rows, failed = [], 0
+    if a.resume and part_file and os.path.isfile(part_file):
+        try:
+            rows = json.load(open(part_file))
+        except (OSError, ValueError):
+            rows = []
+    have = {(r["session"], r["take"]) for r in rows}
+    todo = [j for j in jobs if (os.path.basename(j[0].rstrip("/")), j[2]) not in have]
+    if a.limit:
+        todo = todo[:a.limit]
+    remaining = len([j for j in jobs if (os.path.basename(j[0].rstrip("/")), j[2]) not in have]) - len(todo)
+    jobs = todo
     for n, j in enumerate(jobs, 1):
         try:
             r = label_take(j, det, a)
@@ -248,6 +264,7 @@ def main(argv=None, det=None):
         write_summary(a.out, all_rows(a.out, rows, part_file))
     lines = write_summary(a.out, all_rows(a.out, rows, part_file))
     print("\n".join(lines[-4:]))
+    print(f"REMAINING {remaining}")
     print(f"done: {len(rows)} takes labelled, {failed} failed. Summary: {os.path.join(a.out, 'summary.md')}")
     if failed:
         print(f"{failed} take(s) FAILED: exit status 2, so a queue does not count this session as done", file=sys.stderr)
