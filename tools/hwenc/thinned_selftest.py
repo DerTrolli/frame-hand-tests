@@ -25,7 +25,10 @@ def main():
     ap.add_argument("--frames", type=int, default=90, help="recorded frames per camera (a third are kept)")
     ap.add_argument("--keep", action="store_true")
     a = ap.parse_args()
-    for d in (a.kit, os.path.join(a.kit, "recorder"), os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "recorder")):
+    here = os.path.dirname(os.path.abspath(__file__))
+    # copies next to this script win (before install the kit still holds the old encode_session)
+    for d in (here, os.path.join(here, "recorder"), os.path.join(here, "..", "..", "recorder"), a.kit,
+              os.path.join(a.kit, "recorder")):
         if os.path.isfile(os.path.join(d, "encode_session.py")):
             sys.path.insert(0, d)
             break
