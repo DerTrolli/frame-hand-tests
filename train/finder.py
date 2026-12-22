@@ -495,7 +495,9 @@ def shardify(a):
 
 def load_cache(cache, only=None, holdout=None, every=1, allow_benchmark=False, every_map=None):
     """One cache folder or a list of them (same picture size), e.g. the first recordings plus a later set.
-    every_map (see parse_every_map) gives single sessions their own 'every'; other sessions use `every`."""
+    every_map (see parse_every_map) gives single sessions their own 'every'; other sessions use `every`.
+    Rows with no hand box in a hand-named take (HAND_TAKE_RE) are skipped after the every-n slice: old shards kept box-less frames of
+    r_point/r_turn (hand-shards-r3, 20261214_222623) as negatives, which would teach "a plainly visible hand is not a hand"."""
     if not isinstance(cache, str):
         size, items = None, []
         for c in cache:
@@ -527,7 +529,10 @@ def load_cache(cache, only=None, holdout=None, every=1, allow_benchmark=False, e
         if every > 1 and not index.get("npy"):                                         # neighbouring frames are near copies: keep every n-th, free the rest
             imgs = np.ascontiguousarray(imgs[::every])
             labels = labels[::every]
+        expect = bool(HAND_TAKE_RE.search(t["take"]))
         for k, lab in enumerate(labels):
+            if expect and not lab["pos"]:                    # a hand-named take (r_point, both_palms ...): an empty row can only be an old-prepare leftover, never a negative
+                continue
             items.append(dict(img=imgs[k], pos=lab["pos"], ign=lab["ign"], session=t["session"], take=t["take"],
                               role=lab["role"], frame=lab["frame"],
                               val=any(h in t["session"] for h in holdout) if holdout else is_val(t["session"], t["take"])))
