@@ -42,6 +42,19 @@ def make_cache(td):
     return cache
 
 
+def max_diff(x, y):
+    wx, wy = torch.load(os.path.join(x, "best.pt"))["model"], torch.load(os.path.join(y, "best.pt"))["model"]
+    return max(float((wx[k].float() - wy[k].float()).abs().max()) for k in wx)
+
+
+def strip(h):
+    return [{k: v for k, v in r.items() if k != "minutes"} for r in h]
+
+
+torch.set_num_threads(1)                       # one thread and deterministic kernels, so equal runs give equal weights
+torch.use_deterministic_algorithms(True, warn_only=True)
+
+
 def train(cache, out, *extra):
     assert fd.main(["train", cache, "--out", out, "--epochs", "4", "--batch", "32", "--workers", "0", "--eval-every", "2", "--lr", "0.004",
                     "--device", "cpu", "--seed", "3"] + list(extra)) == 0
@@ -58,9 +71,16 @@ class Ema(unittest.TestCase):
             for r in ha:
                 if "pick" in r:
                     self.assertAlmostEqual(r["pick"], round(r["f1"] + 0.5 * r["side_acc"], 4), places=4)
+            # control first: two identical runs WITHOUT --ema. If these differ, the CPU run itself is not reproducible and the --ema comparison means nothing.
+            a2 = os.path.join(td, "a2"); m2, h2 = train(cache, a2)
+            ctrl = max_diff(a, a2); picks = lambda h: max((r for r in h if "pick" in r), key=lambda r: (r["pick"], r["epoch"]))["epoch"]
+            print(f"\nCONTROL (no --ema twice): max weight difference {ctrl:.3e}, picked epochs {picks(ha)} vs {picks(h2)}", flush=True)
             mb, hb = train(cache, b, "--ema", "0.99")
-            wa, wb = torch.load(os.path.join(a, "best.pt"))["model"], torch.load(os.path.join(b, "best.pt"))["model"]
-            self.assertTrue(all(torch.allclose(wa[k].float(), wb[k].float(), atol=1e-6) for k in wa), "--ema changed the training")
+            d_ema = max_diff(a, b)
+            print(f"EMA (without vs with --ema 0.99): max weight difference {d_ema:.3e}, picked epochs {picks(ha)} vs {picks(hb)}; "
+                  f"history rows identical apart from time: {strip(ha) == strip(hb)}", flush=True)
+            self.assertLess(ctrl, 1e-6, "two identical runs without --ema already differ: the CPU training is not reproducible here, so this test cannot judge --ema")
+            self.assertLess(d_ema, 1e-6, "--ema changed the training (control run was reproducible)")
             self.assertTrue(os.path.exists(os.path.join(b, "ema.pt"))); self.assertIn("f1", mb["ema"]["check"])
             ej = os.path.join(td, "ev.json")
             self.assertEqual(fd.main(["eval", b, cache, "--out", ej, "--device", "cpu", "--ckpt", "ema.pt"]), 0)
