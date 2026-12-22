@@ -39,6 +39,15 @@ def main():
             print(f"SELFTEST FAILED: {t} not found")
             return 1
 
+    for aw, ah in ((1152, 1024), (640, 480)):              # how v4l2-ctl will read the frames we write (encode_session)
+        try:
+            lay = es.hw_layout(aw, ah)
+            print(f"encoder input {aw}x{ah}: mode {lay['mode']}, {lay['frame']} bytes per frame in the file, "
+                  f"Size Image {lay['size_image']}, {lay['bytes_per_line']} per line")
+        except RuntimeError as e:
+            print(f"SELFTEST FAILED: {e}")
+            return 1
+
     class Buf:
         def __init__(self, data, w, h):
             self.width, self.height, self.stride, self.data_off, self.mm = w, h, w, 0, data

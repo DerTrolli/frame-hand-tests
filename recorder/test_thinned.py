@@ -250,9 +250,42 @@ class Encode(unittest.TestCase):
         self.check_take("hevc_hw_qp26")
 
     def test_another_encoder_layout_stops_before_encoding(self):
-        os.environ["FAKE_V4L2_LAYOUT"] = "1088"
+        os.environ["FAKE_V4L2_LAYOUT"] = "1088"         # wider rows: fine with a crop rectangle (v4l2-ctl places
+        os.environ["FAKE_V4L2_NO_CROP"] = "1"          # them), but whole buffers would need rows we do not write
         self.assertEqual(es.main([self.s, "--codec", "hevc_hw_qp26"]), 1)
         self.assertTrue(os.path.isfile(os.path.join(self.s, "ref", "cam0.kept.raw")))
+
+    def encode_640(self):
+        """An upper camera's size (640x480 GREY): already x128 / x32, so nothing is padded by us, but iris rounds
+        Size Image up to 4 KiB (462,848). Dec 22 headset selftest of 94a24e7 stopped on it."""
+        src = os.path.join(self.td, "cam9.kept.raw")
+        with open(src, "wb") as f:
+            for k in range(4):
+                f.write(picture(9, k, 640, 480))
+        out = os.path.join(self.td, "cam9.hevc")
+        es.encode_hw(src, 640, 480, 4, out, es.HW_QP["hevc_hw_qp26"])
+        return es.check_all(out, src, 640, 480, 4, 28)
+
+    def test_the_drivers_padded_size_with_a_crop_rectangle(self):
+        lay = es.hw_layout(640, 480)
+        self.assertEqual((lay["mode"], lay["frame"], lay["size_image"]), ("crop", 640 * 480 * 3 // 2, 462848))
+        self.assertGreaterEqual(self.encode_640()[0], 40)
+
+    def test_the_drivers_padded_size_without_a_crop_rectangle(self):
+        os.environ["FAKE_V4L2_NO_CROP"] = "1"          # v4l2-ctl then reads whole buffers: the padding goes in the file
+        lay = es.hw_layout(640, 480)
+        self.assertEqual((lay["mode"], lay["frame"]), ("whole", 462848))
+        self.assertGreaterEqual(self.encode_640()[0], 40)
+
+    def test_layouts_it_does_not_understand_are_refused(self):
+        for env in (dict(FAKE_V4L2_SIZE="400000"),                           # smaller than one frame
+                    dict(FAKE_V4L2_NO_CROP="1", FAKE_V4L2_SIZE=str(460800 + 8192)),   # more than 4 KiB of padding
+                    dict(FAKE_V4L2_NO_CROP="1", FAKE_V4L2_LAYOUT="768")):  # rows wider than ours, whole buffers
+            os.environ.update(env)
+            with self.assertRaises(RuntimeError, msg=env):
+                es.hw_layout(640, 480)
+            for k in env:
+                os.environ.pop(k)
 
     def test_hardware_codec_refuses_a_full_raw_take(self):
         record(os.path.join(self.s, "full"), n=6, keep_every=1)

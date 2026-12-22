@@ -88,16 +88,39 @@ def v4l2ctl():
 
 
 def hw_layout(aw, ah):
-    """Ask the encoder for its input layout at aw x ah; the padded NV12 we write must be exactly that."""
-    exe, dev = v4l2ctl()
-    r = subprocess.run([exe, "-d", dev, f"--set-fmt-video-out=width={aw},height={ah},pixelformat=NV12",
-                        "--get-fmt-video-out"], capture_output=True, text=True, timeout=30)
+    """Ask the encoder for its NV12 input layout at aw x ah and say how many bytes one frame takes in the file given
+    to v4l2-ctl --stream-from. v4l2-ctl (v4l2-ctl-streaming.cpp, fill_buffer_from_file) reads a frame one of two ways:
+    - "crop": the driver reports an output crop rectangle. v4l2-ctl reads crop width x height NV12 with no gaps and
+      puts the rows at the driver's stride and the chroma plane at stride x height itself (read_write_padded_frame).
+      The driver's own padding (iris rounds Size Image up to 4 KiB: 462,848 for 640x480, Dec 22 headset selftest)
+      is not in the file.
+    - "whole": no crop rectangle. v4l2-ctl reads one whole buffer (Size Image) per frame, so each frame in the file
+      carries the padding after its chroma plane.
+    Returns dict(mode, frame, size_image, bytes_per_line). Any other layout is refused: a frame written at the wrong
+    size shifts every later frame."""
     import re
+    exe, dev = v4l2ctl()
+    fmt = f"--set-fmt-video-out=width={aw},height={ah},pixelformat=NV12"
+    r = subprocess.run([exe, "-d", dev, fmt, "--get-fmt-video-out"], capture_output=True, text=True, timeout=30)
     si, bpl = re.search(r"Size Image\s*:\s*(\d+)", r.stdout), re.search(r"Bytes per Line\s*:\s*(\d+)", r.stdout)
     if r.returncode or not si or not bpl:
         raise RuntimeError(f"hardware encoder not available ({dev}): {(r.stderr or r.stdout).strip()[-200:]}")
-    if int(si.group(1)) != aw * ah * 3 // 2 or int(bpl.group(1)) != aw:
-        raise RuntimeError(f"encoder layout {si.group(1)} bytes / {bpl.group(1)} per line, not {aw}x{ah} NV12")
+    si, bpl = int(si.group(1)), int(bpl.group(1))
+    nv12 = aw * ah * 3 // 2
+    bad = f"encoder layout {si} bytes / {bpl} per line, not {aw}x{ah} NV12"
+    # the same set-fmt in the same call: the format belongs to the open device handle, as in the stream run
+    c = subprocess.run([exe, "-d", dev, fmt, "--get-selection-output=target=crop"], capture_output=True, text=True,
+                       timeout=30)
+    crop = re.search(r"crop, Left (\d+), Top (\d+), Width (\d+), Height (\d+)", c.stdout, re.I)
+    if not c.returncode and crop:
+        if tuple(int(x) for x in crop.groups()) != (0, 0, aw, ah):
+            raise RuntimeError(bad + f" (crop {crop.group(0)})")
+        if bpl < aw or si < bpl * ah * 3 // 2:
+            raise RuntimeError(bad)
+        return dict(mode="crop", frame=nv12, size_image=si, bytes_per_line=bpl)
+    if bpl != aw or not nv12 <= si < nv12 + 4096:
+        raise RuntimeError(bad + " (no crop rectangle)")
+    return dict(mode="whole", frame=si, size_image=si, bytes_per_line=bpl)
 
 
 def encode_hw(src, w, h, n, out, qp, timeout=None):
@@ -105,9 +128,10 @@ def encode_hw(src, w, h, n, out, qp, timeout=None):
     v4l2-ctl (each chunk starts with its own headers and an IDR picture, so the chunks join into one valid stream), then
     crop + full range written into the stream's headers. Y goes in as is (no range squeeze)."""
     aw, ah = align(w, 128), align(h, 32)
-    hw_layout(aw, ah)
+    lay = hw_layout(aw, ah)
     exe, dev = v4l2ctl()
     pad, below, chroma = bytes(aw - w), bytes(aw * (ah - h)), bytes([128]) * (aw * ah // 2)
+    tail = bytes(lay["frame"] - aw * ah * 3 // 2)          # "whole" mode: the driver's padding after the chroma
     joined, inp, piece = out + ".hw.part", out + ".in.part", out + ".chunk.part"
     sent = 0
     try:
@@ -117,7 +141,7 @@ def encode_hw(src, w, h, n, out, qp, timeout=None):
                 k = 0
                 with open(inp, "wb") as o:
                     for b in frames:
-                        o.write(b"".join(b[r * w:(r + 1) * w] + pad for r in range(h)) + below + chroma)
+                        o.write(b"".join(b[r * w:(r + 1) * w] + pad for r in range(h)) + below + chroma + tail)
                         k += 1
                         if k == HW_CHUNK:
                             break
