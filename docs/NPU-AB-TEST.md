@@ -33,7 +33,8 @@ and settings stay as they are.
 1. **Unworn:** `prep` (backup), then `bench` (fht_hmx_bench, NPU vs CPU accuracy and speed), then `check` (each arm
    starts, loads its backbone, runs 25 s without NPU errors).
 2. **Worn:** `run` in the order ABCCBA. Each arm gets 20 s of rest while the tracker switches, then 75 s with both
-   hands up, opening and closing slowly. Spoken cues come from `cues/*.wav` (`render_cues.sh`, Kokoro bm_fable). The
+   hands up. Short spoken cues (`cues/*.wav`, `render_cues.sh`, Kokoro bm_fable): "rest", "hold up", then "open" and
+   "close" in turn every 3 s (`--pace-s`), on the same clock in every part so the load is equal, and "that's all". The
    order cancels out slow drifts such as heat and battery level. About 10 minutes in total.
 3. At the end the old tracker and config go back by themselves, and `collect` packs the journal and marks.
 

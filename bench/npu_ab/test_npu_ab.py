@@ -67,7 +67,7 @@ class Env:
         elf(os.path.join(self.bin, "fht-trackerd"), "O")
         for x in "ABC":
             elf(os.path.join(self.ab, f"fht-trackerd.{x}"), x)
-        for c in ("start", "up", "rest", "done"):
+        for c in ("rest", "up", "open", "close", "done"):
             open(os.path.join(self.ab, "cues", c + ".wav"), "wb").close()
         with open(os.path.join(self.d, "power/BAT0/type"), "w") as f:
             f.write("Battery\n")
@@ -189,7 +189,10 @@ class ShellTests(unittest.TestCase):
         self.assertEqual([m.split("\t")[1] for m in marks[1:]], ["A", "B", "C"])
         self.assertEqual(self.e.tracker_tag(), "O")
         played = open(os.path.join(self.e.home, "played.log")).read().split()
-        self.assertEqual([os.path.basename(x)[:-4] for x in played], ["start", "up", "rest", "up", "rest", "up", "done"])
+        names = [os.path.basename(x)[:-4] for x in played]
+        # 30 s hands, pace 3: open/close at seconds 2, 5, ..., 29 = 10 cues, identical in every part
+        part = ["up"] + ["open", "close"] * 5
+        self.assertEqual(names, ["rest"] + part + ["rest"] + part + ["rest"] + part + ["done"])
         self.assertIn("collected:", p.stdout)
         log = open(os.path.join(self.e.home, "systemctl.log")).read().split("\n")
         self.assertEqual([l.split()[1] for l in log if l], ["A", "B", "C", "O"])
@@ -198,6 +201,7 @@ class ShellTests(unittest.TestCase):
         self.e.run("prep")
         self.assertNotEqual(self.e.run("run", "ABX", ok=False).returncode, 0)
         self.assertNotEqual(self.e.run("run", "AB", "--hands-s", "5", ok=False).returncode, 0)
+        self.assertNotEqual(self.e.run("run", "AB", "--pace-s", "1", ok=False).returncode, 0)
 
 
 JOURNAL = """\

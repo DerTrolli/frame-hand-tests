@@ -9,10 +9,11 @@
 #   npu_ab.sh prep                 check the files in ~/npu-ab, back up the running tracker and its config (once)
 #   npu_ab.sh bench                NPU vs CPU benchmark (fht_hmx_bench, nobody wearing the headset, tracker on A)
 #   npu_ab.sh check                unworn smoke check: each arm starts, loads its backbone, runs 25 s without errors
-#   npu_ab.sh cue NAME             play one spoken cue (start, up, rest, done) to check the sound
-#   npu_ab.sh run [ORDER] [--hands-s S] [--rest-s S] [--cable]
-#                                  the worn test: ORDER of arms (default ABCCBA); per arm: rest S s while the tracker
-#                                  switches, then "hands up" for S s of measuring. Puts the old tracker back at the end.
+#   npu_ab.sh cue NAME             play one spoken cue (rest, up, open, close, done) to check the sound
+#   npu_ab.sh run [ORDER] [--hands-s S] [--rest-s S] [--pace-s S] [--cable]
+#                                  the worn test: ORDER of arms (default ABCCBA); per arm: "rest" for S s while the
+#                                  tracker switches, then "hold up" and S s of measuring with "open" / "close" every
+#                                  pace seconds (default 3, same clock in every part). Puts the old tracker back at the end.
 #   npu_ab.sh stop                 stop a running test at the next second (it puts the old tracker back)
 #   npu_ab.sh arm A|B|C            switch to one arm by hand
 #   npu_ab.sh collect              journal + marks of the last run into ~/npu-ab/result-*.tar.gz for npu_ab_report.py
@@ -20,7 +21,7 @@
 #   npu_ab.sh status
 #
 # ~/npu-ab holds fht-trackerd.A/.B/.C (each from its build's fht-frame.tar.gz: fht-frame/build/fht-trackerd),
-# fht_hmx_bench (from C's bundle), SHA256SUMS of those, and cues/{start,up,rest,done}.wav.
+# fht_hmx_bench (from C's bundle), SHA256SUMS of those, and cues/{rest,up,open,close,done}.wav.
 set -euo pipefail
 ROOT="$HOME/.local/share/frame-hand-tracking"
 BIN="$ROOT/bin"
@@ -34,6 +35,7 @@ JOURNALCTL="${NPU_AB_JOURNALCTL:-journalctl}"
 PLAYER="${NPU_AB_PLAYER:-pw-play}"
 POWER="${NPU_AB_POWER:-/sys/class/power_supply}"
 SLEEP="${NPU_AB_SLEEP:-sleep}"   # tests make the waits instant
+CUES="rest up open close done"   # rest, "hold up", open, close, "that's all" (render_cues.sh)
 
 say() { printf '[npu-ab] %s\n' "$*"; }
 fail() { printf '[npu-ab] FAIL: %s\n' "$*" >&2; exit 1; }
@@ -101,7 +103,7 @@ cmd_prep() {
     done
     [ "$ok" = 1 ] || fail "files missing or wrong"
     if [ -f "$AB/SHA256SUMS" ]; then (cd "$AB" && sha256sum -c --quiet SHA256SUMS) || fail "SHA256SUMS don't match"; fi
-    for x in start up rest done; do [ -f "$AB/cues/$x.wav" ] || say "note: no cue $x.wav (the test still runs, silently)"; done
+    for x in $CUES; do [ -f "$AB/cues/$x.wav" ] || say "note: no cue $x.wav (the test still runs, silently)"; done
     mkdir -p "$BK"
     if [ -f "$BK/fht-trackerd" ]; then
         say "backup kept from before: $(sha256sum "$BK/fht-trackerd" | cut -c1-16) (not overwritten)"
@@ -189,12 +191,26 @@ wait_s() {  # wait_s SECONDS: 1 s steps, false when stopped
     return 0
 }
 
+hands_s() {  # hands_s SECONDS PACE: the measured part, "open"/"close" every PACE s from second 2; false when stopped
+    local k n=0
+    for ((k = 0; k < $1; k++)); do
+        [ -f "$STOP" ] && return 1
+        if [ "$k" -ge 2 ] && [ $(( (k - 2) % $2 )) -eq 0 ]; then
+            if [ $((n % 2)) -eq 0 ]; then play open; else play close; fi
+            n=$((n + 1))
+        fi
+        "$SLEEP" 1
+    done
+    return 0
+}
+
 cmd_run() {
-    local order=ABCCBA hands=75 rest=20 cable=0
+    local order=ABCCBA hands=75 rest=20 pace=3 cable=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --hands-s) hands="$2"; shift 2;;
             --rest-s) rest="$2"; shift 2;;
+            --pace-s) pace="$2"; shift 2;;
             --cable) cable=1; shift;;
             *) order="$1"; shift;;
         esac
@@ -202,6 +218,7 @@ cmd_run() {
     [[ "$order" =~ ^[ABC]{1,12}$ ]] || fail "ORDER: letters A, B, C (e.g. ABCCBA)"
     [[ "$hands" =~ ^[0-9]+$ && "$hands" -ge 30 && "$hands" -le 180 ]] || fail "--hands-s: 30 to 180"
     [[ "$rest" =~ ^[0-9]+$ && "$rest" -ge 15 && "$rest" -le 60 ]] || fail "--rest-s: 15 to 60"
+    [[ "$pace" =~ ^[0-9]+$ && "$pace" -ge 2 && "$pace" -le 6 ]] || fail "--pace-s: 2 to 6"
     [ -f "$BK/fht-trackerd" ] || fail "run prep first"
     local bat
     bat=$(battery_status)
@@ -209,9 +226,8 @@ cmd_run() {
     rm -f "$STOP"
     printf 'run\tarm\tstart_unix\tend_unix\tbattery\n' > "$MARKS"
     trap 'say "stopping: putting the old tracker back"; cmd_restore; exit 130' INT TERM HUP
-    say "order $order, ${hands} s hands up per arm, ${rest} s rest; about $(( (${#order} * (hands + rest) + 59) / 60 )) min"
-    play start
-    "$SLEEP" 6
+    say "order $order, ${hands} s hands up per arm, ${rest} s rest, open/close every ${pace} s; about $(( (${#order} * (hands + rest) + 59) / 60 )) min"
+    play rest
     local i x t0 t1 stopped=0
     for ((i = 0; i < ${#order}; i++)); do
         x=${order:$i:1}
@@ -222,7 +238,7 @@ cmd_run() {
         [ "$left" -gt 0 ] && { wait_s "$left" || { stopped=1; break; }; }
         play up
         t0=$(date +%s.%N)
-        wait_s "$hands" || stopped=1
+        hands_s "$hands" "$pace" || stopped=1
         t1=$(date +%s.%N)
         printf '%d\t%s\t%s\t%s\t%s\n' "$((i + 1))" "$x" "$t0" "$t1" "$(battery_status)" >> "$MARKS"
         say "run $((i + 1))/${#order} arm $x done"
