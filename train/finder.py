@@ -553,15 +553,56 @@ def warp_boxes(boxes, m, size):
     return out
 
 
-def augment(img, pos, ign, rng, shift=0.08, turn=15.0, noise_sigma=0.0):
+def paste_lights(img, pos, ign, rng, n_max=2, margin=0.02):
+    """Paste 1..n_max synthetic overexposed light sources (a saturated ellipse of radius 2-10% of the picture, or a thin strip) with a soft glow into a copy of
+    the grey picture. Never touches a hand box (pos), an ignore area (ign; a hand the teacher saw but did not keep) or the `margin` around them: candidate
+    places are tested with the whole blob plus glow against every box, 20 tries, otherwise that light is dropped. Pixels inside those boxes are
+    therefore unchanged. No label is added, so a light is a plain negative. A hand nobody boxed cannot be known here; the example sheet is for checking that by eye."""
+    import cv2
+    size = img.shape[0]
+    out = np.ascontiguousarray(img).copy()
+    boxes = [list(b[:4]) for b in list(pos) + list(ign)]
+    for _ in range(int(rng.integers(1, n_max + 1))):
+        for _try in range(20):
+            cx, cy = rng.uniform(0.05, 0.95, 2)
+            strip = rng.random() < 0.3
+            if strip:
+                length, wid, ang = rng.uniform(0.15, 0.40), rng.uniform(0.01, 0.03), rng.uniform(0, np.pi)
+                hx, hy = abs(np.cos(ang)) * length / 2 + wid, abs(np.sin(ang)) * length / 2 + wid
+            else:
+                r = rng.uniform(0.02, 0.10)
+                hx = hy = r
+            glow = rng.uniform(0.01, 0.03)
+            ex = hx + 3 * glow + margin                       # box around blob + glow + margin, in 0..1
+            ey = hy + 3 * glow + margin
+            x0, y0, x1, y1 = cx - ex, cy - ey, cx + ex, cy + ey
+            if any(x0 < b[2] and b[0] < x1 and y0 < b[3] and b[1] < y1 for b in boxes):
+                continue
+            core = np.zeros((size, size), np.float32)
+            if strip:
+                dx, dy = np.cos(ang) * length / 2 * size, np.sin(ang) * length / 2 * size
+                cv2.line(core, (int(cx * size - dx), int(cy * size - dy)), (int(cx * size + dx), int(cy * size + dy)), 1.0, max(1, int(wid * size)))
+            else:
+                cv2.ellipse(core, (int(cx * size), int(cy * size)), (max(1, int(r * size)), max(1, int(r * size * rng.uniform(0.6, 1.0)))), rng.uniform(0, 180), 0, 360, 1.0, -1)
+            sig = max(0.5, glow * size)
+            m = np.maximum(core, np.clip(cv2.GaussianBlur(core, (0, 0), sig) * 1.5, 0, 1))
+            out = np.clip(out.astype(np.float32) * (1 - m) + 255.0 * m, 0, 255).astype(np.uint8)
+            break
+    return out
+
+
+def augment(img, pos, ign, rng, shift=0.08, turn=15.0, noise_sigma=0.0, light_p=0.0):
     """Mirror (left and right swap with it), turn/zoom/shift, brightness, contrast curve, noise, blur.
     shift: how far the picture may be moved, as a share of its size. A large shift puts hands in places where the
     recordings never had them, so that the side cannot be read from the position alone.
     noise_sigma (gray levels, 0 = off): Gaussian noise added to the picture BEFORE the turn/zoom and brightness, where sensor noise is. For pictures that
-    went through a codec, which removes some of it (measure it with twin_stats.py on the training takes: extra_sigma)."""
+    went through a codec, which removes some of it (measure it with twin_stats.py on the training takes: extra_sigma).
+    light_p (0 = off): chance per picture of pasting synthetic overexposed lights away from every hand and ignore box (paste_lights), before the mirror and turn."""
     import cv2
     size = img.shape[0]
     pos, ign = [list(p) for p in pos], [list(g) for g in ign]
+    if light_p > 0 and rng.random() < light_p:
+        img = paste_lights(img, pos, ign, rng)
     if rng.random() < 0.5:
         img = img[:, ::-1]
         pos = [[1 - p[2], p[1], 1 - p[0], p[3], {0: 1, 1: 0}.get(p[4], -1)] for p in pos]
@@ -617,7 +658,7 @@ def targets(pos, ign, size):
     return heat, reg, side, pos_mask, side_mask, ignore
 
 
-def make_dataset(items, size, train, seed, shift=0.08, turn=15.0, noise_sigma=0.0):
+def make_dataset(items, size, train, seed, shift=0.08, turn=15.0, noise_sigma=0.0, light_p=0.0):
     import torch
 
     class DS(torch.utils.data.Dataset):
@@ -628,7 +669,7 @@ def make_dataset(items, size, train, seed, shift=0.08, turn=15.0, noise_sigma=0.
             it = items[i]
             if train:
                 rng = np.random.default_rng((seed, i, int(torch.randint(0, 2 ** 31, (1,)).item())))
-                x, pos, ign = augment(it["img"], it["pos"], it["ign"], rng, shift, turn, noise_sigma)
+                x, pos, ign = augment(it["img"], it["pos"], it["ign"], rng, shift, turn, noise_sigma, light_p)
             else:
                 x, pos, ign = it["img"].astype(np.float32) / 255.0, it["pos"], it["ign"]
             t = targets(pos, ign, size)
@@ -893,7 +934,7 @@ def train(a):
           f"{params / 1e3:.0f}k weights, {device}", flush=True)
     info = f"{len(tr)} training pictures, {len(va)} check pictures, {params / 1e3:.0f}k weights, on {device}"
     write_progress(a.out, [], a.epochs, info)
-    dl = torch.utils.data.DataLoader(make_dataset(tr, size, True, a.seed, a.shift, a.turn, a.noise_sigma), batch_size=a.batch, shuffle=True, drop_last=len(tr) > a.batch,
+    dl = torch.utils.data.DataLoader(make_dataset(tr, size, True, a.seed, a.shift, a.turn, a.noise_sigma, a.light_aug), batch_size=a.batch, shuffle=True, drop_last=len(tr) > a.batch,
                                      num_workers=a.workers, persistent_workers=a.workers > 0, pin_memory=device == "cuda", multiprocessing_context=("fork" if a.workers > 0 and "fork" in __import__("multiprocessing").get_all_start_methods() else None))
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
     steps = max(1, a.epochs * len(dl))
@@ -1098,6 +1139,7 @@ def main(argv=None):
     t.add_argument("--workers", type=int, default=8)
     t.add_argument("--every", type=int, default=0, help="keep every n-th picture of each take (0 = automatic, only when the pictures exceed --mem-gb)")
     t.add_argument("--noise-sigma", type=float, default=0.0, help="extra Gaussian noise (gray levels, 0..255) added to training pictures before turn and brightness; 0 = off. Value: twin_stats.py extra_sigma of the TRAINING takes")
+    t.add_argument("--light-aug", type=float, default=0.0, help="chance per training picture of pasting 1-2 synthetic overexposed lights (negatives) away from all hand and ignore boxes; 0 = off (docs/STABILITY-TEST.md)")
     t.add_argument("--ema", type=float, default=0.0, help="keep an exponential moving average of the weights (decay per step, e.g. 0.999; 0 = off) and write it as ema.pt next to best.pt; "
                    "best.pt is unchanged, so one run gives both models")
     t.add_argument("--pick-alarm", type=float, default=0.0, help="choose the epoch by f1 + 0.5 side - W * (false alarms / no-hands pictures) on the check pictures; 0 = old rule")
