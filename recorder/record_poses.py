@@ -377,6 +377,10 @@ class Receiver(threading.Thread):
             sample = mm[o:o + (h - 1) * st + w:4099]
             lvl = sum(sample) / max(len(sample), 1)
         img = None
+        if not (self.discard or os.environ.get("FHT_DISCARD_FRAMES")):
+            # copied before waiting for the lock, as before thinning: the driver reuses this buffer, a late copy can
+            # catch a newer frame (CI run on 3543718)
+            img = mm[o:o + w * h] if st == w else b"".join([mm[o + y * st:o + y * st + w] for y in range(h)])
         with self.lock:
             rec_now = self.rec
             if rec_now is None:
@@ -393,7 +397,6 @@ class Receiver(threading.Thread):
                 tk = rec_now.setdefault("thin", {}).setdefault(node, dict(since=self.keep_every, levels=[], kept=[],
                                                                           w=w, h=h))
                 if thin_pick(tk, lvl, self.keep_every):
-                    img = mm[o:o + w * h] if st == w else b"".join([mm[o + y * st:o + y * st + w] for y in range(h)])
                     f = rec_now["files"].get(node)
                     if f is None:
                         f = open(os.path.join(rec_now["dir"], f"cam{node}.kept.raw"), "wb")
@@ -409,7 +412,6 @@ class Receiver(threading.Thread):
                 tr[0] = ts if tr[0] is None else min(tr[0], ts)
                 tr[1] = ts if tr[1] is None else max(tr[1], ts)
                 return
-            img = mm[o:o + w * h] if st == w else b"".join([mm[o + y * st:o + y * st + w] for y in range(h)])
             f = rec_now["files"].get(node)
             if f is None:
                 f = open(os.path.join(rec_now["dir"], f"cam{node}.raw"), "wb")
