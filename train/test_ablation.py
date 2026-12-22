@@ -192,3 +192,25 @@ class ArchiveVsRaw(unittest.TestCase):
             out = buf.getvalue()
             self.assertIn("rows checked 3, archive frame missing 0, crop/box differs between arms 0, frames.csv entry differs 0", out)
             self.assertIn("0/0/3/0/0", out.replace(" ", ""))
+
+
+class FingerTierCount(unittest.TestCase):
+    def test_counts(self):
+        import io, contextlib
+        sys.path.insert(0, SH)
+        import finger_tier_count as ftc
+        with tempfile.TemporaryDirectory() as d:
+            t = f"{d}/arch/pl/20261220_S_sweep/g3_both_cross_1"; os.makedirs(t)
+            json.dump({"cameras": {"3": {"kept": [0, 3]}}}, open(f"{t}/compressed.json", "w"))
+            os.makedirs(f"{d}/fl/grp/20261220_S_sweep")
+            with open(f"{d}/fl/grp/20261220_S_sweep/g3_both_cross_1.jsonl", "w") as f:
+                for fr, tier in ((0, "keep"), (3, "weak"), (4, "keep")):
+                    f.write(json.dumps(dict(node="3", frame=fr, tier=tier)) + "\n")
+            os.makedirs(f"{d}/fl/boxes/20261220_S_sweep")
+            open(f"{d}/fl/boxes/20261220_S_sweep/x.jsonl", "w").write(json.dumps(dict(node="3", frame=0)) + "\n")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                ftc.main([f"{d}/fl", f"{d}/arch"])
+            out = buf.getvalue()
+            self.assertIn("rows with their picture in the archive: 2, without: 1", out)
+            self.assertIn("crossed", out)
