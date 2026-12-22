@@ -93,3 +93,42 @@ class Audit(unittest.TestCase):
             self.assertEqual(aa.superset(f"{d}/plain", f"{d}/bad"), 1)
             os.makedirs(f"{d}/raw/pl/S/t1"); open(f"{d}/raw/pl/S/t1/frames.csv", "w").write("x"); open(f"{d}/raw/pl/S/t1/imu_3.bin", "w").write("abc")
             self.assertEqual(aa.extras(f"{d}/raw", f"{d}/final"), 0)
+
+
+class FramesFileLayouts(unittest.TestCase):
+    def test_place_layout_counts_and_missing_report(self):
+        import io, contextlib, frames_file as ff
+        with tempfile.TemporaryDirectory() as d:
+            for take, cams in (("t1", {"3": {"kept": [0, 3, 6]}, "4": {"kept": [0, 3]}}), ("t2", {"3": {"frames": 9}})):
+                t = f"{d}/a/pl/20261220_x_S/{take}"; os.makedirs(t)
+                json.dump({"cameras": cams}, open(f"{t}/compressed.json", "w"))
+            os.makedirs(f"{d}/man/20261220_x_S"); json.dump({"cameras": {"3": {"role": "slam_left"}, "4": {"role": "upper_left"}}}, open(f"{d}/man/20261220_x_S/manifest.json", "w"))
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(ff.main(["--archive", f"{d}/a", f"{d}/o.json", "--cameras", "slam", "--manifests", f"{d}/man", "--spf", "1"]), 0)
+            out = buf.getvalue()
+            self.assertEqual(list(json.load(open(f"{d}/o.json"))), ["20261220_x_S"])          # session, not place
+            self.assertIn("'slam': 3", out); self.assertIn("NO FRAMES: 20261220_x_S/t2", out)
+
+
+class BatchPath(unittest.TestCase):
+    def test_batched_detector_gives_the_same_rows(self):
+        import csv, numpy as np, owl_label as ol
+        with tempfile.TemporaryDirectory() as td:
+            sdir = os.path.join(td, "shots", "S1"); d = os.path.join(sdir, "r_palm"); os.makedirs(d)
+            w, h = 64, 48; rows = []
+            with open(os.path.join(d, "cam3.raw"), "wb") as f:
+                for i in range(10):
+                    rows.append(("3", i, i * 11_000_000, w, h, f.tell())); f.write(np.full((h, w), 100 + i, np.uint8).tobytes())
+            with open(os.path.join(d, "frames.csv"), "w", newline="") as f:
+                wr = csv.writer(f); wr.writerow(["node", "seq", "timestamp_ns", "width", "height", "file_offset"]); wr.writerows(rows)
+            json.dump(dict(cameras={"3": {"role": "slam_left"}}, rejected=[], poses=[dict(id="r_palm", extra=dict(hands={"right": "c"}))]), open(os.path.join(sdir, "manifest.json"), "w"))
+            det = lambda im, thr: [[5.0, 5.0, 30.0, 30.0, 0.3]] if im.mean() > 99 else []
+            calls = []
+            def many(ims, thr):
+                calls.append(len(ims)); return [det(i, thr) for i in ims]
+            outs = []
+            for k, b in enumerate((1, 4)):
+                a = ol.main([os.path.join(td, "shots"), "--out", os.path.join(td, f"o{k}"), "--stride", "1", "--min-cover", "0.1", "--batch", str(b)], det=det, det_many=many)
+                outs.append(open(os.path.join(td, f"o{k}", "S1", "r_palm.jsonl")).read())
+            self.assertEqual(outs[0], outs[1]); self.assertEqual(calls, [4, 4, 2])

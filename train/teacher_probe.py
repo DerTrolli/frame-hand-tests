@@ -86,6 +86,22 @@ class Detector:
         return [[round(v, 1) for v in b] + [round(s, 3)] for b, s in zip(r["boxes"].tolist(), r["scores"].tolist())]
 
 
+    def boxes_many(self, imgs, thr):
+        """The same boxes as boxes() for a list of pictures of one size, in one model call (OWL only; others one by one). Same results up to
+        numeric noise; compare with compare_labels.py before relying on it."""
+        if "owl" not in self.name or len(imgs) == 1:
+            return [self.boxes(i, thr) for i in imgs]
+        from PIL import Image
+        rgbs = [Image.fromarray(np.stack([i] * 3, -1)) for i in imgs]
+        size = [(i.shape[0], i.shape[1]) for i in imgs]
+        with self.torch.no_grad():
+            inp = self.proc(text=[["a photo of a human hand"]] * len(imgs), images=rgbs, return_tensors="pt").to(self.device)
+            if self.fp16:
+                inp["pixel_values"] = inp["pixel_values"].half()
+            res = self.proc.post_process_grounded_object_detection(self.model(**inp), threshold=thr, target_sizes=size)
+        return [[[round(v, 1) for v in b] + [round(s, 3)] for b, s in zip(r["boxes"].tolist(), r["scores"].tolist())] for r in res]
+
+
 def draw(img, found, contours, text, side=528):
     import cv2
     o = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)

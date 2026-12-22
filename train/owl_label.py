@@ -122,7 +122,14 @@ def label_take(job, det, a):
             if not frames:
                 continue
             h, w = frames[0][1].shape
-            raw = [clean(det(im, a.thr), w, h, max_area=a.max_area) for _, im in frames]
+            many = getattr(a, "det_many", None)
+            if many is not None and a.batch > 1:                  # same pictures, one model call per a.batch of them (default off)
+                dets = []
+                for k in range(0, len(frames), a.batch):
+                    dets += many([im for _, im in frames[k:k + a.batch]], a.thr)
+            else:
+                dets = [det(im, a.thr) for _, im in frames]
+            raw = [clean(d_, w, h, max_area=a.max_area) for d_ in dets]
             tracks = link(raw, a.link_iou, 3, [i for i, _ in frames], a.max_gap_frames)
             hand_tr, other_tr = (choose(tracks, len(frames), want, a.min_cover) if want
                                  else ([], choose(tracks, len(frames), 9, a.min_cover)[0]))
@@ -202,7 +209,7 @@ def all_rows(out, rows, part_file):
     return list(merged.values())
 
 
-def main(argv=None, det=None):
+def main(argv=None, det=None, det_many=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("root")
     ap.add_argument("--out", required=True)
@@ -225,6 +232,7 @@ def main(argv=None, det=None):
     ap.add_argument("--link-iou", type=float, default=0.25, help="time filter: smallest overlap that continues a track between two analysed frames")
     ap.add_argument("--max-gap-frames", type=int, default=None, help="time filter: count the gap a track may bridge in ORIGINAL frame numbers (default: 3 analysed frames, "
                     "which is 6 original frames at stride 2 but 9 at stride 3)")
+    ap.add_argument("--batch", type=int, default=1, help="OWL: this many pictures per model call (1 = as before; check with compare_labels.py before using more)")
     ap.add_argument("--resume", action="store_true", help="with --part: skip takes already in this part's rows file and keep those rows (resumable runs)")
     ap.add_argument("--limit", type=int, default=0, help="label at most this many takes in this run (with --resume: slices a long run so it can be paused between slices); prints REMAINING <n>")
     ap.add_argument("--part", default=None, metavar="K/N",
@@ -233,6 +241,7 @@ def main(argv=None, det=None):
                          "Each writes its rows to <out>/parts/ and the summary is rebuilt from all of them.")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
+    a.det_many = det_many
     a.frames_map = json.load(open(a.frames_file)) if a.frames_file else None
     jobs = al.jobs_of(a.root, a)
     if a.takes:
@@ -259,6 +268,7 @@ def main(argv=None, det=None):
         import teacher_probe as tp
         d = tp.Detector(a.model or tp.OWL, a.device or ("cuda" if torch.cuda.is_available() else "cpu"), fp16=a.fp16)
         det = d.boxes
+        a.det_many = d.boxes_many
         print(f"{d.name} on {d.device}", flush=True)
     rows, failed = [], 0
     if a.resume and part_file and os.path.isfile(part_file):

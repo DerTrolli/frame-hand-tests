@@ -13,7 +13,7 @@ PARTS=${PARTS:-2}; SLICE=${SLICE:-20}; SIZE=${SIZE:-384}; EVERY_NEW=${EVERY_NEW:
 OLD_SHARDS=${OLD_SHARDS:-"$H/hand-shards-r3 $H/hand-shards-r4a $H/hand-shards-r4b"}
 EXCLUDES=${EXCLUDES:-"$H/handtrain/exclude.reviewed.json $H/handtrain/exclude.r4b.json"}
 BENCH=${BENCH:-$H/hand-cache-bench-full2}; EVAL_PREFIX=${EVAL_PREFIX:-python3 $CODE/train/finder.py eval}
-mkdir -p "$RL"; say() { echo "$(date -Is) $*" | tee -a "$ST"; }; stop() { say "STOP: $*"; exit 1; }
+T0=$(date +%s); mkdir -p "$RL"; say() { echo "$(date -Is) $*" | tee -a "$ST"; }; stop() { say "STOP: $*"; exit 1; }
 pausecheck() { local n=0; while [ -e "$R/PAUSE" ]; do [ $n -eq 0 ] && say "paused (remove $R/PAUSE to continue)"; n=1; sleep 30; done; [ $n -eq 1 ] && say "resumed"; return 0; }
 ram_ok() { [ "$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)" -ge "$1" ] || stop "less than $1 GB RAM available"; }
 disk_ok() { local free; free=$(df -B1 --output=avail "$2" | tail -1); [ $((free / 1000000000)) -ge "$1" ] || stop "disk: need $1 GB free on $2, have $((free / 1000000000)) GB (nothing is deleted to make room)"; }
@@ -85,6 +85,8 @@ PYEOF
         else stop "owl_label part $k ended without REMAINING (see $lg)"; fi
       done
       say "slice done, remaining takes in this group: $rem"; [ $rem -gt 0 ] || break
+      # time budget (e.g. one night): MAX_HOURS=8 ends the chain cleanly after a slice; start it again later with the same command, it resumes (--resume, markers)
+      [ -z "${MAX_HOURS:-}" ] || [ $(( $(date +%s) - T0 )) -lt $(( ${MAX_HOURS%.*} * 3600 )) ] || { say "time budget of ${MAX_HOURS} h reached: stopped after a slice; run the same command again to resume"; exit 0; }
     done
   done
   python3 -c "import json,glob;r={};[r.update({(x['session'],x['take']):x for x in json.load(open(f))}) for f in glob.glob('$RL/boxes/parts/*.json')];print(len(r),'takes labelled')" | tee -a "$ST"
