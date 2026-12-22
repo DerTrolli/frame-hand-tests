@@ -8,6 +8,9 @@ Per take and camera it checks:
   A completeness: output take exists, frames.csv byte-identical, compressed.json + the camera's file present, sha256 of the mkv equals
     compressed.json, no .part files/folders, camera list equal to the raw take's (--full-sha also re-hashes the raw source file)
   B every 3rd: kept list sorted/unique/in range; decoded frame count == len(kept); gap histogram; kept/total flagged outside 0.28-0.40
+  B2 with --labels DIR [DIR...] (exact rule, replaces the 0.28-0.40 band): kept must equal (own re-implementation of the every-3rd picks,
+    dark exposures skipped) UNION (frames those label folders name for this camera, rows by node or, without a node, by camera role through the
+    session manifest.json). So every kept frame beyond the every-3rd run is a named frame, and every named frame is kept.
   C right picture: EVERY kept frame's decoded picture is compared with raw frame kept[i] (PSNR; the minimum is reported). For a sample
     (first, last, frames next to dropped dark frames, random) it must also be closer to raw[k] than to raw[k-1] and raw[k+1].
     Takes whose neighbours are not distinguishable from the codec noise (near-static) are reported separately, not as failures.
@@ -70,6 +73,48 @@ def psnr(m):
     return 99.0 if m == 0 else 10 * np.log10(255 ** 2 / m)
 
 
+def picks(br, stride=3):
+    """Own re-implementation of the labeller's frame choice (every stride-th frame, skipping short dark exposures) on the raw brightness list."""
+    n = len(br)
+    step = max(1, n // 40)
+    floor = 0.6 * float(np.median([br[i] for i in range(0, n, step)])) if n else 0.0
+    out, since = [], stride
+    for i in range(n):
+        since += 1
+        if since < stride:
+            continue
+        if br[i] < floor:
+            continue
+        out.append(i)
+        since = 0
+    return out
+
+
+def label_index(dirs):
+    """(session folder name, take stem) -> [label files]"""
+    idx = {}
+    for root in dirs:
+        for r, _, fs in os.walk(root):
+            for f in fs:
+                if f.endswith(".jsonl"):
+                    idx.setdefault((os.path.basename(r), f[:-6]), []).append(os.path.join(r, f))
+    return idx
+
+
+def named_frames(a, session, rel, node, role):
+    out = set()
+    for p in a.lab_idx.get((session, rel.replace("/", "_")), []):
+        for ln in open(p):
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            mine = str(r["node"]) == str(node) if "node" in r else (bool(role) and r.get("role") == role)
+            if mine and "frame" in r:
+                out.add(int(r["frame"]))
+    return out
+
+
 def check_take(rawd, outd, rel, a, problems, notes):
     rt, ot = os.path.join(rawd, rel), os.path.join(outd, rel)
     tag = rel
@@ -125,9 +170,18 @@ def check_take(rawd, outd, rel, a, problems, notes):
             continue
         gaps = collections.Counter(np.diff(kept).tolist())
         ratio = len(kept) / n
-        flag = "" if 0.28 <= ratio <= 0.40 else "  RATIO OFF"
+        flag = "" if (a.labels or 0.28 <= ratio <= 0.40) else "  RATIO OFF"
         if flag:
             problems.append(f"PROBLEM {tg}: kept/total {len(kept)}/{n} = {ratio:.3f} outside 0.28-0.40")
+        if a.labels:
+            brt = raw[:, ::16, ::16].reshape(n, -1).mean(axis=1)
+            named = {f for f in named_frames(a, os.path.basename(rawd.rstrip("/")), rel, node, a.roles.get(node, "")) if 0 <= f < n}
+            want = sorted(set(picks(brt)) | named)
+            if want != kept:
+                missing, extra = sorted(set(want) - set(kept)), sorted(set(kept) - set(want))
+                problems.append(f"PROBLEM {tg}: kept differs from picks + named frames: {len(missing)} missing {missing[:5]}, {len(extra)} unexplained {extra[:5]}")
+            else:
+                print(f"{tg}: kept == every-3rd picks ({len(picks(brt))}) + named frames ({len(named)}, {len(named - set(picks(brt)))} beyond the picks)", flush=True)
         # C: every kept frame vs its raw frame
         ms = np.array([mse(dec[i], raw[k]) for i, k in enumerate(kept)])
         # brightness of every raw frame, to find dropped dark exposures
@@ -163,11 +217,17 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--samples", type=int, default=30)
     ap.add_argument("--full-sha", action="store_true")
+    ap.add_argument("--labels", nargs="*", default=[], help="label folders (<session>/<take>.jsonl): exact kept-frame rule instead of the ratio band")
     ap.add_argument("--only", nargs="*", help="take folders (relative to the session) to check; default all")
     a = ap.parse_args()
     takes = sorted(os.path.relpath(r, a.raw) for r, _, fs in os.walk(a.raw) if "frames.csv" in fs)
     if a.only:
         takes = [t for t in takes if t in a.only]
+    a.lab_idx = label_index(a.labels) if a.labels else {}
+    a.roles = {}
+    mp = os.path.join(a.raw, "manifest.json")
+    if a.labels and os.path.isfile(mp):
+        a.roles = {str(k): v.get("role", "") for k, v in json.load(open(mp)).get("cameras", {}).items()}
     problems, notes = [], []
     for t in takes:
         check_take(a.raw, a.out, t, a, problems, notes)

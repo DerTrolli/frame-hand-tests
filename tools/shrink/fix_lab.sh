@@ -22,14 +22,14 @@ redo() {   # redo <place/session/take rel path>
   while [ "$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)" -lt 6 ]; do sleep 30; done      # memory floor: 6 GB available
   nice -n 10 $PY -I $C/shrink_session.py data/recordings/$ps compressed/${CODEC}_v2/recordings/$ps --codec $CODEC \
     --labels "$NAS/labels" labels_shards --only "$take" --threads 2 > "logs/fix_$(echo "$rel" | tr / _).log" 2>&1
-  echo "$rel rc=$? $(grep -c ': ok$' "logs/fix_$(echo "$rel" | tr / _).log") ok, $(grep -c '^FAILED' "logs/fix_$(echo "$rel" | tr / _).log") failed"
+  echo "$rel rc=$? $(grep -cE ': (ok|skip)$' "logs/fix_$(echo "$rel" | tr / _).log") done (ok or already finished), $(grep -c '^FAILED' "logs/fix_$(echo "$rel" | tr / _).log") failed"
 }
 mkdir -p logs
 # 3: test on one failing take first
 T1=$(grep -m1 -E "$TEST_PAT" redo_takes.txt) || stop "test take $TEST_PAT is not among the takes to redo"
 say "TEST take $T1"; redo "$T1" | tee -a "$ST"
 PS=$(echo "$T1" | cut -d/ -f1,2); TK=$(echo "$T1" | cut -d/ -f3-)
-$PY -I $I data/recordings/$PS $V2/$PS --only "$TK" --full-sha > test_check.txt 2>&1 || { tail -5 test_check.txt; stop "independent check failed on the test take"; }
+$PY -I $I data/recordings/$PS $V2/$PS --only "$TK" --full-sha --labels labels_shards "$NAS/labels" > test_check.txt 2>&1 || { tail -5 test_check.txt; stop "independent check failed on the test take"; }
 $PY -I $C/shrink_label_loss.py $V2 labels_shards --raw data/recordings --fail-on-loss > test_loss.txt 2>&1 || { cat test_loss.txt; stop "test take still loses label frames"; }
 say "TEST passed: $(tail -1 test_check.txt | head -c 150); $(head -1 test_loss.txt | head -c 200)"
 # 4: the rest
@@ -49,7 +49,7 @@ $PY -I $C/shrink_label_loss.py $FIN labels_shards "$NAS/labels" --raw data/recor
 $PY -I $C/shrink_label_loss.py $FIN "$NAS/finger-labels" --raw data/recordings > loss_final_finger.txt 2>&1
 say "final label loss 0 (shards + labels/); finger-labels: $(grep -m1 LOSE loss_final_finger.txt | head -c 200)"
 N=0; while read -r rel && [ $N -lt 3 ]; do ps=$(echo "$rel" | cut -d/ -f1,2); tk=$(echo "$rel" | cut -d/ -f3-)
-  $PY -I $I data/recordings/$ps $FIN/$ps --only "$tk" > check_fix_$N.txt 2>&1 || stop "independent check failed: check_fix_$N.txt"; N=$((N+1)); done < <(shuf -n 3 --random-source=<(yes) redo_takes.txt)
+  $PY -I $I data/recordings/$ps $FIN/$ps --only "$tk" --labels labels_shards "$NAS/labels" > check_fix_$N.txt 2>&1 || stop "independent check failed: check_fix_$N.txt"; N=$((N+1)); done < <(shuf -n 3 --random-source=<(yes) redo_takes.txt)
 say "independent check passed on 3 redone takes"
 # 7: twins from the final tree
 A=$FIN SKIP_CONV_WAIT=1 ./night_lab.sh

@@ -140,3 +140,26 @@ class RoleLabelTest(unittest.TestCase):
             sl_.main([sh, "--out", os.path.join(d, "o"), "--every", "3"])
             rows = [json.loads(x)["frame"] for x in open(os.path.join(d, "o", "s", "t.jsonl"))]
             self.assertEqual(sorted(rows), [1, 9, 20])                     # labels[::3] = positions 0, 3, 6
+
+
+class ExactCheckTest(unittest.TestCase):
+    def test_exact_rule_with_labels(self):
+        chk = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "shrink", "independent_check.py")
+        with tempfile.TemporaryDirectory() as d:
+            t, frames = make_take(d)
+            lab = os.path.join(d, "labels", "sess")
+            os.makedirs(lab)
+            open(os.path.join(lab, "take1.jsonl"), "w").write(json.dumps(dict(node="7", frame=4)) + "\n" + json.dumps(dict(role="slam_left", frame=5)) + "\n")
+            json.dump(dict(cameras={"7": dict(role="slam_left")}), open(os.path.join(d, "sess", "manifest.json"), "w"))
+            out = os.path.join(d, "out", "sess")
+            self.assertEqual(ss.main([os.path.join(d, "sess"), out, "--codec", "av1_crf25", "--labels", os.path.join(d, "labels")]), 0)
+            run = lambda: subprocess.run([sys.executable, "-I", chk, os.path.join(d, "sess"), out, "--labels", os.path.join(d, "labels")], capture_output=True, text=True)
+            r = run()
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertIn("kept == every-3rd picks", r.stdout)
+            # a kept frame nobody named and no pick: the exact rule fails (the old ratio band would have passed)
+            os.remove(os.path.join(lab, "take1.jsonl"))
+            open(os.path.join(lab, "take1.jsonl"), "w").write(json.dumps(dict(node="7", frame=4)) + "\n")
+            r = run()
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("unexplained [5]", r.stdout)
