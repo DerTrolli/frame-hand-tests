@@ -68,12 +68,25 @@ def decode_compressed(tdir, node):
     cam = compressed_cameras(tdir).get(str(node))
     if not cam:
         raise FileNotFoundError(f"{tdir}: no raw or compressed file for camera {node}")
-    r = subprocess.run([os.environ.get("FFMPEG", "ffmpeg"), "-v", "error", "-nostdin", "-i", os.path.join(tdir, cam["file"]),
-                        "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True)
+    # decode to a FILE, never through a pipe: on the PC ffmpeg runs on the host through distrobox-host-exec (FFMPEG=wrapper script) and a pipe
+    # through that relay deadlocked a long encode before (codec_files.py)
+    import tempfile
     want = len(cam["kept"] if "kept" in cam else range(cam["frames"])) * cam["width"] * cam["height"]
-    if len(r.stdout) != want:
-        raise ValueError(f"{tdir} camera {node}: decoded {len(r.stdout)} bytes, expected {want}")
-    return r.stdout
+    tmp = tempfile.NamedTemporaryFile(dir=os.environ.get("CODEC_TMP") or None, suffix=".raw", delete=False)
+    tmp.close()
+    try:
+        r = subprocess.run([os.environ.get("FFMPEG", "ffmpeg"), "-v", "error", "-nostdin", "-y", "-i", os.path.join(tdir, cam["file"]),
+                            "-f", "rawvideo", "-pix_fmt", "gray", tmp.name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.PIPE, timeout=float(os.environ.get("CODEC_LIMIT_S", "1800")))
+        if r.returncode:
+            raise RuntimeError(f"{tdir} camera {node}: ffmpeg exit {r.returncode}: {r.stderr.decode(errors='replace')[-300:]}")
+        got = os.path.getsize(tmp.name)
+        if got != want:
+            raise ValueError(f"{tdir} camera {node}: decoded {got} bytes, expected {want}")
+        with open(tmp.name, "rb") as f:
+            return f.read()
+    finally:
+        os.remove(tmp.name)
 
 
 class Clip:

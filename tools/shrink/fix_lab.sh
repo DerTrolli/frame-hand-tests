@@ -4,7 +4,7 @@
 # 5 merge by hardlinks into a final tree  6 gates (loss counter, independent check)  7 build the twins (night_lab.sh) -> twin/DONE
 # usage: cd ~/lab/shrink && nohup env JOBS=4 ./fix_lab.sh > fix_lab.log 2>&1 &       status: chain_fix.status
 set -u
-cd ~/lab/shrink
+cd ~/lab/shrink; mkdir -p tmp; export CODEC_TMP=~/lab/shrink/tmp   # decode temp files on disk, not /tmp
 PY=${PY:-$HOME/lab/finger/w/bin/python}; C=code_check/train; I=code_check/tools/shrink/independent_check.py
 CODEC=hevc_sw_crf22; JOBS=${JOBS:-4}; TEST_PAT=${TEST_PAT:-200618.*both_sweep_backs}
 V1=compressed/$CODEC/recordings; V2=compressed/${CODEC}_v2/recordings; FIN=compressed/${CODEC}_final/recordings

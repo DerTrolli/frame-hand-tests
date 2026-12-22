@@ -2,7 +2,7 @@
 # LAPTOP chain, starts by itself: waits for the conversion to end, gates on its result, builds the twin shards, then writes twin/DONE.
 # usage: cd ~/lab/shrink && nohup ./night_lab.sh > night_lab.log 2>&1 &     status lines: chain_lab.status
 set -u
-cd ~/lab/shrink
+cd ~/lab/shrink; mkdir -p tmp; export CODEC_TMP=~/lab/shrink/tmp   # decode temp files on disk, not /tmp
 PY=${PY:-$HOME/lab/finger/w/bin/python}; T=code_check/train/twin_shards.py; A=${A:-compressed/hevc_sw_crf22/recordings}
 NAS="/mnt/nas/trolli/Handtracking Data"; ST=chain_lab.status
 say() { echo "$(date -Is) $*" | tee -a "$ST"; }
