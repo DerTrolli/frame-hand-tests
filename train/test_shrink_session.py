@@ -87,7 +87,7 @@ class LossTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             t = os.path.join(d, "arch", "place", "sess", "take1")
             os.makedirs(t)
-            json.dump(dict(cameras={"7": dict(kept=[0, 3])}), open(os.path.join(t, "compressed.json"), "w"))
+            json.dump(dict(cameras={"7": dict(kept=[0, 3], width=10, height=10, bytes=40)}), open(os.path.join(t, "compressed.json"), "w"))
             fl = os.path.join(d, "fl", "sess")
             os.makedirs(fl)
             with open(os.path.join(fl, "take1.jsonl"), "w") as f:
@@ -95,5 +95,10 @@ class LossTest(unittest.TestCase):
                     f.write(json.dumps(dict(node="7", frame=fr)) + "\n")
             os.makedirs(os.path.join(d, "fl", "other"))
             open(os.path.join(d, "fl", "other", "x.jsonl"), "w").write(json.dumps(dict(node="7", frame=1)) + "\n")
-            self.assertEqual(sl.main([os.path.join(d, "arch"), os.path.join(d, "fl"), "--fail-on-loss"]), 1)
+            import io, contextlib
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(sl.main([os.path.join(d, "arch"), os.path.join(d, "fl"), "--fail-on-loss"]), 1)
+            self.assertIn("unique extra frames 1, raw 0.00 GB", buf.getvalue())                  # frame 4 only, 10x10 raw bytes
+            self.assertIn("estimated compressed", buf.getvalue())
             self.assertEqual(sl.main([os.path.join(d, "arch"), os.path.join(d, "fl")]), 0)

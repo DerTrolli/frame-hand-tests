@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Read-only: how many label rows would lose their picture if only the thinned archive were kept?
+"""Read-only: how many label rows would lose their picture if only the thinned archive were kept, and what keeping them would cost.
 
-    python3 shrink_label_loss.py ARCHIVE_ROOT LABEL_DIR [LABEL_DIR ...] [--fail-on-loss]
+    python3 shrink_label_loss.py ARCHIVE_ROOT LABEL_DIR [LABEL_DIR ...] [--fail-on-loss] [--combine GROUP,GROUP ...]
 
 ARCHIVE_ROOT = the output of shrink_session.py laid out as <place>/<session>/<take>/compressed.json.
-LABEL_DIR = a folder of <session>/<take with / as _>.jsonl files (labels/, finger-labels/, boxes ...); rows need 'node' and 'frame'.
+LABEL_DIR = a folder of [<group>/]<session>/<take with / as _>.jsonl files (labels/, finger-labels/, boxes ...); rows need 'node' and 'frame'.
 A row keeps its picture when its frame number is in that camera's `kept` list. Rows of takes that are not in the archive
 (bench sessions, takes not converted yet) are counted separately and are not losses. Nothing is written.
+For every group (sub-folder of a label dir) it also prints the UNIQUE extra frames that would have to be kept (a frame named by
+several rows counts once), their raw bytes (exact: width x height) and an ESTIMATE of their compressed size (the camera's own measured
+average bytes per kept frame, not a measurement of those frames). --combine GROUP,GROUP prints the same for the union of those groups
+(group = folder path relative to its label dir, as printed); the union of all groups of a label dir is always printed.
 """
 import argparse
 import collections
@@ -16,7 +20,7 @@ import sys
 
 
 def archive_index(root):
-    """(session, take stem) -> {node: set(kept)}"""
+    """(session, take stem) -> {node: (kept set, width, height, compressed bytes per kept frame)}"""
     out = {}
     for r, _, fs in os.walk(root):
         if "compressed.json" not in fs:
@@ -26,8 +30,19 @@ def archive_index(root):
             continue
         session, take = parts[1], "_".join(parts[2:])
         cams = json.load(open(os.path.join(r, "compressed.json"))).get("cameras", {})
-        out[(session, take)] = {str(n): set(c["kept"]) for n, c in cams.items() if "kept" in c}
+        out[(session, take)] = {str(n): (set(c["kept"]), c["width"], c["height"], c["bytes"] / max(1, len(c["kept"])))
+                                for n, c in cams.items() if "kept" in c}
     return out
+
+
+def cost(lost, idx):
+    """lost = set of (session, take, node, frame) -> (frames, raw bytes, estimated compressed bytes)"""
+    raw = est = 0
+    for s, t, n, f in lost:
+        _, w, h, bpf = idx[(s, t)][n]
+        raw += w * h
+        est += bpf
+    return len(lost), raw, int(est)
 
 
 def main(argv=None):
@@ -35,6 +50,7 @@ def main(argv=None):
     ap.add_argument("archive")
     ap.add_argument("labels", nargs="+")
     ap.add_argument("--fail-on-loss", action="store_true")
+    ap.add_argument("--combine", action="append", default=[], metavar="GROUP,GROUP")
     a = ap.parse_args(argv)
     idx = archive_index(a.archive)
     lost_total = 0
@@ -42,12 +58,14 @@ def main(argv=None):
         tot = ok = lost = no_take = bad = 0
         by_session = collections.Counter()
         by_group = collections.defaultdict(lambda: [0, 0])      # sub-folder of the label root -> [rows, rows that lose their picture]
+        frames = collections.defaultdict(set)                   # sub-folder -> {(session, take, node, frame)} that lose their picture
         for r, _, fs in os.walk(root):
             for f in sorted(fs):
                 if not f.endswith(".jsonl"):
                     continue
                 grp = os.path.dirname(os.path.relpath(r, root)) or "."      # <group>/<session>/<take>.jsonl
-                kept = idx.get((os.path.basename(r), f[:-6]))
+                sess, take = os.path.basename(r), f[:-6]
+                kept = idx.get((sess, take))
                 for ln in open(os.path.join(r, f)):
                     try:
                         row = json.loads(ln)
@@ -59,16 +77,26 @@ def main(argv=None):
                     by_group[grp][0] += 1
                     if kept is None:
                         no_take += 1
-                    elif frame in kept.get(node, ()):
+                    elif node not in kept:
+                        bad += 1
+                    elif frame in kept[node][0]:
                         ok += 1
                     else:
                         lost += 1
                         by_group[grp][1] += 1
-                        by_session[os.path.basename(r)] += 1
-        print(f"{root}: rows {tot}, keep their picture {ok}, LOSE their picture {lost}, take not in archive {no_take}, unreadable rows {bad}")
+                        by_session[sess] += 1
+                        frames[grp].add((sess, take, node, frame))
+        print(f"{root}: rows {tot}, keep their picture {ok}, LOSE their picture {lost}, take not in archive {no_take}, unreadable rows or unknown camera {bad}")
         for g, (n, l) in sorted(by_group.items()):
-            print(f"    folder {g}: rows {n}, lose their picture {l}")
-        for s, n in by_session.most_common(10):
+            fr, rb, eb = cost(frames[g], idx) if frames[g] else (0, 0, 0)
+            print(f"    folder {g}: rows {n}, lose their picture {l}; unique extra frames {fr}, raw {rb / 1e9:.2f} GB, estimated compressed {eb / 1e9:.2f} GB")
+        groups = [c.split(",") for c in a.combine] + [sorted(frames)]
+        for gs in groups:
+            if all(g in frames for g in gs) and gs:
+                u = set().union(*(frames[g] for g in gs))
+                fr, rb, eb = cost(u, idx)
+                print(f"    union of {', '.join(gs)}: unique extra frames {fr}, raw {rb / 1e9:.2f} GB, estimated compressed {eb / 1e9:.2f} GB")
+        for s, n in by_session.most_common(5):
             print(f"    {s}: {n} rows lose their picture")
         lost_total += lost
     return 1 if (a.fail_on_loss and lost_total) else 0
