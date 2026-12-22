@@ -9,14 +9,14 @@
 | Final archive `hevc_sw_crf22_final` (with the training frames): 11,611,332,578 B | measured on the lab (coordinator, Dec 22). The earlier 2.4 GB figure was only a tool estimate |
 | Raw test: A1 f1 0.894, A2 0.889, B1 (twin) 0.833, B2 0.917, N1 (twin + noise 1.38) 0.869 on 9,219 raw test-room pictures | relayed by the coordinator |
 | Does more compressed data make up for the loss | **not measured**; see section 4 |
-| Size of the test-room (bench) recordings | **not measured**: 7 sessions are excluded from the copy; command in section 3 |
+| Test-room (bench) recordings: 7 sessions, 37.60 GB raw on the NAS | measured (`du -sb`, coordinator, Dec 22) |
 | Whether the codec is the reason the relabel pilot failed | **not known**; ablation in docs/RELABEL-ON-ARCHIVE.md section 9 |
 
 ## 1. What still needs the raw copies, and what to save first
 Raw stays on the NAS (and the laptop copy) until each item is done AND Trolli says go.
 1. **Ablation, 9 takes** (R2, R3 arms need raw pictures: the laptop copy `~/lab/shrink/data`). Needed only until `ablation_eval.txt` exists.
 2. **Finger labels.** 228,259 of 531,202 rows (including boxes/canon) have no picture in the FINAL archive (coordinator, measured; 313,643 was the first every-3rd archive). Two ways: keep their frames (`KEEP_FINGER_FRAMES=1`, price not reported yet: `shrink_label_loss.py ... --combine`), or relabel fingers on the archive (no pilot yet). Decide before deletion; the old finger rows are lost otherwise.
-3. **Labels and derived data that exist only on the PC**: the box files of Dec 15 onward (hand-boxes-r3*, r4*), finger-labels, the shards r3 / r4a / r4b (25.1 + 1.1 + 5.2 GB, checksum-verified on the laptop), exclude files, the frozen bench cache. Copy them to the NAS next to the archive first. The shards cannot be rebuilt from the archive at other frame picks, because only the kept frames exist there.
+3. **Only on the PC** (measured by name and size, coordinator): box labels of 4 livingroom sessions of Dec 20 (g7, g8, g9, g14), the boxes' summary files, exclude.r4b.json, the shards r3 / r4a / r4b (25.08 / 1.06 / 5.17 GB; the laptop has a verified copy) and the bench caches (full2 is 1.37 GB). The finger labels are on the NAS. Back the PC-only items up to the NAS first (requested, not done yet). The shards cannot be rebuilt from the archive at other frame picks, because only the kept frames exist there.
 4. **Archive gates** (not done): independent check of EVERY take (not a sample), `to_nas.sh` copy with checksum dry-run to `recordings-hevc_sw_crf22-thinned`, a restore test (decode a take from the NAS copy only).
 5. **Test-room (bench) sessions** stay raw, see section 3.
 6. Risk to state to Trolli before any deletion: raw is not recoverable; nothing that needs every consecutive frame (motion, tracking over time) can be built on the archive; every-3rd picks are fixed by today's labeller.
@@ -30,7 +30,7 @@ To build (nothing is built yet, all need the promotion rules and delivery checks
 - Open: the headset's own `compressed.json` layout (recorder/encode_session.py) versus the archive's `kept` layout; not compared yet.
 
 ## 3. Test recordings stay in full quality
-Rule: sessions matching `_bench[a-z0-9]*(_|/|$)` are never converted, never trained on, and the live finder reads raw camera pictures, so they are the right yardstick. Their size is not measured. Read-only command on the NAS: `du -sbc "/mnt/nas/Trolli/Handtracking Data/recordings"/*/*_bench*`. Seven bench sessions are excluded from the copy (12-19_lightC_benchbedroom/172718 g16 and six under 12-20_lightC_benchelternschlafzimmer).
+Rule: sessions matching `_bench[a-z0-9]*(_|/|$)` are never converted, never trained on, and the live finder reads raw camera pictures, so they are the right yardstick. Their size: 37.60 GB raw on the NAS (7 sessions, measured with `du -sb`). Seven bench sessions are excluded from the copy (12-19_lightC_benchbedroom/172718 g16 and six under 12-20_lightC_benchelternschlafzimmer).
 
 ## 4. Does more compressed data make up for the loss?
 Nothing measured shows it yet. A test that can be done with what exists (whole-take subsets, raw and twin arms with the same pictures):
