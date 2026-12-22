@@ -5,9 +5,12 @@
 # Idempotent: the same kit twice gives the same folder. Afterwards the installed folder must
 # hold exactly the kit's files (SHA256SUMS checked, same file count); otherwise it fails loudly.
 set -euo pipefail
+TT_TAG="trolli-tools"
+# shellcheck source=lib/style.sh
+. "$(dirname "$0")/../../lib/style.sh"
 cd / # never inside the folder that is replaced (a shell sitting in it keeps working)
 DEST="$HOME/.local/share/trolli-tools/handrec"
-for f in VERSION trolli-tab; do [ -f "$TT_PAYLOAD/$f" ] || { echo "payload is missing $f" >&2; exit 1; }; done
+for f in VERSION trolli-tab; do [ -f "$TT_PAYLOAD/$f" ] || tt_die "The Trolli Tools tab files are incomplete ($f is missing). Run the install again."; done
 
 count() { find "$1" -type f ! -name SHA256SUMS | wc -l; }
 # kit files, before anything runs (the kit's install.sh may add files outside, never inside)
@@ -32,7 +35,7 @@ rm -rf "$DEST.old"
 if [ -f "$DEST/install.sh" ]; then (cd "$DEST" && bash "$DEST/install.sh"); fi
 
 # verify: same files, same contents as the kit
-fail() { echo "INSTALL CHECK FAILED: $*" >&2; echo "The tab folder ($DEST) does not match the kit. Run the same install again; if it fails again, send this output." >&2; exit 1; }
+fail() { tt_die "Install check failed: $*. The tab folder ($DEST) does not match the kit. Run the same install again; if it fails again, send this output."; }
 got="$(count "$DEST")"
 [ "$got" = "$want" ] || fail "$got files installed, the kit has $want"
 if [ -f "$TT_PAYLOAD/SHA256SUMS" ]; then
@@ -42,4 +45,4 @@ if [ -f "$TT_PAYLOAD/SHA256SUMS" ]; then
   [ "$listed" = "$want" ] || fail "SHA256SUMS lists $listed files, the kit has $want"
 fi
 [ "$(head -n1 "$DEST/VERSION")" = "$(head -n1 "$TT_PAYLOAD/VERSION")" ] || fail "VERSION differs"
-echo "Trolli Tools tab $(head -n1 "$DEST/VERSION") installed in $DEST ($got files, checksums OK)"
+tt_ok "Trolli Tools tab $(head -n1 "$DEST/VERSION") installed in $DEST ($got files, checksums OK)"

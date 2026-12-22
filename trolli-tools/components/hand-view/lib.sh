@@ -20,4 +20,4 @@ find_handview() {
   printf '%s\n' "$(dirname "$drv")/fht_handview"
 }
 # The running hand view picks the new file up when it restarts; UmeFrame starts it again.
-restart_handview() { pkill -x fht_handview 2>/dev/null && echo "restarted the hand view" || true; }
+restart_handview() { pkill -x fht_handview 2>/dev/null && tt_dim "Restarted the hand view." || true; }

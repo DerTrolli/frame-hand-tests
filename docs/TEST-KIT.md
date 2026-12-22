@@ -14,8 +14,8 @@ top of UmeTrack.
 > my direction, and tested on my headset as noted in each change.
 
 Status: the on-headset live scoring has run on a Frame; the recorder's raw mode and the bench are tested against
-simulated data and Meta's public UmeTrack sample recording. The `umeframe/` tracker patch is built and tested
-offline, not yet on a Frame.
+simulated data and Meta's public UmeTrack sample recording. The tracker changes now live in the hand tracking fork
+(see [STATUS](STATUS.md#fork-features-hand-tracking)).
 
 ## Pieces
 
@@ -93,10 +93,10 @@ This repository's own code is under the MIT licence (`LICENSE`).
 
 | Used | By | Licence | How |
 |---|---|---|---|
-| [UmeFrame](https://github.com/Minty245/UmeFrame) | Minty and Lumince | MIT | `umeframe/patches/` are changes to its code (MIT); the bench builds against a pinned checkout fetched by `tools/setup_bench.sh` |
+| [UmeFrame](https://github.com/Minty245/UmeFrame) | Minty and Lumince | MIT | our changes to its code live in the [fork](https://github.com/DerTrolli/trolli-hand-tracking) (MIT); the bench builds against a pinned checkout fetched by `tools/setup_bench.sh` |
 | [UmeTrack](https://github.com/facebookresearch/UmeTrack) model and sample data | Meta | CC BY-NC 4.0 (non-commercial) | Never included here. Models come from your own headset or are built on your machine; `bench/tools/convert_umetrack.py` reads a local checkout |
 | MediaPipe Hands models | Google | Apache-2.0 | Fetched with UmeFrame |
-| [Frametop](https://github.com/DeeJanuz/frametop) | DeeJanuz | MIT, Copyright (c) 2026 DeeJanuz | Gaze tools (on the gaze branch); see `gaze/README.md` Credits |
+| [Frametop](https://github.com/DeeJanuz/frametop) | DeeJanuz | MIT, Copyright (c) 2026 DeeJanuz | Gaze tools; see `gaze/README.md` Credits |
 | ONNX Runtime / ncnn | Microsoft / Tencent | MIT / BSD-3-Clause | Downloaded or built by the setup script and CI |
 
 The patched tracker built by CI contains no UmeTrack model files. Anything trained or built from UmeTrack stays

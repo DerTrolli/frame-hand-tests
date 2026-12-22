@@ -207,19 +207,21 @@ def test_babble_offsets_correct_babbles_output():
     assert po > 2.5 and yo > 1.5  # Babble yaw is right-positive: moving the gaze right is a positive offset
 
 
-def test_apply_babble_keeps_other_settings_and_backs_up():
+def test_clear_babble_removes_only_gazecal_offsets_and_backs_up():
     d = tempfile.mkdtemp()
     path = os.path.join(d, "settings.json")
-    orig = {"outputs": {"babble_osc": True}, "pipelines": {"gaze": {"smoothing": 0, "gaze_source": "independent"}}}
+    orig = {"outputs": {"babble_osc": True},
+            "pipelines": {"gaze": {"smoothing": 0, "yaw_offset": 1.5, "pitch_offset": -2.25, "max_deg": 50}}}
     with open(path, "w") as f:
         json.dump(orig, f)
-    backup = gazecal.apply_babble(1.5, -2.25, path)
+    backup = gazecal.clear_babble(path)
     with open(path) as f:
         new = json.load(f)
     assert new["outputs"] == orig["outputs"]
-    assert new["pipelines"]["gaze"] == {"smoothing": 0, "gaze_source": "independent", "yaw_offset": 1.5, "pitch_offset": -2.25}
+    assert new["pipelines"]["gaze"] == {"smoothing": 0, "max_deg": 50}  # no gazecal backup: max_deg is Babble's
     with open(backup) as f:
         assert json.load(f) == orig
+    assert gazecal.clear_babble(path) is None
 
 
 def test_dot_png_is_a_valid_png():
@@ -302,8 +304,8 @@ def test_gazecal_end_to_end_with_dwell(tmp_path):
     stop = threading.Event()
     th = threading.Thread(target=_eye_follower, args=(str(eye), str(state), stop), daemon=True)
     th.start()
-    env = dict(os.environ, GAZEPINCH_EYE_FILE=str(eye), GAZEPINCH_GAZEDOT=str(fake),
-               GAZEPINCH_CONFIG=str(tmp_path / "cfg"))
+    env = dict(os.environ, TT_EYE_FILE=str(eye), TT_GAZEDOT=str(fake),
+               TT_CONFIG=str(tmp_path / "cfg"))
     try:
         r = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(__file__), "gazecal.py"),
                             "--dots", "5", "--dwell", "--start-delay", "0.5"], env=env, capture_output=True, text=True, timeout=60)
@@ -311,7 +313,7 @@ def test_gazecal_end_to_end_with_dwell(tmp_path):
         stop.set()
         th.join()
     assert r.returncode == 0, r.stdout + r.stderr
-    res = json.loads((tmp_path / "cfg" / "calibration.json").read_text())
+    res = json.loads((tmp_path / "cfg" / "gaze-calibration.json").read_text())
     assert res["dots"] == 5
     assert res["comb"]["model"] == "offset"
     b = res["comb"]["correction"]["b"]
@@ -344,17 +346,15 @@ def test_babble_gain_fixes_a_vertical_overshoot():
     assert abs(g - 1 / 1.15) < 0.01 and abs(yo) < 0.1 and abs(po) < 0.1
 
 
-def test_apply_babble_gain_sets_max_deg_from_45():
+def test_clear_babble_drops_max_deg_when_gazecal_set_it():
     d = tempfile.mkdtemp()
     path = os.path.join(d, "settings.json")
     with open(path, "w") as f:
-        json.dump({"pipelines": {"gaze": {"max_deg": 50}}}, f)
-    gazecal.apply_babble(0.0, 0.0, path, gain=0.9)
+        json.dump({"pipelines": {"gaze": {"max_deg": 50, "yaw_offset": 0.5}}}, f)
+    open(path + ".bak-gazepinch-20261214-120000", "w").close()
+    gazecal.clear_babble(path)
     with open(path) as f:
-        assert json.load(f)["pipelines"]["gaze"]["max_deg"] == 50.0
-    gazecal.apply_babble(0.0, 0.0, path, gain=1.0)
-    with open(path) as f:
-        assert "max_deg" not in json.load(f)["pipelines"]["gaze"]
+        assert json.load(f)["pipelines"]["gaze"] == {}
 
 
 def test_run2_babble_gain_beats_offsets():
@@ -390,7 +390,7 @@ def test_gazed_publishes_a_ray_the_driver_reads(tmp_path):
     cfg = tmp_path / "cfg"
     cfg.mkdir()
     corr = gazefit.Correction(b=[-2.0, 1.5])
-    (cfg / "calibration.json").write_text(json.dumps({"comb": {"correction": {"a": corr.a, "b": corr.b}}}))
+    (cfg / "gaze-calibration.json").write_text(json.dumps({"comb": {"correction": {"a": corr.a, "b": corr.b}}}))
     ray = "/dev/shm/gazepinch-ray"
     if os.path.exists(ray):
         import pytest
@@ -398,8 +398,7 @@ def test_gazed_publishes_a_ray_the_driver_reads(tmp_path):
     stop = threading.Event()
     th = threading.Thread(target=_eye_follower, args=(str(eye), str(state), stop), daemon=True)
     th.start()
-    env = dict(os.environ, GAZEPINCH_CONFIG=str(cfg), TROLLI_MODE_FILE=str(tmp_path / "mode"),
-               TROLLI_CONFIG=str(tmp_path / "trolli"))
+    env = dict(os.environ, TT_CONFIG=str(cfg), TT_MODE_FILE=str(tmp_path / "mode"))
     p = subprocess.Popen([sys.executable, "-I", os.path.join(os.path.dirname(__file__), "gazed.py"),
                           "--eye-file", str(eye), "--on"], env=env, stdout=subprocess.PIPE, text=True)
     try:
@@ -474,8 +473,7 @@ def test_gazed_off_publishes_no_valid_ray(tmp_path):
     th.start()
     p = subprocess.Popen([sys.executable, "-I", os.path.join(os.path.dirname(__file__), "gazed.py"),
                           "--eye-file", str(eye), "--ray-file", str(ray)],
-                         env=dict(os.environ, GAZEPINCH_CONFIG=str(cfg), TROLLI_MODE_FILE=str(tmp_path / "mode"),
-                                  TROLLI_CONFIG=str(tmp_path / "trolli")), stdout=subprocess.PIPE, text=True)
+                         env=dict(os.environ, TT_CONFIG=str(cfg), TT_MODE_FILE=str(tmp_path / "mode")), stdout=subprocess.PIPE, text=True)
     try:
         time.sleep(2.0)
         b = ray.read_bytes()
@@ -650,3 +648,106 @@ def test_trolli_tools_file_matches_python(tmp_path, monkeypatch):
     assert open(persist).read().strip() == "gaze+touch"
     m.toggle_gaze()
     assert m.read() == (trollimode.TOUCH, trollimode.GAZE_TOUCH)
+
+
+def test_trollimode_copies_match():
+    """gaze/trollimode.py and recorder/handrec/trollimode.py stay in step (only the '# Copy of' comment differs)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+
+    def body(path):
+        with open(path, encoding="utf-8") as f:
+            return [ln for ln in f.read().splitlines() if not ln.startswith("# Copy of")]
+    a = body(os.path.join(here, "trollimode.py"))
+    b = body(os.path.join(here, "..", "recorder", "handrec", "trollimode.py"))
+    assert a == b
+
+
+# --- settings: new name first, then the old variable, then the old file (docs/SETTINGS.md) ---
+
+def _fresh_env(monkeypatch, tmp_path):
+    for n in ("TT_CONFIG", "TROLLI_CONFIG", "GAZEPINCH_CONFIG", "TT_EYE_FILE", "GAZEPINCH_EYE_FILE",
+              "TT_MODE_FILE", "TROLLI_MODE_FILE", "TT_GAZEDOT", "GAZEPINCH_GAZEDOT"):
+        monkeypatch.delenv(n, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+
+def test_settings_new_env_wins_over_old_env(monkeypatch, tmp_path):
+    _fresh_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("TT_CONFIG", str(tmp_path / "new"))
+    monkeypatch.setenv("TROLLI_CONFIG", str(tmp_path / "old1"))
+    monkeypatch.setenv("GAZEPINCH_CONFIG", str(tmp_path / "old2"))
+    assert gazed.trollimode.config_dir("GAZEPINCH_CONFIG") == str(tmp_path / "new")
+    monkeypatch.delenv("TT_CONFIG")
+    assert gazed.trollimode.config_dir("GAZEPINCH_CONFIG") == str(tmp_path / "old1")
+    monkeypatch.delenv("TROLLI_CONFIG")
+    assert gazed.trollimode.config_dir("GAZEPINCH_CONFIG") == str(tmp_path / "old2")
+    monkeypatch.delenv("GAZEPINCH_CONFIG")
+    assert gazed.trollimode.config_dir("GAZEPINCH_CONFIG") == str(tmp_path / "home" / ".config" / "trolli-tools")
+
+
+def test_settings_env_names_new_then_old(monkeypatch, tmp_path):
+    _fresh_env(monkeypatch, tmp_path)
+    t = gazed.trollimode
+    assert t.env("TT_EYE_FILE", "GAZEPINCH_EYE_FILE", default="d") == "d"
+    monkeypatch.setenv("GAZEPINCH_EYE_FILE", "old")
+    assert t.env("TT_EYE_FILE", "GAZEPINCH_EYE_FILE", default="d") == "old"
+    monkeypatch.setenv("TT_EYE_FILE", "new")
+    assert t.env("TT_EYE_FILE", "GAZEPINCH_EYE_FILE", default="d") == "new"
+
+
+def test_calibration_file_new_name_then_old_name_then_old_folder(monkeypatch, tmp_path):
+    _fresh_env(monkeypatch, tmp_path)
+    home = tmp_path / "home"
+    new = home / ".config" / "trolli-tools" / "gaze-calibration.json"
+    old = home / ".config" / "gazepinch" / "calibration.json"
+    assert gazed.calib_read_path() == str(new)  # nothing yet: the place to write
+    old.parent.mkdir(parents=True)
+    old.write_text("{}")
+    assert gazed.calib_read_path() == str(old)  # the headset's existing file is still read
+    new.parent.mkdir(parents=True)
+    new.write_text("{}")
+    assert gazed.calib_read_path() == str(new)  # the new one wins once it exists
+    assert old.exists()  # and the old one is never removed
+
+
+def test_calibration_old_variable_folder_with_old_file_name(monkeypatch, tmp_path):
+    _fresh_env(monkeypatch, tmp_path)
+    d = tmp_path / "g"
+    d.mkdir()
+    (d / "calibration.json").write_text("{}")
+    monkeypatch.setenv("GAZEPINCH_CONFIG", str(d))
+    assert gazed.calib_read_path() == str(d / "calibration.json")
+    (d / "gaze-calibration.json").write_text("{}")
+    assert gazed.calib_read_path() == str(d / "gaze-calibration.json")
+
+
+def test_old_default_folder_is_not_read_when_a_variable_moves_the_folder(monkeypatch, tmp_path):
+    _fresh_env(monkeypatch, tmp_path)
+    old = tmp_path / "home" / ".config" / "gazepinch" / "calibration.json"
+    old.parent.mkdir(parents=True)
+    old.write_text("{}")
+    monkeypatch.setenv("TT_CONFIG", str(tmp_path / "x"))
+    assert gazed.calib_read_path() == str(tmp_path / "x" / "gaze-calibration.json")
+
+
+def test_old_lessons_are_carried_over_once_and_kept(monkeypatch, tmp_path):
+    _fresh_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("TT_CONFIG", str(tmp_path / "cfg"))
+    old = tmp_path / "cfg" / "lessons.jsonl"  # an old-style name in the settings folder
+    old.parent.mkdir(parents=True)
+    old.write_text(json.dumps({"t": 1, "yaw": 1, "pitch": 1, "dyaw": 1, "dpitch": 1}) + "\n")
+    new = str(tmp_path / "cfg" / "gaze-lessons.jsonl")
+    gazed.adopt_old_lessons(new)
+    assert len(gazed.Lessons(new).items) == 1
+    assert old.exists()
+    gazed.Lessons(new).add((0.0, 0.0), (1.0, 0.0), now=time.time())
+    gazed.adopt_old_lessons(new)  # a second start does not overwrite
+    assert len(gazed.Lessons(new).items) == 2
+
+
+def test_mode_file_persist_follows_tt_config(monkeypatch, tmp_path):
+    _fresh_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("TROLLI_CONFIG", str(tmp_path / "old"))
+    assert gazed.trollimode.config_dir() == str(tmp_path / "old")  # the old name still moves the folder
+    monkeypatch.setenv("TT_CONFIG", str(tmp_path / "new"))
+    assert gazed.trollimode.config_dir() == str(tmp_path / "new")

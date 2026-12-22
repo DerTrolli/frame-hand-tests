@@ -23,6 +23,7 @@ import argparse
 import json
 import math
 import mmap
+import shutil
 import os
 import signal
 import struct
@@ -37,10 +38,28 @@ import trollimode  # noqa: E402
 RAY_PATH = "/dev/shm/gazepinch-ray"
 MAGIC = 0x31505A47
 SIZE = 32
-CALIB_PATH = os.environ.get("GAZEPINCH_CONFIG", os.path.expanduser("~/.config/gazepinch")) + "/calibration.json"
+# Settings in ~/.config/trolli-tools (TT_CONFIG); the old ~/.config/gazepinch files are still read. See docs/SETTINGS.md.
+CONFIG_DIR = trollimode.config_dir("GAZEPINCH_CONFIG")
+CALIB_PATH = os.path.join(CONFIG_DIR, "gaze-calibration.json")  # where gazecal saves
+LESSONS_PATH = os.path.join(CONFIG_DIR, "gaze-lessons.jsonl")
+
+
+def calib_read_path() -> str:
+    """The calibration to load: the new file, else the old one (a copy of it is never written back)."""
+    return trollimode.find_setting("gaze-calibration.json", "calibration.json", "~/.config/gazepinch", "GAZEPINCH_CONFIG")
+
+
+def adopt_old_lessons(path: str = LESSONS_PATH) -> None:
+    """The first start after the move: carry the old lessons over to the new file. The old one stays."""
+    old = trollimode.find_setting("gaze-lessons.jsonl", "lessons.jsonl", "~/.config/gazepinch", "GAZEPINCH_CONFIG")
+    if old != path and not os.path.exists(path) and os.path.exists(old):
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            shutil.copyfile(old, path)
+        except OSError:
+            pass
 
 HOLD_S = 0.4  # keep the last good ray this long through a blink or a lost eye
-LESSONS_PATH = os.path.join(os.path.dirname(CALIB_PATH), "lessons.jsonl")
 LESSON_SHM = "/dev/shm/gazepinch-lesson"
 
 
@@ -250,7 +269,7 @@ def load_correction():
     """{'comb','left','right'} -> Correction (missing ones left out), and whether any was found."""
     out = {}
     try:
-        with open(CALIB_PATH) as f:
+        with open(calib_read_path()) as f:
             d = json.load(f)
     except (OSError, ValueError):
         return out, False
@@ -281,11 +300,11 @@ def main() -> int:
     ap.add_argument("--lock-deg", type=float, default=Steady.LOCK_DEG,
                     help="fixation lock radius: the ray holds still while the eyes stay this close (0 = off)")
     ap.add_argument("--on", action="store_true", help="switch to gaze select at start (default: as last left)")
-    ap.add_argument("--mode-file", default=os.environ.get("TROLLI_MODE_FILE", trollimode.SHM))
+    ap.add_argument("--mode-file", default=trollimode.env("TT_MODE_FILE", "TROLLI_MODE_FILE", default=trollimode.SHM))
     ap.add_argument("--no-blink-toggle", action="store_true", help="ignore double blinks")
     ap.add_argument("--source", choices=("avg", "comb", "left", "right"), default="avg",
                     help="which gaze to use (default: both eyes, each calibrated on its own)")
-    ap.add_argument("--eye-file", default=os.environ.get("GAZEPINCH_EYE_FILE", eyemmap.EYE_SERVER))
+    ap.add_argument("--eye-file", default=trollimode.env("TT_EYE_FILE", "GAZEPINCH_EYE_FILE", default=eyemmap.EYE_SERVER))
     ap.add_argument("--ray-file", default=RAY_PATH)
     a = ap.parse_args()
 
@@ -295,7 +314,7 @@ def main() -> int:
 
     ray = RayFile(a.ray_file)
     corr, calibrated = load_correction()
-    calib_mtime = os.path.getmtime(CALIB_PATH) if calibrated else 0
+    calib_mtime = os.path.getmtime(calib_read_path()) if calibrated else 0
     print(f"gazed: {'calibrated' if calibrated else 'NOT calibrated (run gazecal.py)'}; writing {a.ray_file}", flush=True)
     ef = eyemmap.EyeFile(a.eye_file)
     steady = Steady(a.lock_deg)
@@ -305,6 +324,7 @@ def main() -> int:
         mode.set(mode.read()[0] | trollimode.GAZE)
     enabled = trollimode.gaze_on(mode.read()[0])
     toggle = DoubleBlink()
+    adopt_old_lessons()
     lessons = Lessons(LESSONS_PATH)
     lesson_in = LessonReader()
     print(f"gazed: {len(lessons.items)} nudge lessons loaded", flush=True)
@@ -367,9 +387,9 @@ def main() -> int:
             print(f"gazed: {n_pub} rays, {n_held} held through blinks in the last 10 s", flush=True)
             n_pub = n_held = 0
             stats_t = time.monotonic()
-            if os.path.exists(CALIB_PATH) and os.path.getmtime(CALIB_PATH) != calib_mtime:
+            if os.path.exists(calib_read_path()) and os.path.getmtime(calib_read_path()) != calib_mtime:
                 corr, calibrated = load_correction()
-                calib_mtime = os.path.getmtime(CALIB_PATH)
+                calib_mtime = os.path.getmtime(calib_read_path())
                 print("gazed: calibration reloaded", flush=True)
     ray.invalidate()
     return 0

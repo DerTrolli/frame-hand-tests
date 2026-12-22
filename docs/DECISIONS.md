@@ -1,12 +1,19 @@
 # Trolli Tools: decisions
 
 Package-level decisions. Each piece keeps its own detailed list: [gaze and touch](../gaze/STATUS.md),
-[UmeFrame patches](../umeframe/README.md), [recording app](../recorder/handrec/README.md),
+[hand tracking fork](https://github.com/DerTrolli/trolli-hand-tracking), [recording app](../recorder/handrec/README.md),
 [Frame Cord](https://github.com/DerTrolli/frame-cord/blob/main/docs/DECISIONS.md),
 [Babble fork](https://github.com/DerTrolli/Babble-Frame-Runtime). Newest first.
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-12-19 | NPU backbone and the hand finder (model r3_full_shards2, replace mode) are the new everyday base on Trolli's headset, set by config lines; code defaults stay off. | Trolli's choice after the Dec 19 A/B and replace test ([STATUS](STATUS.md#headset-test-log-fork-features)). |
+| 2026-12-19 | Promotion rules: tools stay here; tracker code lives as fork branches; `trolli/integrated` is the test build; fork `main` only with Trolli's go. | [PROMOTION-RULES](PROMOTION-RULES.md). Trolli kept the current branch layout. |
+| 2026-12-19 | The old `umeframe/` patch copies and their two CI workflows are deleted from this repository; the fork branches are the only source. Git history keeps them. | Two drifting copies were found in the Dec 19 consistency review; Trolli: delete. |
+| 2026-12-19 | Default-off applies to functional features (finder, menu gesture, gaze, touch, NPU, recording); visual-only changes such as the 3D hands fix may default on. | Trolli; written into PROMOTION-RULES rule 2. |
+| 2026-12-19 | One eye calibration per output: Babble's own Eye calibration page owns Babble's settings; `gazecal.py` no longer writes them (it still calibrates Gaze select). | The two stacked (Dec 19 review). Trolli: keep Babble's. |
+| 2026-12-19 | One settings home and one prefix for our tools: `~/.config/trolli-tools/`, `TT_` variables; old names still read. See [SETTINGS](SETTINGS.md). | Six prefixes and three folders found in the Dec 19 review. Trolli: yes. |
+| 2026-12-19 | Style sheet section 15: delete and switch-off buttons use the warn look, never red; toggle, calibration overlay and developer-output rules added. | Dec 19 consistency review found red off/delete buttons and one-off looks. |
 | 2026-12-18 | One product name, **Trolli Tools**; tools keep short plain names (Frame Cord, Touch, Gaze select, 3D hands fix, Hand Recording). Names are fixed in [STYLE.md](STYLE.md) section 13. | The audit found four names for the UmeFrame stack and three for the recorder. |
 | 2026-12-18 | Three repositories stay separate; this one is the hub. Frame Cord and the Babble fork are GPL-3.0 and must not be merged into an MIT repository. | Licence audit, [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md). "All bases are MIT" was checked and is not true. |
 | 2026-12-18 | The installer aggregates: it downloads and runs each tool's own installer; it never links or copies code across licences. | Keeps GPL and MIT parts legally separate programs. |
@@ -29,10 +36,10 @@ Package-level decisions. Each piece keeps its own detailed list: [gaze and touch
 3. **Public tab kit.** GitHub now builds a public kit (stand-in pictures, a robotic offline voice, no German voice,
    about 105 MB). Decide: publish it as a release so friends can install the tab, and with which voice. Kokoro and the
    Thorsten voice may be shipped (Apache-2.0 and CC0), but they are rendered on the PC today.
-5. **Old branches.** After a squash merge, delete the old branches so the guest's first name and the 47 MB folder
+4. **One program.** Hand tracking as our own fork inside Trolli Tools, one menu: see
+   [ONE-PROGRAM-PLAN](ONE-PROGRAM-PLAN.md) (the fork exists since Dec 18). Correction of an earlier note here: UmeFrame can
+   build its models on the headset itself, no PC needed; we still never ship the models (CC BY-NC).
+5. **Old branches.** The squash merge happened (Dec 18). Still to do: delete the old branches so the guest's first name and the 47 MB folder
    leave the public repository.
 6. **Babble fork extras.** The licence of the four models and of the VRCFaceTracking module zip in the Babble fork
    is not stated anywhere upstream. Fine for personal use; ask Project Babble before advertising the fork widely.
-4. **One program.** Hand tracking as our own fork inside Trolli Tools, one menu: see
-   [ONE-PROGRAM-PLAN](ONE-PROGRAM-PLAN.md) (needs the fork created). Correction of an earlier note here: UmeFrame can
-   build its models on the headset itself, no PC needed; we still never ship the models (CC BY-NC).

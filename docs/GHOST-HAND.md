@@ -31,8 +31,8 @@ and never contradicts them, because it is computed from the same state as the do
 | --- | --- | --- |
 | Pose library + placement | `recorder/handrec/ghost.py` (stdlib only) | hand shapes, where each dot target is in 3D, which way the hand faces, what to send |
 | Sender | `recorder/handrec/panel/ghost_core.h` + `handrec-panel.cpp` | anchors to the head, glides, sends packets at 10-60 Hz |
-| Guide look | UmeFrame patch `umeframe/patches/0006-guide-hands.patch` | packets flagged "guide" are drawn as the ghost in the side's colour, whatever `hand_model` says |
-| Storyboard | `umeframe/tests/ghost_storyboard.cpp` + `recorder/handrec/ghost.py storyboard` | renders every step of every take offline (lavapipe) as the wearer would see it |
+| Guide look | fork PR 2 ([guide hands](https://github.com/DerTrolli/trolli-hand-tracking/pull/2)) | packets flagged "guide" are drawn as the ghost in the side's colour, whatever `hand_model` says |
+| Storyboard | fork `tests/handview/ghost_storyboard.cpp` + `recorder/handrec/ghost.py storyboard` | renders every step of every take offline (lavapipe) as the wearer would see it |
 | Demo | `handrec-panel --ghost-demo`, `handrec.py ghost-demo` | a 30 s scripted look at the ghost, for the first headset check |
 
 ## Conventions (all pieces)

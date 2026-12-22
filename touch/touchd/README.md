@@ -9,7 +9,7 @@ Install: copy `build/touchd` to `~/.local/bin/`, `touchd.service` to `~/.config/
    ~30k handles (7,000 IPC calls/s) starved head tracking on the device in beta 2.
    Grep the output: `grep ^overlay` lists every overlay found (handle, key, visible, transform, size) and
    `hit=1` shows ComputeOverlayIntersection works on it. Put keys that are missing from the list into
-   `~/.config/fht-touch/touchd.conf`:
+   `~/.config/trolli-tools/touch.conf` (the old `~/.config/fht-touch/touchd.conf` is still read when the new file is missing):
        overlays = key1,key2      # extra overlay keys to track
        exclude  = key3           # never touch these
        v_sign   = 1              # -1 if panel "up" comes out flipped

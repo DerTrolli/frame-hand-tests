@@ -185,10 +185,15 @@ are (they keep settings, bindings and upstream merges working) and never appear 
 | **Gaze select** | look and pinch | gazed, gazehit, gaze aim, gazepinch |
 | **Eye calibration** | the dot calibration | gazecal, Babble (credits and "Needs" lines only) |
 | **Hand Recording** | the recording app | handrec, trolli-tab, shot recorder |
+| **Trolli Tools tab** | the dashboard tab that holds Hand Recording and the mode menu | trolli-tab, tab kit (only in build docs) |
+| **Guide hands** | the 3D ghost hands that show the pose to copy | ghost, patch 0006, hand_guide |
+| **Hand finder** | our own model that finds hands for the tracker | finder, trolli_finder, patch 0007, r3_* model ids (logs only) |
+| **Hand laser** | UmeFrame's normal pointer beam | laser width, beam mode |
 
 - A tool that is not finished carries its state as a word after the name: "Touch (beta)". States: stable, beta, soon.
 - Upstream names appear where they give credit or tell a person what to install: "Needs UmeFrame".
 - Versions shown to a person are short ("1.1.4"). Build ids go in logs and `list --long`.
+- Settings folders, file names and variable prefixes: see [SETTINGS](SETTINGS.md).
 
 ## 14. Terminal (installers and scripts)
 The terminal follows the same tokens, through one helper: `trolli-tools/lib/style.sh` (copied by marker block into
@@ -208,6 +213,25 @@ single-file installers; `TT_STYLE_VERSION` says which copy).
 - Every state has its word, so the text reads the same with colours off (`NO_COLOR`, pipes, logs).
 - A message says what happened and the one thing to do next. No stack traces, no internal names (section 13).
 - Sentences as in section 8: short, imperative, one idea each.
+
+## 15. Dec 19 additions (cross-repo consistency review)
+Found by the Dec 19 review where a screen had invented its own look. These close the gaps; apps follow them in their
+next update.
+- **Delete and switch-off buttons are never red** (sec 1 red rule). They use the warn look: CARD fill, 4 px ACCENT
+  outline, ACCENT text. A delete asks for a second tap ("Tap again to delete"). A switch that is off is a normal CARD
+  button and says "off" in words. Only the Stop recording button is RED.
+- **Toggle switch** (sec 5): 72 x 40 pill, 3 px knob gap. Off: LINE track, TEXT knob. On: GREEN track, INK knob. The
+  word "On" or "Off" sits next to it (28 px, DIM). Label btn (30 px), hint card_small (28 px, DIM).
+- **Calibration and other full-view overlays** (Eye calibration, touch set-up): BG at 92%, title card_head (44 px,
+  TEXT), one to three lines card_small (28 px, DIM) under the target (above it when the target is low). Target: ACCENT
+  disc, TEXT ring at 70% radius, INK centre dot. Progress: 8 px bar, LINE track, ACCENT fill. Cues are single
+  imperatives (sec 8); "relax" is not used ("Rest your eyes").
+- **Forked upstream apps** (Babble, Vesktop windows) keep upstream's look, except the screens a guest meets first
+  (first launch, calibration overlay, installer lines). Those follow this sheet. The fork's status file says which.
+- **Developer output** (training sheets, benchmark tables, labelling pages) is exempt from sections 1-3, not from 13
+  and 14. When it carries the Trolli Tools look it imports `theme.py` instead of copying numbers. Reports for Trolli use
+  sentence-case words ("Never tracked", not "NEVER TRACKED") and "°", not "deg".
+- **Ellipsis** (sec 6): "…" in the app; "..." only in terminals and logs; never in a title or a status-bar state word.
 
 ## Dec 18 additions (game modes, docs/GAME-MODES.md)
 - Game chip: one short word right-aligned on the card's meta row, `card_small` (28 px, TEXT), 14 characters at most, ASCII
