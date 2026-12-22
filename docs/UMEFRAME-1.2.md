@@ -56,3 +56,9 @@ Sensible next steps, in order: (1) PC replay of the same sessions through the ol
 
 - Fork main cannot fast-forward to 1.2 (two docs commits). This branch merged fork main in, so a PR to main works; whether main should take the upstream 1.2 now is Trolli's call.
 - The ported features are stacked on one branch. Per PROMOTION-RULES each feature should be its own draft branch based on the new upstream; splitting is mechanical and can be done once Trolli agrees to the branch names.
+
+## 5. Upstream PR 19 (overlapping hands with depth) and stacked branches (Dec 22)
+- Upstream PR 19 = fork branch `claude/project-thread-6y1xwi`. Rebased onto v1.2.0 and force-pushed twice; head now **d3ab97c** (2 commits; no CI workflow, no `hand_model_merge` setting, as upstream's CONTRIBUTING asks). Earlier heads: 5ebc255 (rebased with workflow and setting), dd26693 (merge version), 5aa5fbe (before 1.2); backup branch `claude/pr19-backup-dd26693`. Drafts of the PR comment and description: `/mnt/project-files/hand-tests/upstream-pr19/PR19-DRAFTS.md` (not posted).
+- `claude/port-0006-guide-hands` (fork PR 2) was built on 5aa5fbe and needs a rebase onto d3ab97c (conflicts in `tools/fht_handview.cpp` expected). Not done.
+- The Hand view workflow now lives only on `claude/project-thread-eeztht` (fork PR 12). The fork's `tools/sync/features.txt` still names 6y1xwi, so `trolli/integrated` builds from there will lack that CI until the sync uses the eeztht branch or the workflow is re-added in a fork-only branch.
+- Also: `hand_model_merge` no longer exists on the PR 19 branch; the combined fork build (PR 12, installed on the Frame) still has it.
