@@ -535,10 +535,12 @@ def warp_boxes(boxes, m, size):
     return out
 
 
-def augment(img, pos, ign, rng, shift=0.08, turn=15.0):
+def augment(img, pos, ign, rng, shift=0.08, turn=15.0, noise_sigma=0.0):
     """Mirror (left and right swap with it), turn/zoom/shift, brightness, contrast curve, noise, blur.
     shift: how far the picture may be moved, as a share of its size. A large shift puts hands in places where the
-    recordings never had them, so that the side cannot be read from the position alone."""
+    recordings never had them, so that the side cannot be read from the position alone.
+    noise_sigma (gray levels, 0 = off): Gaussian noise added to the picture BEFORE the turn/zoom and brightness, where sensor noise is. For pictures that
+    went through a codec, which removes some of it (measure it with twin_stats.py on the training takes: extra_sigma)."""
     import cv2
     size = img.shape[0]
     pos, ign = [list(p) for p in pos], [list(g) for g in ign]
@@ -549,7 +551,10 @@ def augment(img, pos, ign, rng, shift=0.08, turn=15.0):
     ang, sc = rng.uniform(-turn, turn), rng.uniform(0.8, 1.25)
     m = cv2.getRotationMatrix2D((size / 2, size / 2), ang, sc)
     m[:, 2] += rng.uniform(-shift, shift, 2) * size
-    img = cv2.warpAffine(np.ascontiguousarray(img), m, (size, size), flags=cv2.INTER_LINEAR, borderValue=0)
+    img = np.ascontiguousarray(img)
+    if noise_sigma > 0:
+        img = np.clip(img.astype(np.float32) + rng.normal(0, noise_sigma, img.shape).astype(np.float32), 0, 255)
+    img = cv2.warpAffine(img, m, (size, size), flags=cv2.INTER_LINEAR, borderValue=0)
     m = m.astype(np.float32)
     ign = [b for b, frac in warp_boxes(ign, m, size) if frac > 0.05]
     new_pos = []
@@ -594,7 +599,7 @@ def targets(pos, ign, size):
     return heat, reg, side, pos_mask, side_mask, ignore
 
 
-def make_dataset(items, size, train, seed, shift=0.08, turn=15.0):
+def make_dataset(items, size, train, seed, shift=0.08, turn=15.0, noise_sigma=0.0):
     import torch
 
     class DS(torch.utils.data.Dataset):
@@ -605,7 +610,7 @@ def make_dataset(items, size, train, seed, shift=0.08, turn=15.0):
             it = items[i]
             if train:
                 rng = np.random.default_rng((seed, i, int(torch.randint(0, 2 ** 31, (1,)).item())))
-                x, pos, ign = augment(it["img"], it["pos"], it["ign"], rng, shift, turn)
+                x, pos, ign = augment(it["img"], it["pos"], it["ign"], rng, shift, turn, noise_sigma)
             else:
                 x, pos, ign = it["img"].astype(np.float32) / 255.0, it["pos"], it["ign"]
             t = targets(pos, ign, size)
@@ -870,7 +875,7 @@ def train(a):
           f"{params / 1e3:.0f}k weights, {device}", flush=True)
     info = f"{len(tr)} training pictures, {len(va)} check pictures, {params / 1e3:.0f}k weights, on {device}"
     write_progress(a.out, [], a.epochs, info)
-    dl = torch.utils.data.DataLoader(make_dataset(tr, size, True, a.seed, a.shift, a.turn), batch_size=a.batch, shuffle=True, drop_last=len(tr) > a.batch,
+    dl = torch.utils.data.DataLoader(make_dataset(tr, size, True, a.seed, a.shift, a.turn, a.noise_sigma), batch_size=a.batch, shuffle=True, drop_last=len(tr) > a.batch,
                                      num_workers=a.workers, persistent_workers=a.workers > 0, pin_memory=device == "cuda", multiprocessing_context=("fork" if a.workers > 0 and "fork" in __import__("multiprocessing").get_all_start_methods() else None))
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
     steps = max(1, a.epochs * len(dl))
@@ -1054,6 +1059,7 @@ def main(argv=None):
     t.add_argument("--turn", type=float, default=15.0, help="largest picture turn in training, degrees")
     t.add_argument("--workers", type=int, default=8)
     t.add_argument("--every", type=int, default=0, help="keep every n-th picture of each take (0 = automatic, only when the pictures exceed --mem-gb)")
+    t.add_argument("--noise-sigma", type=float, default=0.0, help="extra Gaussian noise (gray levels, 0..255) added to training pictures before turn and brightness; 0 = off. Value: twin_stats.py extra_sigma of the TRAINING takes")
     t.add_argument("--every-map", default="", help="own --every per session: 'REGEX=N;REGEX=N' on the session name, first match wins, others use --every")
     t.add_argument("--mem-gb", type=float, default=12.0, help="most GB of pictures to hold in memory (loader workers and the driver need the rest)")
     t.add_argument("--eval-every", type=int, default=5)

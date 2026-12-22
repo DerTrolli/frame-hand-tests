@@ -1,5 +1,9 @@
 # Plan: relabel hands and fingers on the compressed archive, then train (morning of Dec 22)
 
+## STATUS WARNING (Dec 22): the compressed archive can NOT yet replace the raw recordings
+
+First codec test on the full raw test room (9,219 pictures, source: PC eval files bench-full2-*, relayed): raw A1 f1 0.894, raw A2 0.889, H.265 twin B1 f1 0.833 with 67/256 alarms on empty pictures (raw: 4 and 3). That is outside the 1.8-point rule fixed beforehand; the loss is about 1,700 extra false boxes, nearly all in three sweeps. On its own compressed check pictures B1 scores 0.986. One seed so far (B2 still running). Until the cause is found and a fix passes the same rule, raw stays; nothing is deleted. Tools for the cause: `train/twin_stats.py` (read-only: signed mean, noise, high-frequency loss, range per day) and `finder.py train --noise-sigma` plus `tools/shrink/noise_run.sh` (one run, strength measured on the training takes only). The noise idea is a hypothesis, not a finding.
+
 Status: PLAN ONLY, nothing run. Trolli's idea (Dec 22 00:58 CET): redo hand detection and finger poses on the compressed data and train on those labels. It follows tonight's codec-only test (same boxes, only codec noise), which stays as it is.
 Facts below come from the code on branch `claude/project-thread-vm09s0` (PR 55) and the cited docs. "Not measured" means no log exists.
 
