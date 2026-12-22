@@ -68,3 +68,28 @@ class FramesFile(unittest.TestCase):
             self.assertEqual(ol.main([os.path.join(td, "shots"), "--out", out, "--frames-file", ff, "--min-cover", "0.1"], det=lambda im, thr: [[5.0, 5.0, 30.0, 30.0, 0.3]]), 0)
             got = [json.loads(x)["frame"] for x in open(os.path.join(out, "S1", "r_palm.jsonl"))]
             self.assertEqual(got, [1, 4, 5])
+
+
+class SpacingAwareLink(unittest.TestCase):
+    def test_gap_in_original_frames(self):
+        import owl_label as ol
+        box = [10, 10, 50, 50, 0.5]
+        fr = [[box], [box], [box]]
+        idx = [0, 3, 12]                                          # the last two analysed frames are 9 original frames apart
+        self.assertEqual(len(ol.link(fr)), 1)                     # default: positions, joined
+        self.assertEqual(len(ol.link(fr, idx=idx, max_gap_frames=9)), 1)
+        self.assertEqual(len(ol.link(fr, idx=idx, max_gap_frames=6)), 2)   # 9 > 6: the track breaks
+
+
+class Audit(unittest.TestCase):
+    def test_superset_and_extras(self):
+        sys.path.insert(0, SH)
+        import archive_audit as aa
+        with tempfile.TemporaryDirectory() as d:
+            for name, kept in (("plain", [0, 3, 6]), ("final", [0, 3, 4, 6]), ("bad", [0, 3])):
+                t = f"{d}/{name}/pl/S/t1"; os.makedirs(t)
+                json.dump({"cameras": {"3": {"kept": kept}}}, open(f"{t}/compressed.json", "w"))
+            self.assertEqual(aa.superset(f"{d}/plain", f"{d}/final"), 0)
+            self.assertEqual(aa.superset(f"{d}/plain", f"{d}/bad"), 1)
+            os.makedirs(f"{d}/raw/pl/S/t1"); open(f"{d}/raw/pl/S/t1/frames.csv", "w").write("x"); open(f"{d}/raw/pl/S/t1/imu_3.bin", "w").write("abc")
+            self.assertEqual(aa.extras(f"{d}/raw", f"{d}/final"), 0)

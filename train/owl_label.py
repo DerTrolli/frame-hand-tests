@@ -51,9 +51,11 @@ def clean_keep(raw, nms=0.5):
     return ok
 
 
-def link(frames, min_iou=0.25, max_gap=3):
+def link(frames, min_iou=0.25, max_gap=3, idx=None, max_gap_frames=None):
     """frames: list (in time order) of lists of boxes. Returns tracks: lists of (frame position, box).
-    A box continues the track whose last box it overlaps most, if that track ended at most max_gap frames ago."""
+    A box continues the track whose last box it overlaps most, if that track ended at most max_gap frames ago.
+    With idx (the original frame number of every position) and max_gap_frames the gap is counted in ORIGINAL frames, so the filter
+    does not change meaning when the analysed frames are 3 apart instead of 2 (default off: positions, as before)."""
     tracks = []
     for t, boxes in enumerate(frames):
         used = set()
@@ -61,7 +63,7 @@ def link(frames, min_iou=0.25, max_gap=3):
             best, best_iou = None, min_iou
             for k, tr in enumerate(tracks):
                 lt, lb = tr[-1]
-                if k in used or lt == t or t - lt > max_gap:
+                if k in used or lt == t or (t - lt > max_gap if max_gap_frames is None else idx[t] - idx[lt] > max_gap_frames):
                     continue
                 v = al.iou(b, lb)
                 if v >= best_iou:
@@ -121,8 +123,9 @@ def label_take(job, det, a):
                 continue
             h, w = frames[0][1].shape
             raw = [clean(det(im, a.thr), w, h, max_area=a.max_area) for _, im in frames]
-            hand_tr, other_tr = (choose(link(raw), len(frames), want, a.min_cover) if want
-                                 else ([], choose(link(raw), len(frames), 9, a.min_cover)[0]))
+            tracks = link(raw, a.link_iou, 3, [i for i, _ in frames], a.max_gap_frames)
+            hand_tr, other_tr = (choose(tracks, len(frames), want, a.min_cover) if want
+                                 else ([], choose(tracks, len(frames), 9, a.min_cover)[0]))
             kept = [[] for _ in frames]
             for kind, trs in (("hand", hand_tr), ("other", other_tr)):
                 for k, tr in enumerate(trs):
@@ -219,6 +222,9 @@ def main(argv=None, det=None):
     ap.add_argument("--device", default=None)
     ap.add_argument("--frames-file", default=None, help="JSON {session: {take: {node: [frame indexes]}}}: label exactly these frames of each camera "
                     "instead of picking every --stride-th (ablation tests: tools/shrink/frames_file.py)")
+    ap.add_argument("--link-iou", type=float, default=0.25, help="time filter: smallest overlap that continues a track between two analysed frames")
+    ap.add_argument("--max-gap-frames", type=int, default=None, help="time filter: count the gap a track may bridge in ORIGINAL frame numbers (default: 3 analysed frames, "
+                    "which is 6 original frames at stride 2 but 9 at stride 3)")
     ap.add_argument("--resume", action="store_true", help="with --part: skip takes already in this part's rows file and keep those rows (resumable runs)")
     ap.add_argument("--limit", type=int, default=0, help="label at most this many takes in this run (with --resume: slices a long run so it can be paused between slices); prints REMAINING <n>")
     ap.add_argument("--part", default=None, metavar="K/N",

@@ -8,7 +8,7 @@
 # EVERY session must match one, otherwise the chain stops before labelling. The flags of the run that made the current boxes are not recorded in the repo.
 set -u
 H=${H:-/var/home/trolli}; R=$H/hand-runs; CODE=${CODE:-$(cd "$(dirname "$0")/../.." && pwd)}; PILOT=${PILOT:-$H/hand-pilot-relabel}; RL=${RL:-$H/hand-relabel}
-ST=$RL/chain.status; LAB=${LAB:-lab}; LABROOT=lab/shrink/compressed/hevc_sw_crf22/recordings; LABRAW=lab/shrink/data/recordings
+ST=$RL/chain.status; LAB=${LAB:-lab}; LABROOT=${LABROOT:-lab/shrink/compressed/hevc_sw_crf22_final/recordings}; PLAINROOT=${PLAINROOT:-lab/shrink/compressed/hevc_sw_crf22/recordings}; LABRAW=lab/shrink/data/recordings
 PARTS=${PARTS:-2}; SLICE=${SLICE:-20}; SIZE=${SIZE:-384}; EVERY_NEW=${EVERY_NEW:-2}; EVERY_MAP=${EVERY_MAP:-'(^|/)(2026)?12-?1[56]_=1;(^|/)(2026)?12-?14_=3'}; MINRATIO=${MINRATIO:-0.90}
 OLD_SHARDS=${OLD_SHARDS:-"$H/hand-shards-r3 $H/hand-shards-r4a $H/hand-shards-r4b"}
 EXCLUDES=${EXCLUDES:-"$H/handtrain/exclude.reviewed.json $H/handtrain/exclude.r4b.json"}
@@ -20,10 +20,11 @@ disk_ok() { local free; free=$(df -B1 --output=avail "$2" | tail -1); [ $((free 
 done_() { [ -e "$RL/.done_$1" ]; }; mark() { touch "$RL/.done_$1"; }
 : "${TRAIN_PREFIX:?set TRAIN_PREFIX}"; : "${FLAGS:?set FLAGS to the flags.tsv}"; [ -f "$FLAGS" ] || stop "$FLAGS missing"
 # 0 pilot verdict
-[ "$(tail -1 "$PILOT/pilot_eval.txt" 2>/dev/null)" = "PILOT PASS" ] || stop "no pilot verdict PILOT PASS in $PILOT/pilot_eval.txt (last line: $(tail -1 "$PILOT/pilot_eval.txt" 2>/dev/null))"
+# the verdict file's last line must be "PILOT PASS" OR a line "GATE OK <date> <why>" that the coordinator appends after reading the ablation (docs/RELABEL-ON-ARCHIVE.md section 9)
+case "$(tail -1 "$PILOT/pilot_eval.txt" 2>/dev/null)" in "PILOT PASS"|"GATE OK"*) ;; *) false;; esac || stop "no pilot verdict PILOT PASS in $PILOT/pilot_eval.txt (last line: $(tail -1 "$PILOT/pilot_eval.txt" 2>/dev/null))"
 [ -n "$(find "$PILOT/pilot_eval.txt" -mmin -1440 2>/dev/null)" ] || stop "pilot verdict is older than 24 h"
 pgrep -f "finder.py (train|prepare|shardify|eval)|owl_label.py|label_queue.sh" > /dev/null && stop "another GPU job is running"
-say "pilot passed; chain starts (codebase $(git -C "$CODE" log -1 --format=%h 2>/dev/null))"
+say "gate passed; chain starts (codebase $(git -C "$CODE" log -1 --format=%h 2>/dev/null))"
 # 1 fetch
 if ! done_ fetch; then
   ram_ok 6; arc=$(ssh -o ConnectTimeout=10 $LAB "du -sb $LABROOT | cut -f1") || stop "lab not reachable"; disk_ok $((arc / 1000000000 + 15)) "$H"
@@ -31,10 +32,15 @@ if ! done_ fetch; then
   mkdir -p "$RL/shots"
   while read -r ps; do ses=${ps#*/}; pausecheck
     rsync -a "$LAB:$LABROOT/$ps/" "$RL/shots/$ses/" || stop "fetch $ps"; rsync -a "$LAB:$LABRAW/$ps/manifest.json" "$RL/shots/$ses/manifest.json" || stop "manifest $ps"
+    mkdir -p "$RL/plain_meta/$ses"; rsync -a --include='*/' --include='compressed.json' --exclude='*' "$LAB:$PLAINROOT/$ps/" "$RL/plain_meta/$ses/" || stop "plain meta $ps"; cp "$RL/shots/$ses/manifest.json" "$RL/plain_meta/$ses/"
   done < "$RL/sessions.txt"
   n_here=$(find "$RL/shots" -name compressed.json | wc -l); n_lab=$(ssh $LAB "find $LABROOT -name compressed.json | wc -l")
   [ "$n_here" = "$n_lab" ] || stop "fetched $n_here takes, lab has $n_lab"
-  say "fetched $n_here takes, $(du -sh "$RL/shots" | cut -f1)"; mark fetch
+  say "fetched $n_here takes, $(du -sh "$RL/shots" | cut -f1)"
+  # the archive is the FINAL one (plain every-3rd frames plus the frames the old training shards use). Label only the REGULAR every-3rd frames = the plain archive's kept frames.
+  python3 "$CODE/tools/shrink/archive_audit.py" superset "$RL/plain_meta" "$RL/shots" > "$RL/superset.txt" 2>&1; tail -2 "$RL/superset.txt" | tee -a "$ST"; tail -1 "$RL/superset.txt" | grep -q "SUPERSET OK" || stop "the final archive lacks frames of the plain one (see $RL/superset.txt)"
+  python3 "$CODE/tools/shrink/frames_file.py" --archive "$RL/plain_meta" "$RL/frames_regular.json" --cameras slam --spf "${SPF:-0.254}" | tee -a "$ST" || stop "frames list"
+  cp "$RL/frames_regular.json" "$RL/shots/frames_regular.json"; mark fetch
 fi
 # 2 relabel
 if ! done_ label; then
@@ -62,7 +68,7 @@ PYEOF
   for g in "$RL"/groups/*.sessions; do b=${g%.sessions}; say "relabel group $(basename "$b"): $(wc -l < "$g") sessions, flags $(cat "$b.flags")"
     while true; do pausecheck; ram_ok 6; disk_ok 10 "$H"; rem=0; pids=""
       for k in $(seq 1 $PARTS); do
-        nice -n 10 python3 "$CODE/train/owl_label.py" "$RL/shots" --out "$RL/boxes" --sessions $(cat "$g") --stride 1 $(cat "$b.flags") \
+        nice -n 10 python3 "$CODE/train/owl_label.py" "$RL/shots" --out "$RL/boxes" --sessions $(cat "$g") --frames-file "$RL/frames_regular.json" $(cat "$b.flags") \
           --part $k/$PARTS --resume --limit $SLICE > "$RL/owl_$(basename "$b")_$k.log" 2>&1 &
         pids="$pids $!"
       done

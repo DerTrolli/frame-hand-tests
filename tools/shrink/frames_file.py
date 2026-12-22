@@ -59,6 +59,9 @@ def main(argv=None):
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--archive"); g.add_argument("--boxes")
     ap.add_argument("out"); ap.add_argument("--takes")
+    ap.add_argument("--cameras", help="with --manifests: also count the frames of cameras whose manifest role starts with this (e.g. slam)")
+    ap.add_argument("--manifests", help="folder with <session>/manifest.json (cameras: node -> role); default: the archive folder itself")
+    ap.add_argument("--spf", type=float, help="seconds per frame as MEASURED (pilot: 0.254): prints the single-process hours for the counted frames")
     a = ap.parse_args(argv)
     want = wanted(a.takes)
     res = from_archive(a.archive, want) if a.archive else from_boxes(a.boxes, want)
@@ -68,6 +71,17 @@ def main(argv=None):
         print("no frames found", file=sys.stderr)
         return 1
     json.dump(res, open(a.out, "w"))
+    if a.cameras:
+        root = a.manifests or a.archive or a.boxes
+        cnt, miss = 0, []
+        for ses, ts in res.items():
+            try:
+                roles = {str(k): v.get("role", "") for k, v in json.load(open(os.path.join(root, ses, "manifest.json"))).get("cameras", {}).items()}
+            except (OSError, ValueError):
+                miss.append(ses); continue
+            cnt += sum(len(v) for nodes in ts.values() for n, v in nodes.items() if roles.get(n, "").startswith(a.cameras))
+        print(f"frames of cameras '{a.cameras}': {cnt}" + (f"; no manifest for {len(miss)} sessions (not counted)" if miss else "")
+              + (f"; at the measured {a.spf} s/frame: {cnt * a.spf / 3600:.1f} h in ONE process (parallel parts: measure, not assumed)" if a.spf else ""))
     print(f"{takes} takes, {n} frames -> {a.out}")
     return 0
 
