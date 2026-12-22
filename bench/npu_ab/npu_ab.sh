@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+# npu_ab.sh: A/B/C test of the tracker's image backbone on the Steam Frame (CPU vs NPU). Runs ON THE FRAME (steamos).
+#
+#   A = UmeFrame 1.2, ncnn_int8 (CPU, the default)    B = 1.2 + upstream PR 14 only, cdsp_hmx (NPU)
+#   C = B + our NPU changes (empty-slot mask, fallback, status line), cdsp_hmx
+# All three carry the same measurement-only log line (backend p50/p95, hands in packets). Only the tracker binary and
+# the umetrack_backbone line change; the installed driver, viewer and everything else stay as they are.
+#
+#   npu_ab.sh prep                 check the files in ~/npu-ab, back up the running tracker and its config (once)
+#   npu_ab.sh bench                NPU vs CPU benchmark (fht_hmx_bench, nobody wearing the headset, tracker on A)
+#   npu_ab.sh check                unworn smoke check: each arm starts, loads its backbone, runs 25 s without errors
+#   npu_ab.sh cue NAME             play one spoken cue (start, up, rest, done) to check the sound
+#   npu_ab.sh run [ORDER] [--hands-s S] [--rest-s S] [--cable]
+#                                  the worn test: ORDER of arms (default ABCCBA); per arm: rest S s while the tracker
+#                                  switches, then "hands up" for S s of measuring. Puts the old tracker back at the end.
+#   npu_ab.sh stop                 stop a running test at the next second (it puts the old tracker back)
+#   npu_ab.sh arm A|B|C            switch to one arm by hand
+#   npu_ab.sh collect              journal + marks of the last run into ~/npu-ab/result-*.tar.gz for npu_ab_report.py
+#   npu_ab.sh restore              the tracker and config from before (prep's backup), tracker restarted
+#   npu_ab.sh status
+#
+# ~/npu-ab holds fht-trackerd.A/.B/.C (each from its build's fht-frame.tar.gz: fht-frame/build/fht-trackerd),
+# fht_hmx_bench (from C's bundle), SHA256SUMS of those, and cues/{start,up,rest,done}.wav.
+set -euo pipefail
+ROOT="$HOME/.local/share/frame-hand-tracking"
+BIN="$ROOT/bin"
+CONF="${NPU_AB_CONF:-$HOME/.config/frame-hand-tracking/handtracking.conf}"
+AB="${NPU_AB_DIR:-$HOME/npu-ab}"
+BK="$AB/backup"
+MARKS="$AB/marks.tsv"
+STOP="$AB/STOP"
+SYSTEMCTL="${NPU_AB_SYSTEMCTL:-systemctl}"
+JOURNALCTL="${NPU_AB_JOURNALCTL:-journalctl}"
+PLAYER="${NPU_AB_PLAYER:-pw-play}"
+POWER="${NPU_AB_POWER:-/sys/class/power_supply}"
+SLEEP="${NPU_AB_SLEEP:-sleep}"   # tests make the waits instant
+
+say() { printf '[npu-ab] %s\n' "$*"; }
+fail() { printf '[npu-ab] FAIL: %s\n' "$*" >&2; exit 1; }
+journal_since() { "$JOURNALCTL" --user -u fht-trackerd --since "$1" --no-pager -o cat 2>/dev/null || true; }
+backbone_of() { case "$1" in A) echo ncnn_int8;; B|C) echo cdsp_hmx;; *) return 1;; esac; }
+is_arm64() { [ "$(od -An -tx1 -j18 -N2 "$1" 2>/dev/null | tr -d ' \n')" = "b700" ]; }
+
+battery_status() {  # Discharging / Charging / Full / Not charging / unknown
+    local d t
+    for d in "$POWER"/*; do
+        [ -r "$d/type" ] || continue
+        t=$(cat "$d/type" 2>/dev/null || true)
+        if [ "$t" = Battery ] && [ -r "$d/status" ]; then cat "$d/status"; return; fi
+    done
+    echo unknown
+}
+
+set_backbone() {  # set_backbone VALUE: change only the umetrack_backbone line (added if missing)
+    [ -f "$CONF" ] && [ ! -L "$CONF" ] || fail "$CONF is missing or a link"
+    local tmp
+    tmp=$(mktemp "$CONF.XXXX")
+    if grep -q -E '^[[:space:]]*umetrack_backbone[[:space:]]*=' "$CONF"; then
+        sed -E "s/^[[:space:]]*umetrack_backbone[[:space:]]*=.*/umetrack_backbone = $1/" "$CONF" > "$tmp"
+    else
+        cat "$CONF" > "$tmp"; printf 'umetrack_backbone = %s\n' "$1" >> "$tmp"
+    fi
+    chmod --reference="$CONF" "$tmp" 2>/dev/null || true
+    mv -f "$tmp" "$CONF"
+}
+
+put_tracker() {  # put_tracker FILE: replace the tracker binary (temp name + rename: the running one isn't touched)
+    install -m 755 "$1" "$BIN/.fht-trackerd.npu-ab" && mv -f "$BIN/.fht-trackerd.npu-ab" "$BIN/fht-trackerd"
+}
+
+restart_tracker() {  # restart; healthy = running and camera frames coming in within 25 s. Prints the since stamp.
+    local since
+    "$SLEEP" 1
+    since=$(date '+%Y-%m-%d %H:%M:%S')
+    "$SYSTEMCTL" --user restart fht-trackerd
+    for _ in $(seq 1 25); do
+        "$SLEEP" 1
+        if journal_since "$since" | grep -q -E '[1-9][0-9]* frames/s in'; then echo "$since"; return 0; fi
+    done
+    echo "$since"
+    return 1
+}
+
+backbone_line() {  # what the tracker said about its backbone since $1
+    journal_since "$1" | grep -E 'umetrack: image backbone|umetrack: umetrack_backbone|cdsp_hmx unavailable|cdsp_hmx: connected|cdsp_hmx failed' | tail -3
+}
+
+cmd_prep() {
+    local x ok=1
+    for x in A B C; do
+        [ -f "$AB/fht-trackerd.$x" ] || { say "missing $AB/fht-trackerd.$x"; ok=0; continue; }
+        is_arm64 "$AB/fht-trackerd.$x" || { say "$AB/fht-trackerd.$x is not an arm64 program"; ok=0; }
+    done
+    [ "$ok" = 1 ] || fail "files missing or wrong"
+    if [ -f "$AB/SHA256SUMS" ]; then (cd "$AB" && sha256sum -c --quiet SHA256SUMS) || fail "SHA256SUMS don't match"; fi
+    for x in start up rest done; do [ -f "$AB/cues/$x.wav" ] || say "note: no cue $x.wav (the test still runs, silently)"; done
+    mkdir -p "$BK"
+    if [ -f "$BK/fht-trackerd" ]; then
+        say "backup kept from before: $(sha256sum "$BK/fht-trackerd" | cut -c1-16) (not overwritten)"
+    else
+        cp -p "$BIN/fht-trackerd" "$BK/fht-trackerd" && cp -p "$CONF" "$BK/handtracking.conf"
+        say "backup: tracker $(sha256sum "$BK/fht-trackerd" | cut -c1-16) and handtracking.conf -> $BK"
+    fi
+    for x in A B C; do say "arm $x: $(sha256sum "$AB/fht-trackerd.$x" | cut -c1-16), umetrack_backbone = $(backbone_of $x)"; done
+    say "now: tracker $(sha256sum "$BIN/fht-trackerd" | cut -c1-16), $(grep -E '^[[:space:]]*umetrack_backbone' "$CONF" || echo 'umetrack_backbone not set (ncnn_int8)')"
+    say "NPU firmware drop-in: $([ -f /etc/systemd/system/dsp_service.service.d/umeframe-hmx.conf ] && echo present || echo MISSING), dsp_service $("$SYSTEMCTL" is-active dsp_service 2>/dev/null || true)"
+    say "battery: $(battery_status)"
+    say "prep OK"
+}
+
+cmd_arm() {
+    local x="${1:-}" since
+    backbone_of "$x" >/dev/null || fail "usage: npu_ab.sh arm A|B|C"
+    [ -f "$BK/fht-trackerd" ] || fail "run prep first (no backup yet)"
+    put_tracker "$AB/fht-trackerd.$x"
+    set_backbone "$(backbone_of "$x")"
+    if since=$(restart_tracker); then
+        say "arm $x running ($(backbone_of "$x"))"
+        backbone_line "$since" | sed 's/^/[npu-ab]   /'
+    else
+        say "arm $x: no camera frames in 25 s (headset asleep? press power once)"
+        return 1
+    fi
+}
+
+cmd_restore() {
+    [ -f "$BK/fht-trackerd" ] || fail "no backup in $BK"
+    put_tracker "$BK/fht-trackerd"
+    cp -p "$BK/handtracking.conf" "$CONF"
+    if restart_tracker >/dev/null; then say "restored: tracker $(sha256sum "$BIN/fht-trackerd" | cut -c1-16) and handtracking.conf"
+    else say "restored the files, but no camera frames in 25 s (headset asleep?): check 'journalctl --user -u fht-trackerd'"; fi
+}
+
+cmd_bench() {
+    [ -x "$AB/fht_hmx_bench" ] || fail "no $AB/fht_hmx_bench"
+    "$SYSTEMCTL" --user is-active --quiet fht-trackerd && grep -q -E '^[[:space:]]*umetrack_backbone[[:space:]]*=[[:space:]]*cdsp_hmx' "$CONF" &&
+        fail "the running tracker uses the NPU: 'npu_ab.sh arm A' first, so the bench has the NPU to itself"
+    local out
+    out=$(nice -n 5 "$AB/fht_hmx_bench" "$ROOT/models/umetrack" "${1:-200}" 2>&1) || true
+    printf '%s\n' "$out"
+    if grep -q '\[FAIL\]' <<<"$out" || ! grep -q 'cdsp_hmx = ' <<<"$out"; then fail "bench failed"; fi
+    say "bench OK"
+}
+
+cmd_check() {  # each arm 25 s, unworn
+    local x since log bad=0
+    for x in A B C; do
+        put_tracker "$AB/fht-trackerd.$x"
+        set_backbone "$(backbone_of "$x")"
+        if ! since=$(restart_tracker); then say "arm $x: FAIL no camera frames"; bad=1; continue; fi
+        "$SLEEP" 25
+        log=$(journal_since "$since")
+        local want="in ncnn"
+        [ "$x" = A ] || want="in CDSP HMX"
+        if ! grep -q "image backbone $want" <<<"$log"; then say "arm $x: FAIL backbone not '$want'"; bad=1; fi
+        if grep -q -E 'cdsp_hmx unavailable|cdsp_hmx failed|whole network runs in ONNX' <<<"$log"; then say "arm $x: FAIL NPU fell back"; bad=1; fi
+        if [ "$x" = C ] && grep -E 'cdsp_hmx: [0-9]+ runs' <<<"$log" | grep -q -v ' 0 failed'; then say "arm $x: FAIL NPU runs failed"; bad=1; fi
+        grep -q 'backend spread:' <<<"$log" || { say "arm $x: FAIL no 'backend spread' line (wrong build?)"; bad=1; }
+        say "arm $x:"; grep -E 'image backbone|cdsp_hmx|backend spread|battery:' <<<"$log" | tail -5 | sed 's/^/[npu-ab]   /'
+    done
+    cmd_restore
+    [ "$bad" = 0 ] || fail "check failed (old tracker is back)"
+    say "check OK (old tracker is back)"
+}
+
+play() {  # play CUE: in the background; the test never waits on the sound
+    local f="$AB/cues/$1.wav"
+    say "cue: $1"
+    [ -f "$f" ] || return 0
+    command -v "$PLAYER" >/dev/null 2>&1 || { say "no $PLAYER: silent"; return 0; }
+    XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" "$PLAYER" "$f" >/dev/null 2>&1 &
+}
+
+wait_s() {  # wait_s SECONDS: 1 s steps, false when stopped
+    local i
+    for ((i = 0; i < $1; i++)); do
+        [ -f "$STOP" ] && return 1
+        "$SLEEP" 1
+    done
+    return 0
+}
+
+cmd_run() {
+    local order=ABCCBA hands=75 rest=20 cable=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --hands-s) hands="$2"; shift 2;;
+            --rest-s) rest="$2"; shift 2;;
+            --cable) cable=1; shift;;
+            *) order="$1"; shift;;
+        esac
+    done
+    [[ "$order" =~ ^[ABC]{1,12}$ ]] || fail "ORDER: letters A, B, C (e.g. ABCCBA)"
+    [[ "$hands" =~ ^[0-9]+$ && "$hands" -ge 30 && "$hands" -le 180 ]] || fail "--hands-s: 30 to 180"
+    [[ "$rest" =~ ^[0-9]+$ && "$rest" -ge 15 && "$rest" -le 60 ]] || fail "--rest-s: 15 to 60"
+    [ -f "$BK/fht-trackerd" ] || fail "run prep first"
+    local bat
+    bat=$(battery_status)
+    if [ "$bat" != Discharging ] && [ "$cable" = 0 ]; then fail "battery is '$bat': unplug the cable (UmeFrame measures power on battery), or --cable"; fi
+    rm -f "$STOP"
+    printf 'run\tarm\tstart_unix\tend_unix\tbattery\n' > "$MARKS"
+    trap 'say "stopping: putting the old tracker back"; cmd_restore; exit 130' INT TERM HUP
+    say "order $order, ${hands} s hands up per arm, ${rest} s rest; about $(( (${#order} * (hands + rest) + 59) / 60 )) min"
+    play start
+    "$SLEEP" 6
+    local i x t0 t1 stopped=0
+    for ((i = 0; i < ${#order}; i++)); do
+        x=${order:$i:1}
+        local s0
+        s0=$(date +%s)
+        if ! cmd_arm "$x" >/dev/null; then say "arm $x didn't start: stopping"; stopped=1; break; fi
+        local left=$(( rest - ($(date +%s) - s0) ))
+        [ "$left" -gt 0 ] && { wait_s "$left" || { stopped=1; break; }; }
+        play up
+        t0=$(date +%s.%N)
+        wait_s "$hands" || stopped=1
+        t1=$(date +%s.%N)
+        printf '%d\t%s\t%s\t%s\t%s\n' "$((i + 1))" "$x" "$t0" "$t1" "$(battery_status)" >> "$MARKS"
+        say "run $((i + 1))/${#order} arm $x done"
+        [ "$stopped" = 1 ] && break
+        [ $((i + 1)) -lt ${#order} ] && play rest
+    done
+    play done
+    trap - INT TERM HUP
+    cmd_restore
+    [ "$stopped" = 1 ] && say "stopped early: the finished runs are in $MARKS"
+    cmd_collect
+}
+
+cmd_collect() {
+    [ -s "$MARKS" ] || fail "no marks yet"
+    local first out
+    first=$(awk -F'\t' 'NR == 2 {print int($3)}' "$MARKS")
+    [ -n "$first" ] || fail "no finished run in $MARKS"
+    out="$AB/result-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$out"
+    cp "$MARKS" "$out/"
+    "$JOURNALCTL" --user -u fht-trackerd --since "@$((first - 120))" --no-pager -o short-unix > "$out/journal.txt" 2>/dev/null || true
+    (cd "$AB" && sha256sum fht-trackerd.A fht-trackerd.B fht-trackerd.C) > "$out/trackers.sha256" 2>/dev/null || true
+    tar -czf "$out.tar.gz" -C "$AB" "$(basename "$out")"
+    say "collected: $out.tar.gz ($(wc -l < "$out/journal.txt") journal lines)"
+}
+
+cmd_status() {
+    say "tracker: $("$SYSTEMCTL" --user is-active fht-trackerd 2>/dev/null || true), $(sha256sum "$BIN/fht-trackerd" 2>/dev/null | cut -c1-16)"
+    say "$(grep -E '^[[:space:]]*umetrack_backbone' "$CONF" 2>/dev/null || echo 'umetrack_backbone not set')"
+    [ -f "$BK/fht-trackerd" ] && say "backup: $(sha256sum "$BK/fht-trackerd" | cut -c1-16)"
+    say "battery: $(battery_status)"
+}
+
+case "${1:-}" in
+    prep) cmd_prep ;;
+    bench) shift; cmd_bench "$@" ;;
+    check) cmd_check ;;
+    cue) play "${2:-done}"; wait ;;
+    run) shift; cmd_run "$@" ;;
+    stop) touch "$STOP"; say "stop asked" ;;
+    arm) shift; cmd_arm "$@" ;;
+    collect) cmd_collect ;;
+    restore) cmd_restore ;;
+    status) cmd_status ;;
+    *) sed -n '2,22p' "$0"; exit 2 ;;
+esac
