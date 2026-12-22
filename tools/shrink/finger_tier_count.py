@@ -43,26 +43,51 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     labels, archive = argv[0], argv[1]
     kept = kept_of(archive)
-    cnt = collections.defaultdict(lambda: collections.Counter())
-    for p in glob.glob(os.path.join(labels, "**", "*.jsonl"), recursive=True):
+    cnt = collections.defaultdict(lambda: collections.Counter())            # all rows as written
+    dist = collections.defaultdict(lambda: collections.Counter())           # distinct rows (first folder in sorted order wins)
+    seen, per_folder, files, empty = {}, collections.defaultdict(dict), collections.Counter(), collections.Counter()
+    for p in sorted(glob.glob(os.path.join(labels, "**", "*.jsonl"), recursive=True)):
         rel = os.path.relpath(p, labels).split(os.sep)
         if "boxes" in rel[:-1] or len(rel) < 2:
             continue
-        session, take = rel[-2], rel[-1][:-6]
+        folder, session, take = rel[0] if len(rel) > 2 else ".", rel[-2], rel[-1][:-6]
         k = kept.get((session, take))
         kd = kind(session, take)
+        files[kd] += 1
+        n = 0
         for line in open(p):
-            r = json.loads(line)
+            r = json.loads(line); n += 1
             has = k is not None and int(r["frame"]) in k.get(str(r["node"]), ())
-            cnt[kd][("in" if has else "out", r.get("tier", "notier"))] += 1
+            tier = r.get("tier", "notier")
+            cnt[kd][("in" if has else "out", tier)] += 1
+            key = (r["session"] if "session" in r else session, r["take"] if "take" in r else take, str(r["node"]), str(r.get("track")), int(r["frame"]))
+            per_folder[folder][key] = tier
+            if key not in seen:
+                seen[key] = (folder, tier)
+                dist[kd][("in" if has else "out", tier)] += 1
+        empty[kd] += n == 0
     tiers = ("keep", "weak", "drop", "notier")
-    print(f"{'kind':<16}" + "".join(f"{'in:' + t:>11}" for t in tiers) + "".join(f"{'out:' + t:>11}" for t in tiers))
-    tot = collections.Counter()
-    for kd in sorted(cnt):
-        c = cnt[kd]; tot.update(c)
-        print(f"{kd:<16}" + "".join(f"{c[('in', t)]:>11}" for t in tiers) + "".join(f"{c[('out', t)]:>11}" for t in tiers))
-    print(f"{'TOTAL':<16}" + "".join(f"{tot[('in', t)]:>11}" for t in tiers) + "".join(f"{tot[('out', t)]:>11}" for t in tiers))
-    print(f"rows with their picture in the archive: {sum(v for (w, _), v in tot.items() if w == 'in')}, without: {sum(v for (w, _), v in tot.items() if w == 'out')}")
+
+    def table(title, c):
+        print(title)
+        print(f"{'kind':<16}" + "".join(f"{'in:' + t:>11}" for t in tiers) + "".join(f"{'out:' + t:>11}" for t in tiers))
+        tot = collections.Counter()
+        for kd in sorted(c):
+            tot.update(c[kd])
+            print(f"{kd:<16}" + "".join(f"{c[kd][('in', t)]:>11}" for t in tiers) + "".join(f"{c[kd][('out', t)]:>11}" for t in tiers))
+        print(f"{'TOTAL':<16}" + "".join(f"{tot[('in', t)]:>11}" for t in tiers) + "".join(f"{tot[('out', t)]:>11}" for t in tiers))
+        print(f"rows with their picture in the archive: {sum(v for (w, _), v in tot.items() if w == 'in')}, without: {sum(v for (w, _), v in tot.items() if w == 'out')}\n")
+
+    table("ALL ROWS AS WRITTEN (a row in two folders counts twice)", cnt)
+    table("DISTINCT ROWS by (session, take, node, track, frame), first folder in sorted order wins", dist)
+    print("label files per kind (files / of them with 0 rows): " + ", ".join(f"{k} {files[k]}/{empty[k]}" for k in sorted(files)))
+    print("rows per folder: " + ", ".join(f"{f} {len(v)}" for f, v in sorted(per_folder.items())) + f"; distinct overall {len(seen)}")
+    fs = sorted(per_folder)
+    for a_i, a in enumerate(fs):
+        for b in fs[a_i + 1:]:
+            both = per_folder[a].keys() & per_folder[b].keys()
+            agree = sum(per_folder[a][k] == per_folder[b][k] for k in both)
+            print(f"overlap {a} / {b}: {len(both)} rows in both, same tier in {agree}")
     return 0
 
 

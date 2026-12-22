@@ -205,12 +205,16 @@ class FingerTierCount(unittest.TestCase):
             os.makedirs(f"{d}/fl/grp/20261220_S_sweep")
             with open(f"{d}/fl/grp/20261220_S_sweep/g3_both_cross_1.jsonl", "w") as f:
                 for fr, tier in ((0, "keep"), (3, "weak"), (4, "keep")):
-                    f.write(json.dumps(dict(node="3", frame=fr, tier=tier)) + "\n")
+                    f.write(json.dumps(dict(node="3", frame=fr, tier=tier, track="0")) + "\n")
+            os.makedirs(f"{d}/fl/grp2/20261220_S_sweep")
+            with open(f"{d}/fl/grp2/20261220_S_sweep/g3_both_cross_1.jsonl", "w") as f:       # same rows again in a second folder, one tier differs
+                for fr, tier in ((0, "keep"), (3, "keep")):
+                    f.write(json.dumps(dict(node="3", frame=fr, tier=tier, track="0", session="20261220_S_sweep", take="g3_both_cross_1")) + "\n")
             os.makedirs(f"{d}/fl/boxes/20261220_S_sweep")
             open(f"{d}/fl/boxes/20261220_S_sweep/x.jsonl", "w").write(json.dumps(dict(node="3", frame=0)) + "\n")
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 ftc.main([f"{d}/fl", f"{d}/arch"])
             out = buf.getvalue()
-            self.assertIn("rows with their picture in the archive: 2, without: 1", out)
+            self.assertIn("overlap grp / grp2: 2 rows in both, same tier in 1", out); self.assertIn("DISTINCT ROWS", out)
             self.assertIn("crossed", out)
