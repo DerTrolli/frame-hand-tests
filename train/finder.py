@@ -14,6 +14,7 @@ boxes, not against hand-checked truth. Left/right is scored on one-hand shots on
 import argparse
 import json
 import re
+from every_map import every_for, parse_every_map
 import math
 import os
 import sys
@@ -479,16 +480,18 @@ def shardify(a):
     return 0
 
 
-def load_cache(cache, only=None, holdout=None, every=1, allow_benchmark=False):
-    """One cache folder or a list of them (same picture size), e.g. the first recordings plus a later set."""
+def load_cache(cache, only=None, holdout=None, every=1, allow_benchmark=False, every_map=None):
+    """One cache folder or a list of them (same picture size), e.g. the first recordings plus a later set.
+    every_map (see parse_every_map) gives single sessions their own 'every'; other sessions use `every`."""
     if not isinstance(cache, str):
         size, items = None, []
         for c in cache:
-            s, it = load_cache(c, only, holdout, every, allow_benchmark)
+            s, it = load_cache(c, only, holdout, every, allow_benchmark, every_map)
             if size not in (None, s):
                 raise SystemExit(f"{c}: picture size {s} differs from {size}")
             size, items = s, items + it
         return size, items
+    every_base = every
     with open(os.path.join(cache, "index.json")) as f:
         index = json.load(f)
     items = []
@@ -497,6 +500,7 @@ def load_cache(cache, only=None, holdout=None, every=1, allow_benchmark=False):
     for t in index["takes"]:
         if only and not any(s in t["session"] for s in only):
             continue
+        every = every_for(t["session"], every_base, every_map)
         if index.get("npy"):                                  # shardify output: pictures stay on the SSD, read through the page cache
             imgs = np.load(os.path.join(cache, t["file"]), mmap_mode="r")
             with open(os.path.join(cache, t["labels_file"])) as f:
@@ -853,7 +857,7 @@ def train(a):
     if have and need > have - 3e9:
         print(f"WARNING: the caches need about {need / 1e9:.1f} GB of {have / 1e9:.1f} GB available; the loader workers "
               f"and the graphics driver need more. Watch for swapping.", flush=True)
-    size, items = load_cache(a.cache, a.sessions, a.holdout, every)
+    size, items = load_cache(a.cache, a.sessions, a.holdout, every, every_map=parse_every_map(a.every_map))
     tr = [it for it in items if not it["val"]]
     va = [it for it in items if it["val"]]
     if not tr or not va:
@@ -1050,6 +1054,7 @@ def main(argv=None):
     t.add_argument("--turn", type=float, default=15.0, help="largest picture turn in training, degrees")
     t.add_argument("--workers", type=int, default=8)
     t.add_argument("--every", type=int, default=0, help="keep every n-th picture of each take (0 = automatic, only when the pictures exceed --mem-gb)")
+    t.add_argument("--every-map", default="", help="own --every per session: 'REGEX=N;REGEX=N' on the session name, first match wins, others use --every")
     t.add_argument("--mem-gb", type=float, default=12.0, help="most GB of pictures to hold in memory (loader workers and the driver need the rest)")
     t.add_argument("--eval-every", type=int, default=5)
     t.add_argument("--seed", type=int, default=1)

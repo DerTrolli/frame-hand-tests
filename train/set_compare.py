@@ -14,13 +14,15 @@ import json
 import os
 import sys
 
+from every_map import every_for, parse_every_map
 
-def count(shards, every):
+
+def count(shards, every, every_map=None):
     out = collections.defaultdict(lambda: [0, 0, 0])      # session -> [takes, pictures, hands]
     for sh in shards:
         idx = json.load(open(os.path.join(sh, "index.json")))
         for t in idx["takes"]:
-            labels = json.load(open(os.path.join(sh, t["labels_file"])))[::every]
+            labels = json.load(open(os.path.join(sh, t["labels_file"])))[::every_for(t["session"], every, every_map)]
             s = out[t["session"]]
             s[0] += 1
             s[1] += len(labels)
@@ -34,9 +36,10 @@ def main(argv=None):
     ap.add_argument("--new", nargs="+", required=True)
     ap.add_argument("--old-every", type=int, default=3)
     ap.add_argument("--new-every", type=int, default=2)
+    ap.add_argument("--new-every-map", default="", help="own --every per session on the new side: 'REGEX=N;REGEX=N' (as finder train --every-map)")
     ap.add_argument("--min-ratio", type=float, default=0.90)
     a = ap.parse_args(argv)
-    old, new = count(a.old, a.old_every), count(a.new, a.new_every)
+    old, new = count(a.old, a.old_every), count(a.new, a.new_every, parse_every_map(a.new_every_map))
     bad = []
     print(f"{'session':44} {'pics old':>9} {'pics new':>9} {'ratio':>6} {'hands old':>10} {'hands new':>10} {'ratio':>6}")
     for s in sorted(old):

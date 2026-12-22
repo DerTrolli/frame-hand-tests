@@ -9,7 +9,7 @@
 set -u
 H=${H:-/var/home/trolli}; R=$H/hand-runs; CODE=${CODE:-$(cd "$(dirname "$0")/../.." && pwd)}; PILOT=${PILOT:-$H/hand-pilot-relabel}; RL=${RL:-$H/hand-relabel}
 ST=$RL/chain.status; LAB=${LAB:-lab}; LABROOT=lab/shrink/compressed/hevc_sw_crf22/recordings; LABRAW=lab/shrink/data/recordings
-PARTS=${PARTS:-2}; SLICE=${SLICE:-20}; SIZE=${SIZE:-384}; EVERY_NEW=${EVERY_NEW:-2}; MINRATIO=${MINRATIO:-0.90}
+PARTS=${PARTS:-2}; SLICE=${SLICE:-20}; SIZE=${SIZE:-384}; EVERY_NEW=${EVERY_NEW:-2}; EVERY_MAP=${EVERY_MAP:-'^12-1[56]_=1;^12-14_=3'}; MINRATIO=${MINRATIO:-0.90}
 OLD_SHARDS=${OLD_SHARDS:-"$H/hand-shards-r3 $H/hand-shards-r4a $H/hand-shards-r4b"}
 EXCLUDES=${EXCLUDES:-"$H/handtrain/exclude.reviewed.json $H/handtrain/exclude.r4b.json"}
 BENCH=${BENCH:-$H/hand-cache-bench-full2}; EVAL_PREFIX=${EVAL_PREFIX:-python3 $CODE/train/finder.py eval}
@@ -106,11 +106,11 @@ PYEOF
   say "prepare: $(grep '^done:' "$RL/prepare.log" | head -c 200)"; mark prep
 fi
 # 4 SET GATE
-python3 "$CODE/train/set_compare.py" --old $OLD_SHARDS --new "$RL/shards" --old-every 3 --new-every $EVERY_NEW --min-ratio $MINRATIO > "$RL/set_gate.txt" 2>&1; rc=$?
+python3 "$CODE/train/set_compare.py" --old $OLD_SHARDS --new "$RL/shards" --old-every 3 --new-every $EVERY_NEW --new-every-map "$EVERY_MAP" --min-ratio $MINRATIO > "$RL/set_gate.txt" 2>&1; rc=$?
 tail -3 "$RL/set_gate.txt" | tee -a "$ST"; [ $rc -eq 0 ] || stop "SET GATE failed: the new set has less training data than the old one (full table: $RL/set_gate.txt)"
 # 5 train + eval
 run() { local name=$1 seed=$2; shift 2; [ -e "$R/$name" ] && stop "$R/$name exists"; pausecheck; ram_ok 10
-  $TRAIN_PREFIX "$RL/shards" --out "$R/$name" --epochs 60 --every $EVERY_NEW --seed $seed --workers 2 > "$R/$name.log" 2>&1 & local pid=$! t=0
+  $TRAIN_PREFIX "$RL/shards" --out "$R/$name" --epochs 60 --every $EVERY_NEW --every-map "$EVERY_MAP" --seed $seed --workers 2 > "$R/$name.log" 2>&1 & local pid=$! t=0
   until grep -q "training pictures" "$R/$name.log" 2>/dev/null; do sleep 15; t=$((t+15)); kill -0 $pid 2>/dev/null || stop "$name died at start ($R/$name.log)"; [ $t -lt 900 ] || { kill $pid; stop "$name: no picture line after 15 min"; }; done
   say "$name running: $(grep -m1 'training pictures' "$R/$name.log")"; wait $pid || stop "$name failed ($R/$name.log)"; say "$name finished"
   $EVAL_PREFIX "$R/$name" "$BENCH" --out "$R/bench-full2-$name.json" > "$R/eval-$name.log" 2>&1 && say "$name evaluated" || say "eval of $name failed (see $R/eval-$name.log)"; }
