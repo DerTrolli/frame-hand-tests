@@ -10,7 +10,7 @@ Must pass before ANY headset delivery (docs/DELIVERY-CHECKS.md). It walks:
   3. every step's camera window: a goal out of the view gets a window, the window's pictures come from the side the
      hand is on (left camera left, right camera right), and fast moves over the head get one too.
 No headset, no SteamVR: fake calibration, blank camera pictures, the app's own functions."""
-import os, shutil, sys, tempfile, unittest
+import json, os, shutil, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REC = os.path.dirname(HERE)
@@ -823,13 +823,42 @@ class PracticeRun(unittest.TestCase):
             self.assertEqual(len(os.listdir(self.root)), 1)
             self.assertTrue(bars and not any(bars))
             self.assertEqual(a.screen, "done")
+            # Dec 22 training format: every take keeps every 3rd recorded frame (TrainingFormat below)
+            self.assertEqual(cmds[-1][cmds[-1].index("--keep-every") + 1], "3")
+            takes = [r for r, _, fs in os.walk(self.root) if "frames.csv" in fs]
+            self.assertTrue(takes)
+            for t in takes:
+                files = os.listdir(t)
+                self.assertIn("thinned.json", files, t)
+                self.assertFalse([f for f in files if f.endswith(".raw") and not f.endswith(".kept.raw")], files)
+                info = json.load(open(os.path.join(t, "thinned.json")))
+                for node, c in info["cameras"].items():
+                    self.assertEqual(os.path.getsize(os.path.join(t, c["file"])), len(c["kept"]) * c["width"] * c["height"])
+                    self.assertLessEqual(len(c["kept"]), c["frames"] // 3 + 1)
         finally:
             done.set()
             for f in fakes:
                 f.stop = True
 
-if __name__ == "__main__":
-    unittest.main()
+class TrainingFormat(unittest.TestCase):
+    """Dec 22 (Trolli): training takes are saved as every 3rd recorded frame and then compressed on the headset
+    (hardware HEVC); the test set keeps every frame raw. No setting switches training back to raw."""
+
+    setUp, tearDown, app_at_groups = PracticeRun.setUp, PracticeRun.tearDown, PracticeRun.app_at_groups
+
+    def test_training_thins_the_test_set_keeps_all(self):
+        a = self.app_at_groups()
+        cmd = a.recorder_cmd("1", os.path.join(self.td, "o"), "c.json")
+        self.assertEqual(cmd[cmd.index("--keep-every") + 1], "3")
+        b = self.app_at_groups(test=True)
+        self.assertTrue(b.is_test())
+        self.assertNotIn("--keep-every", b.recorder_cmd("16", os.path.join(self.td, "o"), "c.json"))
+        self.assertNotIn("compress", handrec.Settings.DEFAULTS)        # no way back to raw for training
+
+    def test_the_encoder_queue_is_hardware_hevc_and_needs_no_setting(self):
+        import compress
+        self.assertEqual(compress.CODEC, "hevc_hw_qp26")
+        self.assertIs(compress.Compressor.__init__.__defaults__[2], True)     # kept frames go after their check
 
 
 class GuestWords(unittest.TestCase):
@@ -982,3 +1011,7 @@ class StillOpenScreen(unittest.TestCase):
             self.a.screen = "open"
             self.a.draw_screen()
         self.assertFalse(sorted(self.lang.MISSES), "Still open lines without German")
+
+
+if __name__ == "__main__":
+    unittest.main()

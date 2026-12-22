@@ -980,16 +980,30 @@ def mean(v):
     return sum(v) / len(v) if v else 0.0
 
 
+def keep_every(args):
+    """Frames kept per recorded frame: the benchmark set always keeps all (STORAGE-PLAN.md section 3), practice none."""
+    n = max(1, int(getattr(args, "keep_every", 1) or 1))
+    return 1 if is_test(args) else n
+
+
 def clip_frames(pdir, pairs=4):
     """node -> (width, height, [frame bytes]): for a few moments of the clip, the brighter of two consecutive frames
-    (the cameras alternate a normal and a very short exposure)."""
+    (the cameras alternate a normal and a very short exposure). A thinned take (thinned.json) reads its kept frames."""
     rows = {}
     with open(os.path.join(pdir, "frames.csv")) as f:
         for r in csv.DictReader(f):
             rows.setdefault(r["node"], []).append((int(r["width"]), int(r["height"]), int(r["file_offset"])))
+    thin = rp.read_thinned(pdir)
     out = {}
     for node, rs in rows.items():
-        raw, z = os.path.join(pdir, f"cam{node}.raw"), os.path.join(pdir, f"cam{node}.raw.z")
+        if node in thin:            # only the kept frames exist, one after another in cam<n>.kept.raw
+            w, h = rs[0][0], rs[0][1]
+            rs = [(w, h, i * w * h) for i in range(len(thin[node].get("kept", [])))]
+            if not rs:
+                continue
+            raw = z = os.path.join(pdir, thin[node].get("file") or f"cam{node}.kept.raw")
+        else:
+            raw, z = os.path.join(pdir, f"cam{node}.raw"), os.path.join(pdir, f"cam{node}.raw.z")
         try:  # a raw clip is read frame by frame (cheap on the headset); a packed one has to be unpacked whole
             fh, data = open(raw, "rb"), None
         except OSError:
@@ -2353,7 +2367,7 @@ def run(args):
     frames = args.frames or ("lit30" if args.guest else "all")
     tags = dict(person=args.person or "", place=args.place or "", position=args.position or "", tag=args.tag or "",
                 group=args.group or "", start=args.start if args.auto else "", capture=dict(cameras=nodes or "all", frames=frames,
-                                                     mode="guest" if args.guest else "full"))
+                                                     mode="guest" if args.guest else "full", keep_every=keep_every(args)))
     if is_test(args):       # the frozen benchmark set: the trainer refuses these sessions (contract, Dec 18)
         tags.update(purpose="test", benchmark_version=BENCHMARK_VERSION, person_kind=args.person_kind or "",
                     lang=args.lang or "en", hand_build=args.hand_build or "", nails=args.nails or "",
@@ -2409,6 +2423,7 @@ def run(args):
             stopped = True
         recv = rp.Receiver(sock_path)
         recv.discard = bool(getattr(args, "practice", False))     # practice run: no frames are saved
+        recv.keep_every = keep_every(args)
         recv.set_filter(nodes=[int(n) for n in nodes] if nodes else None,
                         lit_every_ns={"all": 0, "lit": 1, "lit30": int(0.85e9 / GUEST_FPS),
                                       "lit15": int(0.85e9 / 15)}[frames])
@@ -2442,6 +2457,8 @@ def run(args):
         sess.practice_run = bool(getattr(args, "practice", False))
         if sess.practice_run:
             sess.manifest["practice"] = True
+        if recv.keep_every > 1:     # training format (Dec 22): every Nth recorded frame per take, thinned.json, then HEVC
+            sess.manifest["keep_every"] = recv.keep_every
         threading.Thread(target=fifo_reader, args=(q, ctl, stop), daemon=True).start()
         if not args.no_stdin:
             threading.Thread(target=reader, args=(q, sys.stdin), daemon=True).start()
@@ -2597,6 +2614,9 @@ def main(argv=None):
     r.add_argument("--min-free-gb", type=float, default=3.0)
     r.add_argument("--connect-timeout", type=float, default=5.0)
     r.add_argument("--no-stdin", action="store_true", help="commands only through `send` (background run)")
+    r.add_argument("--keep-every", type=int, default=1,
+                   help="write only every Nth recorded frame (cam<n>.kept.raw + thinned.json; frames.csv lists all); "
+                        "the training format from Dec 22 is 3. Test (benchmark) sessions always keep every frame")
     r.add_argument("--no-compress", action="store_true",
                    help="leave the clips unpacked (about 2x the space, far less work on the headset while it is worn)")
     r.add_argument("--quiet", action="store_true", help="no voice, beeps or countdown (tests)")

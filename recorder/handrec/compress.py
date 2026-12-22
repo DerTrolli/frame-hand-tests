@@ -7,8 +7,11 @@ How hard it works depends on the headset (compositor crashes Dec 14/15 came from
          pull. Dec 17 17:44-18:02: one AV1 thread still took 112-134% CPU and 20 s after it started while Trolli
          wore the headset, SteamVR head tracking fell back to IMU only (passthrough black when turning)
   full   set down (not worn and no head motion for 10 minutes): 4 threads on CPUs 0-3, nice 19; the PC may pull
-Raw files are KEPT by default (Trolli's rule: originals stay until the compressed copies are proven equal and he
-says so); `delete_raw` is a setting, off by default.
+Training takes from Dec 22 are thinned while recording (every 3rd recorded frame in cam<n>.kept.raw, thinned.json;
+Trolli: one data set, every 3rd frame, compressed) and go through the headset's hardware HEVC encoder (hevc_hw_qp26:
+almost no CPU). Every kept frame is checked against its raw frame before kept.raw is deleted; a take that fails keeps
+kept.raw and is tried again at the next start (the PC can also encode it: encode_session.py --codec hevc_sw_crf22).
+Takes with all their frames (older sessions, the test set) are not touched here: they stay raw for the PC.
 
 Outbox: ~/.local/state/trolli-tools/handrec/outbox/ (until Dec 19 ~/.local/state/handrec/outbox/, moved once)  state.json {"mode", "t"}  and  <session>.json per compressed session
 ({"path", "ok"}); the PC marks a pulled session with <session>.sent. A session enters the outbox only once its
@@ -54,17 +57,21 @@ def encoder_path():
     return None
 
 
+CODEC = "hevc_hw_qp26"
+KEPT = re.compile(r"cam(\d+)\.kept\.raw")
+
+
 def needs_compress(session):
-    """True when a take folder in the session has raw camera files and no finished compressed.json."""
+    """True when a thinned take in the session still has kept frames that are not in a finished compressed.json."""
     for r, _, fs in os.walk(session):
-        if "frames.csv" in fs and any(re.fullmatch(r"cam\d+\.raw(\.z)?", f) for f in fs):
+        if "frames.csv" in fs and any(KEPT.fullmatch(f) for f in fs):
             if "compressed.json" not in fs:
                 return True
             try:
                 info = json.load(open(os.path.join(r, "compressed.json")))
             except (OSError, ValueError):
                 return True
-            nodes = {m.group(1) for f in fs for m in [re.fullmatch(r"cam(\d+)\.raw(\.z)?", f)] if m}
+            nodes = {m.group(1) for f in fs for m in [KEPT.fullmatch(f)] if m}
             if not nodes <= set(info.get("cameras", {})):
                 return True
     return False
@@ -78,7 +85,7 @@ def write_json(path, data):
 
 
 class Compressor(threading.Thread):
-    def __init__(self, mode=lambda: "full", codec="av1_crf25", delete_raw=False, encoder=None, outbox=None,
+    def __init__(self, mode=lambda: "full", codec=CODEC, delete_raw=True, encoder=None, outbox=None,
                  popen=subprocess.Popen, poll_s=1.0):
         super().__init__(daemon=True)
         self.mode, self.codec, self.delete_raw = mode, codec, delete_raw
@@ -96,6 +103,8 @@ class Compressor(threading.Thread):
     def add(self, session, released=False):
         if os.path.isdir(session) and not any("frames.csv" in fs for _, _, fs in os.walk(session)):
             return          # nothing was recorded (stopped before the first take): nothing to compress (C7)
+        if os.path.isdir(session) and not needs_compress(session):
+            return          # no thinned take: an older raw session or the test set, left for the PC
         try:
             if json.load(open(os.path.join(session, "manifest.json"))).get("purpose") == "test":
                 return      # the benchmark set stays raw: no codec effect in the test numbers (contract, Dec 18)
@@ -206,10 +215,12 @@ class Compressor(threading.Thread):
         threads = THREADS["full"]
         gentle = (["nice", "-n", "19"] if shutil.which("nice") else []) + (["ionice", "-c", "3"] if shutil.which("ionice")
                                                                            else [])
+        # The encoder is the hardware block; the CPU only pads the frames and decodes them once for the check: all of
+        # it on cpus 0-3, niced, idle IO. No wall-clock kill: we SIGSTOP it while a take records.
+        gentle = (["taskset", "-c", "0-3"] if shutil.which("taskset") else []) + gentle
         cmd = gentle + [sys.executable, self.encoder, session, "--codec", self.codec,
-               "--threads", str(threads), "--cpus", "0-3",
-               "--timeout-per-frame", "0"]                # no wall-clock kill: we SIGSTOP it while a take records
-        cmd += [] if self.delete_raw else ["--keep-raw"]  # originals stay (Trolli's rule)
+               "--threads", str(threads), "--cpus", "0-3", "--timeout-per-frame", "0"]
+        cmd += [] if self.delete_raw else ["--keep-raw"]  # kept.raw goes once every frame passed (Trolli, Dec 22)
         print("compress: " + " ".join(cmd), file=sys.stderr)
         self.proc = self.popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                start_new_session=True)

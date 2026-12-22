@@ -70,6 +70,10 @@ def light_key(sun, lamps):
 POSITIONS = ("sitting", "standing")
 GROUP_TITLE = {k: t for k, t, _ in rs.GROUPS}
 GROUP_IDS = {k: ids for k, _, ids in rs.GROUPS}
+# Training takes keep every 3rd recorded frame and are then hardware-HEVC encoded on the headset (Trolli, Dec 22: one
+# data set, every 3rd frame, compressed; docs/STORAGE-PLAN.md). No setting: there is no way back to raw for training.
+# The test set keeps every frame, raw (its own lossless format is made on the PC).
+KEEP_EVERY = 3
 APP_FRAMES = "lit15"    # Dec 15: 30 a second plus writing made SteamVR's compositor miss deadlines; 15 is plenty
 BYTES_PER_S = 15 * 2 * rp.EST_BYTES_PER_FRAME               # guest capture at lit15, about 32 MB/s
 
@@ -78,7 +82,7 @@ class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (TT_HANDREC_CONFIG; old HANDREC_CONFIG still read;
     the folder follows TT_CONFIG / TROLLI_CONFIG, docs/SETTINGS.md)."""
     DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, heights={}, consented={}, test_rooms=[], room_labels={}, bench_people={}, upper=True, intro=True,
-                    compress=True, delete_raw=False, ghost=False, lang="en", game="off", sounds=True, check=False, practice=True, help=False, help_home=True, test_option=False)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only   # help: the opt-in "Help improve hand tracking" area (Dec 20): recording, game modes, storage and their options live behind it; per headset, off on a fresh one, on for a headset that already has consents
+                    ghost=False, lang="en", game="off", sounds=True, check=False, practice=True, help=False, help_home=True, test_option=False)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # compress/delete_raw: gone Dec 22 (training takes are always thinned + HEVC, KEEP_EVERY)   # keepawake: user OK Dec 15 22:59 CET, runs only   # help: the opt-in "Help improve hand tracking" area (Dec 20): recording, game modes, storage and their options live behind it; per headset, off on a fresh one, on for a headset that already has consents
 
     def __init__(self, path=None):
         self.path = path or trollimode.env("TT_HANDREC_CONFIG", "HANDREC_CONFIG") or os.path.join(
@@ -2593,6 +2597,7 @@ class App:
                 "--pause", str(self.settings["pause"]), "--frames", APP_FRAMES] \
             + ([] if self.settings["upper"] else ["--lower-only"]) \
             + (["--live-check"] if self.settings["check"] else []) \
+            + ([] if self.is_test() else ["--keep-every", str(KEEP_EVERY)]) \
             + (["--quiet"] + ([] if "--keep-all" in self.recorder_args else ["--read-pace"])
                  if not self.settings["voice"] else []) + (["--brief"] if self.wants_brief(g) else []) \
             + self.test_args() + list(getattr(self, "extra_rec_args", None) or []) + self.recorder_args
@@ -3038,13 +3043,20 @@ class App:
         return "light"
 
     def start_compressor(self):
-        if not self.settings["compress"] or not compress.encoder_path() or not shutil.which("ffmpeg"):
-            log("compress: off" + ("" if self.settings["compress"] else " (setting)"))
+        """The headset's encoder queue for thinned training takes (hardware HEVC, Dec 22). Not a setting any more: the
+        old "compress" switch (software AV1 of raw takes) is gone. Without ffmpeg/v4l2-ctl the takes keep their kept
+        frames and the PC encodes them (encode_session.py --codec hevc_sw_crf22)."""
+        if getattr(self, "no_compress", False):
+            log("compress: off (--no-compress)")
             return
-        self.compressor = compress.Compressor(mode=self.compress_mode, delete_raw=bool(self.settings["delete_raw"]))
+        missing = [t for t in ("ffmpeg", "ffprobe", "v4l2-ctl") if not shutil.which(t)]
+        if not compress.encoder_path() or missing:
+            log("compress: off (" + (", ".join(missing) or "encode_session.py") + " missing); kept frames stay for the PC")
+            return
+        self.compressor = compress.Compressor(mode=self.compress_mode)
         self.compressor.add_pending(self.root)
         self.compressor.start()
-        log("compress: on, keeping raw files" if not self.settings["delete_raw"] else "compress: on, deleting raw")
+        log(f"compress: on ({compress.CODEC} once the headset is set down; kept frames go after their check)")
 
     def loop(self, ctl, minutes=0):
         """Until "Close the app", SteamVR quits, or the time box (minutes) runs out. A recording in progress is
@@ -3251,7 +3263,7 @@ def cmd_record(args):
     if args.no_voice:
         app.settings.override("voice", False)          # the recorder too (--quiet), this run only, not saved
     if args.no_compress:
-        app.settings.override("compress", False)
+        app.no_compress = True                         # this run only: the takes keep their kept frames
     if args.game:
         app.settings.override("game", args.game)
     if args.desk:

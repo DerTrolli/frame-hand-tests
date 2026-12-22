@@ -30,7 +30,9 @@ def make_session(root, name, takes=2):
         t = os.path.join(s, f"t{k}")
         os.makedirs(t)
         open(os.path.join(t, "frames.csv"), "w").write("node,width,height,file_offset\n0,4,4,0\n")
-        open(os.path.join(t, "cam0.raw"), "wb").write(b"\0" * 16)
+        open(os.path.join(t, "cam0.kept.raw"), "wb").write(b"\0" * 16)      # a thinned take (Dec 22 format)
+        json.dump({"stride": 3, "cameras": {"0": {"frames": 1, "kept": [0], "width": 4, "height": 4}}},
+                  open(os.path.join(t, "thinned.json"), "w"))
     return s
 
 
@@ -71,13 +73,15 @@ class Compress(unittest.TestCase):
             json.dump({"cameras": {"0": {}}}, open(os.path.join(s, t, "compressed.json"), "w"))
         self.assertFalse(compress.needs_compress(s))
 
-    def test_raw_kept_by_default_and_set_down_uses_four_threads(self):
+    def test_hardware_hevc_kept_frames_go_after_the_check_and_set_down_settings(self):
+        """Dec 22 (Trolli): thinned + compressed is the format; kept.raw goes once every frame passed its check."""
         s = make_session(self.root, "a")
         c = self.comp()
         c.add(s)
         self.wait(lambda: s in c.finished)
         argv = open(os.path.join(self.root, "argv.txt")).read()
-        self.assertIn("--keep-raw", argv)
+        self.assertNotIn("--keep-raw", argv)
+        self.assertIn("--codec hevc_hw_qp26", argv)
         self.assertIn("--threads 4", argv)
         self.assertIn("--cpus 0-3", argv)
         self.assertIn("--timeout-per-frame 0", argv)
@@ -208,6 +212,18 @@ class Compress(unittest.TestCase):
         self.wait(lambda: not c.busy, 15)
         self.assertNotIn(s, c.finished)
         self.assertEqual(compress.outbox_list(self.ob, stale_s=0)["ready"], [])
+
+    def test_full_raw_sessions_are_left_for_the_pc(self):
+        """Older sessions and the test set keep every frame raw: the headset never encodes them."""
+        s = make_session(self.root, "old")
+        for t in ("t0", "t1"):
+            os.rename(os.path.join(s, t, "cam0.kept.raw"), os.path.join(s, t, "cam0.raw"))
+            os.remove(os.path.join(s, t, "thinned.json"))
+        self.assertFalse(compress.needs_compress(s))
+        c = self.comp()
+        c.add(s)
+        c.add_pending(self.root)
+        self.assertFalse(c.busy)
 
     def test_pending_from_an_earlier_run(self):
         a = make_session(self.root, "a")

@@ -573,7 +573,8 @@ class Flow(unittest.TestCase):
             self.assertEqual(man["place"], "livingroom")
             self.assertIn("_C_p2_livingroom_g", os.path.basename(d))   # date_time_light_person_room_gN: training parses it
             self.assertEqual(man["position"], "sitting")
-            self.assertEqual(man["capture"], dict(cameras="all", frames="lit15", mode="guest"))   # all four cameras for everyone (Trolli, Dec 16)
+            self.assertEqual(man["capture"], dict(cameras="all", frames="lit15", mode="guest", keep_every=3))   # all four cameras for everyone (Trolli, Dec 16); every 3rd kept (Dec 22)
+            self.assertEqual(man["keep_every"], 3)
             self.assertEqual(man["consent"]["person"], "p2")
             self.assertIn(man["outcome"], ("finished", "no hands"))
             ids = [p["id"] for p in man["poses"]]
@@ -588,7 +589,7 @@ class Flow(unittest.TestCase):
                 for n in ("0", "3") if "script" not in next((s for s in rs.SHOTS if s["id"] == p["id"]), {}) else ():
                     self.assertTrue(11 <= p["frames"][n] / secs <= 19, (p["frames"], secs))   # about 15 of 60 a second
                 shot = os.path.join(d, p["id"])
-                self.assertEqual(sorted(f for f in os.listdir(shot) if f.startswith("cam")), [f"cam{n}.raw" for n in want])
+                self.assertEqual(sorted(f for f in os.listdir(shot) if f.startswith("cam")), [f"cam{n}.kept.raw" for n in want])
         # the card was drawn for the phases, and the menu came back at the end
         cards = [c for c in self.panel.sent if c.startswith("card ")]
         self.assertGreater(len(cards), 5)
