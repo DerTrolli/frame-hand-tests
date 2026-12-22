@@ -116,7 +116,7 @@ class RoleLabelTest(unittest.TestCase):
             json.dump(labs, open(os.path.join(sh, "a.json"), "w"))
             json.dump(dict(size=8, npy=True, takes=[dict(file="a.npy", labels_file="a.json", session="sess", take="take1", frames=4)]), open(os.path.join(sh, "index.json"), "w"))
             lab = os.path.join(d, "shard_labels")
-            self.assertEqual(sl_.main([sh, "--out", lab]), 0)
+            self.assertEqual(sl_.main([sh, "--out", lab, "--every", "1"]), 0)
             out = os.path.join(d, "arch", "place", "sess")
             self.assertEqual(ss.main([os.path.join(d, "raw", "place", "sess"), out, "--codec", "av1_crf25", "--labels", lab]), 0)
             kept = json.load(open(os.path.join(out, "take1", "compressed.json")))["cameras"]["7"]
@@ -128,3 +128,15 @@ class RoleLabelTest(unittest.TestCase):
                 rc = ll.main([os.path.join(d, "arch"), lab, "--raw", os.path.join(d, "raw"), "--fail-on-loss"])
             self.assertEqual(rc, 0, buf.getvalue())
             self.assertIn("LOSE their picture 0", buf.getvalue())
+
+
+    def test_every_slices_like_load_cache(self):
+        import shard_labels as sl_
+        with tempfile.TemporaryDirectory() as d:
+            sh = os.path.join(d, "shards")
+            os.makedirs(sh)
+            json.dump([dict(role="r", frame=f) for f in (1, 2, 5, 9, 12, 14, 20)], open(os.path.join(sh, "a.json"), "w"))
+            json.dump(dict(size=8, npy=True, takes=[dict(file="a.npy", labels_file="a.json", session="s", take="t", frames=7)]), open(os.path.join(sh, "index.json"), "w"))
+            sl_.main([sh, "--out", os.path.join(d, "o"), "--every", "3"])
+            rows = [json.loads(x)["frame"] for x in open(os.path.join(d, "o", "s", "t.jsonl"))]
+            self.assertEqual(sorted(rows), [1, 9, 20])                     # labels[::3] = positions 0, 3, 6

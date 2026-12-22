@@ -13,7 +13,7 @@ say() { echo "$(date -Is) $*" | tee -a "$ST"; }
 stop() { say "STOP: $*"; exit 1; }
 git -C code_check pull -q || stop "git pull"
 pgrep -f shrink_session.py > /dev/null && stop "a conversion is still running"
-rm -rf labels_shards; $PY -I $C/shard_labels.py shards/hand-shards-r3 shards/hand-shards-r4a shards/hand-shards-r4b --out labels_shards | tee -a "$ST"
+rm -rf labels_shards; $PY -I $C/shard_labels.py shards/hand-shards-r3 shards/hand-shards-r4a shards/hand-shards-r4b --every 3 --out labels_shards | tee -a "$ST"
 $PY -I $C/shrink_label_loss.py $V1 labels_shards --raw data/recordings --takes-file redo_takes.txt > loss_before.txt 2>&1; head -8 loss_before.txt | tee -a "$ST"
 [ -s redo_takes.txt ] || stop "no takes lack frames (unexpected after the twin build said otherwise): see loss_before.txt"
 say "takes to redo: $(wc -l < redo_takes.txt) of $(find $V1 -name compressed.json | wc -l)"
@@ -42,6 +42,8 @@ say "reconversion done: $(grep -c ' rc=0 ' redo.log) takes rc=0, $(grep -vc ' rc
 rm -rf "$FIN"; mkdir -p "$(dirname $FIN)"; cp -al $V1 $FIN || stop "cp -al V1"
 while read -r rel; do rm -rf "$FIN/$rel"; mkdir -p "$(dirname "$FIN/$rel")"; cp -al "$V2/$rel" "$FIN/$rel" || stop "merge $rel"; done < redo_takes.txt
 say "final tree $FIN: $(find $FIN -name compressed.json | wc -l) takes (V1 had $(find $V1 -name compressed.json | wc -l))"
+# 5b: the hardlinked session manifest.jsonl files are V1's: rebuild them from each take's compressed.json (new files, V1 stays untouched)
+$PY -I code_check/tools/shrink/rebuild_manifest.py $FIN || stop "rebuild_manifest"
 # 6: gates on the final tree
 $PY -I $C/shrink_label_loss.py $FIN labels_shards "$NAS/labels" --raw data/recordings --fail-on-loss > loss_final.txt 2>&1 || { head -12 loss_final.txt; stop "final tree still loses label frames"; }
 $PY -I $C/shrink_label_loss.py $FIN "$NAS/finger-labels" --raw data/recordings > loss_final_finger.txt 2>&1
