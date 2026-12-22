@@ -51,6 +51,14 @@ battery_status() {  # Discharging / Charging / Full / Not charging / unknown
     echo unknown
 }
 
+battery_capacity() {  # percent, or ?
+    local d
+    for d in "$POWER"/*; do
+        [ "$(cat "$d/type" 2>/dev/null || true)" = Battery ] && [ -r "$d/capacity" ] && { cat "$d/capacity"; return; }
+    done
+    echo "?"
+}
+
 set_backbone() {  # set_backbone VALUE: change only the umetrack_backbone line (added if missing)
     [ -f "$CONF" ] && [ ! -L "$CONF" ] || fail "$CONF is missing or a link"
     local tmp
@@ -104,7 +112,7 @@ cmd_prep() {
     for x in A B C; do say "arm $x: $(sha256sum "$AB/fht-trackerd.$x" | cut -c1-16), umetrack_backbone = $(backbone_of $x)"; done
     say "now: tracker $(sha256sum "$BIN/fht-trackerd" | cut -c1-16), $(grep -E '^[[:space:]]*umetrack_backbone' "$CONF" || echo 'umetrack_backbone not set (ncnn_int8)')"
     say "NPU firmware drop-in: $([ -f /etc/systemd/system/dsp_service.service.d/umeframe-hmx.conf ] && echo present || echo MISSING), dsp_service $("$SYSTEMCTL" is-active dsp_service 2>/dev/null || true)"
-    say "battery: $(battery_status)"
+    say "battery: $(battery_status), $(battery_capacity)% (the worn part needs about 10 min on battery)"
     say "prep OK"
 }
 
@@ -136,7 +144,8 @@ cmd_bench() {
     "$SYSTEMCTL" --user is-active --quiet fht-trackerd && grep -q -E '^[[:space:]]*umetrack_backbone[[:space:]]*=[[:space:]]*cdsp_hmx' "$CONF" &&
         fail "the running tracker uses the NPU: 'npu_ab.sh arm A' first, so the bench has the NPU to itself"
     local out
-    out=$(nice -n 5 "$AB/fht_hmx_bench" "$ROOT/models/umetrack" "${1:-200}" 2>&1) || true
+    out=$(LD_LIBRARY_PATH="$ROOT/onnxruntime/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+          nice -n 5 "$AB/fht_hmx_bench" "$ROOT/models/umetrack" "${1:-200}" 2>&1) || true
     printf '%s\n' "$out"
     if grep -q '\[FAIL\]' <<<"$out" || ! grep -q 'cdsp_hmx = ' <<<"$out"; then fail "bench failed"; fi
     say "bench OK"
@@ -245,7 +254,7 @@ cmd_status() {
     say "tracker: $("$SYSTEMCTL" --user is-active fht-trackerd 2>/dev/null || true), $(sha256sum "$BIN/fht-trackerd" 2>/dev/null | cut -c1-16)"
     say "$(grep -E '^[[:space:]]*umetrack_backbone' "$CONF" 2>/dev/null || echo 'umetrack_backbone not set')"
     [ -f "$BK/fht-trackerd" ] && say "backup: $(sha256sum "$BK/fht-trackerd" | cut -c1-16)"
-    say "battery: $(battery_status)"
+    say "battery: $(battery_status), $(battery_capacity)%"
 }
 
 case "${1:-}" in
