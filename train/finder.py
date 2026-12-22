@@ -316,6 +316,16 @@ def skip_empty_take(r, st, keep=None):
     return st.get("other_tracks", 0) == 0 and st.get("raw_any", 0) > 0.3 * max(1, st.get("frames", 0))
 
 
+HAND_TAKE_RE = re.compile(r"(^|/)(r|l|both)_[a-z]")
+
+
+def hand_take_without_hands(r):
+    """True for a take whose shot id says a hand is shown (r_point, l_turn, both_palms ...) but whose manifest row lists no hands.
+    Such a take would be read as a no-hands take and teach "this plainly visible hand is not a hand" (hand-shards-r3, 20261214_222623_C_sitting-noceil-g4: r_point 110 and
+    r_turn 11 pictures, slam_left). prepare leaves it out and says so."""
+    return len(r["hands"]) == 0 and bool(HAND_TAKE_RE.search(r["take"]))
+
+
 BENCH_RE = re.compile(r"_bench[a-z0-9]*(_|$)")
 
 
@@ -352,6 +362,9 @@ def prepare(a):
         tdir = os.path.join(a.shots, r["session"], r["take"])
         if not (os.path.isfile(jp(r)) and os.path.isfile(os.path.join(tdir, "frames.csv"))):
             print(f"[{n}/{len(rows)}] missing files for {r['session']} {r['take']}", flush=True)
+            continue
+        if hand_take_without_hands(r):
+            print(f"[{n}/{len(rows)}] LEFT OUT {r['session']} {r['take']}: the shot id names a hand but the manifest lists no hands (would be read as a no-hands take)", flush=True)
             continue
         idx = al.read_index(tdir)
         want = len(r["hands"])
