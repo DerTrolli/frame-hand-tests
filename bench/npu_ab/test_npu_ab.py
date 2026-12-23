@@ -34,9 +34,15 @@ if [[ "$*" == *short-unix* ]]; then
   cat "$HOME/journal.txt" 2>/dev/null
   exit 0
 fi
-echo "fht-trackerd: 30 frames/s in (30 scene, 0 dark), 29.0 sets/s tracked, backend 9.0 ms avg / 14.0 max, 0 sets skipped (busy), sets full/partial 1/0, 4 image buffers"
+# like the real journal: with $HOME/old_line, the OLD tracker's 10 s line falls in the same second as the restart,
+# and on the first look after the restart the new tracker has printed nothing yet (Dec 23 17:28 failure)
+n=$(( $(cat "$HOME/jcalls" 2>/dev/null || echo 0) + 1 )); echo $n > "$HOME/jcalls"
+[ -f "$HOME/old_line" ] && echo "fht-trackerd: 240 frames/s in (120 scene, 120 dark), 30.0 sets/s tracked, backend 7.9 ms avg / 12.0 max"
+echo "Started UmeFrame daemon (camera frames -> hand tracking -> SteamVR drivers)."
+[ -f "$HOME/old_line" ] && [ "$n" -le 2 ] && exit 0
 if [ "$fail" = "$arm" ]; then echo "fht-trackerd: cdsp_hmx unavailable (CDSP is running stock firmware); using ncnn_fp16"; fi
 echo "fht-trackerd: umetrack: image backbone in $where, the rest in ONNX Runtime"
+echo "fht-trackerd: 30 frames/s in (30 scene, 0 dark), 29.0 sets/s tracked, backend 9.0 ms avg / 14.0 max, 0 sets skipped (busy), sets full/partial 1/0, 4 image buffers"
 [ "$arm" = C ] && echo "fht-trackerd: cdsp_hmx: 290 runs, 7.10 ms mean, 0 failed (last 10 s)"
 [ "$arm" = N ] || echo "fht-trackerd: backend spread: p50 8.25 ms, p95 12.50 ms over 290 sets; hands in packets: left 90%, right 88% of 900 packets"
 echo "fht-trackerd: battery: 9.60 W avg (9.10 to 10.20), Discharging; tracker CPU 36% of one core"
@@ -80,6 +86,7 @@ if [ "$2" = restart ]; then
   for x in A B C; do cmp -s "$B/fht-trackerd" "$HOME/npu-ab/fht-trackerd.$x" && t=$x; done
   echo $t > "$B/fht-trackerd.arm"
   echo "restart $t" >> "$HOME/systemctl.log"
+  echo 0 > "$HOME/jcalls"
 fi
 case "$*" in *is-active*) echo active;; esac
 exit 0
@@ -213,6 +220,16 @@ class ShellTests(unittest.TestCase):
         marks, _ = rep.read_result(self.e.ab)
         keep, out = rep.split_cut(marks)
         self.assertEqual(([m["run"] for m in keep], [m["run"] for m, _ in out]), ([1], [2]))
+
+    def test_old_trackers_line_is_not_taken_for_the_new_one(self):
+        # Dec 23 17:28: "arm A didn't start" 2 s after the switch. The old tracker's 10 s line in the restart's second
+        # passed the health check at once, then the backbone line wasn't there yet and grep's "no match" failed the arm.
+        self.e.run("prep")
+        open(os.path.join(self.e.home, "old_line"), "w").close()
+        p = self.e.run("arm", "A")
+        self.assertIn("arm A running", p.stdout)
+        self.assertIn("image backbone in ncnn", p.stdout)
+        self.assertGreaterEqual(int(open(os.path.join(self.e.home, "jcalls")).read()), 2)
 
     def test_run_rejects_bad_order(self):
         self.e.run("prep")

@@ -78,6 +78,11 @@ put_tracker() {  # put_tracker FILE: replace the tracker binary (temp name + ren
     install -m 755 "$1" "$BIN/.fht-trackerd.npu-ab" && mv -f "$BIN/.fht-trackerd.npu-ab" "$BIN/fht-trackerd"
 }
 
+new_frames() {  # stdin = journal: true when a "N frames/s" line (N > 0) comes after the LAST "Started" line, i.e. from
+    # the new tracker. --since has 1 s steps, so the old tracker's 10 s line can sit in the restart's second (Dec 23).
+    awk '/Started UmeFrame daemon/ { ok = 0; s = 1 } s && /(^|[^0-9])[1-9][0-9]* frames\/s in/ { ok = 1 } END { exit !ok }'
+}
+
 restart_tracker() {  # restart; healthy = running and camera frames coming in within 25 s. Prints the since stamp.
     local since
     "$SLEEP" 1
@@ -85,14 +90,15 @@ restart_tracker() {  # restart; healthy = running and camera frames coming in wi
     "$SYSTEMCTL" --user restart fht-trackerd
     for _ in $(seq 1 25); do
         "$SLEEP" 1
-        if journal_since "$since" | grep -q -E '[1-9][0-9]* frames/s in'; then echo "$since"; return 0; fi
+        if journal_since "$since" | new_frames; then echo "$since"; return 0; fi
     done
     echo "$since"
     return 1
 }
 
 backbone_line() {  # what the tracker said about its backbone since $1
-    journal_since "$1" | grep -E 'umetrack: image backbone|umetrack: umetrack_backbone|cdsp_hmx unavailable|cdsp_hmx: connected|cdsp_hmx failed' | tail -3
+    # only for the log: no match must not fail the caller (with pipefail, grep's "no match" did, Dec 23 17:28)
+    journal_since "$1" | grep -E 'umetrack: image backbone|umetrack: umetrack_backbone|cdsp_hmx unavailable|cdsp_hmx: connected|cdsp_hmx failed' | tail -3 || true
 }
 
 cmd_prep() {
