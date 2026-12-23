@@ -33,8 +33,11 @@ Nothing is at stage 3 (fork `main`).
 | 10 | NPU backbone (trial of upstream PR 14) | 2 | Dec 19 A/B |
 | 12 | Port of our features to UmeFrame 1.2 (installed Dec 21) | test build | installed, not worn-tested |
 
-NPU A/B (Dec 19, worn, 60 s each, unplugged): power 10.64 to 9.60 W, tracker 81 % to 36 % of a core, two-hand p95
-13-14 to 9.4-10 ms (`umeframe-port.md`).
+NPU A/B/C on UmeFrame 1.2 (Dec 23, worn ABCCBA, 14 windows per arm, on battery): tracker CPU 66 % (1.2 CPU) vs 32 %
+(PR 14) vs 28 % (ours) of one core; backend p95 15.5 vs 11.0 vs 10.75 ms; power no difference shown (A's repeats
+1.35 W apart); 0 dropouts, 0 NPU failures. Limit: PR 14's version has no NPU failure counter, so "0 NPU failures" is
+counted for ours only (0 of 3,388 runs). Source: frame-hand-tests `docs/NPU-AB-TEST.md` (branch
+`claude/project-thread-r50ksl`).
 
 ## Upstream
 
