@@ -51,9 +51,11 @@ def clean_keep(raw, nms=0.5):
     return ok
 
 
-def link(frames, min_iou=0.25, max_gap=3):
+def link(frames, min_iou=0.25, max_gap=3, idx=None, max_gap_frames=None):
     """frames: list (in time order) of lists of boxes. Returns tracks: lists of (frame position, box).
-    A box continues the track whose last box it overlaps most, if that track ended at most max_gap frames ago."""
+    A box continues the track whose last box it overlaps most, if that track ended at most max_gap frames ago.
+    With idx (the original frame number of every position) and max_gap_frames the gap is counted in ORIGINAL frames, so the filter
+    does not change meaning when the analysed frames are 3 apart instead of 2 (default off: positions, as before)."""
     tracks = []
     for t, boxes in enumerate(frames):
         used = set()
@@ -61,7 +63,7 @@ def link(frames, min_iou=0.25, max_gap=3):
             best, best_iou = None, min_iou
             for k, tr in enumerate(tracks):
                 lt, lb = tr[-1]
-                if k in used or lt == t or t - lt > max_gap:
+                if k in used or lt == t or (t - lt > max_gap if max_gap_frames is None else idx[t] - idx[lt] > max_gap_frames):
                     continue
                 v = al.iou(b, lb)
                 if v >= best_iou:
@@ -104,15 +106,33 @@ def label_take(job, det, a):
                 continue
             clip = al.Clip(tdir, node)
             try:
-                frames = al.pick_frames(rows, clip, a.stride)
+                if getattr(a, "frames_map", None) is not None:       # exactly these frames (see tools/shrink/frames_file.py), no picking
+                    want_idx = a.frames_map.get(session, {}).get(name, {}).get(str(node), [])
+                    frames = []
+                    for i in want_idx:
+                        if i < len(rows):
+                            _, _, fw, fh, off = rows[i]
+                            im = clip.frame(fw, fh, off)
+                            if im is not None:
+                                frames.append((i, im))
+                else:
+                    frames = al.pick_frames(rows, clip, a.stride)
             finally:
                 clip.close()
             if not frames:
                 continue
             h, w = frames[0][1].shape
-            raw = [clean(det(im, a.thr), w, h, max_area=a.max_area) for _, im in frames]
-            hand_tr, other_tr = (choose(link(raw), len(frames), want, a.min_cover) if want
-                                 else ([], choose(link(raw), len(frames), 9, a.min_cover)[0]))
+            many = getattr(a, "det_many", None)
+            if many is not None and a.batch > 1:                  # same pictures, one model call per a.batch of them (default off)
+                dets = []
+                for k in range(0, len(frames), a.batch):
+                    dets += many([im for _, im in frames[k:k + a.batch]], a.thr)
+            else:
+                dets = [det(im, a.thr) for _, im in frames]
+            raw = [clean(d_, w, h, max_area=a.max_area) for d_ in dets]
+            tracks = link(raw, a.link_iou, 3, [i for i, _ in frames], a.max_gap_frames)
+            hand_tr, other_tr = (choose(tracks, len(frames), want, a.min_cover) if want
+                                 else ([], choose(tracks, len(frames), 9, a.min_cover)[0]))
             kept = [[] for _ in frames]
             for kind, trs in (("hand", hand_tr), ("other", other_tr)):
                 for k, tr in enumerate(trs):
@@ -189,7 +209,7 @@ def all_rows(out, rows, part_file):
     return list(merged.values())
 
 
-def main(argv=None, det=None):
+def main(argv=None, det=None, det_many=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("root")
     ap.add_argument("--out", required=True)
@@ -207,12 +227,22 @@ def main(argv=None, det=None):
     ap.add_argument("--model", default=None, help="another OWLv2 checkpoint, e.g. google/owlv2-large-patch14-ensemble")
     ap.add_argument("--fp16", action="store_true", help="half precision on the GPU (faster; compare with compare_labels.py first)")
     ap.add_argument("--device", default=None)
+    ap.add_argument("--frames-file", default=None, help="JSON {session: {take: {node: [frame indexes]}}}: label exactly these frames of each camera "
+                    "instead of picking every --stride-th (ablation tests: tools/shrink/frames_file.py)")
+    ap.add_argument("--link-iou", type=float, default=0.25, help="time filter: smallest overlap that continues a track between two analysed frames")
+    ap.add_argument("--max-gap-frames", type=int, default=None, help="time filter: count the gap a track may bridge in ORIGINAL frame numbers (default: 3 analysed frames, "
+                    "which is 6 original frames at stride 2 but 9 at stride 3)")
+    ap.add_argument("--batch", type=int, default=1, help="OWL: this many pictures per model call (1 = as before; check with compare_labels.py before using more)")
+    ap.add_argument("--resume", action="store_true", help="with --part: skip takes already in this part's rows file and keep those rows (resumable runs)")
+    ap.add_argument("--limit", type=int, default=0, help="label at most this many takes in this run (with --resume: slices a long run so it can be paused between slices); prints REMAINING <n>")
     ap.add_argument("--part", default=None, metavar="K/N",
                     help="label only every N-th take, starting at the K-th (1..N). Start N of these side by side, same "
                          "--out, to share one GPU: the picture preparation runs on the CPU and is the slow part. "
                          "Each writes its rows to <out>/parts/ and the summary is rebuilt from all of them.")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
+    a.det_many = det_many
+    a.frames_map = json.load(open(a.frames_file)) if a.frames_file else None
     jobs = al.jobs_of(a.root, a)
     if a.takes:
         jobs = [j for j in jobs if any(t in j[2] for t in a.takes)]
@@ -226,6 +256,9 @@ def main(argv=None, det=None):
         jobs = jobs[k - 1::n]
         os.makedirs(os.path.join(a.out, "parts"), exist_ok=True)
         tag = re.sub(r"[^A-Za-z0-9_.-]+", "_", "-".join(a.sessions or ["all"]))
+        if len(tag) > 80:                                   # many sessions: a short stable name
+            import hashlib
+            tag = "grp" + hashlib.sha1(tag.encode()).hexdigest()[:12]
         part_file = os.path.join(a.out, "parts", f"{tag}_{k}of{n}.json")
     if not jobs:
         print("no takes found under " + a.root, file=sys.stderr)
@@ -235,8 +268,20 @@ def main(argv=None, det=None):
         import teacher_probe as tp
         d = tp.Detector(a.model or tp.OWL, a.device or ("cuda" if torch.cuda.is_available() else "cpu"), fp16=a.fp16)
         det = d.boxes
+        a.det_many = d.boxes_many
         print(f"{d.name} on {d.device}", flush=True)
     rows, failed = [], 0
+    if a.resume and part_file and os.path.isfile(part_file):
+        try:
+            rows = json.load(open(part_file))
+        except (OSError, ValueError):
+            rows = []
+    have = {(r["session"], r["take"]) for r in rows}
+    todo = [j for j in jobs if (os.path.basename(j[0].rstrip("/")), j[2]) not in have]
+    if a.limit:
+        todo = todo[:a.limit]
+    remaining = len([j for j in jobs if (os.path.basename(j[0].rstrip("/")), j[2]) not in have]) - len(todo)
+    jobs = todo
     for n, j in enumerate(jobs, 1):
         try:
             r = label_take(j, det, a)
@@ -248,6 +293,7 @@ def main(argv=None, det=None):
         write_summary(a.out, all_rows(a.out, rows, part_file))
     lines = write_summary(a.out, all_rows(a.out, rows, part_file))
     print("\n".join(lines[-4:]))
+    print(f"REMAINING {remaining}")
     print(f"done: {len(rows)} takes labelled, {failed} failed. Summary: {os.path.join(a.out, 'summary.md')}")
     if failed:
         print(f"{failed} take(s) FAILED: exit status 2, so a queue does not count this session as done", file=sys.stderr)

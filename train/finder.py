@@ -14,6 +14,7 @@ boxes, not against hand-checked truth. Left/right is scored on one-hand shots on
 import argparse
 import json
 import re
+from every_map import every_for, parse_every_map
 import math
 import os
 import sys
@@ -315,6 +316,16 @@ def skip_empty_take(r, st, keep=None):
     return st.get("other_tracks", 0) == 0 and st.get("raw_any", 0) > 0.3 * max(1, st.get("frames", 0))
 
 
+HAND_TAKE_RE = re.compile(r"(^|/)(r|l|both)_[a-z]")
+
+
+def hand_take_without_hands(r):
+    """True for a take whose shot id says a hand is shown (r_point, l_turn, both_palms ...) but whose manifest row lists no hands.
+    Such a take would be read as a no-hands take and teach "this plainly visible hand is not a hand" (hand-shards-r3, 20261214_222623_C_sitting-noceil-g4: r_point 110 and
+    r_turn 11 pictures, slam_left). prepare leaves it out and says so."""
+    return len(r["hands"]) == 0 and bool(HAND_TAKE_RE.search(r["take"]))
+
+
 BENCH_RE = re.compile(r"_bench[a-z0-9]*(_|$)")
 
 
@@ -351,6 +362,9 @@ def prepare(a):
         tdir = os.path.join(a.shots, r["session"], r["take"])
         if not (os.path.isfile(jp(r)) and os.path.isfile(os.path.join(tdir, "frames.csv"))):
             print(f"[{n}/{len(rows)}] missing files for {r['session']} {r['take']}", flush=True)
+            continue
+        if hand_take_without_hands(r):
+            print(f"[{n}/{len(rows)}] LEFT OUT {r['session']} {r['take']}: the shot id names a hand but the manifest lists no hands (would be read as a no-hands take)", flush=True)
             continue
         idx = al.read_index(tdir)
         want = len(r["hands"])
@@ -479,16 +493,20 @@ def shardify(a):
     return 0
 
 
-def load_cache(cache, only=None, holdout=None, every=1, allow_benchmark=False):
-    """One cache folder or a list of them (same picture size), e.g. the first recordings plus a later set."""
+def load_cache(cache, only=None, holdout=None, every=1, allow_benchmark=False, every_map=None):
+    """One cache folder or a list of them (same picture size), e.g. the first recordings plus a later set.
+    every_map (see parse_every_map) gives single sessions their own 'every'; other sessions use `every`.
+    Rows with no hand box in a hand-named take (HAND_TAKE_RE) are skipped after the every-n slice: old shards kept box-less frames of
+    r_point/r_turn (hand-shards-r3, 20261214_222623) as negatives, which would teach "a plainly visible hand is not a hand"."""
     if not isinstance(cache, str):
         size, items = None, []
         for c in cache:
-            s, it = load_cache(c, only, holdout, every, allow_benchmark)
+            s, it = load_cache(c, only, holdout, every, allow_benchmark, every_map)
             if size not in (None, s):
                 raise SystemExit(f"{c}: picture size {s} differs from {size}")
             size, items = s, items + it
         return size, items
+    every_base = every
     with open(os.path.join(cache, "index.json")) as f:
         index = json.load(f)
     items = []
@@ -497,6 +515,7 @@ def load_cache(cache, only=None, holdout=None, every=1, allow_benchmark=False):
     for t in index["takes"]:
         if only and not any(s in t["session"] for s in only):
             continue
+        every = every_for(t["session"], every_base, every_map)
         if index.get("npy"):                                  # shardify output: pictures stay on the SSD, read through the page cache
             imgs = np.load(os.path.join(cache, t["file"]), mmap_mode="r")
             with open(os.path.join(cache, t["labels_file"])) as f:
@@ -510,7 +529,10 @@ def load_cache(cache, only=None, holdout=None, every=1, allow_benchmark=False):
         if every > 1 and not index.get("npy"):                                         # neighbouring frames are near copies: keep every n-th, free the rest
             imgs = np.ascontiguousarray(imgs[::every])
             labels = labels[::every]
+        expect = bool(HAND_TAKE_RE.search(t["take"]))
         for k, lab in enumerate(labels):
+            if expect and not lab["pos"]:                    # a hand-named take (r_point, both_palms ...): an empty row can only be an old-prepare leftover, never a negative
+                continue
             items.append(dict(img=imgs[k], pos=lab["pos"], ign=lab["ign"], session=t["session"], take=t["take"],
                               role=lab["role"], frame=lab["frame"],
                               val=any(h in t["session"] for h in holdout) if holdout else is_val(t["session"], t["take"])))
@@ -531,13 +553,56 @@ def warp_boxes(boxes, m, size):
     return out
 
 
-def augment(img, pos, ign, rng, shift=0.08, turn=15.0):
+def paste_lights(img, pos, ign, rng, n_max=2, margin=0.02):
+    """Paste 1..n_max synthetic overexposed light sources (a saturated ellipse of radius 2-10% of the picture, or a thin strip) with a soft glow into a copy of
+    the grey picture. Never touches a hand box (pos), an ignore area (ign; a hand the teacher saw but did not keep) or the `margin` around them: candidate
+    places are tested with the whole blob plus glow against every box, 20 tries, otherwise that light is dropped. Pixels inside those boxes are
+    therefore unchanged. No label is added, so a light is a plain negative. A hand nobody boxed cannot be known here; the example sheet is for checking that by eye."""
+    import cv2
+    size = img.shape[0]
+    out = np.ascontiguousarray(img).copy()
+    boxes = [list(b[:4]) for b in list(pos) + list(ign)]
+    for _ in range(int(rng.integers(1, n_max + 1))):
+        for _try in range(20):
+            cx, cy = rng.uniform(0.05, 0.95, 2)
+            strip = rng.random() < 0.3
+            if strip:
+                length, wid, ang = rng.uniform(0.15, 0.40), rng.uniform(0.01, 0.03), rng.uniform(0, np.pi)
+                hx, hy = abs(np.cos(ang)) * length / 2 + wid, abs(np.sin(ang)) * length / 2 + wid
+            else:
+                r = rng.uniform(0.02, 0.10)
+                hx = hy = r
+            glow = rng.uniform(0.01, 0.03)
+            ex = hx + 3 * glow + margin                       # box around blob + glow + margin, in 0..1
+            ey = hy + 3 * glow + margin
+            x0, y0, x1, y1 = cx - ex, cy - ey, cx + ex, cy + ey
+            if any(x0 < b[2] and b[0] < x1 and y0 < b[3] and b[1] < y1 for b in boxes):
+                continue
+            core = np.zeros((size, size), np.float32)
+            if strip:
+                dx, dy = np.cos(ang) * length / 2 * size, np.sin(ang) * length / 2 * size
+                cv2.line(core, (int(cx * size - dx), int(cy * size - dy)), (int(cx * size + dx), int(cy * size + dy)), 1.0, max(1, int(wid * size)))
+            else:
+                cv2.ellipse(core, (int(cx * size), int(cy * size)), (max(1, int(r * size)), max(1, int(r * size * rng.uniform(0.6, 1.0)))), rng.uniform(0, 180), 0, 360, 1.0, -1)
+            sig = max(0.5, glow * size)
+            m = np.maximum(core, np.clip(cv2.GaussianBlur(core, (0, 0), sig) * 1.5, 0, 1))
+            out = np.clip(out.astype(np.float32) * (1 - m) + 255.0 * m, 0, 255).astype(np.uint8)
+            break
+    return out
+
+
+def augment(img, pos, ign, rng, shift=0.08, turn=15.0, noise_sigma=0.0, light_p=0.0):
     """Mirror (left and right swap with it), turn/zoom/shift, brightness, contrast curve, noise, blur.
     shift: how far the picture may be moved, as a share of its size. A large shift puts hands in places where the
-    recordings never had them, so that the side cannot be read from the position alone."""
+    recordings never had them, so that the side cannot be read from the position alone.
+    noise_sigma (gray levels, 0 = off): Gaussian noise added to the picture BEFORE the turn/zoom and brightness, where sensor noise is. For pictures that
+    went through a codec, which removes some of it (measure it with twin_stats.py on the training takes: extra_sigma).
+    light_p (0 = off): chance per picture of pasting synthetic overexposed lights away from every hand and ignore box (paste_lights), before the mirror and turn."""
     import cv2
     size = img.shape[0]
     pos, ign = [list(p) for p in pos], [list(g) for g in ign]
+    if light_p > 0 and rng.random() < light_p:
+        img = paste_lights(img, pos, ign, rng)
     if rng.random() < 0.5:
         img = img[:, ::-1]
         pos = [[1 - p[2], p[1], 1 - p[0], p[3], {0: 1, 1: 0}.get(p[4], -1)] for p in pos]
@@ -545,7 +610,10 @@ def augment(img, pos, ign, rng, shift=0.08, turn=15.0):
     ang, sc = rng.uniform(-turn, turn), rng.uniform(0.8, 1.25)
     m = cv2.getRotationMatrix2D((size / 2, size / 2), ang, sc)
     m[:, 2] += rng.uniform(-shift, shift, 2) * size
-    img = cv2.warpAffine(np.ascontiguousarray(img), m, (size, size), flags=cv2.INTER_LINEAR, borderValue=0)
+    img = np.ascontiguousarray(img)
+    if noise_sigma > 0:
+        img = np.clip(img.astype(np.float32) + rng.normal(0, noise_sigma, img.shape).astype(np.float32), 0, 255)
+    img = cv2.warpAffine(img, m, (size, size), flags=cv2.INTER_LINEAR, borderValue=0)
     m = m.astype(np.float32)
     ign = [b for b, frac in warp_boxes(ign, m, size) if frac > 0.05]
     new_pos = []
@@ -590,7 +658,7 @@ def targets(pos, ign, size):
     return heat, reg, side, pos_mask, side_mask, ignore
 
 
-def make_dataset(items, size, train, seed, shift=0.08, turn=15.0):
+def make_dataset(items, size, train, seed, shift=0.08, turn=15.0, noise_sigma=0.0, light_p=0.0):
     import torch
 
     class DS(torch.utils.data.Dataset):
@@ -601,7 +669,7 @@ def make_dataset(items, size, train, seed, shift=0.08, turn=15.0):
             it = items[i]
             if train:
                 rng = np.random.default_rng((seed, i, int(torch.randint(0, 2 ** 31, (1,)).item())))
-                x, pos, ign = augment(it["img"], it["pos"], it["ign"], rng, shift, turn)
+                x, pos, ign = augment(it["img"], it["pos"], it["ign"], rng, shift, turn, noise_sigma, light_p)
             else:
                 x, pos, ign = it["img"].astype(np.float32) / 255.0, it["pos"], it["ign"]
             t = targets(pos, ign, size)
@@ -670,6 +738,52 @@ def loss_fn(out, heat, reg, side, pos_mask, side_mask, ignore):
     return l_heat + 0.5 * l_reg + l_side, dict(heat=float(l_heat.detach()), reg=float(l_reg.detach()), side=float(l_side.detach()))
 
 
+def load_teachers(runs, size, device, ckpt="best.pt"):
+    """Finished runs as frozen teachers (eval mode, no gradients). They must use the same picture size as the student."""
+    import torch
+    teachers = []
+    rng_state = torch.get_rng_state()          # build_model draws random initial weights: without restoring the generator, the student's shuffling and augmentation would differ
+    for run in runs:
+        ck = torch.load(os.path.join(run, ckpt), map_location=device)
+        if ck["size"] != size:
+            raise SystemExit(f"teacher {run}: picture size {ck['size']} differs from {size}")
+        t = build_model(ck["width"]).to(device)
+        t.load_state_dict(ck["model"])
+        t.eval()
+        for q in t.parameters():
+            q.requires_grad_(False)
+        teachers.append(t)
+    torch.set_rng_state(rng_state)
+    return teachers
+
+
+def teacher_targets(teachers, x):
+    """Soft targets for ONE batch x (the batch the student sees, after augmentation, so picture and target always move together): the mean over the teachers
+    of the heat probability and of the side probability, each B x g x g, no gradient."""
+    import torch
+    with torch.no_grad():
+        outs = [t(x).float() for t in teachers]
+        return torch.stack([torch.sigmoid(o[:, 0]) for o in outs]).mean(0), torch.stack([torch.sigmoid(o[:, 1]) for o in outs]).mean(0)
+
+
+def soft_loss(out, q_heat, q_side, pos_mask):
+    """Loss against the teachers' averaged outputs, scaled like the label loss.
+    Heat: quality focal loss (Li et al., Generalized Focal Loss, NeurIPS 2020, built for soft targets): -|q - p|^2 (q log p + (1 - q) log(1 - p)) summed over cells and divided by the
+    number of labelled hands in the batch (pos_mask.sum(), at least 1), exactly the normalisation of the label heat loss. It is 0 where the student equals the teachers, so the teachers' own
+    entropy is not in it, and easy empty cells weigh as little as in the label loss.
+    Side: cross-entropy against the soft side minus the teachers' own entropy (a KL, 0 when equal), only where the soft heat is above 0.5, averaged over those cells."""
+    import torch
+    import torch.nn.functional as F
+    out = out.float()
+    p = torch.sigmoid(out[:, 0]).clamp(1e-4, 1 - 1e-4)
+    l_heat = (-((q_heat - p).abs() ** 2) * (q_heat * torch.log(p) + (1 - q_heat) * torch.log(1 - p))).sum() / pos_mask.sum().clamp(min=1)
+    w = (q_heat > 0.5).float()
+    qs = q_side.clamp(1e-6, 1 - 1e-6)
+    ent = -(qs * torch.log(qs) + (1 - qs) * torch.log(1 - qs))
+    l_side = ((F.binary_cross_entropy_with_logits(out[:, 1], q_side, reduction="none") - ent) * w).sum() / w.sum().clamp(min=1)
+    return l_heat + l_side, dict(soft_heat=float(l_heat.detach()), soft_side=float(l_side.detach()))
+
+
 def decode(out, thr, top=4):
     """Network output (B x 6 x g x g, torch) -> per picture a list of [x0, y0, x1, y1, score, p_right] in 0..1."""
     import torch
@@ -727,6 +841,11 @@ def evaluate(model, items, size, device, thrs, batch=64):
             x = torch.from_numpy(np.stack([it["img"] for it in items[k:k + batch]])).float().div(255)[:, None].to(device)
             outs.append(model(x).float().cpu())
     out = torch.cat(outs) if outs else None
+    return score_outputs(out, items, thrs), out
+
+
+def score_outputs(out, items, thrs):
+    """Scores network outputs (B x 6 x g x g, one per item) at each threshold: {str(thr): totals with f1, recall, precision, side_acc, per-group rows}."""
     table = {}
     for thr in thrs:
         dets = decode(out, thr) if out is not None else []
@@ -747,7 +866,7 @@ def evaluate(model, items, size, device, thrs, batch=64):
         tot["f1"] = round(2 * tot["recall"] * tot["precision"] / max(1e-9, tot["recall"] + tot["precision"]), 4)
         tot["groups"] = groups
         table[str(thr)] = tot
-    return table, out
+    return table
 
 
 def sheets(path, items, out, thr, size, n=48, seed=0):
@@ -853,7 +972,7 @@ def train(a):
     if have and need > have - 3e9:
         print(f"WARNING: the caches need about {need / 1e9:.1f} GB of {have / 1e9:.1f} GB available; the loader workers "
               f"and the graphics driver need more. Watch for swapping.", flush=True)
-    size, items = load_cache(a.cache, a.sessions, a.holdout, every)
+    size, items = load_cache(a.cache, a.sessions, a.holdout, every, every_map=parse_every_map(a.every_map))
     tr = [it for it in items if not it["val"]]
     va = [it for it in items if it["val"]]
     if not tr or not va:
@@ -866,22 +985,39 @@ def train(a):
           f"{params / 1e3:.0f}k weights, {device}", flush=True)
     info = f"{len(tr)} training pictures, {len(va)} check pictures, {params / 1e3:.0f}k weights, on {device}"
     write_progress(a.out, [], a.epochs, info)
-    dl = torch.utils.data.DataLoader(make_dataset(tr, size, True, a.seed, a.shift, a.turn), batch_size=a.batch, shuffle=True, drop_last=len(tr) > a.batch,
+    dl = torch.utils.data.DataLoader(make_dataset(tr, size, True, a.seed, a.shift, a.turn, a.noise_sigma, a.light_aug), batch_size=a.batch, shuffle=True, drop_last=len(tr) > a.batch,
                                      num_workers=a.workers, persistent_workers=a.workers > 0, pin_memory=device == "cuda", multiprocessing_context=("fork" if a.workers > 0 and "fork" in __import__("multiprocessing").get_all_start_methods() else None))
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
     steps = max(1, a.epochs * len(dl))
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=steps, pct_start=0.1)
     scaler = torch.amp.GradScaler(device, enabled=device == "cuda")
+    teachers = load_teachers(a.teachers, size, device) if a.teachers else []
+    if teachers:
+        print(f"{len(teachers)} frozen teachers ({', '.join(os.path.basename(r.rstrip('/')) for r in a.teachers)}), soft loss weight {a.soft_weight}: label loss + {a.soft_weight} x loss against their "
+              f"averaged outputs on the same augmented pictures (training pictures only)", flush=True)
+    ema = None
+    if a.ema > 0:
+        import copy
+        ema = copy.deepcopy(model).to(device)
+        for q in ema.parameters():
+            q.requires_grad_(False)
+        print(f"EMA of the weights, decay {a.ema} per step: horizon about {1 / (1 - a.ema) / max(1, len(dl)):.2f} epochs of {len(dl)} steps; ema.pt = the EMA at the last epoch", flush=True)
     thrs = (0.2, 0.3, 0.4, 0.5, 0.6)
     best, history, t0 = None, [], time.time()
     for ep in range(1, a.epochs + 1):
         model.train()
-        agg, nb = {}, 0
+        agg, nb, t_ep = {}, 0, time.time()
         for x, heat, reg, side, pm, sm, ign, _ in dl:
             x, heat, reg, side, pm, sm, ign = [t.to(device, non_blocking=True) for t in (x, heat, reg, side, pm, sm, ign)]
             with torch.autocast(device, enabled=device == "cuda"):
                 out = model(x)
             loss, parts = loss_fn(out, heat, reg, side, pm, sm, ign)
+            if teachers:
+                with torch.autocast(device, enabled=device == "cuda"):
+                    q_heat, q_side = teacher_targets(teachers, x)
+                l_soft, sparts = soft_loss(out, q_heat, q_side, pm)
+                loss = loss + a.soft_weight * l_soft
+                parts = {**parts, **sparts}
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.unscale_(opt)
@@ -889,17 +1025,26 @@ def train(a):
             scaler.step(opt)
             scaler.update()
             sched.step()
+            if ema is not None:
+                with torch.no_grad():
+                    torch._foreach_mul_(list(ema.parameters()), a.ema)
+                    torch._foreach_add_(list(ema.parameters()), [q.detach() for q in model.parameters()], alpha=1 - a.ema)
+                    for be, b in zip(ema.buffers(), model.buffers()):
+                        be.copy_(b)
             for k, v in parts.items():
                 agg[k] = agg.get(k, 0.0) + v
             nb += 1
         row = dict(epoch=ep, **{k: round(v / max(1, nb), 4) for k, v in agg.items()}, minutes=round((time.time() - t0) / 60, 1))
+        row["train_seconds"], row["steps"] = round(time.time() - t_ep, 2), nb          # training part of the epoch only (before the check evaluation)
+        if device == "cuda":
+            row["gpu_mb"] = int(torch.cuda.max_memory_allocated() / 2 ** 20)
         if ep % a.eval_every == 0 or ep == a.epochs:
             table, vout = evaluate(model, va, size, device, thrs)
             thr, m = max(table.items(), key=lambda kv: kv[1]["f1"])
             sheets(os.path.join(a.out, "live"), va, vout, float(thr), size, n=24, seed=a.seed)
             # one number to pick the epoch: finding hands counts fully, naming the side half (later epoch wins a tie)
             row.update(thr=float(thr), recall=m["recall"], precision=m["precision"], side_acc=m["side_acc"], f1=m["f1"],
-                       pick=round(m["f1"] + 0.5 * m["side_acc"], 4))
+                       pick=round(m["f1"] + 0.5 * m["side_acc"] - a.pick_alarm * m["empty_alarm"] / max(1, m["empty_frames"]), 4))
             if best is None or row["pick"] >= best["pick"]:
                 best = dict(row)
                 torch.save(dict(model=model.state_dict(), width=a.width, size=size, thr=float(thr)), os.path.join(a.out, "best.pt"))
@@ -908,6 +1053,13 @@ def train(a):
         with open(os.path.join(a.out, "history.json"), "w") as f:
             json.dump(history, f, indent=1)
         write_progress(a.out, history, a.epochs, info)
+    ema_info = None
+    if ema is not None:                                    # the averaged weights at the last epoch: no checkpoint choice, so no choice noise
+        table_e, _ = evaluate(ema, va, size, device, thrs)
+        thr_e, m_e = max(table_e.items(), key=lambda kv: kv[1]["f1"])
+        torch.save(dict(model=ema.state_dict(), width=a.width, size=size, thr=float(thr_e)), os.path.join(a.out, "ema.pt"))
+        ema_info = dict(threshold=float(thr_e), check=m_e)
+        print(f"ema.pt: threshold {thr_e}, check f1 {m_e['f1']}, side {m_e['side_acc']}, false alarm in {m_e['empty_alarm']}/{m_e['empty_frames']} no-hands pictures", flush=True)
     ck = torch.load(os.path.join(a.out, "best.pt"), map_location=device)
     model.load_state_dict(ck["model"])
     table, out = evaluate(model, va, size, device, thrs)
@@ -931,7 +1083,7 @@ def train(a):
         onnx_note = f"not written: {e!r}"
     metrics = dict(best_epoch=best["epoch"], threshold=ck["thr"], check=table[str(ck["thr"])], check_by_threshold=table,
                    train_sample=train_table[str(ck["thr"])], weights=params, picture=size, pc_cpu_ms_one_thread=cpu_ms,
-                   training_pictures=len(tr), check_pictures=len(va), onnx=onnx_note, minutes=round((time.time() - t0) / 60, 1),
+                   ema=ema_info, training_pictures=len(tr), check_pictures=len(va), onnx=onnx_note, minutes=round((time.time() - t0) / 60, 1),
                    args={k: v for k, v in vars(a).items() if k != "fn"})
     with open(os.path.join(a.out, "metrics.json"), "w") as f:
         json.dump(metrics, f, indent=1)
@@ -950,7 +1102,7 @@ def evaluate_run(a):
     sessions, checked on a new person's sessions. One row per session."""
     import torch
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
-    ck = torch.load(os.path.join(a.run, "best.pt"), map_location=device)
+    ck = torch.load(os.path.join(a.run, a.ckpt), map_location=device)
     size, items = load_cache(a.cache, a.sessions, None, allow_benchmark=True)
     if not items:
         print("no pictures match", file=sys.stderr)
@@ -960,11 +1112,17 @@ def evaluate_run(a):
         return 1
     model = build_model(ck["width"]).to(device)
     model.load_state_dict(ck["model"])
-    table, out = evaluate(model, items, size, device, (ck["thr"],))
-    m = table[str(ck["thr"])]
+    thrs = tuple(a.thr) if a.thr else (ck["thr"],)
+    table, out = evaluate(model, items, size, device, thrs)
+    m = table[str(ck["thr"])] if not a.thr else table[str(thrs[0])]
+    if a.thr:                                              # diagnosis only: how much of a score difference is the threshold. Never to choose a threshold on a test room.
+        for t in thrs:
+            g = table[str(t)]
+            print(f"DIAGNOSIS threshold {t} (checkpoint's own {ck['thr']}): f1 {g['f1']}, finds {g['recall']:.3f}, boxes right {g['precision']:.3f}, side right {g['side_acc']:.3f}, "
+                  f"false boxes {g['fp']}, empty alarms {g['empty_alarm']}/{g['empty_frames']}")
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, "w") as f:
-        json.dump(dict(run=a.run, threshold=ck["thr"], pictures=len(items), all=m), f, indent=1)
+        json.dump(dict(run=a.run, threshold=(thrs[0] if a.thr else ck["thr"]), pictures=len(items), all=m, **(dict(by_threshold={str(t): table[str(t)] for t in thrs}, diagnosis_only=True) if a.thr else {})), f, indent=1)
     if a.sheets:
         sheets(a.sheets, items, out, ck["thr"], size)
     rows = [("all", m)] + sorted(m["groups"].items())
@@ -1050,6 +1208,14 @@ def main(argv=None):
     t.add_argument("--turn", type=float, default=15.0, help="largest picture turn in training, degrees")
     t.add_argument("--workers", type=int, default=8)
     t.add_argument("--every", type=int, default=0, help="keep every n-th picture of each take (0 = automatic, only when the pictures exceed --mem-gb)")
+    t.add_argument("--noise-sigma", type=float, default=0.0, help="extra Gaussian noise (gray levels, 0..255) added to training pictures before turn and brightness; 0 = off. Value: twin_stats.py extra_sigma of the TRAINING takes")
+    t.add_argument("--light-aug", type=float, default=0.0, help="chance per training picture of pasting 1-2 synthetic overexposed lights (negatives) away from all hand and ignore boxes; 0 = off (docs/STABILITY-TEST.md)")
+    t.add_argument("--teachers", nargs="*", default=None, help="finished run folders (best.pt) used as frozen teachers: the student also learns the average of their outputs on the same augmented training pictures (docs/STABILITY-TEST.md, step 2)")
+    t.add_argument("--soft-weight", type=float, default=0.5, help="weight of the soft loss against the teachers (label loss + weight x soft loss)")
+    t.add_argument("--ema", type=float, default=0.0, help="keep an exponential moving average of the weights (decay per step, e.g. 0.999; 0 = off) and write it as ema.pt next to best.pt; "
+                   "best.pt is unchanged, so one run gives both models")
+    t.add_argument("--pick-alarm", type=float, default=0.0, help="choose the epoch by f1 + 0.5 side - W * (false alarms / no-hands pictures) on the check pictures; 0 = old rule")
+    t.add_argument("--every-map", default="", help="own --every per session: 'REGEX=N;REGEX=N' on the session name, first match wins, others use --every")
     t.add_argument("--mem-gb", type=float, default=12.0, help="most GB of pictures to hold in memory (loader workers and the driver need the rest)")
     t.add_argument("--eval-every", type=int, default=5)
     t.add_argument("--seed", type=int, default=1)
@@ -1061,6 +1227,8 @@ def main(argv=None):
     e.add_argument("--out", required=True, help="json file to write")
     e.add_argument("--sessions", nargs="*", help="only sessions whose name contains one of these")
     e.add_argument("--sheets", help="file name start for pictures with the model's boxes, e.g. <folder>/check")
+    e.add_argument("--ckpt", default="best.pt", help="checkpoint file of the run folder (ema.pt = the averaged weights of a run trained with --ema)")
+    e.add_argument("--thr", type=float, nargs="*", default=None, help="DIAGNOSIS ONLY: score at these thresholds instead of the checkpoint's own (chosen on the check set). Never use it to pick a threshold on a test room")
     e.add_argument("--device", default=None)
     e.set_defaults(fn=evaluate_run)
     b = sub.add_parser("baseline")
