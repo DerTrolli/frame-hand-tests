@@ -155,12 +155,15 @@ def encode_hw(src, w, h, n, out, qp, timeout=None):
                                                  "frame_level_rate_control_enable=0", f"hevc_i_frame_qp_value={qp}",
                                                  f"hevc_p_frame_qp_value={qp}"]),
                        "--stream-mmap=4", "--stream-out-mmap=4", f"--stream-from={inp}", f"--stream-to={piece}"]
-                r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout or max(120, 2 * k))
+                # timeout None (the headset's queue: the run gets paused with SIGSTOP): no wall-clock kill here, the
+                # queue's own watchdog counts only time that is neither paused nor asleep (handrec/compress.py)
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
                 if r.returncode or not os.path.isfile(piece) or not os.path.getsize(piece):
                     raise RuntimeError(f"hardware encoder failed ({r.returncode}): {(r.stderr or r.stdout).strip()[-200:]}")
                 with open(piece, "rb") as pc:
                     shutil.copyfileobj(pc, jo)
                 sent += k
+                print(f"ALIVE {sent} {n}", flush=True)      # the queue's watchdog: still moving
         if sent != n:
             raise RuntimeError(f"raw file has {sent} of {n} frames")
         r = subprocess.run([ffmpeg()[0], "-hide_banner", "-nostdin", "-v", "error", "-y", "-i", joined, "-c", "copy",
@@ -353,8 +356,27 @@ def sha256(path):
     return h.hexdigest()
 
 
+def fsync_file(path):
+    with open(path, "rb") as f:
+        os.fsync(f.fileno())
+
+
+def fsync_dir(d):
+    fd = os.open(d, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def do_take(tdir, a):
-    """True when the take is compressed and checked (raw removed unless --keep-raw)."""
+    """True when the take is compressed and checked (raw removed unless --keep-raw). Safe to stop at any point (power
+    off, suspend, SIGTERM): outputs are written as .part and renamed only after their check; compressed.json names
+    a camera only once its file is on disk (fsync); raw files go only after that, and a rerun finishes what is left
+    (a camera whose file and sha256 match compressed.json is not encoded again, its raw file is removed)."""
+    for f in os.listdir(tdir):            # left by a run that was cut off (power, SIGKILL): never a finished file
+        if f.endswith(".part"):
+            os.remove(os.path.join(tdir, f))
     idx = read_index(tdir)
     thin = thinned(tdir)
     jpath = os.path.join(tdir, "compressed.json")
@@ -368,7 +390,8 @@ def do_take(tdir, a):
     for node, (w, h, n) in sorted(idx.items()):
         out = os.path.join(tdir, f"cam{node}.{a.codec}.{ext}")
         src = raw_path(tdir, node)
-        if node in cams and os.path.isfile(out) and os.path.getsize(out) == cams[node]["bytes"]:
+        if (node in cams and os.path.isfile(out) and os.path.getsize(out) == cams[node]["bytes"]
+                and cams[node].get("sha256") in (None, sha256(out))):
             continue                                              # done in an earlier run
         if src is None:
             raise RuntimeError(f"camera {node}: no raw file and no finished output")
@@ -386,6 +409,7 @@ def do_take(tdir, a):
                                    f"thinned.json names {m}")
             encode(src, w, h, m, part, a.codec, a.threads, a.cpus, max(120, m * a.timeout_per_frame) if a.timeout_per_frame else None)
             pmin, pmean, mdiff = check_all(part, src, w, h, m, a.min_psnr)
+            fsync_file(part)
             os.replace(part, out)
             cams[node] = dict(file=os.path.basename(out), frames=n, kept=kept, width=w, height=h, bytes=os.path.getsize(out),
                               sha256=sha256(out), source=os.path.basename(src), source_bytes=os.path.getsize(src),
@@ -394,6 +418,7 @@ def do_take(tdir, a):
         else:
             encode(src, w, h, n, part, a.codec, a.threads, a.cpus, max(120, n * a.timeout_per_frame) if a.timeout_per_frame else None)
             spot = check(part, src, w, h, n, CODECS[a.codec][3], a.min_psnr)
+            fsync_file(part)
             os.replace(part, out)
             cams[node] = dict(file=os.path.basename(out), frames=n, width=w, height=h, bytes=os.path.getsize(out),
                               raw_bytes=n * w * h, sha256=sha256(out), spot_psnr=spot, seconds=round(time.time() - t0, 1))
@@ -406,6 +431,7 @@ def do_take(tdir, a):
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, jpath)
+        fsync_dir(tdir)                   # the renames are on disk before any raw file goes
     if not a.keep_raw:
         for node in idx:
             src = raw_path(tdir, node)

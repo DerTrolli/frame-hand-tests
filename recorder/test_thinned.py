@@ -287,6 +287,37 @@ class Encode(unittest.TestCase):
             for k in env:
                 os.environ.pop(k)
 
+    def test_a_run_cut_off_anywhere_is_finished_by_the_next_one(self):
+        """Dec 23: the headset can go to standby, run out of battery or be switched off half way. Nothing half done
+        counts as done, nothing is lost, and the next run finishes the take."""
+        t = os.path.join(self.s, "quick_palms_1")
+        self.assertEqual(es.main([self.s, "--codec", "hevc_hw_qp26", "--keep-raw"]), 0)   # = cut off before the delete
+        info = json.load(open(os.path.join(t, "compressed.json")))
+        out0 = os.path.join(t, info["cameras"]["0"]["file"])
+        out3 = os.path.join(t, info["cameras"]["3"]["file"])
+        # cut off while camera 3 was written: its file and entry missing, a half output and a half json left
+        os.remove(out3)
+        del info["cameras"]["3"]
+        json.dump(info, open(os.path.join(t, "compressed.json"), "w"))
+        open(out3 + ".part", "wb").write(b"half")
+        open(os.path.join(t, "compressed.json.part"), "w").write("{half")
+        m0 = os.stat(out0).st_mtime_ns
+        self.assertEqual(es.main([self.s, "--codec", "hevc_hw_qp26"]), 0)
+        self.assertEqual(os.stat(out0).st_mtime_ns, m0)                  # camera 0 was done: not encoded again
+        self.check_take("hevc_hw_qp26")                                  # all there, raw files gone, no .part
+
+    def test_a_damaged_output_is_encoded_again(self):
+        t = os.path.join(self.s, "quick_palms_1")
+        self.assertEqual(es.main([self.s, "--codec", "hevc_hw_qp26", "--keep-raw"]), 0)
+        info = json.load(open(os.path.join(t, "compressed.json")))
+        out0 = os.path.join(t, info["cameras"]["0"]["file"])
+        with open(out0, "r+b") as f:                 # same size, other bytes (a write that never reached the disk)
+            f.seek(200)
+            f.write(b"\0" * 16)
+        self.assertEqual(es.main([self.s, "--codec", "hevc_hw_qp26"]), 0)
+        self.check_take("hevc_hw_qp26")
+        self.assertEqual(es.sha256(out0), json.load(open(os.path.join(t, "compressed.json")))["cameras"]["0"]["sha256"])
+
     def test_hardware_codec_refuses_a_full_raw_take(self):
         record(os.path.join(self.s, "full"), n=6, keep_every=1)
         self.assertEqual(es.main([self.s, "--codec", "hevc_hw_qp26"]), 1)

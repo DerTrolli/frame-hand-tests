@@ -826,11 +826,55 @@ class CompressHolds(unittest.TestCase):
                 self.assertEqual(app.compress_mode(), "hold", ph)
             app.screen, app.worn, app.moved_t = "done", False, 0
             self.assertEqual(app.compress_mode(now=10 ** 6), "full")
-            # Dec 17: off the head for 5 minutes is not enough, 10 are (the encode cost head tracking while worn)
-            self.assertEqual(app.compress_mode(now=300), "light")
-            self.assertEqual(app.compress_mode(now=601), "full")
+            # Dec 23: 10 minutes was longer than the headset stays awake on the desk (it slept after about 6, nothing
+            # was compressed). The hardware encoder starts after 60 s of a still, unworn headset; any movement or
+            # "worn" holds it again (Dec 17: an encode while worn cost head tracking).
+            self.assertEqual(app.compress_mode(now=30), "light")
+            self.assertEqual(app.compress_mode(now=61), "full")
+            app.moved_t = 61                    # picked up: paused at once
+            self.assertEqual(app.compress_mode(now=62), "light")
+            app.moved_t = 0
             app.worn = True
             self.assertEqual(app.compress_mode(now=10 ** 6), "light")
+
+    def test_keepawake_while_it_encodes_and_never_against_a_run(self):
+        """Dec 23: the headset went to standby before the encoder started. While it encodes (set down), SteamVR's
+        screen-off timeout is raised; it goes back once done or picked up; a run's own keepawake is left alone."""
+        class C:
+            want = False
+
+            def wants_awake(self):
+                return self.want
+        with tempfile.TemporaryDirectory() as td:
+            os.environ["HANDREC_RUNTIME"] = td
+            app = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False,
+                              settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
+                              tracker=lambda *_: None, tracker_on=True, is_installed=lambda t: False)
+            app.screen, app.compressor = "done", C()
+            sent = lambda: [x for x in app.panel.sent if x.startswith("keepawake")]
+            app.compress_awake_tick()
+            self.assertEqual(sent(), [])
+            app.compressor.want = True
+            app.compress_awake_tick()
+            app.compress_awake_tick()
+            self.assertEqual(sent(), ["keepawake on"])
+            app.compressor.want = False
+            app.compress_awake_tick()
+            self.assertEqual(sent(), ["keepawake on", "keepawake off"])
+            app.compressor.want = True
+            app.compress_awake_tick()
+            app.screen, app.awake = "running", True        # a run starts: it owns keepawake, nothing sent
+            app.compress_awake_tick()
+            self.assertEqual(sent(), ["keepawake on", "keepawake off", "keepawake on"])
+            app.screen, app.awake = "done", False           # the run put it back; the encoder still works: on again
+            app.compress_awake_tick()
+            self.assertEqual(sent()[-1], "keepawake on")
+            app.settings.set("keepawake", False)            # switched off by the user: never raised
+            app.compressor.want = False
+            app.compress_awake_tick()
+            app.compressor.want = True
+            app.compress_awake_tick()
+            self.assertEqual(sent()[-1], "keepawake off")
 
 
 class Private(unittest.TestCase):

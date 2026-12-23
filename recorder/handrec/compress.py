@@ -6,7 +6,10 @@ How hard it works depends on the headset (compositor crashes Dec 14/15 came from
   light  the headset may be worn: the encoder does not start, a running one is paused (SIGSTOP); the PC does not
          pull. Dec 17 17:44-18:02: one AV1 thread still took 112-134% CPU and 20 s after it started while Trolli
          wore the headset, SteamVR head tracking fell back to IMU only (passthrough black when turning)
-  full   set down (not worn and no head motion for 10 minutes): 4 threads on CPUs 0-3, nice 19; the PC may pull
+  full   set down (not worn and no head motion for handrec.App.SET_DOWN_S): CPUs 0-3, nice 19, idle IO; the PC may pull.
+         Until Dec 22 the wait was 10 minutes (software AV1, 4 threads). Dec 23 the headset slept about 6 minutes
+         after it was set down, before the 10 minutes were up, so nothing was ever compressed: the hardware encoder
+         needs little CPU, the wait is now 60 s, and while it works the app keeps the headset awake (keepawake)
 Training takes from Dec 22 are thinned while recording (every 3rd recorded frame in cam<n>.kept.raw, thinned.json;
 Trolli: one data set, every 3rd frame, compressed) and go through the headset's hardware HEVC encoder (hevc_hw_qp26:
 almost no CPU). Every kept frame is checked against its raw frame before kept.raw is deleted; a take that fails keeps
@@ -62,18 +65,12 @@ KEPT = re.compile(r"cam(\d+)\.kept\.raw")
 
 
 def needs_compress(session):
-    """True when a thinned take in the session still has kept frames that are not in a finished compressed.json."""
+    """True while a thinned take in the session still has a kept.raw file: not encoded yet, cut off half way, failed,
+    or encoded with the raw file still there (power went between compressed.json and the delete). encode_session
+    skips the cameras that are done and removes what is left."""
     for r, _, fs in os.walk(session):
         if "frames.csv" in fs and any(KEPT.fullmatch(f) for f in fs):
-            if "compressed.json" not in fs:
-                return True
-            try:
-                info = json.load(open(os.path.join(r, "compressed.json")))
-            except (OSError, ValueError):
-                return True
-            nodes = {m.group(1) for f in fs for m in [KEPT.fullmatch(f)] if m}
-            if not nodes <= set(info.get("cameras", {})):
-                return True
+            return True
     return False
 
 
@@ -97,6 +94,9 @@ class Compressor(threading.Thread):
         self.current, self.done, self.total = None, 0, 0     # progress of the session being compressed
         self.finished, self.failed = [], []
         self.released, self.results = set(), {}            # visit over / session -> ok
+        self.tries, self.retry_at = {}, {}                 # session -> failed runs in this app run / when to try again
+        self.last_out = time.monotonic()                   # the encoder's last line (watchdog)
+        self.last_mode = None
         os.makedirs(self.outbox, exist_ok=True)
 
     # ---- queue
@@ -176,7 +176,16 @@ class Compressor(threading.Thread):
         part = f" · take {min(self.done + 1, self.total)} of {self.total}" if self.total else ""
         return f"Compressing{part}" + (f" · {n} sessions" if n > 1 else "")
 
+    def wants_awake(self):
+        """The headset should not go to standby now: an encode is running (not paused) or waits only for its turn."""
+        if self.mode() != "full":
+            return False
+        return (self.current is not None and not self.paused) or bool(self.queue)
+
     # ---- the worker
+    MAX_TRIES = 3       # failed runs of one session per app run; the next app start tries again (add_pending)
+    RETRY_S = 60.0
+    STUCK_S = 600.0     # no line from the encoder for this long while it ran (not paused, not asleep): stopped, retried
     PUBLISH_S = 10.0    # state.json counts as fresh for 30 s (outbox_list): rewrite it this often, or on a change
 
     def publish(self):
@@ -187,9 +196,25 @@ class Compressor(threading.Thread):
         write_json(os.path.join(self.outbox, "state.json"), dict(mode=st[0], t=now, busy=st[1]))
         self._published, self._published_t = st, now
 
+    def _retry_due(self):
+        now = time.monotonic()
+        with self.lock:
+            for s, t in list(self.retry_at.items()):
+                if now >= t and s not in self.queue and s != self.current:
+                    del self.retry_at[s]
+                    if os.path.isdir(s) and needs_compress(s):
+                        self.queue.append(s)
+
     def run(self):
         while not self.stop:
             self.publish()
+            mode = self.mode()
+            if mode != self.last_mode:
+                if self.busy or self.last_mode is not None:
+                    print(f"compress: mode {mode}" + (f" ({len(self.queue) + (1 if self.current else 0)} sessions"
+                                                      " waiting)" if self.busy else ""), file=sys.stderr)
+                self.last_mode = mode
+            self._retry_due()
             with self.lock:
                 nxt = self.queue.pop(0) if self.queue and self.mode() == "full" else None
                 self.current = nxt
@@ -202,6 +227,16 @@ class Compressor(threading.Thread):
                 if self.cancelled != nxt:
                     self.results[nxt] = ok
                     (self.finished if ok else self.failed).append(nxt)
+                    if not ok and not self.stop:
+                        self.tries[nxt] = self.tries.get(nxt, 0) + 1
+                        if self.tries[nxt] < self.MAX_TRIES:
+                            self.retry_at[nxt] = time.monotonic() + self.RETRY_S
+                            print(f"compress: {os.path.basename(nxt)} failed, again in {int(self.RETRY_S)} s "
+                                  f"(try {self.tries[nxt] + 1} of {self.MAX_TRIES})", file=sys.stderr)
+                        else:
+                            print(f"compress: {os.path.basename(nxt)} failed {self.MAX_TRIES} times; its kept frames "
+                                  "stay (next app start, or the PC: encode_session.py --codec hevc_sw_crf22)",
+                                  file=sys.stderr)
                 released = nxt in self.released
                 self.current, self.done, self.total = None, 0, 0
             if ok and released:
@@ -224,12 +259,24 @@ class Compressor(threading.Thread):
         print("compress: " + " ".join(cmd), file=sys.stderr)
         self.proc = self.popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                start_new_session=True)
+        self.last_out = time.monotonic()
         reader = threading.Thread(target=self._read, args=(self.proc,), daemon=True)
         reader.start()
+        quiet, t_prev, stuck = 0.0, time.monotonic(), False
         while self.proc.poll() is None:
             self._pace()
             time.sleep(min(self.poll_s, 0.25))
-            if self.stop:
+            now = time.monotonic()      # CLOCK_MONOTONIC: a suspended headset does not count
+            if self.paused or self.last_out > t_prev:
+                quiet = 0.0 if self.last_out > t_prev else quiet
+            else:
+                quiet += min(now - t_prev, 5.0)
+            t_prev = now
+            if self.stop or (quiet > self.STUCK_S and not stuck):
+                if not self.stop:
+                    stuck = True
+                    print(f"compress: no word from the encoder for {int(quiet)} s: stopped, its take keeps its "
+                          "frames", file=sys.stderr)
                 self._signal(signal.SIGCONT)
                 self._signal(signal.SIGTERM)
         reader.join(2)
@@ -239,7 +286,10 @@ class Compressor(threading.Thread):
     def _read(self, proc):
         for line in proc.stdout:
             line = line.strip()
+            self.last_out = time.monotonic()
             m = re.match(r"PROGRESS (\d+) (\d+)", line)
+            if line.startswith("ALIVE "):
+                continue
             if m:
                 self.done, self.total = int(m.group(1)), int(m.group(2))
             elif line:

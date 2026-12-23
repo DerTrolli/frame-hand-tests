@@ -3027,7 +3027,12 @@ class App:
             return False
         return True
 
-    SET_DOWN_S = 600.0      # Dec 17: encode only after 10 minutes off the head (it cost head tracking while worn)
+    # Never encode while the headset may be worn: Dec 17 one software AV1 thread while worn cost SteamVR head tracking,
+    # and "worn" alone is not trusted (it dropped while Trolli wore the headset, Dec 15), so the head must also be
+    # still. 10 minutes (Dec 17, software AV1) was longer than the headset stays awake on the desk: Dec 23 it slept
+    # about 6 minutes after it was set down and nothing was compressed. The hardware encoder needs little CPU (cpus
+    # 0-3, niced); 60 s of a still, unworn headset, paused again within a poll on any movement or "worn".
+    SET_DOWN_S = 60.0
 
     def compress_mode(self, now=None):
         """hold while a run is on, full once the headset is set down (not worn, head still 10 minutes) and no run
@@ -3041,6 +3046,23 @@ class App:
         if not running and self.worn is False and now - getattr(self, "moved_t", -1e9) > self.SET_DOWN_S:
             return "full"
         return "light"
+
+    def compress_awake_tick(self):
+        """While the encoder works (set down), SteamVR's screen-off timeout is raised (the run's keepawake, panel
+        "keepawake on"), so the headset does not go to standby half way; put back once it is done or the headset is
+        picked up. A run owns keepawake while it is on: nothing is sent then (the panel never overwrites the saved
+        original, so the order does not matter). systemd-inhibit was refused on the Frame (Dec 22)."""
+        c = self.compressor
+        if c is None:
+            return
+        if getattr(self, "awake", False) or self.screen == "running":
+            self.compress_awake = False         # the run's own keepawake on/off
+            return
+        want = bool(self.settings["keepawake"]) and c.wants_awake()
+        if want != getattr(self, "compress_awake", False):
+            self.panel.send("keepawake on" if want else "keepawake off")
+            self.compress_awake = want
+            log("compress: keepawake " + ("on while it encodes" if want else "off"))
 
     def start_compressor(self):
         """The headset's encoder queue for thinned training takes (hardware HEVC, Dec 22). Not a setting any more: the
@@ -3081,6 +3103,7 @@ class App:
                 cmd = ""
             if "stop" in cmd:
                 self.stop_requested = True
+            self.compress_awake_tick()
             if self.screen in ("storage", "done") and (self.mover or self.compressor) and \
                     time.time() - last_refresh > 2:
                 last_refresh = time.time()
@@ -3306,11 +3329,14 @@ def cmd_record(args):
             if app.compressor.busy and app.compress_mode() != "full":   # Dec 17: never encode while maybe worn
                 log("compress: waits until the headset is set down; the app picks these sessions up later")
             while app.compressor.busy and app.compress_mode() == "full" and not getattr(app, "quit", False):
+                app.compress_awake_tick()
                 t = app.compressor.text()
                 if t != last:
                     log(f"{t} ({app.compress_mode()})")
                     last = t
                 time.sleep(1)
+            app.compressor.queue.clear()        # what is left waits for the app (add_pending)
+            app.compress_awake_tick()           # keepawake back
             log(f"compressed: {len(app.compressor.finished)} ok, {len(app.compressor.failed)} failed")
     finally:
         done.set()
