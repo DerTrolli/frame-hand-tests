@@ -218,3 +218,14 @@ class FingerTierCount(unittest.TestCase):
             out = buf.getvalue()
             self.assertIn("overlap grp / grp2: 2 rows in both, same tier in 1", out); self.assertIn("DISTINCT ROWS", out)
             self.assertIn("crossed", out)
+
+
+class FalseBoxAgreement(unittest.TestCase):
+    def test_agreement_counts(self):
+        sys.path.insert(0, SH)
+        import false_box_agreement as fba
+        a = [[0.1, 0.1, 0.2, 0.2], [0.6, 0.6, 0.7, 0.7]]       # model 0: a lamp and a one-off box
+        b = [[0.11, 0.1, 0.21, 0.2]]                              # model 1: the lamp only
+        c = [[0.1, 0.12, 0.2, 0.22]]                              # model 2: the lamp only
+        res = fba.agreement([a, b, c])
+        self.assertEqual(sorted(res), [(0, 1), (0, 3), (1, 3), (2, 3)])

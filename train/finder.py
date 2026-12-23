@@ -1048,11 +1048,17 @@ def evaluate_run(a):
         return 1
     model = build_model(ck["width"]).to(device)
     model.load_state_dict(ck["model"])
-    table, out = evaluate(model, items, size, device, (ck["thr"],))
-    m = table[str(ck["thr"])]
+    thrs = tuple(a.thr) if a.thr else (ck["thr"],)
+    table, out = evaluate(model, items, size, device, thrs)
+    m = table[str(ck["thr"])] if not a.thr else table[str(thrs[0])]
+    if a.thr:                                              # diagnosis only: how much of a score difference is the threshold. Never to choose a threshold on a test room.
+        for t in thrs:
+            g = table[str(t)]
+            print(f"DIAGNOSIS threshold {t} (checkpoint's own {ck['thr']}): f1 {g['f1']}, finds {g['recall']:.3f}, boxes right {g['precision']:.3f}, side right {g['side_acc']:.3f}, "
+                  f"false boxes {g['fp']}, empty alarms {g['empty_alarm']}/{g['empty_frames']}")
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, "w") as f:
-        json.dump(dict(run=a.run, threshold=ck["thr"], pictures=len(items), all=m), f, indent=1)
+        json.dump(dict(run=a.run, threshold=(thrs[0] if a.thr else ck["thr"]), pictures=len(items), all=m, **(dict(by_threshold={str(t): table[str(t)] for t in thrs}, diagnosis_only=True) if a.thr else {})), f, indent=1)
     if a.sheets:
         sheets(a.sheets, items, out, ck["thr"], size)
     rows = [("all", m)] + sorted(m["groups"].items())
@@ -1156,6 +1162,7 @@ def main(argv=None):
     e.add_argument("--sessions", nargs="*", help="only sessions whose name contains one of these")
     e.add_argument("--sheets", help="file name start for pictures with the model's boxes, e.g. <folder>/check")
     e.add_argument("--ckpt", default="best.pt", help="checkpoint file of the run folder (ema.pt = the averaged weights of a run trained with --ema)")
+    e.add_argument("--thr", type=float, nargs="*", default=None, help="DIAGNOSIS ONLY: score at these thresholds instead of the checkpoint's own (chosen on the check set). Never use it to pick a threshold on a test room")
     e.add_argument("--device", default=None)
     e.set_defaults(fn=evaluate_run)
     b = sub.add_parser("baseline")
