@@ -203,6 +203,10 @@ def report(marks, lines, skip=()):
         n = sum(r["w"]["windows"] for r in a["runs"])
         if n < 3:
             warn.append(f"arm {arm}: only {n} full 10 s windows")
+        low = sum(1 for l, r in zip(a["all"]["left"], a["all"]["right"]) if min(l, r) < 90)
+        if low:
+            warn.append(f"arm {arm}: {low} of {len(a['all']['left'])} windows had a hand in fewer than 90% of packets "
+                        "(less tracking work in those windows: its CPU, power and backend numbers are not like for like)")
         if len(a["runs"]) < 2:
             warn.append(f"arm {arm}: one part only, so no repeat to show how much parts differ")
     sh = {arm: med(a["all"]["left"] + a["all"]["right"]) for arm, a in arms.items()}

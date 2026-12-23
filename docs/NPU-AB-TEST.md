@@ -59,7 +59,7 @@ The report shows each run's median, so you can see how much the repeats differ.
   "CUT OFF" log line. For older marks without that column, a part that lasted less than 95% of the longest part is left
   out. `--skip-runs` leaves out more runs by number. Left-out parts are listed in the report.
 - "Tracker CPU" is a share of one core's time, so it also moves with the CPU clock. In the first round it fell in
-  every part over the 75 s (A 73 to 48%, B 38 to 12%, C 55 to 17%), which is why the alternating order matters.
+  every part over the 75 s (first to last counted window: A 70 to 48%, B 36 to 12%, C 55 to 17%), which is why the alternating order matters.
 
 ## Limits
 
