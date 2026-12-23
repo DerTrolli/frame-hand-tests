@@ -70,3 +70,55 @@ The report shows each run's median, so you can see how much the repeats differ.
   The general cases (dashboard, OpenXR games, Steam Link) are not part of this test.
 - The test runs on the installed driver (fork dev-9fdda88, packet v5 like 1.2), not upstream's 1.2 driver. The
   driver is the same for all arms.
+
+## Results
+
+### Round 2, Dec 23 (the result)
+
+Full ABCCBA, worn, sitting, on battery. Every part ran its full 75 s (`full=1` in marks), giving 7 counted 10 s windows
+per part and 14 per arm. The journal shows each part's own backbone line (A `ncnn (ncnn_int8)`, B and C
+`CDSP HMX (cdsp_hmx)`), and the old tracker came back at the end (dev-9fdda88, 687ef625e87c1d8c).
+
+Conditions: in front of a PC screen playing a video (light and movement in view). Hands up meant palms facing the
+headset, opening and closing every 3 s on the voice. At rest, hands were on the thighs. The report was regenerated from
+the data with `npu_ab_report.py` (bfc3877) and is identical.
+
+| | A: 1.2 CPU | B: + PR 14 | C: B + ours |
+|---|---|---|---|
+| Sets/s tracked (all windows) | 29.9–30.1 | 29.9–30.1 | 29.9–30.1 |
+| Backend p95, median (range of windows) | 15.50 ms (14.75–16.75) | 11.00 ms (10.75–11.25) | 10.75 ms (10.50–11.00) |
+| Backend p50, range | 8.25–12.50 ms | 9.25–9.75 ms | 9.25–9.75 ms |
+| Backend max, range | 16.4–24.3 ms | 11.0–15.4 ms | 11.0–15.6 ms |
+| Tracker CPU, median (part medians) | 66% (66, 68) | 32% (30, 34) | 28% (28, 29) |
+| Power draw, median (part medians) | 8.91 W (8.45, 9.80) | 8.66 W (8.42, 9.07) | 9.08 W (9.06, 9.10) |
+| Hands in packets | 100% / 100% | 100% / 100% | 100% / 100% |
+| Dropouts > 200 ms | 0 in 2.5 min | 0 in 2.5 min | 0 in 2.5 min |
+| NPU failures | n/a | 0 error lines (lower bound) | 0 of 3388 runs |
+
+What it shows:
+- The NPU backbone cuts the tracker's CPU to about half (A 66% vs B 32% of one core). The two parts of each arm agree,
+  and the arms don't overlap in part medians.
+- The NPU makes frame times steadier: p95 11.00 against 15.50 ms, and the worst window max 15.6 against 24.3 ms. The
+  per-window p95 ranges don't overlap. The p50 is about the same (A's median p50 spreads more).
+- Power: no difference shown. A's own two parts are 1.35 W apart, more than any gap between arms. The power rose over
+  the session (part 1 8.45 W, part 6 9.80 W), so drift is larger than the effect.
+- C vs B: C's CPU is a little lower (28 vs 32%), but within one part's spread, so not shown. C had no hand losses this
+  time. Round 1's hand losses in C did not repeat in either C part.
+
+Tracker CPU is a share of one core's time. In round 1 it fell within every part. The ABCCBA order balances that.
+
+### Round 1, Dec 22 (pilot, kept separate)
+
+Runs A, B and C once each; run 4 (C) was stopped after 16 s and is left out. Report:
+`hand-tests/umeframe-port/npu-ab-results/report-20261222-runs1-3.md` (project files). It agrees on p95 (A 14.5–16.25,
+B/C 10.25–11.25 ms). It isn't pooled with round 2: ABC alone isn't balanced, and it was another day and battery level.
+C lost hands 4 times in its full part (including the right hand for 16.6 s) and twice in the cut part. Not seen again.
+
+### Fixes found by the runs
+- Round 1: 1.2 logs the battery as negative while discharging, so the report read no power. Also, a stopped part was
+  logged "done". Both fixed in bfc3877.
+- Round 2: the first start stopped about 2 s after switching to A ("arm A didn't start"). Cause (reproduced in a test,
+  not checked against that start's journal, which isn't in the result): `--since` works in whole seconds, so the old
+  tracker's 10 s "frames/s" line could fall in the restart's second and pass the health check at once. The backbone
+  line wasn't logged yet, and with `pipefail` grep's "no match" failed the arm. Fixed in 613e15a: only frames after the
+  last "Started" line count, and the log-only lines can't fail a switch.
