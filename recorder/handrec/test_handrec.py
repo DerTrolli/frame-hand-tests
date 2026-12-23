@@ -824,24 +824,47 @@ class CompressHolds(unittest.TestCase):
                        "paused", "stopask", "finished"):
                 app.card_state = {"phase": ph} if ph else None
                 self.assertEqual(app.compress_mode(), "hold", ph)
-            app.screen, app.worn, app.moved_t = "done", False, 0
+            app.screen, app.worn, app.compress_moved_t = "done", False, 0
             self.assertEqual(app.compress_mode(now=10 ** 6), "full")
             # Dec 23: 10 minutes was longer than the headset stays awake on the desk (it slept after about 6, nothing
             # was compressed). The hardware encoder starts after 60 s of a still, unworn headset; any movement or
             # "worn" holds it again (Dec 17: an encode while worn cost head tracking).
             self.assertEqual(app.compress_mode(now=30), "light")
             self.assertEqual(app.compress_mode(now=61), "full")
-            app.moved_t = 61                    # picked up: paused at once
+            app.compress_moved_t = 61           # picked up: paused at once
             self.assertEqual(app.compress_mode(now=62), "light")
-            app.moved_t = 0
+            app.compress_moved_t = 0
             app.worn = True
             self.assertEqual(app.compress_mode(now=10 ** 6), "light")
 
-    def test_keepawake_while_it_encodes_and_never_against_a_run(self):
-        """Dec 23: the headset went to standby before the encoder started. While it encodes (set down), SteamVR's
-        screen-off timeout is raised; it goes back once done or picked up; a run's own keepawake is left alone."""
+    def test_waking_from_standby_is_not_a_pick_up(self):
+        """Dec 23 (be59881): SteamVR left standby, the tracking restart sent "moving", the encoder paused, standby came
+        back, and so on every 60 s. The pose jump after a wake does not pause it; a later move or "worn" does."""
+        with tempfile.TemporaryDirectory() as td:
+            os.environ["HANDREC_RUNTIME"] = td
+            app = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False,
+                              settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
+                              tracker=lambda *_: None, tracker_on=True, is_installed=lambda t: False)
+            app.screen, app.worn, app.compress_t0 = "done", False, time.time() - 120
+            self.assertEqual(app.compress_mode(), "full")
+            for _ in range(3):                   # the loop: standby, wake, jump; never paused
+                app.handle(["standby", "1"])
+                app.handle(["standby", "0"])
+                app.handle(["moving"])
+                self.assertEqual(app.compress_mode(), "full")
+            app.standby_exit_t = time.time() - 30
+            app.handle(["moving"])                # a person moved it later: paused
+            self.assertEqual(app.compress_mode(), "light")
+            app.compress_moved_t = 0
+            app.handle(["standby", "0"])
+            app.handle(["worn", "1"])             # picked up and put on right at the wake: paused
+            self.assertEqual(app.compress_mode(), "light")
+            self.assertFalse([x for x in app.panel.sent if x.startswith("keepawake")])
+
+    def test_after_the_hold_an_unused_headset_is_suspended_once(self):
+        """Dec 23: after its refused suspend Steam counted itself asleep and did not try again."""
         class C:
-            want = False
+            want = True
 
             def wants_awake(self):
                 return self.want
@@ -850,31 +873,70 @@ class CompressHolds(unittest.TestCase):
             app = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False,
                               settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
                               tracker=lambda *_: None, tracker_on=True, is_installed=lambda t: False)
-            app.screen, app.compressor = "done", C()
-            sent = lambda: [x for x in app.panel.sent if x.startswith("keepawake")]
-            app.compress_awake_tick()
-            self.assertEqual(sent(), [])
+            cmds, journal = [], {"out": "CSleepController: suspend imminent in 30s\n", "rc": 0}
+
+            def run(cmd, **kw):
+                cmds.append(cmd)
+                if cmd[0] == "journalctl":
+                    return handrec.compress.subprocess.CompletedProcess(cmd, journal["rc"], journal["out"], "")
+                return handrec.compress.subprocess.CompletedProcess(cmd, 0, "", "")
+            app.compressor, app.screen, app.worn, app.standby = C(), "done", False, True
+            app.sleep_hold = handrec.compress.SleepHold(run=run, battery=lambda: (90, False), log=lambda m: None)
+            suspends = lambda: [c for c in cmds if "suspend" in c]
+            app.compress_sleep_tick(now=0)
+            self.assertTrue(app.sleep_hold.held)
+            app.compressor.want = False                     # done
+            app.compress_sleep_tick(now=10)
+            self.assertFalse(app.sleep_hold.held)
+            app.compress_sleep_tick(now=10 + app.RESLEEP_AFTER_S - 1)
+            self.assertEqual(suspends(), [])                # not yet
+            app.compress_sleep_tick(now=10 + app.RESLEEP_AFTER_S)
+            self.assertEqual(suspends(), [["systemctl", "--no-ask-password", "suspend"]])
+            app.compress_sleep_tick(now=1000)
+            self.assertEqual(len(suspends()), 1)            # once
+
+            for case in ("worn", "moved", "awake", "run"):  # anybody there: never
+                cmds.clear()
+                app.worn, app.standby, app.screen, app.compress_moved_t = False, True, "done", -1e9
+                app.compressor.want = True
+                app.compress_sleep_tick(now=2000)
+                app.compressor.want = False
+                app.compress_sleep_tick(now=2010)
+                if case == "worn":
+                    app.worn = True
+                elif case == "moved":
+                    app.compress_moved_t = 2050
+                elif case == "awake":
+                    app.standby = False
+                else:
+                    app.screen = "running"
+                app.compress_sleep_tick(now=2060)
+                app.compress_sleep_tick(now=2010 + app.RESLEEP_AFTER_S + 1)
+                self.assertEqual(suspends(), [], case)
+
+            # the encode ended before Steam's timer: release only, Steam suspends as usual
+            cmds.clear()
+            app.worn, app.standby, app.screen, app.compress_moved_t = False, True, "done", -1e9
+            journal["out"], journal["rc"] = "", 1
             app.compressor.want = True
-            app.compress_awake_tick()
-            app.compress_awake_tick()
-            self.assertEqual(sent(), ["keepawake on"])
+            app.compress_sleep_tick(now=3000)
             app.compressor.want = False
-            app.compress_awake_tick()
-            self.assertEqual(sent(), ["keepawake on", "keepawake off"])
-            app.compressor.want = True
-            app.compress_awake_tick()
-            app.screen, app.awake = "running", True        # a run starts: it owns keepawake, nothing sent
-            app.compress_awake_tick()
-            self.assertEqual(sent(), ["keepawake on", "keepawake off", "keepawake on"])
-            app.screen, app.awake = "done", False           # the run put it back; the encoder still works: on again
-            app.compress_awake_tick()
-            self.assertEqual(sent()[-1], "keepawake on")
-            app.settings.set("keepawake", False)            # switched off by the user: never raised
-            app.compressor.want = False
-            app.compress_awake_tick()
-            app.compressor.want = True
-            app.compress_awake_tick()
-            self.assertEqual(sent()[-1], "keepawake off")
+            app.compress_sleep_tick(now=3010)
+            app.compress_sleep_tick(now=3500)
+            self.assertEqual(suspends(), [])
+            self.assertFalse(app.sleep_hold.held)
+
+    def test_set_down_counts_from_the_queue_start_too(self):
+        """Dec 23: at an app start no head movement had been seen yet, so the waiting session started after 1 s."""
+        with tempfile.TemporaryDirectory() as td:
+            os.environ["HANDREC_RUNTIME"] = td
+            app = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False,
+                              settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
+                              tracker=lambda *_: None, tracker_on=True, is_installed=lambda t: False)
+            app.screen, app.worn, app.compress_t0 = "done", False, 1000.0
+            self.assertEqual(app.compress_mode(now=1001), "light")
+            self.assertEqual(app.compress_mode(now=1061), "full")
+            self.assertFalse([x for x in app.panel.sent if x.startswith("keepawake")])   # screens stay off: never raised
 
 
 class Private(unittest.TestCase):

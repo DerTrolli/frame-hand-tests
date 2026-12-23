@@ -45,6 +45,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zlib
 
@@ -356,6 +357,41 @@ def sha256(path):
     return h.hexdigest()
 
 
+class WorkClock:
+    """Time this process really worked on a camera (Dec 23: "seconds" of 683.8 included a suspend and the pauses of
+    the headset's queue). CLOCK_MONOTONIC does not run while the system is suspended; a ticker thread that misses its
+    0.25 s beat by more than a second was stopped (SIGSTOP pauses the whole process): that gap is not counted.
+    cpu = CPU seconds of this process and its children (ffmpeg, v4l2-ctl) in that time."""
+    BEAT, GAP = 0.25, 1.0
+
+    def __init__(self):
+        import resource
+        self._res = resource
+        self.t0 = self.last = time.monotonic()
+        self.stopped = 0.0
+        self.cpu0 = self._cpu()
+        self.done = threading.Event()
+        threading.Thread(target=self._tick, daemon=True).start()
+
+    def _cpu(self):
+        r = self._res
+        return sum(getattr(r.getrusage(w), a) for w in (r.RUSAGE_SELF, r.RUSAGE_CHILDREN) for a in ("ru_utime", "ru_stime"))
+
+    def _tick(self):
+        while not self.done.wait(self.BEAT):
+            now = time.monotonic()
+            if now - self.last > self.GAP:
+                self.stopped += now - self.last - self.BEAT
+            self.last = now
+
+    def stop(self):
+        self.done.set()
+        now = time.monotonic()
+        if now - self.last > self.GAP:
+            self.stopped += now - self.last - self.BEAT
+        return round(max(0.0, now - self.t0 - self.stopped), 1), round(self._cpu() - self.cpu0, 1)
+
+
 def fsync_file(path):
     with open(path, "rb") as f:
         os.fsync(f.fileno())
@@ -396,6 +432,7 @@ def do_take(tdir, a):
         if src is None:
             raise RuntimeError(f"camera {node}: no raw file and no finished output")
         t0 = time.time()
+        clock = WorkClock()
         part = out + ".part"
         if node in thin:        # only the kept frames, one after another (record_poses.Receiver keep_every)
             kept = list(thin[node].get("kept", []))
@@ -414,7 +451,8 @@ def do_take(tdir, a):
             cams[node] = dict(file=os.path.basename(out), frames=n, kept=kept, width=w, height=h, bytes=os.path.getsize(out),
                               sha256=sha256(out), source=os.path.basename(src), source_bytes=os.path.getsize(src),
                               source_sha256=sha256(src), psnr_min=pmin, psnr_mean=pmean, mean_diff=mdiff,
-                              seconds=round(time.time() - t0, 1))
+                              seconds=round(time.time() - t0, 1))      # wall time, pauses and suspends included
+            cams[node]["work_seconds"], cams[node]["cpu_seconds"] = clock.stop()
         else:
             encode(src, w, h, n, part, a.codec, a.threads, a.cpus, max(120, n * a.timeout_per_frame) if a.timeout_per_frame else None)
             spot = check(part, src, w, h, n, CODECS[a.codec][3], a.min_psnr)
@@ -422,6 +460,7 @@ def do_take(tdir, a):
             os.replace(part, out)
             cams[node] = dict(file=os.path.basename(out), frames=n, width=w, height=h, bytes=os.path.getsize(out),
                               raw_bytes=n * w * h, sha256=sha256(out), spot_psnr=spot, seconds=round(time.time() - t0, 1))
+            cams[node]["work_seconds"], cams[node]["cpu_seconds"] = clock.stop()
         info = dict(tool="encode_session.py", version=VERSION, codec=a.codec, cameras=cams)
         if thin:
             info["stride"] = json.load(open(os.path.join(tdir, THINNED))).get("stride")

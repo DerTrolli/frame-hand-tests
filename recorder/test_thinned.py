@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -317,6 +318,26 @@ class Encode(unittest.TestCase):
         self.assertEqual(es.main([self.s, "--codec", "hevc_hw_qp26"]), 0)
         self.check_take("hevc_hw_qp26")
         self.assertEqual(es.sha256(out0), json.load(open(os.path.join(t, "compressed.json")))["cameras"]["0"]["sha256"])
+
+    def test_work_time_leaves_out_pauses(self):
+        """Dec 23: "seconds" 683.8 for one camera was wall time with a suspend and the queue's pauses in it."""
+        import signal
+        os.environ["FAKE_V4L2_SLEEP"] = "1.5"
+        p = subprocess.Popen([sys.executable, os.path.join(HERE, "encode_session.py"), os.path.join(self.s, "ref"),
+                              "--codec", "hevc_hw_qp26", "--timeout-per-frame", "0"], start_new_session=True,
+                             stdout=subprocess.DEVNULL)
+        time.sleep(0.8)
+        os.killpg(p.pid, signal.SIGSTOP)          # as the headset's queue does when the headset is picked up
+        time.sleep(3.0)
+        os.killpg(p.pid, signal.SIGCONT)
+        self.assertEqual(p.wait(120), 0)
+        info = json.load(open(os.path.join(self.s, "ref", "compressed.json")))
+        cams = info["cameras"]
+        self.assertGreaterEqual(sum(c["seconds"] for c in cams.values()) - sum(c["work_seconds"] for c in cams.values()),
+                                2.0)
+        for c in cams.values():
+            self.assertGreater(c["work_seconds"], 1.0)                    # the 1.5 s stream run is in it
+            self.assertGreaterEqual(c["cpu_seconds"], 0.0)
 
     def test_hardware_codec_refuses_a_full_raw_take(self):
         record(os.path.join(self.s, "full"), n=6, keep_every=1)

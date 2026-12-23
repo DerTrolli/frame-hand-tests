@@ -2993,6 +2993,11 @@ class App:
                 self.show()                     # the tab again, through the new path
         elif ev[0] == "moving":
             self.moved_t = time.time()          # not logged: once a second while the head moves
+            # Leaving standby restarts the tracking cameras and the head pose jumps: "moving" without anybody there.
+            # Dec 23 (be59881): the app's own keepawake woke SteamVR, the jump paused the encoder, keepawake went
+            # back, standby again: a loop every 60 s. Such moves do not pause the encoder; "worn" still does.
+            if self.moved_t - getattr(self, "standby_exit_t", -1e9) > self.WAKE_JUMP_S:
+                self.compress_moved_t = self.moved_t
         elif ev[0] == "worn" and len(ev) == 2:
             self.worn = ev[1] == "1"
             log(f"worn {ev[1]}")
@@ -3001,6 +3006,8 @@ class App:
             # and used the menu, and the card showed a false alarm. Whether the cameras deliver is decided by the
             # recorder itself (frames and brightness), which puts its own alert on the card.
             self.standby = ev[1] == "1"
+            if not self.standby:
+                self.standby_exit_t = time.time()
             log(f"standby {ev[1]} (SteamVR event; not shown)")
         elif ev[0] == "dashboard" and len(ev) == 2:
             self.dash_open = ev[1] == "1"
@@ -3031,8 +3038,11 @@ class App:
     # and "worn" alone is not trusted (it dropped while Trolli wore the headset, Dec 15), so the head must also be
     # still. 10 minutes (Dec 17, software AV1) was longer than the headset stays awake on the desk: Dec 23 it slept
     # about 6 minutes after it was set down and nothing was compressed. The hardware encoder needs little CPU (cpus
-    # 0-3, niced); 60 s of a still, unworn headset, paused again within a poll on any movement or "worn".
+    # 0-3, niced); 60 s of a still, unworn headset, paused again within a poll on any movement or "worn". Keeping
+    # the headset awake: be59881 raised SteamVR's screen-off timeout (keepawake); Dec 23 that did not stop Steam's
+    # system suspend, and the screens must stay off (Trolli): removed.
     SET_DOWN_S = 60.0
+    WAKE_JUMP_S = 10.0      # "moving" this soon after leaving standby is the tracking restart, not a person
 
     def compress_mode(self, now=None):
         """hold while a run is on, full once the headset is set down (not worn, head still 10 minutes) and no run
@@ -3043,26 +3053,54 @@ class App:
             return "hold"
         if running:     # the whole run, also the brief, asks and the gaps between groups (C9: ffmpeg at 111% while
             return "hold"   # group 3 recorded, because only recording/countdown phases held it)
-        if not running and self.worn is False and now - getattr(self, "moved_t", -1e9) > self.SET_DOWN_S:
+        # still since the last head movement AND since the encoder queue started: at an app start nothing has been
+        # seen yet (Dec 23: the waiting session started 1 s after the app, right before Steam suspended the headset)
+        still_since = max(getattr(self, "compress_moved_t", -1e9), getattr(self, "compress_t0", -1e9))
+        if not running and self.worn is False and now - still_since > self.SET_DOWN_S:
             return "full"
         return "light"
 
-    def compress_awake_tick(self):
-        """While the encoder works (set down), SteamVR's screen-off timeout is raised (the run's keepawake, panel
-        "keepawake on"), so the headset does not go to standby half way; put back once it is done or the headset is
-        picked up. A run owns keepawake while it is on: nothing is sent then (the panel never overwrites the saved
-        original, so the order does not matter). systemd-inhibit was refused on the Frame (Dec 22)."""
-        c = self.compressor
-        if c is None:
+    RESLEEP_AFTER_S = 60.0      # after a hold that refused Steam's suspend: unused this long more -> suspend
+    STEAM_IDLE_S = 240.0        # Dec 23: Steam's suspend came about 4 min after standby (fallback without a journal)
+
+    def compress_sleep_tick(self, now=None):
+        """Hold the headset awake (logind sleep inhibitor, screens off) while the encoder works; afterwards make sure it
+        can sleep again. Dec 23: after its refused suspend Steam counts itself asleep and had not tried again 9 minutes
+        later. So once the hold is gone, a headset that is still unworn, still, in SteamVR standby, with no run and no
+        review screen for RESLEEP_AFTER_S is suspended by the app (as the user from its user unit: accepted Dec 23;
+        never past an inhibitor or a polkit question), but only if Steam really tried to suspend during the hold (its
+        CSleepController lines; without a readable journal: the hold lasted longer than Steam's idle wait). A hold that
+        ended before Steam's timer just goes: Steam suspends as usual. Any sign of use cancels it."""
+        c, h = self.compressor, getattr(self, "sleep_hold", None)
+        if c is None or h is None:
             return
-        if getattr(self, "awake", False) or self.screen == "running":
-            self.compress_awake = False         # the run's own keepawake on/off
+        now = time.time() if now is None else now
+        since = h.held_wall
+        start = h.held_since
+        if h.update(c.wants_awake()) == "off":
+            refused = compress.steam_suspend_refused(since, run=h.run) if since else None
+            if refused is None:
+                refused = h.clock() - start >= self.STEAM_IDLE_S if start is not None else False
+            if refused:
+                self.resleep_from = now
+                log("compress: Steam's suspend was held off; suspend once the headset is still unused in "
+                    f"{int(self.RESLEEP_AFTER_S)} s")
+            else:
+                log("compress: Steam's sleep timer had not fired: it suspends the headset as usual")
+        r0 = getattr(self, "resleep_from", None)
+        if r0 is None or h.held:
             return
-        want = bool(self.settings["keepawake"]) and c.wants_awake()
-        if want != getattr(self, "compress_awake", False):
-            self.panel.send("keepawake on" if want else "keepawake off")
-            self.compress_awake = want
-            log("compress: keepawake " + ("on while it encodes" if want else "off"))
+        busy = self.screen in ("running", "review") or getattr(self, "awake", False)
+        if (self.worn is not False or busy or getattr(self, "standby", None) is not True
+                or getattr(self, "compress_moved_t", -1e9) > r0):
+            self.resleep_from = None            # somebody is there (or SteamVR woke): Steam's own timer again
+            log("compress: no suspend after the hold (headset in use or awake)")
+            return
+        if now - r0 >= self.RESLEEP_AFTER_S:
+            self.resleep_from = None
+            r = h._cmd(["systemctl", "--no-ask-password", "suspend"])
+            log("compress: headset unused since the hold ended: suspend " +
+                ("asked" if not r.returncode else "refused (" + (r.stderr or r.stdout).strip()[-160:] + ")"))
 
     def start_compressor(self):
         """The headset's encoder queue for thinned training takes (hardware HEVC, Dec 22). Not a setting any more: the
@@ -3075,6 +3113,9 @@ class App:
         if not compress.encoder_path() or missing:
             log("compress: off (" + (", ".join(missing) or "encode_session.py") + " missing); kept frames stay for the PC")
             return
+        self.compress_t0 = time.time()
+        self.sleep_hold = compress.SleepHold(log=lambda m: log("compress: " + m))
+        self.sleep_hold.cleanup()                # a hold left by a crashed app
         self.compressor = compress.Compressor(mode=self.compress_mode)
         self.compressor.add_pending(self.root)
         self.compressor.start()
@@ -3103,7 +3144,7 @@ class App:
                 cmd = ""
             if "stop" in cmd:
                 self.stop_requested = True
-            self.compress_awake_tick()
+            self.compress_sleep_tick()
             if self.screen in ("storage", "done") and (self.mover or self.compressor) and \
                     time.time() - last_refresh > 2:
                 last_refresh = time.time()
@@ -3117,6 +3158,8 @@ class App:
             self.run_thread.join(timeout=60)
         if self.compressor:         # a stopped encode resumes on the next start (encode_session.py reruns)
             self.compressor.close()
+            if getattr(self, "sleep_hold", None) and self.sleep_hold.held:
+                self.sleep_hold.update(False)
             if self.compressor.proc:
                 self.compressor._signal(signal.SIGCONT)
                 self.compressor._signal(signal.SIGTERM)
@@ -3329,14 +3372,14 @@ def cmd_record(args):
             if app.compressor.busy and app.compress_mode() != "full":   # Dec 17: never encode while maybe worn
                 log("compress: waits until the headset is set down; the app picks these sessions up later")
             while app.compressor.busy and app.compress_mode() == "full" and not getattr(app, "quit", False):
-                app.compress_awake_tick()
+                app.compress_sleep_tick()
                 t = app.compressor.text()
                 if t != last:
                     log(f"{t} ({app.compress_mode()})")
                     last = t
                 time.sleep(1)
-            app.compressor.queue.clear()        # what is left waits for the app (add_pending)
-            app.compress_awake_tick()           # keepawake back
+            if app.sleep_hold and app.sleep_hold.held:
+                app.sleep_hold.update(False)    # a command line run: no wait for a suspend, Steam's timer runs again
             log(f"compressed: {len(app.compressor.finished)} ok, {len(app.compressor.failed)} failed")
     finally:
         done.set()

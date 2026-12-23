@@ -9,7 +9,8 @@ How hard it works depends on the headset (compositor crashes Dec 14/15 came from
   full   set down (not worn and no head motion for handrec.App.SET_DOWN_S): CPUs 0-3, nice 19, idle IO; the PC may pull.
          Until Dec 22 the wait was 10 minutes (software AV1, 4 threads). Dec 23 the headset slept about 6 minutes
          after it was set down, before the 10 minutes were up, so nothing was ever compressed: the hardware encoder
-         needs little CPU, the wait is now 60 s, and while it works the app keeps the headset awake (keepawake)
+         needs little CPU, the wait is now 60 s (counted from the app start too). Raising SteamVR's screen-off
+         timeout did not stop Steam's system suspend (Dec 23) and was removed; a cut-off encode resumes at the next chance
 Training takes from Dec 22 are thinned while recording (every 3rd recorded frame in cam<n>.kept.raw, thinned.json;
 Trolli: one data set, every 3rd frame, compressed) and go through the headset's hardware HEVC encoder (hevc_hw_qp26:
 almost no CPU). Every kept frame is checked against its raw frame before kept.raw is deleted; a take that fails keeps
@@ -313,6 +314,142 @@ class Compressor(threading.Thread):
 
     def close(self):
         self.stop = True
+
+
+# ---- keeping the processor awake while it encodes (screens stay off)
+HOLD_UNIT = "handrec-encode-hold"
+HOLD_MAX_S = 1800       # one hold at most (also the unit's RuntimeMaxSec: it ends even if the app dies)
+HOLD_TOTAL_S = 3600     # all holds of one app run together
+BATTERY_MIN = 30        # on battery below this percentage the headset is not held awake
+HOLD_RETRY_S = 300.0    # after a refused hold
+
+
+def _read(d, name):
+    try:
+        with open(os.path.join(d, name)) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def battery(root="/sys/class/power_supply"):
+    """(percent or None, on power): the battery's capacity, and whether a charger is in (online, or the battery says
+    Charging/Full)."""
+    pct, power = None, False
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return None, False
+    for n in names:
+        d = os.path.join(root, n)
+        t = _read(d, "type")
+        if t in ("Mains", "USB", "USB_PD", "USB_C") and _read(d, "online") == "1":
+            power = True
+        elif t == "Battery":
+            c = _read(d, "capacity")
+            if c.isdigit():
+                pct = int(c)
+            if _read(d, "status") in ("Charging", "Full"):
+                power = True
+    return pct, power
+
+
+class SleepHold:
+    """A logind sleep inhibitor (block) while the encoder works, so the headset does not suspend half way. The screens
+    stay off: SteamVR's standby is not touched (be59881 raised its screen-off timeout instead: that woke SteamVR and did
+    not stop the suspend). Started with systemd-run --user like the Dec 23 headset test (logind refuses it from an SSH
+    session, accepts it from the user manager; Steam's suspend at its 300 s idle timer was then refused and the
+    headset stayed in standby). RuntimeMaxSec caps every hold even if the app dies; the app stops a leftover at start."""
+
+    def __init__(self, run=subprocess.run, clock=time.monotonic, battery=battery, log=None):
+        self.run, self.clock, self.battery = run, clock, battery
+        self.log = log or (lambda m: print("compress: " + m, file=sys.stderr))
+        self.held_since, self.total, self.refused_t = None, 0.0, None
+        self.held_wall = None           # time.time() of the hold's start: Steam's suspend lines since then
+
+    @property
+    def held(self):
+        return self.held_since is not None
+
+    def _cmd(self, cmd):
+        try:
+            return self.run(cmd, capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.SubprocessError) as e:
+            return subprocess.CompletedProcess(cmd, 1, "", str(e))
+
+    def why_not(self):
+        pct, power = self.battery()
+        if not power and pct is not None and pct < BATTERY_MIN:
+            return f"battery {pct}% (below {BATTERY_MIN}%, not charging)"
+        if self.total >= HOLD_TOTAL_S:
+            return f"held {int(self.total)} s in this app run already"
+        if self.refused_t is not None and self.clock() - self.refused_t < HOLD_RETRY_S:
+            return "refused a moment ago"
+        return None
+
+    def cleanup(self):
+        self._cmd(["systemctl", "--user", "stop", HOLD_UNIT])
+
+    def update(self, want):
+        """want: the encoder works or waits for its turn, set down. Returns "on"/"off" on a change, else None."""
+        now = self.clock()
+        if self.held:
+            used = now - self.held_since
+            why = None if want else "done"
+            if want and used >= min(HOLD_MAX_S, HOLD_TOTAL_S - self.total):
+                why = f"time cap ({int(used)} s)"
+            if want and not why:
+                pct, power = self.battery()
+                if not power and pct is not None and pct < BATTERY_MIN:
+                    why = f"battery {pct}%"
+            if why:
+                self._cmd(["systemctl", "--user", "stop", HOLD_UNIT])
+                self.total += used
+                self.held_since = None
+                self.log(f"sleep allowed again ({why}; held {int(used)} s)")
+                return "off"
+            return None
+        if not want:
+            return None
+        why = self.why_not()
+        if why:
+            if getattr(self, "_last_why", None) != why:
+                self.log(f"not holding the headset awake: {why}; an encode cut off by sleep resumes later")
+                self._last_why = why
+            return None
+        cap = int(min(HOLD_MAX_S, HOLD_TOTAL_S - self.total))
+        self._cmd(["systemctl", "--user", "stop", HOLD_UNIT])        # a leftover from a crash
+        r = self._cmd(["systemd-run", "--user", "--collect", "--quiet", f"--unit={HOLD_UNIT}", "-p", f"RuntimeMaxSec={cap}",
+                       "systemd-inhibit", "--what=sleep", "--mode=block", "--who=Trolli Tools hand recording",
+                       "--why=compressing recordings", "sleep", str(cap)])
+        if r.returncode:
+            self.refused_t = now
+            self.log(f"sleep hold refused ({(r.stderr or r.stdout).strip()[-160:]}); an encode cut off by sleep "
+                     "resumes later")
+            return None
+        self.held_since, self._last_why, self.held_wall = now, None, time.time()
+        self.log(f"holding the headset awake while it encodes (screens stay off; at most {cap} s)")
+        return "on"
+
+
+STEAM_SUSPEND = re.compile(r"CSleepController.*suspend", re.I)
+
+
+def steam_suspend_refused(since, run=subprocess.run):
+    """Did Steam try to suspend the headset since `since` (epoch s)? Dec 23 journal: CSleepController "suspend
+    imminent in 30s", then it issues the suspend; logind refused it under our block and Steam did not try again. None
+    when no journal can be read (the caller then decides without it)."""
+    seen, read = False, False
+    for extra in (["--user"], []):
+        try:
+            r = run(["journalctl", *extra, "--since", f"@{int(since)}", "--no-pager", "-o", "cat", "-g", "CSleepController"],
+                    capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if r.returncode in (0, 1):          # 1: no match
+            read = True
+            seen = seen or any(STEAM_SUSPEND.search(line) for line in r.stdout.splitlines())
+    return seen if read else None
 
 
 # ---- the outbox, for the PC (handrec.py outbox, over SSH)

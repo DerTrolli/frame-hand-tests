@@ -9,7 +9,7 @@ input the way the real v4l2-ctl does (v4l2-ctl-streaming.cpp fill_buffer_from_fi
 (the default here) crop width x height NV12 per frame with no gaps; with FAKE_V4L2_NO_CROP=1 one whole buffer
 (Size Image) per frame. A file written at the wrong frame size so encodes shifted, broken pictures.
 FAKE_V4L2_FAIL=1 makes a stream run fail; FAKE_V4L2_LAYOUT=<bytes per line> reports another layout;
-FAKE_V4L2_SIZE=<bytes> reports another Size Image.
+FAKE_V4L2_SIZE=<bytes> reports another Size Image; FAKE_V4L2_SLEEP=<s> makes each stream run take that long.
 """
 import os
 import re
@@ -40,6 +40,9 @@ def main(argv):
     if not (src and dst and qp):
         print("fake v4l2-ctl: unsupported call", file=sys.stderr)
         return 2
+    if os.environ.get("FAKE_V4L2_SLEEP"):
+        import time
+        time.sleep(float(os.environ["FAKE_V4L2_SLEEP"]))
     if os.environ.get("FAKE_V4L2_FAIL"):
         print("VIDIOC_STREAMON returned -1 (Device or resource busy)", file=sys.stderr)
         return 1

@@ -317,5 +317,87 @@ class Compress(unittest.TestCase):
         self.assertEqual(names, ["a", "b"])        # earlier visits are over
 
 
+class Hold(unittest.TestCase):
+    """Dec 23 headset test: a logind sleep inhibitor started with systemd-run --user held off Steam's suspend with the
+    display in standby. The screens must stay off (Trolli); time cap and battery limit (coordinator)."""
+
+    def setUp(self):
+        self.cmds, self.t, self.batt, self.rc = [], 0.0, (80, False), 0
+        self.h = compress.SleepHold(run=self.fake_run, clock=lambda: self.t, battery=lambda: self.batt, log=lambda m: None)
+
+    def fake_run(self, cmd, **kw):
+        self.cmds.append(cmd)
+        rc = self.rc if cmd[0] == "systemd-run" else 0
+        return compress.subprocess.CompletedProcess(cmd, rc, "", "Interactive authentication required." if rc else "")
+
+    def starts(self):
+        return [c for c in self.cmds if c[0] == "systemd-run"]
+
+    def test_held_only_while_it_encodes_and_never_touches_the_screens(self):
+        self.assertIsNone(self.h.update(False))
+        self.assertEqual(self.h.update(True), "on")
+        c = self.starts()[0]
+        self.assertIn("--user", c)
+        self.assertIn("RuntimeMaxSec=1800", c)                  # ends by itself even if the app dies
+        i = c.index("systemd-inhibit")
+        self.assertEqual(c[i + 1:i + 3], ["--what=sleep", "--mode=block"])
+        self.assertIsNone(self.h.update(True))
+        self.t = 100
+        self.assertEqual(self.h.update(False), "off")
+        self.assertEqual(self.cmds[-1], ["systemctl", "--user", "stop", compress.HOLD_UNIT])
+        self.assertFalse(any("keepawake" in " ".join(c) or "turnOffScreens" in " ".join(c) for c in self.cmds))
+
+    def test_time_cap_per_hold_and_per_app_run(self):
+        self.h.update(True)
+        self.t = compress.HOLD_MAX_S
+        self.assertEqual(self.h.update(True), "off")            # cap reached while still encoding: let it sleep
+        self.assertEqual(self.h.update(True), "on")             # the rest of this app run's allowance
+        self.assertIn(f"RuntimeMaxSec={compress.HOLD_TOTAL_S - compress.HOLD_MAX_S}", self.starts()[-1])
+        self.t += compress.HOLD_TOTAL_S
+        self.assertEqual(self.h.update(True), "off")
+        self.assertIsNone(self.h.update(True))                  # used up: no more holds in this app run
+        self.assertEqual(len(self.starts()), 2)
+
+    def test_battery_limit(self):
+        self.batt = (compress.BATTERY_MIN - 1, False)
+        self.assertIsNone(self.h.update(True))
+        self.assertEqual(self.starts(), [])
+        self.batt = (compress.BATTERY_MIN - 1, True)            # on the charger: fine
+        self.assertEqual(self.h.update(True), "on")
+        self.batt = (compress.BATTERY_MIN - 1, False)           # unplugged while held: released
+        self.t = 10
+        self.assertEqual(self.h.update(True), "off")
+        self.batt = (None, False)                               # no battery found: the time cap still applies
+        self.assertEqual(self.h.update(True), "on")
+
+    def test_a_refused_hold_is_not_asked_again_at_once(self):
+        self.rc = 1
+        self.assertIsNone(self.h.update(True))
+        self.assertIsNone(self.h.update(True))
+        self.assertEqual(len(self.starts()), 1)
+        self.rc, self.t = 0, compress.HOLD_RETRY_S + 1
+        self.assertEqual(self.h.update(True), "on")
+
+    def test_steam_suspend_seen_in_the_journal(self):
+        def run(out, rc):
+            return lambda cmd, **kw: compress.subprocess.CompletedProcess(cmd, rc, out, "")
+        line = "CSleepController::BeginSuspend: suspend imminent in 30s"
+        self.assertTrue(compress.steam_suspend_refused(100, run=run(line + "\n", 0)))
+        self.assertFalse(compress.steam_suspend_refused(100, run=run("", 1)))
+        self.assertIsNone(compress.steam_suspend_refused(100, run=run("", 2)))     # no journal: caller decides
+
+    def test_battery_reads_sysfs(self):
+        with tempfile.TemporaryDirectory() as d:
+            for n, files in (("battery", dict(type="Battery", capacity="57", status="Discharging")),
+                             ("usb", dict(type="USB", online="0"))):
+                os.makedirs(os.path.join(d, n))
+                for k, v in files.items():
+                    open(os.path.join(d, n, k), "w").write(v + "\n")
+            self.assertEqual(compress.battery(d), (57, False))
+            open(os.path.join(d, "usb", "online"), "w").write("1\n")
+            self.assertEqual(compress.battery(d), (57, True))
+        self.assertEqual(compress.battery("/nonexistent"), (None, False))
+
+
 if __name__ == "__main__":
     unittest.main()
