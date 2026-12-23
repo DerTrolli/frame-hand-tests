@@ -795,6 +795,11 @@ def evaluate(model, items, size, device, thrs, batch=64):
             x = torch.from_numpy(np.stack([it["img"] for it in items[k:k + batch]])).float().div(255)[:, None].to(device)
             outs.append(model(x).float().cpu())
     out = torch.cat(outs) if outs else None
+    return score_outputs(out, items, thrs), out
+
+
+def score_outputs(out, items, thrs):
+    """Scores network outputs (B x 6 x g x g, one per item) at each threshold: {str(thr): totals with f1, recall, precision, side_acc, per-group rows}."""
     table = {}
     for thr in thrs:
         dets = decode(out, thr) if out is not None else []
@@ -815,7 +820,7 @@ def evaluate(model, items, size, device, thrs, batch=64):
         tot["f1"] = round(2 * tot["recall"] * tot["precision"] / max(1e-9, tot["recall"] + tot["precision"]), 4)
         tot["groups"] = groups
         table[str(thr)] = tot
-    return table, out
+    return table
 
 
 def sheets(path, items, out, thr, size, n=48, seed=0):

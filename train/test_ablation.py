@@ -229,3 +229,29 @@ class FalseBoxAgreement(unittest.TestCase):
         c = [[0.1, 0.12, 0.2, 0.22]]                              # model 2: the lamp only
         res = fba.agreement([a, b, c])
         self.assertEqual(sorted(res), [(0, 1), (0, 3), (1, 3), (2, 3)])
+
+
+class EnsembleEval(unittest.TestCase):
+    def test_verdict_and_known(self):
+        sys.path.insert(0, SH)
+        import ensemble_eval as ee
+        self.assertTrue(ee.verdict(0.891, 300).startswith("GO")); self.assertTrue(ee.verdict(0.889, 100).startswith("STOP")); self.assertTrue(ee.verdict(0.90, 301).startswith("STOP"))
+        self.assertEqual(ee.known_check(0.8654, 797, "0.8654:797"), "reproduced")
+        self.assertTrue(ee.known_check(0.8654, 798, "0.8654:797").startswith("DIFFERENT"))
+
+    @unittest.skipUnless(__import__("importlib").util.find_spec("torch"), "needs torch (runs on the PC)")
+    def test_mean_outputs_and_score_outputs_equal_evaluate(self):
+        import torch
+        sys.path.insert(0, SH)
+        import ensemble_eval as ee
+        import finder
+        torch.manual_seed(0)
+        a, b = torch.randn(3, 6, 8, 8), torch.randn(3, 6, 8, 8)
+        m = ee.mean_outputs([a, a])                                        # the mean of identical outputs is that output
+        self.assertTrue(torch.allclose(m, a, atol=1e-4))
+        m2 = ee.mean_outputs([a, b])
+        self.assertTrue(torch.allclose(torch.sigmoid(m2[:, 0]), (torch.sigmoid(a[:, 0]) + torch.sigmoid(b[:, 0])) / 2, atol=1e-5))
+        self.assertTrue(torch.allclose(m2[:, 2:], (a[:, 2:] + b[:, 2:]) / 2, atol=1e-6))
+        items = [dict(img=None, pos=[[.2, .2, .6, .6, 1]], ign=[], session="20261214_a_S_p1_x_g1") for _ in range(3)]
+        t = finder.score_outputs(a, items, (0.4,))["0.4"]
+        self.assertIn("f1", t); self.assertEqual(t["frames"], 3)
