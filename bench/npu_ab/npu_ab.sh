@@ -224,7 +224,7 @@ cmd_run() {
     bat=$(battery_status)
     if [ "$bat" != Discharging ] && [ "$cable" = 0 ]; then fail "battery is '$bat': unplug the cable (UmeFrame measures power on battery), or --cable"; fi
     rm -f "$STOP"
-    printf 'run\tarm\tstart_unix\tend_unix\tbattery\n' > "$MARKS"
+    printf 'run\tarm\tstart_unix\tend_unix\tbattery\tplanned_s\tfull\n' > "$MARKS"
     trap 'say "stopping: putting the old tracker back"; cmd_restore; exit 130' INT TERM HUP
     say "order $order, ${hands} s hands up per arm, ${rest} s rest, open/close every ${pace} s; about $(( (${#order} * (hands + rest) + 59) / 60 )) min"
     play rest
@@ -240,8 +240,9 @@ cmd_run() {
         t0=$(date +%s.%N)
         hands_s "$hands" "$pace" || stopped=1
         t1=$(date +%s.%N)
-        printf '%d\t%s\t%s\t%s\t%s\n' "$((i + 1))" "$x" "$t0" "$t1" "$(battery_status)" >> "$MARKS"
-        say "run $((i + 1))/${#order} arm $x done"
+        printf '%d\t%s\t%s\t%s\t%s\t%s\t%s\n' "$((i + 1))" "$x" "$t0" "$t1" "$(battery_status)" "$hands" "$((1 - stopped))" >> "$MARKS"
+        if [ "$stopped" = 1 ]; then say "run $((i + 1))/${#order} arm $x CUT OFF (stopped early, the report leaves it out)"
+        else say "run $((i + 1))/${#order} arm $x done"; fi
         [ "$stopped" = 1 ] && break
         [ $((i + 1)) -lt ${#order} ] && play rest
     done

@@ -197,6 +197,23 @@ class ShellTests(unittest.TestCase):
         log = open(os.path.join(self.e.home, "systemctl.log")).read().split("\n")
         self.assertEqual([l.split()[1] for l in log if l], ["A", "B", "C", "O"])
 
+    def test_stopped_part_is_marked_cut(self):
+        self.e.run("prep")
+        self.e.battery("Discharging")
+        # "sleep" that presses stop once the second part's "hold up" has played
+        self.e.script("nosleep", "#!/usr/bin/env bash\n"
+                      "[ \"$(grep -c up.wav \"$HOME/played.log\" 2>/dev/null)\" -ge 2 ] && touch \"$HOME/npu-ab/STOP\"\nexit 0\n")
+        p = self.e.run("run", "ABC", "--hands-s", "30", "--rest-s", "15")
+        rows = [m.split("\t") for m in open(os.path.join(self.e.ab, "marks.tsv")).read().splitlines()]
+        self.assertEqual(rows[0][5:], ["planned_s", "full"])
+        self.assertEqual([(r[1], r[5], r[6]) for r in rows[1:]], [("A", "30", "1"), ("B", "30", "0")])
+        self.assertIn("arm B CUT OFF", p.stdout)
+        self.assertEqual(self.e.tracker_tag(), "O")
+        open(os.path.join(self.e.ab, "journal.txt"), "w").close()
+        marks, _ = rep.read_result(self.e.ab)
+        keep, out = rep.split_cut(marks)
+        self.assertEqual(([m["run"] for m in keep], [m["run"] for m, _ in out]), ([1], [2]))
+
     def test_run_rejects_bad_order(self):
         self.e.run("prep")
         self.assertNotEqual(self.e.run("run", "ABX", ok=False).returncode, 0)
@@ -209,12 +226,13 @@ JOURNAL = """\
 1005.0 frame fht-trackerd[1]: fht-trackerd: battery: 10.60 W avg (10.10 to 11.00), Discharging; tracker CPU 81% of one core
 1010.0 frame fht-trackerd[1]: fht-trackerd: 30 frames/s in (30 scene, 0 dark), 29.0 sets/s tracked, backend 12.0 ms avg / 18.0 max, 0 sets skipped (busy), sets full/partial 1/0, 4 image buffers
 1010.1 frame fht-trackerd[1]: fht-trackerd: backend spread: p50 11.25 ms, p95 14.00 ms over 290 sets; hands in packets: left 95%, right 90% of 900 packets
-1010.2 frame fht-trackerd[1]: fht-trackerd: battery: 10.64 W avg (10.10 to 11.00), Discharging; tracker CPU 80% of one core
+1010.2 frame fht-trackerd[1]: fht-trackerd: battery: -10.64 W avg (-11.00 to -10.10), Discharging; tracker CPU 80% of one core
 1015.0 frame fht-trackerd[1]: fht-trackerd: dropout watch: left hand was missing from the packets for 450 ms
 1020.0 frame fht-trackerd[1]: fht-trackerd: 30 frames/s in (30 scene, 0 dark), 29.0 sets/s tracked, backend 12.4 ms avg / 19.0 max, 0 sets skipped (busy), sets full/partial 1/0, 4 image buffers
 1020.1 frame fht-trackerd[1]: fht-trackerd: backend spread: p50 11.50 ms, p95 14.50 ms over 290 sets; hands in packets: left 93%, right 92% of 900 packets
 1020.2 frame fht-trackerd[1]: fht-trackerd: battery: 10.70 W avg (10.10 to 11.00), Discharging; tracker CPU 82% of one core
 1035.0 frame fht-trackerd[1]: fht-trackerd: battery: 12.00 W avg (10.10 to 13.00), Discharging; tracker CPU 99% of one core
+2010.05 frame fht-trackerd[2]: fht-trackerd: 240 frames/s in (120 scene, 120 dark), 30.0 sets/s tracked, backend 8.0 ms avg / 11.0 max, 0 sets skipped (busy), sets full/partial 1/0, 12 image buffers
 2010.0 frame fht-trackerd[2]: fht-trackerd: cdsp_hmx: 290 runs, 7.10 ms mean, 1 failed (last 10 s)
 2010.1 frame fht-trackerd[2]: fht-trackerd: backend spread: p50 8.00 ms, p95 10.00 ms over 290 sets; hands in packets: left 94%, right 91% of 900 packets
 2010.2 frame fht-trackerd[2]: fht-trackerd: battery: 9.60 W avg (9.10 to 10.20), Discharging; tracker CPU 36% of one core
@@ -252,6 +270,26 @@ class ReportTests(unittest.TestCase):
                 self.assertIn("only 1 full 10 s windows", md)
         finally:
             shutil.rmtree(d, ignore_errors=True)
+
+    def test_cut_parts_never_count(self):
+        lines = [(t, "fht-trackerd: 240 frames/s in (120 scene, 120 dark), 30.0 sets/s tracked, backend 8.0 ms avg / 11.0 max")
+                 for t in (1015.0, 1025.0, 2015.0, 3015.0, 3025.0)]
+        # old marks (no planned/full columns): a part far shorter than the longest one is cut
+        old = [dict(run=1, arm="A", start=1000.0, end=1075.0, battery="Discharging"),
+               dict(run=2, arm="C", start=2000.0, end=2016.0, battery="Discharging"),
+               dict(run=3, arm="B", start=3000.0, end=3075.0, battery="Discharging")]
+        keep, out = rep.split_cut(old)
+        self.assertEqual([m["run"] for m in keep], [1, 3])
+        self.assertIn("cut off at 16 s", out[0][1])
+        md, info = rep.report(old, lines)
+        self.assertEqual(info["left_out"], [2])
+        self.assertNotIn("| C:", md)
+        # new marks: the full column decides, whatever the length
+        new = [dict(old[0], planned=75.0, full=True), dict(old[2], planned=75.0, full=False)]
+        keep, out = rep.split_cut(new)
+        self.assertEqual(([m["run"] for m in keep], out[0][1]), ([1], "cut off at 75 s of 75 s"))
+        keep, out = rep.split_cut(old, skip={3})
+        self.assertEqual([m["run"] for m in keep], [1])
 
     def test_cable_warning(self):
         lines = [(1012.0, "fht-trackerd: battery: 3.00 W avg (2.0 to 4.0), Charging (on a cable this is charger minus draw, not the draw); tracker CPU 50% of one core")]

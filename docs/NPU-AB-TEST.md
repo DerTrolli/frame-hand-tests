@@ -54,6 +54,13 @@ Per arm, from the tracker's own 10 s lines that lie fully inside a "hands up" wi
 
 The report shows each run's median, so you can see how much the repeats differ.
 
+- Power is the size of the battery flow. The tracker logs it negative while discharging (seen on the Frame, Dec 22).
+- Cut-off parts never count. `run` writes `planned_s` and `full` per part, and a stopped part gets `full=0` and a
+  "CUT OFF" log line. For older marks without that column, a part that lasted less than 95% of the longest part is left
+  out. `--skip-runs` leaves out more runs by number. Left-out parts are listed in the report.
+- "Tracker CPU" is a share of one core's time, so it also moves with the CPU clock. In the first round it fell in
+  every part over the 75 s (A 73 to 48%, B 38 to 12%, C 49 to 17%), which is why the alternating order matters.
+
 ## Limits
 
 - One tracking frequency (whatever is set, normally Default), one person, one headset. CONTRIBUTING asks for every
