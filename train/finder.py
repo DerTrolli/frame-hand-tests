@@ -738,6 +738,44 @@ def loss_fn(out, heat, reg, side, pos_mask, side_mask, ignore):
     return l_heat + 0.5 * l_reg + l_side, dict(heat=float(l_heat.detach()), reg=float(l_reg.detach()), side=float(l_side.detach()))
 
 
+def load_teachers(runs, size, device, ckpt="best.pt"):
+    """Finished runs as frozen teachers (eval mode, no gradients). They must use the same picture size as the student."""
+    import torch
+    teachers = []
+    for run in runs:
+        ck = torch.load(os.path.join(run, ckpt), map_location=device)
+        if ck["size"] != size:
+            raise SystemExit(f"teacher {run}: picture size {ck['size']} differs from {size}")
+        t = build_model(ck["width"]).to(device)
+        t.load_state_dict(ck["model"])
+        t.eval()
+        for q in t.parameters():
+            q.requires_grad_(False)
+        teachers.append(t)
+    return teachers
+
+
+def teacher_targets(teachers, x):
+    """Soft targets for ONE batch x (the batch the student sees, after augmentation, so picture and target always move together): the mean over the teachers
+    of the heat probability and of the side probability, each B x g x g, no gradient."""
+    import torch
+    with torch.no_grad():
+        outs = [t(x).float() for t in teachers]
+        return torch.stack([torch.sigmoid(o[:, 0]) for o in outs]).mean(0), torch.stack([torch.sigmoid(o[:, 1]) for o in outs]).mean(0)
+
+
+def soft_loss(out, q_heat, q_side):
+    """Loss against the teachers' averaged outputs. Heat: binary cross-entropy of the student's heat logits against the soft target, summed over cells and averaged
+    per picture. Side: binary cross-entropy against the soft side, only where the teachers see a hand (soft heat > 0.5), averaged over those cells. Box sizes are not distilled."""
+    import torch
+    import torch.nn.functional as F
+    out = out.float()
+    l_heat = F.binary_cross_entropy_with_logits(out[:, 0], q_heat, reduction="sum") / max(1, out.shape[0])
+    w = (q_heat > 0.5).float()
+    l_side = (F.binary_cross_entropy_with_logits(out[:, 1], q_side, reduction="none") * w).sum() / w.sum().clamp(min=1)
+    return l_heat + l_side, dict(soft_heat=float(l_heat.detach()), soft_side=float(l_side.detach()))
+
+
 def decode(out, thr, top=4):
     """Network output (B x 6 x g x g, torch) -> per picture a list of [x0, y0, x1, y1, score, p_right] in 0..1."""
     import torch
@@ -945,6 +983,10 @@ def train(a):
     steps = max(1, a.epochs * len(dl))
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=steps, pct_start=0.1)
     scaler = torch.amp.GradScaler(device, enabled=device == "cuda")
+    teachers = load_teachers(a.teachers, size, device) if a.teachers else []
+    if teachers:
+        print(f"{len(teachers)} frozen teachers ({', '.join(os.path.basename(r.rstrip('/')) for r in a.teachers)}), soft loss weight {a.soft_weight}: label loss + {a.soft_weight} x loss against their "
+              f"averaged outputs on the same augmented pictures (training pictures only)", flush=True)
     ema = None
     if a.ema > 0:
         import copy
@@ -962,6 +1004,12 @@ def train(a):
             with torch.autocast(device, enabled=device == "cuda"):
                 out = model(x)
             loss, parts = loss_fn(out, heat, reg, side, pm, sm, ign)
+            if teachers:
+                with torch.autocast(device, enabled=device == "cuda"):
+                    q_heat, q_side = teacher_targets(teachers, x)
+                l_soft, sparts = soft_loss(out, q_heat, q_side)
+                loss = loss + a.soft_weight * l_soft
+                parts = {**parts, **sparts}
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.unscale_(opt)
@@ -979,6 +1027,8 @@ def train(a):
                 agg[k] = agg.get(k, 0.0) + v
             nb += 1
         row = dict(epoch=ep, **{k: round(v / max(1, nb), 4) for k, v in agg.items()}, minutes=round((time.time() - t0) / 60, 1))
+        if device == "cuda":
+            row["gpu_mb"] = int(torch.cuda.max_memory_allocated() / 2 ** 20)
         if ep % a.eval_every == 0 or ep == a.epochs:
             table, vout = evaluate(model, va, size, device, thrs)
             thr, m = max(table.items(), key=lambda kv: kv[1]["f1"])
@@ -1151,6 +1201,8 @@ def main(argv=None):
     t.add_argument("--every", type=int, default=0, help="keep every n-th picture of each take (0 = automatic, only when the pictures exceed --mem-gb)")
     t.add_argument("--noise-sigma", type=float, default=0.0, help="extra Gaussian noise (gray levels, 0..255) added to training pictures before turn and brightness; 0 = off. Value: twin_stats.py extra_sigma of the TRAINING takes")
     t.add_argument("--light-aug", type=float, default=0.0, help="chance per training picture of pasting 1-2 synthetic overexposed lights (negatives) away from all hand and ignore boxes; 0 = off (docs/STABILITY-TEST.md)")
+    t.add_argument("--teachers", nargs="*", default=None, help="finished run folders (best.pt) used as frozen teachers: the student also learns the average of their outputs on the same augmented training pictures (docs/STABILITY-TEST.md, step 2)")
+    t.add_argument("--soft-weight", type=float, default=0.5, help="weight of the soft loss against the teachers (label loss + weight x soft loss)")
     t.add_argument("--ema", type=float, default=0.0, help="keep an exponential moving average of the weights (decay per step, e.g. 0.999; 0 = off) and write it as ema.pt next to best.pt; "
                    "best.pt is unchanged, so one run gives both models")
     t.add_argument("--pick-alarm", type=float, default=0.0, help="choose the epoch by f1 + 0.5 side - W * (false alarms / no-hands pictures) on the check pictures; 0 = old rule")

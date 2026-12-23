@@ -255,3 +255,41 @@ class EnsembleEval(unittest.TestCase):
         items = [dict(img=None, pos=[[.2, .2, .6, .6, 1]], ign=[], session="20261214_a_S_p1_x_g1") for _ in range(3)]
         t = finder.score_outputs(a, items, (0.4,))["0.4"]
         self.assertIn("f1", t); self.assertEqual(t["frames"], 3)
+
+
+class StudentNight(unittest.TestCase):
+    def test_verdict_rule(self):
+        sys.path.insert(0, SH)
+        import student_verdict as sv
+        self.assertTrue(sv.verdict([(0.880, 400), (0.900, 100)])[0])
+        self.assertIn("f1 below", sv.verdict([(0.877, 100), (0.88, 100)])[1][0])
+        self.assertIn("false boxes above", sv.verdict([(0.9, 501), (0.9, 10)])[1][0])
+        self.assertIn("spread", sv.verdict([(0.880, 100), (0.911, 100)])[1][0])
+        self.assertTrue(sv.verdict([(0.880, 500), (0.910, 100)])[0])       # limits are inclusive: 500 false boxes, 3.0 points
+
+    def test_run_script_with_stubs(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            R = f"{d}/runs"; os.makedirs(R)
+            for n in (1, 2, 3):
+                os.makedirs(f"{R}/r4_third_twin_ema_s{n}"); open(f"{R}/r4_third_twin_ema_s{n}/best.pt", "w").write("x")
+            open(f"{d}/train.sh", "w").write('#!/bin/bash\nargs=("$@"); for i in "${!args[@]}"; do [ "${args[$i]}" = --out ] && O=${args[$((i+1))]}; done\n'
+                                             'mkdir -p "$O"; echo "100 training pictures, 20 check pictures"; echo "ARGS $*" > "$O/args.txt"\n')
+            open(f"{d}/eval.sh", "w").write('#!/bin/bash\nargs=("$@"); thr=0; for i in "${!args[@]}"; do [ "${args[$i]}" = --out ] && O=${args[$((i+1))]}; [ "${args[$i]}" = --thr ] && thr=1; done\n'
+                                            'python3 - "$O" "$thr" <<PY\nimport json,sys\n'
+                                            'a={"f1":0.9,"recall":0.8,"precision":0.9,"fp":100,"empty_alarm":0,"empty_frames":256}\n'
+                                            'r={"threshold":0.4,"all":a}\n'
+                                            'if sys.argv[2]=="1": r["by_threshold"]={"0.4":a,"0.5":a}\n'
+                                            'json.dump(r,open(sys.argv[1],"w"))\nPY\n')
+            for f in ("train.sh", "eval.sh"):
+                os.chmod(f"{d}/{f}", 0o755)
+            env = dict(os.environ, H=d, R=R, CODE=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."), TRAIN_PREFIX=f"{d}/train.sh", EVAL_PREFIX=f"{d}/eval.sh",
+                       BENCH=f"{d}/bench", POLL="1")
+            r = subprocess.run(["bash", os.path.join(SH, "student_run.sh")], env=env, capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("STUDENT RULE: PASS", r.stdout)
+            a = open(f"{R}/r4_third_twin_ema_student_s2/args.txt").read()
+            for want in ("--epochs 60", "--every 1", "--seed 2", "--ema 0.9995", "--soft-weight 0.5", f"{R}/r4_third_twin_ema_s3", "hand-shards-r4b"):
+                self.assertIn(want, a)
+            r2 = subprocess.run(["bash", os.path.join(SH, "student_run.sh")], env=env, capture_output=True, text=True, timeout=60)      # second start refuses: folder exists
+            self.assertNotEqual(r2.returncode, 0); self.assertIn("exists", r2.stdout)
