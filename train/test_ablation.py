@@ -293,3 +293,35 @@ class StudentNight(unittest.TestCase):
                 self.assertIn(want, a)
             r2 = subprocess.run(["bash", os.path.join(SH, "student_run.sh")], env=env, capture_output=True, text=True, timeout=60)      # second start refuses: folder exists
             self.assertNotEqual(r2.returncode, 0); self.assertIn("exists", r2.stdout)
+
+
+class GpuBusyGuard(unittest.TestCase):
+    def _busy(self):
+        import subprocess
+        r = subprocess.run(["bash", "-c", f'. "{SH}/gpu_busy.sh"; gpu_busy && echo BUSY || echo FREE'], capture_output=True, text=True)
+        return r.stdout.strip()
+
+    def test_matches_only_a_real_python_job(self):
+        import subprocess, time
+        with tempfile.TemporaryDirectory() as d:
+            open(f"{d}/finder.py", "w").write("import time\ntime.sleep(30)\n")
+            self.assertEqual(self._busy(), "FREE")
+            decoy = subprocess.Popen(["bash", "-c", "sleep 20 # python3 x/finder.py train"])     # text only: the command line starts with bash
+            try:
+                time.sleep(0.3); self.assertEqual(self._busy(), "FREE")
+                job = subprocess.Popen(["python3", f"{d}/finder.py", "train"])
+                try:
+                    time.sleep(0.5); self.assertEqual(self._busy(), "BUSY")
+                finally:
+                    job.kill(); job.wait()
+            finally:
+                decoy.kill(); decoy.wait()
+            time.sleep(0.3); self.assertEqual(self._busy(), "FREE")
+
+    def test_timeout_wrapper_is_refused(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            R = f"{d}/runs"; os.makedirs(R)
+            env = dict(os.environ, H=d, R=R, CODE=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."), TRAIN_PREFIX="timeout 4h python3 finder.py train")
+            r = subprocess.run(["bash", os.path.join(SH, "student_run.sh")], env=env, capture_output=True, text=True, timeout=60)
+            self.assertNotEqual(r.returncode, 0); self.assertIn("timeout wrapper", r.stdout)

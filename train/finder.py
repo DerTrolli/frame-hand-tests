@@ -742,6 +742,7 @@ def load_teachers(runs, size, device, ckpt="best.pt"):
     """Finished runs as frozen teachers (eval mode, no gradients). They must use the same picture size as the student."""
     import torch
     teachers = []
+    rng_state = torch.get_rng_state()          # build_model draws random initial weights: without restoring the generator, the student's shuffling and augmentation would differ
     for run in runs:
         ck = torch.load(os.path.join(run, ckpt), map_location=device)
         if ck["size"] != size:
@@ -752,6 +753,7 @@ def load_teachers(runs, size, device, ckpt="best.pt"):
         for q in t.parameters():
             q.requires_grad_(False)
         teachers.append(t)
+    torch.set_rng_state(rng_state)
     return teachers
 
 
@@ -764,15 +766,21 @@ def teacher_targets(teachers, x):
         return torch.stack([torch.sigmoid(o[:, 0]) for o in outs]).mean(0), torch.stack([torch.sigmoid(o[:, 1]) for o in outs]).mean(0)
 
 
-def soft_loss(out, q_heat, q_side):
-    """Loss against the teachers' averaged outputs. Heat: binary cross-entropy of the student's heat logits against the soft target, summed over cells and averaged
-    per picture. Side: binary cross-entropy against the soft side, only where the teachers see a hand (soft heat > 0.5), averaged over those cells. Box sizes are not distilled."""
+def soft_loss(out, q_heat, q_side, pos_mask):
+    """Loss against the teachers' averaged outputs, scaled like the label loss.
+    Heat: quality focal loss (Li et al., Generalized Focal Loss, NeurIPS 2020, built for soft targets): -|q - p|^2 (q log p + (1 - q) log(1 - p)) summed over cells and divided by the
+    number of labelled hands in the batch (pos_mask.sum(), at least 1), exactly the normalisation of the label heat loss. It is 0 where the student equals the teachers, so the teachers' own
+    entropy is not in it, and easy empty cells weigh as little as in the label loss.
+    Side: cross-entropy against the soft side minus the teachers' own entropy (a KL, 0 when equal), only where the soft heat is above 0.5, averaged over those cells."""
     import torch
     import torch.nn.functional as F
     out = out.float()
-    l_heat = F.binary_cross_entropy_with_logits(out[:, 0], q_heat, reduction="sum") / max(1, out.shape[0])
+    p = torch.sigmoid(out[:, 0]).clamp(1e-4, 1 - 1e-4)
+    l_heat = (-((q_heat - p).abs() ** 2) * (q_heat * torch.log(p) + (1 - q_heat) * torch.log(1 - p))).sum() / pos_mask.sum().clamp(min=1)
     w = (q_heat > 0.5).float()
-    l_side = (F.binary_cross_entropy_with_logits(out[:, 1], q_side, reduction="none") * w).sum() / w.sum().clamp(min=1)
+    qs = q_side.clamp(1e-6, 1 - 1e-6)
+    ent = -(qs * torch.log(qs) + (1 - qs) * torch.log(1 - qs))
+    l_side = ((F.binary_cross_entropy_with_logits(out[:, 1], q_side, reduction="none") - ent) * w).sum() / w.sum().clamp(min=1)
     return l_heat + l_side, dict(soft_heat=float(l_heat.detach()), soft_side=float(l_side.detach()))
 
 
@@ -998,7 +1006,7 @@ def train(a):
     best, history, t0 = None, [], time.time()
     for ep in range(1, a.epochs + 1):
         model.train()
-        agg, nb = {}, 0
+        agg, nb, t_ep = {}, 0, time.time()
         for x, heat, reg, side, pm, sm, ign, _ in dl:
             x, heat, reg, side, pm, sm, ign = [t.to(device, non_blocking=True) for t in (x, heat, reg, side, pm, sm, ign)]
             with torch.autocast(device, enabled=device == "cuda"):
@@ -1007,7 +1015,7 @@ def train(a):
             if teachers:
                 with torch.autocast(device, enabled=device == "cuda"):
                     q_heat, q_side = teacher_targets(teachers, x)
-                l_soft, sparts = soft_loss(out, q_heat, q_side)
+                l_soft, sparts = soft_loss(out, q_heat, q_side, pm)
                 loss = loss + a.soft_weight * l_soft
                 parts = {**parts, **sparts}
             opt.zero_grad(set_to_none=True)
@@ -1027,6 +1035,7 @@ def train(a):
                 agg[k] = agg.get(k, 0.0) + v
             nb += 1
         row = dict(epoch=ep, **{k: round(v / max(1, nb), 4) for k, v in agg.items()}, minutes=round((time.time() - t0) / 60, 1))
+        row["train_seconds"], row["steps"] = round(time.time() - t_ep, 2), nb          # training part of the epoch only (before the check evaluation)
         if device == "cuda":
             row["gpu_mb"] = int(torch.cuda.max_memory_allocated() / 2 ** 20)
         if ep % a.eval_every == 0 or ep == a.epochs:

@@ -2,18 +2,19 @@
 # PC, step 2 of the "combine the seeds" test (docs/STABILITY-TEST.md): ONE student trained with label loss + 0.5 x soft loss against the three finished runs
 # r4_third_twin_ema_s1..s3 (frozen teachers, best.pt, same augmented training pictures; the test room is never used), 2 seeds one after the other, each scored on the test room
 # at its own checkpoint threshold (the verdict) plus 0.4 and 0.5 beside it, then student_verdict.py applies the rule fixed before the run.
-# Everything else is as r4_third_twin_ema: twin shards, --epochs 60 --every 1 --workers 2 --ema 0.9995. TRAIN_PREFIX must be the EXACT start of the r4_third_twin_ema_s2 command line
+# Paths (as the earlier chains): H=$HOME (shards, test-room cache), R=$H/hand-runs. Everything else is as r4_third_twin_ema: twin shards, --epochs 60 --every 1 --workers 2 --ema 0.9995. TRAIN_PREFIX must be the EXACT start of the r4_third_twin_ema_s2 command line
 # up to "finder.py train" (wrapper, python, flags that came before the shard folders); the script prints the full command first.
 # Start (one unit):  systemd-run --user --unit=student-night --collect env TRAIN_PREFIX='...' CODE=$HOME/code_student bash $CODE/tools/shrink/student_run.sh
 # Stop:              bash $CODE/tools/shrink/student_stop.sh          (stops the unit, then the trainer by PID from $R/student.pid)
 set -o pipefail
-H=${H:-$HOME/hand-runs}; R=${R:-$H}; CODE=${CODE:-$(cd "$(dirname "$0")/../.." && pwd)}
+H=${H:-$HOME}; R=${R:-$H/hand-runs}; CODE=${CODE:-$(cd "$(dirname "$0")/../.." && pwd)}
 : "${TRAIN_PREFIX:?set TRAIN_PREFIX to the exact start of the r4_third_twin_ema_s2 command line, up to finder.py train}"
 EVAL_PREFIX=${EVAL_PREFIX:-python3 $CODE/train/finder.py eval}; BENCH=${BENCH:-$H/hand-cache-bench-full2}
 POLL=${POLL:-15}; SEEDS=${SEEDS:-"1 2"}; TEACHERS=${TEACHERS:-"$R/r4_third_twin_ema_s1 $R/r4_third_twin_ema_s2 $R/r4_third_twin_ema_s3"}
 TW="$H/hand-twin/hand-shards-r3 $H/hand-twin/hand-shards-r4a $H/hand-twin/hand-shards-r4b"
 ST=$R/student.status; say() { echo "$(date -Is) $*" | tee -a "$ST"; }; stop() { say "STOP: $*"; exit 1; }
-pgrep -f "finder.py (train|prepare|shardify|eval)|owl_label.py" > /dev/null && stop "a GPU job is running"
+. "$CODE/tools/shrink/gpu_busy.sh"; gpu_busy && stop "a GPU job is running"
+case " $TRAIN_PREFIX " in *" timeout "*) [ -n "${TIMEOUT_OK:-}" ] || stop "TRAIN_PREFIX has a timeout wrapper (a run with 3 teachers is slower and would be cut off): remove it, or set TIMEOUT_OK=1 after checking it is longer than the measured run" ;; esac
 for t in $TEACHERS; do [ -f "$t/best.pt" ] || stop "teacher $t/best.pt missing"; done
 for s in $SEEDS; do [ -e "$R/r4_third_twin_ema_student_s$s" ] && stop "$R/r4_third_twin_ema_student_s$s exists"; done
 for s in $SEEDS; do
