@@ -139,3 +139,15 @@ What this means for the numbers: arm B (Dec 23) is still PR 14's NPU without the
 but not the same code, so it is not measured as such. Fork draft PR 13 (`claude/npu-upstream-v2`, on the 1.2 port
 branch) swaps our three changes for 8b1bfcb and keeps only our 10 s status line. `npu_ab` now also catches upstream's
 fallback lines.
+
+### Dec 25: fallback checked on the headset, PR 13 is the daily build
+
+- Unworn on the Frame, all with arm D: `check CD`, `fallback load` (the NPU failing at start) and `fallback run`
+  (every NPU run failing, with a hand in view) all passed. Each time the tracker carried on in `ncnn_fp16` at 30 sets/s
+  without restarting. That makes this the first headset run of upstream's 8b1bfcb fallback.
+- Fork PR 13 (`dev-17234ee`, tracker 42e4c3c5251ba767) is now the daily build on the Frame, running on the NPU with
+  0 failures. The driver, config and model are unchanged.
+- The worn C D D C run hasn't happened yet. Before it, `npu_ab.sh prep --new-backup` (2ff2de7) replaces the
+  `~/npu-ab/backup` from Dec 22 (687ef625) with the running daily tracker, so `restore` puts back 42e4c3c5. It refuses
+  while a test arm is the running tracker. Runbook: project files `hand-tests/umeframe-port/NPU-CD-RUNBOOK.md`. PC side
+  is now `~/Trolli-Hand-Tracking/frame-installs/npu-ab/`.
