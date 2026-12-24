@@ -98,7 +98,7 @@ restart_tracker() {  # restart; healthy = running and camera frames coming in wi
 
 backbone_line() {  # what the tracker said about its backbone since $1
     # only for the log: no match must not fail the caller (with pipefail, grep's "no match" did, Dec 23 17:28)
-    journal_since "$1" | grep -E 'umetrack: image backbone|umetrack: umetrack_backbone|cdsp_hmx unavailable|cdsp_hmx: connected|cdsp_hmx failed' | tail -3 || true
+    journal_since "$1" | grep -E 'umetrack: image backbone|umetrack: umetrack_backbone|cdsp_hmx unavailable|cdsp_hmx: connected|cdsp_hmx failed|consecutive failures|fallback from cdsp_hmx' | tail -3 || true
 }
 
 cmd_prep() {
@@ -170,7 +170,7 @@ cmd_check() {  # each arm 25 s, unworn
         local want="in ncnn"
         [ "$x" = A ] || want="in CDSP HMX"
         if ! grep -q "image backbone $want" <<<"$log"; then say "arm $x: FAIL backbone not '$want'"; bad=1; fi
-        if grep -q -E 'cdsp_hmx unavailable|cdsp_hmx failed|whole network runs in ONNX' <<<"$log"; then say "arm $x: FAIL NPU fell back"; bad=1; fi
+        if grep -q -E 'cdsp_hmx unavailable|cdsp_hmx failed|consecutive failures|fallback from cdsp_hmx|whole network runs in ONNX' <<<"$log"; then say "arm $x: FAIL NPU fell back"; bad=1; fi
         if [ "$x" = C ] && grep -E 'cdsp_hmx: [0-9]+ runs' <<<"$log" | grep -q -v ' 0 failed'; then say "arm $x: FAIL NPU runs failed"; bad=1; fi
         grep -q 'backend spread:' <<<"$log" || { say "arm $x: FAIL no 'backend spread' line (wrong build?)"; bad=1; }
         say "arm $x:"; grep -E 'image backbone|cdsp_hmx|backend spread|battery:' <<<"$log" | tail -5 | sed 's/^/[npu-ab]   /'

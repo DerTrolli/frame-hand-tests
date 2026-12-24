@@ -322,6 +322,10 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(rep.RE_SPREAD.search("backend spread: p50 0.25 ms, p95 100.00 ms over 2 sets; hands in packets: no packets"))
         self.assertTrue(rep.RE_DROP.search("dropout watch: no hand packets sent for 250 ms (tracker busy or no camera sets)"))
         self.assertTrue(rep.RE_NPU_ERR.search("fht-trackerd: cdsp_hmx failed 3 times in a row (x); switching this backbone to ncnn_fp16"))
+        # upstream PR 14 since 8b1bfcb (Dec 24): its own fallback lines
+        self.assertTrue(rep.RE_NPU_ERR.search("fht-trackerd: cdsp_hmx: 3 consecutive failures (x); falling back to CPU ncnn_fp16"))
+        self.assertTrue(rep.RE_NPU_ERR.search("fht-trackerd: umetrack: cdsp_hmx unavailable (x); falling back to ncnn_fp16"))
+        self.assertFalse(rep.RE_NPU_ERR.search("fht-trackerd: cdsp_hmx: 290 runs, 7.10 ms mean, 0 failed (last 10 s)"))
 
 
 if __name__ == "__main__":

@@ -37,7 +37,7 @@ RE_NPU = re.compile(r"cdsp_hmx: (\d+) runs, ([\d.]+) ms mean, (\d+) failed")
 RE_DROP = re.compile(r"dropout watch: (?:(left|right) hand was missing from the packets for (\d+) ms|no hand packets sent for (\d+) ms)")
 # NPU trouble: the fallback lines, and umetrack's error line (printed when the error text changes, so B's count is a
 # lower bound; C also has the per-10 s failure counter).
-RE_NPU_ERR = re.compile(r"cdsp_hmx unavailable|cdsp_hmx failed|umetrack: .*(?:cdsp|CDSP|VTCM|dsp_service|DMA-BUF)|whole network runs in ONNX")
+RE_NPU_ERR = re.compile(r"cdsp_hmx unavailable|cdsp_hmx failed|cdsp_hmx: \d+ consecutive failures|fallback from cdsp_hmx|umetrack: .*(?:cdsp|CDSP|VTCM|dsp_service|DMA-BUF)|whole network runs in ONNX")
 RE_TS = re.compile(r"^(\d+\.\d+) \S+ [^:]+: (.*)$")
 
 
