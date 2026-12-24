@@ -37,6 +37,35 @@ def table(out, kind, ck, title):
     return "\n".join(L) + "\n"
 
 
+def per_seed(out):
+    """Test-set rows per seed and per session (end-of-training weights), plus each setting minus A on the same seed."""
+    rows = {}
+    for f in glob.glob(os.path.join(out, "bench-stab_*_s*-last.json")):
+        m = re.search(r"stab_([A-Z])_s(\d+)-", os.path.basename(f))
+        if not m or "smoke" in f:
+            continue
+        j = json.load(open(f))
+        rows[(m.group(1), int(m.group(2)))] = j["all"]
+    if not rows:
+        return ""
+    L = ["### Test set per seed (end of training)", "", "| Setting | seed | pictures | finds | boxes | side | false boxes | empty alarms |", "|---|---|---|---|---|---|---|---|"]
+    for (st, sd), a in sorted(rows.items()):
+        L.append(f"| {st} | {sd} | {a['frames']} | {a['recall'] * 100:.1f} | {a['precision'] * 100:.1f} | {a['side_acc'] * 100:.1f} | {a['fp']} | {a['empty_alarm']} of {a['empty_frames']} |")
+    L += ["", "### Same seed, setting minus A (finds / boxes / false boxes)", "", "| Setting | seed | finds | boxes | false boxes |", "|---|---|---|---|---|"]
+    for (st, sd), a in sorted(rows.items()):
+        b = rows.get(("A", sd))
+        if st != "A" and b:
+            L.append(f"| {st} | {sd} | {(a['recall'] - b['recall']) * 100:+.1f} | {(a['precision'] - b['precision']) * 100:+.1f} | {a['fp'] - b['fp']:+d} |")
+    L += ["", "### Test set per session (end of training; mean over seeds of finds / boxes)", "", "| Setting | session group | seeds | finds | boxes |", "|---|---|---|---|---|"]
+    by = {}
+    for (st, sd), a in rows.items():
+        for g, m in a.get("groups", {}).items():
+            by.setdefault((st, g), []).append(m)
+    for (st, g), ms in sorted(by.items()):
+        L.append(f"| {st} | {g} | {len(ms)} | {sum(x['recall'] for x in ms) / len(ms) * 100:.1f} | {sum(x['precision'] for x in ms) / len(ms) * 100:.1f} |")
+    return "\n".join(L) + "\n"
+
+
 def main():
     out = sys.argv[1]
     names = {"A": "base", "B": "ema 0.999", "C": "ema + bigger shift 0.2", "D": "bigger shift 0.2 (not a lens warp; real edge-lens warp not tested)"}
@@ -47,6 +76,7 @@ def main():
     for kind, title in (("eval", "Check takes"), ("bench", "Frozen test set (take check, partial kept)")):
         for ck, t in (("last", "end of training"), ("best", "best epoch picked on the check takes")):
             print(table(out, kind, ck, f"{title}: {t}"))
+    print(per_seed(out))
 
 
 if __name__ == "__main__":
