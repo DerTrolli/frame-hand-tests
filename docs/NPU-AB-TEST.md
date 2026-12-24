@@ -122,3 +122,20 @@ C lost hands 4 times in its full part (including the right hand for 16.6 s) and 
   tracker's 10 s "frames/s" line could fall in the restart's second and pass the health check at once. The backbone
   line wasn't logged yet, and with `pipefail` grep's "no match" failed the arm. Fixed in 613e15a: only frames after the
   last "Started" line count, and the log-only lines can't fail a switch.
+
+## Upstream PR 14 update (Dec 24)
+
+PR 14 was rebased onto upstream main 40f8e19 (after 1.2.0) and is now three commits: 623fc4d (the backbone, same
+kernel and upload code as the two commits we measured), 8b1bfcb (new) and 182f3b4 (README). 8b1bfcb adds what our arm C
+did, in upstream's own code:
+
+- Empty slots are skipped inside `CdspHmxBackbone`, and the inactive result is cached once. Ours sent one empty crop
+  to the NPU on every run.
+- `ncnn_fp16` is used when `cdsp_hmx` can't load, in the umetrack backend and the Meta detector. Ours did it in
+  `Backbone::load`.
+- It switches to `ncnn_fp16` after 3 failed runs in a row, behind an atomic flag and a mutex. Ours wasn't thread-safe.
+
+What this means for the numbers: arm B (Dec 23) is still PR 14's NPU without the mask. The new PR is close to arm C,
+but not the same code, so it is not measured as such. Fork draft PR 13 (`claude/npu-upstream-v2`, on the 1.2 port
+branch) swaps our three changes for 8b1bfcb and keeps only our 10 s status line. `npu_ab` now also catches upstream's
+fallback lines.
