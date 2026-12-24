@@ -1,7 +1,7 @@
 #!/bin/bash
 # Stability test: the same recipe trained with several seeds per setting, scored on the check takes and on the frozen test set.
 # Settings (all the same data, --every EV frames, EP epochs; only the named option differs):
-#   A base (shift 0.08)   B ema (running weight average, 0.999)   C ema + shift 0.2 (hands pushed toward the picture edge)   D shift 0.2 alone
+#   A base (shift 0.08)   B ema (running weight average, 0.999)   C ema + shift 0.2 (hands pushed toward the picture edge)   D bigger shift 0.2 alone (not a lens warp)
 # Breadth-first: seed 1 of A B C D, then seed 2 of each, then seed 3. A smoke run (1 epoch, tiny) comes first and stops the chain if it fails.
 # One heavy job at a time, nice 19, idle IO, 20 GB cgroup, 2 workers; waits for free RAM; skips finished runs; moves an incomplete run aside (never deletes).
 # Config comes from env or from $CFG (a file of VAR=value lines): SH (shard folders, space separated), BENCHC (all-bench cache), TAKECHECK, R (run folder), OUT, DEADLINE (epoch s).

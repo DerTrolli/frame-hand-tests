@@ -39,7 +39,7 @@ def table(out, kind, ck, title):
 
 def main():
     out = sys.argv[1]
-    names = {"A": "base", "B": "ema 0.999", "C": "ema + shift 0.2", "D": "shift 0.2"}
+    names = {"A": "base", "B": "ema 0.999", "C": "ema + bigger shift 0.2", "D": "bigger shift 0.2 (not a lens warp; real edge-lens warp not tested)"}
     print("# Stability test\n\nSettings: " + ", ".join(f"{k} = {v}" for k, v in names.items()) + ". Same data and recipe, only seed (and the named option) differ.\n")
     for kind, title in (("eval", "Check takes"), ("bench", "Frozen test set (take check, partial kept)")):
         for ck, t in (("last", "end of training"), ("best", "best epoch picked on the check takes")):
