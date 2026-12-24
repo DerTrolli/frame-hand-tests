@@ -41,6 +41,9 @@ def main():
     out = sys.argv[1]
     names = {"A": "base", "B": "ema 0.999", "C": "ema + bigger shift 0.2", "D": "bigger shift 0.2 (not a lens warp; real edge-lens warp not tested)"}
     print("# Stability test\n\nSettings: " + ", ".join(f"{k} = {v}" for k, v in names.items()) + ". Same data and recipe, only seed (and the named option) differ.\n")
+    n = [len(v) for v in collect(out, "eval", "last").values()]
+    print(f"**Read with care:** {min(n) if n else 0} to {max(n) if n else 0} seeds per setting. With so few seeds a gap smaller than the seed spread shown "
+          "is noise and does not prove a stability gain; a third seed per setting is the next step.\n")
     for kind, title in (("eval", "Check takes"), ("bench", "Frozen test set (take check, partial kept)")):
         for ck, t in (("last", "end of training"), ("best", "best epoch picked on the check takes")):
             print(table(out, kind, ck, f"{title}: {t}"))
