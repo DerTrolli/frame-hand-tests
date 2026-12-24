@@ -9,12 +9,14 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("run"); p.add_argument("cache", nargs="+")
     p.add_argument("--sessions", nargs="*"); p.add_argument("--out", required=True)
-    p.add_argument("--max", type=int, default=40); p.add_argument("--device", default=None)
+    p.add_argument("--max", type=int, default=40); p.add_argument("--val-only", action="store_true"); p.add_argument("--device", default=None)
     a = p.parse_args()
     import cv2, torch
     dev = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
     ck = torch.load(os.path.join(a.run, "best.pt"), map_location=dev)
     size, items = fd.load_cache(a.cache, a.sessions, None)
+    if a.val_only:
+        items = [it for it in items if it["val"]]
     items = [it for it in items if not it["pos"]]                 # pictures with no labelled hand
     model = fd.build_model(ck["width"]).to(dev); model.load_state_dict(ck["model"]); model.eval()
     os.makedirs(a.out, exist_ok=True)

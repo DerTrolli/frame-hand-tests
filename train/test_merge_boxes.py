@@ -36,6 +36,21 @@ class Bench(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(e, "20261219_1_C_p4_benchroom_g1")))
 
 
+class DatePrefix(unittest.TestCase):
+    def test_fullnight_step_two_only_new_days_with_summary_and_no_bench(self):
+        """fullnight.sh builds its boxes folder with merge_boxes (not bare symlinks): prepare needs the summary.json."""
+        with tempfile.TemporaryDirectory() as t:
+            a, d = os.path.join(t, "a"), os.path.join(t, "d")
+            make(a, [dict(session="20261218_1_C_p1_bedroom_g1", take="t", cameras={}, hands=[], tag="old"),
+                     dict(session="20261219_1_A_p1_livingroom_g1", take="t", cameras={}, hands=[], tag="n1"),
+                     dict(session="20261220_1_D_p1_bedroom_g17", take="t", cameras={}, hands=[], tag="n2"),
+                     dict(session="20261219_9_C_p1_benchbedroom_g16_bench", take="t", cameras={}, hands=[], tag="b")])
+            self.assertEqual(merge_boxes.main([d, a, "--only", "20261219", "20261220"]), 0)
+            rows = json.load(open(os.path.join(d, "summary.json")))
+            self.assertEqual(sorted(r["session"][:8] for r in rows), ["20261219", "20261220"])
+            self.assertEqual(sorted(os.listdir(d)), ["20261219_1_A_p1_livingroom_g1", "20261220_1_D_p1_bedroom_g17", "summary.json"])
+
+
 class Parts(unittest.TestCase):
     def test_parts_files_are_read_and_win_over_a_short_summary(self):
         with tempfile.TemporaryDirectory() as t:

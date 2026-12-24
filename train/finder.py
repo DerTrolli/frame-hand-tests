@@ -353,6 +353,11 @@ def prepare(a):
             print(f"[{n}/{len(rows)}] missing files for {r['session']} {r['take']}", flush=True)
             continue
         idx = al.read_index(tdir)
+        # free play (benchmark group 16, "free_*" takes): any number of hands, sides unknown. Treated like a sweep with
+        # two unnamed hands: up to two strongest separate boxes per frame, side -1 (open), never a negative.
+        free = r["take"].split("/")[-1].startswith("free_") and not r["hands"]
+        if free:
+            r = dict(r, hands=["?", "??"])
         want = len(r["hands"])
         imgs, labels, clips = [], [], {}
         spans = exclude.get(r["session"], {}).get(r["take"])
@@ -363,17 +368,17 @@ def prepare(a):
                 st = r.get("cameras", {}).get(role, {})
                 # A no-hands shot in which the teacher sees something in many frames but nothing lasting: hands or
                 # clutter it cannot pin down. It must not teach "this is not a hand", so it is left out.
-                if skip_empty_take(r, st, getattr(a, "keep_empty", None)):
+                if not free and skip_empty_take(r, st, getattr(a, "keep_empty", None)):
                     skipped += len(lines)
                     continue
-                sweep = want >= 1 and any(x in r["session"] for x in (getattr(a, "sweep", None) or ["sweep"]))
+                sweep = free or (want >= 1 and any(x in r["session"] for x in (getattr(a, "sweep", None) or ["sweep"])))
                 if sweep:
-                    labs = sweep_labels(lines, r["hands"], first_hand(a.shots, r["session"], r["take"]) if want == 2 else None)
+                    labs = sweep_labels(lines, r["hands"], first_hand(a.shots, r["session"], r["take"]) if want == 2 and not free else None)
                     known = sum(1 for lb in labs if lb and any(p[4] in (0, 1) for p in lb[0]))
                     stats["sweep_frames"] += sum(1 for lb in labs if lb)
                     stats["sweep_side_frames"] += known
                 plan, must = take_plan(lines, r["hands"], rest.get((r["session"], role), []),
-                                       first_hand(a.shots, r["session"], r["take"]) if want == 2 else None)
+                                       first_hand(a.shots, r["session"], r["take"]) if want == 2 and not free else None)
                 cut = side_cutoff(lines) if want == 2 and any(s in (0, 1) for s in plan.values()) else None
                 if want == 2 and not sweep:
                     stats["two_side_known" if any(s in (0, 1) for s in plan.values()) else "two_side_open"] += 1
@@ -861,6 +866,12 @@ def train(a):
         return 1
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
     model = build_model(a.width).to(device)
+    if getattr(a, "init", None):                              # fine-tune from a finished run (use a small --lr)
+        ck = torch.load(os.path.join(a.init, "best.pt"), map_location=device)
+        if ck["width"] != a.width:
+            print(f"--init run has width {ck['width']}, this run {a.width}", file=sys.stderr)
+            return 1
+        model.load_state_dict(ck["model"])
     params = sum(p.numel() for p in model.parameters())
     print(f"{len(tr)} training pictures, {len(va)} check pictures (takes never trained on), picture {size} px, "
           f"{params / 1e3:.0f}k weights, {device}", flush=True)
@@ -872,6 +883,11 @@ def train(a):
     steps = max(1, a.epochs * len(dl))
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=steps, pct_start=0.1)
     scaler = torch.amp.GradScaler(device, enabled=device == "cuda")
+    ema = None
+    if a.ema > 0:                                             # running average of the weights (and BN statistics): less epoch-to-epoch noise
+        from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
+        ema = AveragedModel(model, multi_avg_fn=get_ema_multi_avg_fn(a.ema), use_buffers=True)
+    net = ema.module if ema else model                        # the network that is scored and saved
     thrs = (0.2, 0.3, 0.4, 0.5, 0.6)
     best, history, t0 = None, [], time.time()
     for ep in range(1, a.epochs + 1):
@@ -889,12 +905,14 @@ def train(a):
             scaler.step(opt)
             scaler.update()
             sched.step()
+            if ema is not None:
+                ema.update_parameters(model)
             for k, v in parts.items():
                 agg[k] = agg.get(k, 0.0) + v
             nb += 1
         row = dict(epoch=ep, **{k: round(v / max(1, nb), 4) for k, v in agg.items()}, minutes=round((time.time() - t0) / 60, 1))
         if ep % a.eval_every == 0 or ep == a.epochs:
-            table, vout = evaluate(model, va, size, device, thrs)
+            table, vout = evaluate(net, va, size, device, thrs)
             thr, m = max(table.items(), key=lambda kv: kv[1]["f1"])
             sheets(os.path.join(a.out, "live"), va, vout, float(thr), size, n=24, seed=a.seed)
             # one number to pick the epoch: finding hands counts fully, naming the side half (later epoch wins a tie)
@@ -902,13 +920,16 @@ def train(a):
                        pick=round(m["f1"] + 0.5 * m["side_acc"], 4))
             if best is None or row["pick"] >= best["pick"]:
                 best = dict(row)
-                torch.save(dict(model=model.state_dict(), width=a.width, size=size, thr=float(thr)), os.path.join(a.out, "best.pt"))
+                torch.save(dict(model=net.state_dict(), width=a.width, size=size, thr=float(thr)), os.path.join(a.out, "best.pt"))
+            if ep == a.epochs:                                # the end-of-training weights, no epoch picking: the fair number for comparing settings
+                torch.save(dict(model=net.state_dict(), width=a.width, size=size, thr=float(thr)), os.path.join(a.out, "last.pt"))
         history.append(row)
         print(json.dumps(row), flush=True)
         with open(os.path.join(a.out, "history.json"), "w") as f:
             json.dump(history, f, indent=1)
         write_progress(a.out, history, a.epochs, info)
     ck = torch.load(os.path.join(a.out, "best.pt"), map_location=device)
+    model = net
     model.load_state_dict(ck["model"])
     table, out = evaluate(model, va, size, device, thrs)
     train_table, _ = evaluate(model, tr[:: max(1, len(tr) // 3000)], size, device, (ck["thr"],))
@@ -945,13 +966,34 @@ def train(a):
     return 0
 
 
+def export_run(a):
+    """model.onnx from a run's best.pt (the laptop's torch could not write it): same export call as at the end of train."""
+    import torch
+    ck = torch.load(os.path.join(a.run, "best.pt"), map_location="cpu")
+    model = build_model(ck["width"])
+    model.load_state_dict(ck["model"])
+    model.eval()
+    x1 = torch.rand(1, 1, ck["size"], ck["size"])
+    torch.onnx.export(model, x1, os.path.join(a.run, "model.onnx"), input_names=["image"], output_names=["out"], opset_version=17, dynamo=False)
+    print(f"wrote {os.path.join(a.run, 'model.onnx')}")
+    return 0
+
+
 def evaluate_run(a):
     """Scores a finished training run on other pictures, without training again: e.g. a model trained on reviewed
     sessions, checked on a new person's sessions. One row per session."""
     import torch
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
-    ck = torch.load(os.path.join(a.run, "best.pt"), map_location=device)
+    ck = torch.load(os.path.join(a.run, getattr(a, "ckpt", None) or "best.pt"), map_location=device)
     size, items = load_cache(a.cache, a.sessions, None, allow_benchmark=True)
+    if getattr(a, "val_only", False):                          # the pictures a training run kept for its check (every fifth take)
+        items = [it for it in items if it["val"]]
+    if getattr(a, "takecheck", None):                          # test set: takes judged not to match the script (take_check.py apply)
+        import take_check
+        bad = take_check.dropped(a.takecheck, getattr(a, "keep_partial", False))
+        n0 = len(items)
+        items = [it for it in items if (it["session"], it["take"]) not in bad]
+        print(f"takecheck: {len(bad)} takes skipped, {n0 - len(items)} pictures", flush=True)
     if not items:
         print("no pictures match", file=sys.stderr)
         return 1
@@ -1051,7 +1093,9 @@ def main(argv=None):
     t.add_argument("--workers", type=int, default=8)
     t.add_argument("--every", type=int, default=0, help="keep every n-th picture of each take (0 = automatic, only when the pictures exceed --mem-gb)")
     t.add_argument("--mem-gb", type=float, default=12.0, help="most GB of pictures to hold in memory (loader workers and the driver need the rest)")
+    t.add_argument("--init", help="start from this finished run folder (best.pt) instead of from scratch; use with a small --lr")
     t.add_argument("--eval-every", type=int, default=5)
+    t.add_argument("--ema", type=float, default=0.0, help="decay of a running weight average that is scored and saved (0 = off, e.g. 0.999)")
     t.add_argument("--seed", type=int, default=1)
     t.add_argument("--device", default=None)
     t.set_defaults(fn=train)
@@ -1060,9 +1104,16 @@ def main(argv=None):
     e.add_argument("cache", nargs="+")
     e.add_argument("--out", required=True, help="json file to write")
     e.add_argument("--sessions", nargs="*", help="only sessions whose name contains one of these")
+    e.add_argument("--val-only", action="store_true", help="only the check takes of a normal run (every fifth take by name hash), so two models are scored on the same pictures")
+    e.add_argument("--takecheck", help="takecheck.json from take_check.py apply: skip test takes that do not match the script")
+    e.add_argument("--keep-partial", action="store_true", help="with --takecheck: skip only 'mismatch', keep 'partial' takes")
+    e.add_argument("--ckpt", default="best.pt", help="checkpoint file of the run to score (last.pt = end of training, no epoch picking)")
     e.add_argument("--sheets", help="file name start for pictures with the model's boxes, e.g. <folder>/check")
     e.add_argument("--device", default=None)
     e.set_defaults(fn=evaluate_run)
+    x = sub.add_parser("export", help="write model.onnx from a run's best.pt (after a run on a machine whose torch can't export)")
+    x.add_argument("run")
+    x.set_defaults(fn=export_run)
     b = sub.add_parser("baseline")
     b.add_argument("cache")
     b.add_argument("labels", help="autolabel.py output folder (MediaPipe)")
