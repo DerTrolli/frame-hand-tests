@@ -40,6 +40,15 @@ n=$(( $(cat "$HOME/jcalls" 2>/dev/null || echo 0) + 1 )); echo $n > "$HOME/jcall
 [ -f "$HOME/old_line" ] && echo "fht-trackerd: 240 frames/s in (120 scene, 120 dark), 30.0 sets/s tracked, backend 7.9 ms avg / 12.0 max"
 echo "Started UmeFrame daemon (camera frames -> hand tracking -> SteamVR drivers)."
 [ -f "$HOME/old_line" ] && [ "$n" -le 2 ] && exit 0
+tenv=$(cat "$HOME/tracker_env" 2>/dev/null || true)
+if [[ "$tenv" == *FHT_TEST_CDSP_FAIL_LOAD=1* ]]; then
+  echo "fht-trackerd: umetrack: cdsp_hmx unavailable (cdsp_hmx: test failure (FHT_TEST_CDSP_FAIL_LOAD)); falling back to ncnn_fp16"
+  where="ncnn (ncnn_fp16)"
+fi
+if [[ "$tenv" == *FHT_TEST_CDSP_FAIL_RUNS=* ]] && [ ! -f "$HOME/no_hand" ]; then
+  echo "fht-trackerd: cdsp_hmx: 3 consecutive failures (cdsp_hmx: test failure (FHT_TEST_CDSP_FAIL_RUNS)); falling back to CPU ncnn_fp16"
+  echo "fht-trackerd: 240 frames/s in (120 scene, 120 dark), 30.0 sets/s tracked, backend 9.0 ms avg / 14.0 max"
+fi
 if [ "$fail" = "$arm" ]; then echo "fht-trackerd: cdsp_hmx unavailable (CDSP is running stock firmware); using ncnn_fp16"; fi
 echo "fht-trackerd: umetrack: image backbone in $where, the rest in ONNX Runtime"
 echo "fht-trackerd: 30 frames/s in (30 scene, 0 dark), 29.0 sets/s tracked, backend 9.0 ms avg / 14.0 max, 0 sets skipped (busy), sets full/partial 1/0, 4 image buffers"
@@ -83,12 +92,16 @@ class Env:
 B="$HOME/.local/share/frame-hand-tracking/bin"
 if [ "$2" = restart ]; then
   t=O
-  for x in A B C; do cmp -s "$B/fht-trackerd" "$HOME/npu-ab/fht-trackerd.$x" && t=$x; done
+  for x in A B C D; do cmp -s "$B/fht-trackerd" "$HOME/npu-ab/fht-trackerd.$x" && t=$x; done
   echo $t > "$B/fht-trackerd.arm"
+  cp "$HOME/uenv" "$HOME/tracker_env" 2>/dev/null || : > "$HOME/tracker_env"
+  echo "$t $(cat "$HOME/tracker_env")" | sed 's/ $//' >> "$HOME/env.log"
   echo "restart $t" >> "$HOME/systemctl.log"
   echo 0 > "$HOME/jcalls"
 fi
 case "$*" in *is-active*) echo active;; esac
+if [ "$2" = set-environment ]; then echo "$3" >> "$HOME/uenv"; fi
+if [ "$2" = unset-environment ]; then grep -v "^$3=" "$HOME/uenv" > "$HOME/uenv.t" 2>/dev/null; mv "$HOME/uenv.t" "$HOME/uenv"; fi
 exit 0
 """)
         self.script("journalctl", FAKE_JOURNAL)
@@ -120,8 +133,9 @@ exit 0
 
     def tracker_tag(self):
         data = open(os.path.join(self.bin, "fht-trackerd"), "rb").read()
-        for x in "ABC":
-            if open(os.path.join(self.ab, f"fht-trackerd.{x}"), "rb").read() == data:
+        for x in "ABCD":
+            f = os.path.join(self.ab, f"fht-trackerd.{x}")
+            if os.path.exists(f) and open(f, "rb").read() == data:
                 return x
         return "O"
 
@@ -230,6 +244,51 @@ class ShellTests(unittest.TestCase):
         self.assertIn("arm A running", p.stdout)
         self.assertIn("image backbone in ncnn", p.stdout)
         self.assertGreaterEqual(int(open(os.path.join(self.e.home, "jcalls")).read()), 2)
+
+    def add_d(self):
+        elf(os.path.join(self.e.ab, "fht-trackerd.D"), "D")
+        with open(os.path.join(self.e.ab, "fht-trackerd.D"), "ab") as f:
+            f.write(b"\0" * 4)
+
+    def test_fallback_needs_arm_d(self):
+        self.e.run("prep")
+        p = self.e.run("fallback", "load", ok=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("needs arm D", p.stderr)
+
+    def test_fallback_load_and_run(self):
+        self.add_d()
+        self.e.run("prep")
+        p = self.e.run("fallback", "load")
+        self.assertIn("fallback load OK", p.stdout)
+        p = self.e.run("fallback", "run")
+        self.assertIn("hold one hand", p.stdout)
+        self.assertIn("fallback run OK", p.stdout)
+        # the switch was seen by one start only: the user environment is clean again, and the old tracker is back
+        self.assertEqual(open(os.path.join(self.e.home, "uenv")).read().strip(), "")
+        self.assertEqual((self.e.tracker_tag(), self.e.backbone()), ("O", "cdsp_hmx"))
+        # each test start of D saw its switch, and the restarts after it saw none
+        envlog = open(os.path.join(self.e.home, "env.log")).read().splitlines()
+        self.assertEqual(envlog, ["D FHT_TEST_CDSP_FAIL_LOAD=1", "O", "D FHT_TEST_CDSP_FAIL_RUNS=1000000", "O"])
+
+    def test_fallback_run_fails_without_a_hand(self):
+        self.add_d()
+        self.e.run("prep")
+        open(os.path.join(self.e.home, "no_hand"), "w").close()
+        p = self.e.run("fallback", "run", ok=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("was a hand in view", p.stdout)
+        self.assertEqual(self.e.tracker_tag(), "O")
+
+    def test_check_and_run_take_arm_d(self):
+        self.add_d()
+        self.e.run("prep")
+        p = self.e.run("check", "CD")
+        self.assertIn("check OK", p.stdout)
+        p = self.e.run("run", "CDDC", "--hands-s", "30", "--rest-s", "15")
+        marks = open(os.path.join(self.e.ab, "marks.tsv")).read().splitlines()
+        self.assertEqual([m.split("\t")[1] for m in marks[1:]], ["C", "D", "D", "C"])
+        self.assertNotEqual(self.e.run("run", "CE", ok=False).returncode, 0)
 
     def test_run_rejects_bad_order(self):
         self.e.run("prep")

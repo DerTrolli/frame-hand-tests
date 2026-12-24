@@ -164,7 +164,8 @@ def summarize(marks, lines):
     return runs, arms
 
 
-NAMES = {"A": "A: 1.2, ncnn_int8 (CPU)", "B": "B: 1.2 + PR 14, cdsp_hmx", "C": "C: B + our NPU changes, cdsp_hmx"}
+NAMES = {"A": "A: 1.2, ncnn_int8 (CPU)", "B": "B: 1.2 + PR 14, cdsp_hmx", "C": "C: B + our NPU changes, cdsp_hmx",
+         "D": "D: 1.2 + PR 14 as of Dec 24 (mask, fallback), cdsp_hmx"}
 
 
 def report(marks, lines, skip=()):
@@ -181,7 +182,7 @@ def report(marks, lines, skip=()):
         a = arms[arm]
         al = a["all"]
         per_run = lambda k, nd=1: ", ".join(fmt(med(r["w"][k]), nd) for r in a["runs"])
-        npu = "-" if arm == "A" else (f"{a['npu_fail']} of {a['npu_runs']} / {a['npu_errors']}" if arm == "C" else f"n/a (no counter) / {a['npu_errors']}")
+        npu = "-" if arm == "A" else (f"{a['npu_fail']} of {a['npu_runs']} / {a['npu_errors']}" if arm in ("C", "D") else f"n/a (no counter) / {a['npu_errors']}")
         out.append(f"| {NAMES.get(arm, arm)} | {sum(r['w']['windows'] for r in a['runs'])} | {fmt(med(al['sets_s']))} | {fmt(med(al['watts']), 2)} (runs {per_run('watts', 2)}) | "
                    f"{fmt(med(al['cpu']), 0)} (runs {per_run('cpu', 0)}) | {fmt(med(al['backend_avg']))} | "
                    f"{fmt(med(al['p95']), 2)} (worst window {fmt(max(al['p95']) if al['p95'] else None, 2)}) | "
