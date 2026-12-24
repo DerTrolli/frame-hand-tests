@@ -161,6 +161,30 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(open(bk, "rb").read()[:64], open(os.path.join(self.e.ab, "fht-trackerd.A"), "rb").read()[:64])
         self.assertEqual(len(open(bk, "rb").read()), 64)  # still the original (64 bytes, arms are longer)
 
+    def test_new_backup_after_an_install(self):
+        self.e.run("prep")
+        bk = os.path.join(self.e.ab, "backup", "fht-trackerd")
+        # a new daily build gets installed (different file), then the backup is refreshed to it
+        with open(os.path.join(self.e.bin, "fht-trackerd"), "ab") as f:
+            f.write(b"new")
+        new = open(os.path.join(self.e.bin, "fht-trackerd"), "rb").read()
+        self.assertIn("not overwritten", self.e.run("prep").stdout)
+        self.assertNotEqual(open(bk, "rb").read(), new)
+        p = self.e.run("prep", "--new-backup")
+        self.assertIn("old backup kept as", p.stdout)
+        self.assertEqual(open(bk, "rb").read(), new)
+        self.assertEqual(len([d for d in os.listdir(self.e.ab) if d.startswith("backup.")]), 1)
+        self.e.run("arm", "C")
+        self.e.run("restore")
+        self.assertEqual(open(os.path.join(self.e.bin, "fht-trackerd"), "rb").read(), new)
+        # refused while a test arm is the running tracker
+        self.e.run("arm", "B")
+        p = self.e.run("prep", "--new-backup", ok=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("arm B is installed", p.stderr)
+        self.assertEqual(open(bk, "rb").read(), new)
+        self.assertNotEqual(self.e.run("prep", "--bogus", ok=False).returncode, 0)
+
     def test_prep_refuses_non_arm64(self):
         with open(os.path.join(self.e.ab, "fht-trackerd.B"), "wb") as f:
             f.write(b"\0" * 64)

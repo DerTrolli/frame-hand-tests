@@ -6,7 +6,8 @@
 # All three carry the same measurement-only log line (backend p50/p95, hands in packets). Only the tracker binary and
 # the umetrack_backbone line change; the installed driver, viewer and everything else stay as they are.
 #
-#   npu_ab.sh prep                 check the files in ~/npu-ab, back up the running tracker and its config (once)
+#   npu_ab.sh prep [--new-backup]  check the files in ~/npu-ab, back up the running tracker and its config (once;
+#                                  --new-backup: after an install, replace the backup with the running tracker)
 #   npu_ab.sh bench                NPU vs CPU benchmark (fht_hmx_bench, nobody wearing the headset, tracker on A)
 #   npu_ab.sh check [ARMS]         unworn smoke check: each arm starts, loads its backbone, runs 25 s without errors
 #   npu_ab.sh fallback load|run    unworn: arm D with the NPU failing on purpose; the tracker must go on in ncnn_fp16
@@ -103,8 +104,10 @@ backbone_line() {  # what the tracker said about its backbone since $1
     journal_since "$1" | grep -E 'umetrack: image backbone|umetrack: umetrack_backbone|cdsp_hmx unavailable|cdsp_hmx: connected|cdsp_hmx failed|consecutive failures|fallback from cdsp_hmx' | tail -3 || true
 }
 
-cmd_prep() {
-    local x ok=1 here
+cmd_prep() {  # prep [--new-backup]
+    local x ok=1 here newbk=0
+    [ "${1:-}" = --new-backup ] && newbk=1
+    [ -z "${1:-}" ] || [ "$newbk" = 1 ] || fail "usage: npu_ab.sh prep [--new-backup]"
     here=$(arms_here)
     [ -n "$here" ] || fail "no fht-trackerd.A/B/C/D in $AB"
     for x in $(fold -w1 <<<"$here"); do
@@ -113,6 +116,17 @@ cmd_prep() {
     [ "$ok" = 1 ] || fail "files missing or wrong"
     if [ -f "$AB/SHA256SUMS" ]; then (cd "$AB" && sha256sum -c --quiet SHA256SUMS) || fail "SHA256SUMS don't match"; fi
     for x in $CUES; do [ -f "$AB/cues/$x.wav" ] || say "note: no cue $x.wav (the test still runs, silently)"; done
+    if [ "$newbk" = 1 ] && [ -f "$BK/fht-trackerd" ]; then
+        # the daily build changed (an install since the last backup): back up the RUNNING tracker instead. Refused while
+        # an arm is installed, because then the running tracker is a test build, not the daily one.
+        for x in $(fold -w1 <<<"$here"); do
+            cmp -s "$BIN/fht-trackerd" "$AB/fht-trackerd.$x" && fail "arm $x is installed now, not the daily build: run restore or reinstall first"
+        done
+        local old
+        old="$BK.$(date +%Y%m%d-%H%M%S)"
+        mv "$BK" "$old"
+        say "old backup kept as $old ($(sha256sum "$old/fht-trackerd" | cut -c1-16))"
+    fi
     mkdir -p "$BK"
     if [ -f "$BK/fht-trackerd" ]; then
         say "backup kept from before: $(sha256sum "$BK/fht-trackerd" | cut -c1-16) (not overwritten)"
@@ -325,7 +339,7 @@ cmd_status() {
 }
 
 case "${1:-}" in
-    prep) cmd_prep ;;
+    prep) shift; cmd_prep "$@" ;;
     bench) shift; cmd_bench "$@" ;;
     check) shift; cmd_check "$@" ;;
     fallback) shift; cmd_fallback "$@" ;;
