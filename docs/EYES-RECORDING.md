@@ -42,9 +42,22 @@ CLOCK_MONOTONIC ns). The instruction is spoken before each step, only short cues
   eye cameras not streaming, start refused (busy, disk, io, no_source), headset off mid-run (run stopped and deleted),
   connection lost (kept, marked lost), dropped frames (number in the message and the manifest).
 
+## First check and probe
+- `handrec.py eyes --probe`: hello + status only, never `start`; no panel, headset need not be worn, works with eye
+  runs off. Prints protocol, `recording`, the eye source and whether it streams, or Babble's refusal (busy...).
+- `handrec.py eyes --check [S]` (needs `--agree` like a run): one worn run of a 19 s script (relaxed, laugh, evil
+  squint, wide), stopped by itself at S s (30 at most) of recording by a limit outside the step script. Outcome
+  `check`: never one of the three runs. Prints and saves in our manifest: eye frames, dropped, frames per second (over
+  our start answer -> stopped event), folder size, CPU busy share 1 s before and while recording, head tracking drop
+  (headwatch). Files are kept; it prints the `--delete` command.
+- The eye switch lives in `~/.local/state/trolli-tools/handrec/eyes.json` (`_enabled`), not in handrec.json: an
+  installed app that doesn't know a settings key drops it at its next save.
+- Only one panel can run (fixed overlay key `trolli.tools`; handrec-panel refuses a second). A kit run from its own
+  folder needs the installed app closed first (`trolli-tab stop`) and started again after (`trolli-tab run`); `--probe`
+  needs no panel.
+
 ## Voice
-35 new lines (EN), German translations in `lang_de.json`; no voice files rendered yet (list from the eye thread or
-`python3 -c` over `eyes.LINES` and `eyes.STEPS`).
+40 lines (`eyes.spoken_lines()`), all in `make_voice.py all_texts()` and in German in `lang_de.json` (tested).
 
 ## Only the headset can answer
 1. Does the installed Babble answer on the socket with `recording: true` (an encoder present)? Is its own capture app

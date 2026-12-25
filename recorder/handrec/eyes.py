@@ -56,12 +56,24 @@ STEPS = [
     ("relaxed_end", "Relaxed again. Look straight ahead.", [("hold", 10, None)]),
 ]
 
+# The short first check (Dec 25): at most CHECK_LIMIT_S of recording, then it stops by itself; never one of the runs.
+CHECK_LIMIT_S = 30
+CHECK_STEPS = [
+    ("relaxed", "Relaxed again. Look straight ahead.", [("hold", 3, None)]),
+    ("laugh", "Laugh, from a small smile to a big laugh.", [("ramp", 2, "Laugh."), ("hold", 3, "Hold."), ("rest", 1, "Relax.")]),
+    ("evil_squint", "An evil squint, from light to strong.", [("ramp", 2, "Squint."), ("hold", 3, "Hold."),
+                                                               ("rest", 1, "Relax.")]),
+    ("wide", "Eyes wide open.", [("hold", 3, "Wide."), ("rest", 1, "Relax.")]),
+]
+
 LINES = {   # every line a person hears (texts in English; German in lang_de.json; voice files from the PC)
     "intro": "Eye test. About five minutes. I say what to do, then hold it until the next word.",
     "done": "Eye run done. Thank you.",
     "off_on": "Take the headset off, then put it on again for the next run.",
     "all_done": "All three eye runs are done. Thank you.",
     "taken_off": "The headset came off. This run is not kept.",
+    "check_intro": "Eye check. About half a minute. I say what to do, then hold it until the next word.",
+    "check_done": "Eye check done. Thank you.",
 }
 
 MESSAGES = {   # outcome -> a plain message (log / command line)
@@ -77,10 +89,21 @@ MESSAGES = {   # outcome -> a plain message (log / command line)
     "failed": "Babble did not finish the recording (no eye frames, or it reported a failure). The run does not count.",
     "babble_stopped": "Babble stopped the recording by itself. The run does not count.",
     "cancelled": "The eye run was stopped. The run does not count.",
+    "check": "Eye check recorded. It is not one of the three runs.",
     "hand_busy": "A hand recording is running. Eye and hand recording never run at the same time.",
     "stopped": "Stopped.",
     "finished": "Finished.",
 }
+
+
+def spoken_lines():
+    """Every line an eye run or check can say (make_voice.py renders these; lang_de.json has each in German)."""
+    out = set(LINES.values()) | set(POINTS)
+    for steps in (STEPS, CHECK_STEPS):
+        for _, intro, parts in steps:
+            out.add(intro)
+            out |= {cue for _, _, cue in parts if cue}
+    return sorted(out)
 
 
 def socket_path():
@@ -266,6 +289,70 @@ class Client:
             pass
 
 
+def cpu_times():
+    """(busy, total) jiffies of all CPUs from /proc/stat, or None."""
+    try:
+        f = [int(x) for x in open("/proc/stat").readline().split()[1:]]
+    except (OSError, ValueError):
+        return None
+    idle = f[3] + (f[4] if len(f) > 4 else 0)
+    return sum(f) - idle, sum(f)
+
+
+def cpu_share(a, b):
+    if not a or not b or b[1] <= a[1]:
+        return None
+    return round((b[0] - a[0]) / (b[1] - a[1]), 3)
+
+
+def cpu_share_now(seconds=1.0):
+    a = cpu_times()
+    time.sleep(seconds)
+    return cpu_share(a, cpu_times())
+
+
+def folder_bytes(d):
+    total = 0
+    for dp, _, fs in os.walk(d or ""):
+        for f in fs:
+            try:
+                total += os.path.getsize(os.path.join(dp, f))
+            except OSError:
+                pass
+    return total if d and os.path.isdir(d) else None
+
+
+def probe(client):
+    """Status only: hello and status, never start. Records nothing, needs no panel and no worn headset."""
+    out = dict(ok=False)
+    try:
+        client.connect()
+        h = client.request(dict(op="hello", protocol=PROTOCOL))
+        out["hello"] = h
+        if h.get("op") == "error":
+            out["error"] = f"{h.get('code')}: {h.get('message', '')}"
+            return out
+        out["status"] = client.request(dict(op="status"))
+        eye = (h.get("sources") or {}).get("eye")
+        out.update(ok=True, protocol=PROTOCOL, recording=bool(h.get("recording")), eye=eye,
+                   streaming=bool(isinstance(eye, dict) and eye.get("streaming")))
+    except Refused as e:
+        out["error"] = f"{e.code}: {MESSAGES.get(e.code, '')} {e.message}".strip()
+    finally:
+        client.close()
+    return out
+
+
+def enabled():
+    return bool(load_state(state_path()).get("_enabled"))
+
+
+def set_enabled(on):
+    st = load_state(state_path())
+    st["_enabled"] = bool(on)
+    save_state(state_path(), st)
+
+
 def load_state(path):
     try:
         return json.load(open(path))
@@ -292,13 +379,19 @@ class EyeRun:
 
     def __init__(self, client, say, voice_wait, worn, person, place, light, version, consent, wear,
                  sleep=time.sleep, clock=time.monotonic_ns, steps=None, step_scale=1.0, log=print,
-                 cancelled=lambda: False):
+                 cancelled=lambda: False, kind="run", max_record_s=None):
         self.c, self.say, self.voice_wait, self.worn = client, say, voice_wait, worn
         self.cancelled = cancelled
+        self.kind, self.max_record_s = kind, max_record_s
+        self.t_started = self.t_stopped = None      # monotonic: Babble's start answer, its stopped event
+        self.cpu_start = self.cpu_stop = None
+        self.limit_hit = False
         self.off_seen = threading.Event()   # set by the watcher: the headset was off at some moment, also mid-sentence
         self.fin = None                     # Babble's "stopped" event once it came
         self.meta = dict(person=person, room=place, light=light, wear=wear, app_version=version, routine="eyes-v1")
         self.consent, self.sleep, self.clock, self.log = consent, sleep, clock, log
+        if kind == "check":
+            self.meta["routine"] = "eyes-check-v1"
         self.steps, self.scale = steps or STEPS, step_scale
         self.session = self.dir = None
         self.segments = []
@@ -316,11 +409,13 @@ class EyeRun:
     def _check(self):
         if self.cancelled():
             raise Refused("cancelled")
+        if self.max_record_s and self.t_started and time.monotonic() - self.t_started >= self.max_record_s:
+            raise Refused("time_limit")     # the hard limit, outside the step script
         if self.off_seen.is_set() or self.worn() is False:
             raise Refused("taken_off")
         ev = self.c.wait_event("stopped", 0) if self.session else None
         if ev:                              # Babble ended the session on its own (disk low, encoder error...)
-            self.fin = ev
+            self.fin, self.t_stopped = ev, time.monotonic()
             raise Refused("babble_stopped", f"{ev.get('status')}: {ev.get('error') or ev.get('reason') or ''}".strip())
         if self.c.closed:
             raise Refused("lost")
@@ -373,23 +468,21 @@ class EyeRun:
             eye = (h.get("sources") or {}).get("eye")
             if not isinstance(eye, dict) or not eye.get("streaming"):
                 raise Refused("no_source", f"eye source {eye}")
-            self._speak(LINES["intro"])
+            self._speak(LINES["check_intro" if self.kind == "check" else "intro"])
             r = self.c.request(dict(op="start", routine="eye", meta=self.meta))
             if r.get("op") != "started":
                 raise Refused(r.get("code", "io"), r.get("message", ""))
             self.session, self.dir = r.get("session"), r.get("dir")
+            self.t_started, self.cpu_start = time.monotonic(), cpu_times()
             out.update(session=self.session, dir=self.dir)
             self.write_manifest("recording")
-            for k, (label, intro, segs) in enumerate(self.steps):
-                self._speak(intro)
-                for phase, seconds, cue in segs:
-                    if cue:
-                        self.say(cue)
-                    t0 = self.clock()
-                    self._hold(seconds)
-                    t1 = self.clock()
-                    self.c.send(dict(op="segment", label=label, start_ns=t0, end_ns=t1, step=k, phase=phase))
-                    self.segments.append(dict(label=label, step=k, phase=phase, cue=cue, start_ns=t0, end_ns=t1))
+            try:
+                self._steps()
+            except Refused as e:
+                if e.code != "time_limit":
+                    raise
+                self.limit_hit = True       # the check's limit: stop as if the script had ended
+            self.cpu_stop = cpu_times()
             fin = self._stop()
             out.update(frames=fin.get("frames"), dropped=fin.get("dropped"))
             eye_frames = (fin.get("frames") or {}).get("eye") if isinstance(fin.get("frames"), dict) else None
@@ -397,8 +490,8 @@ class EyeRun:
                 # Babble's record_sink: "complete" or "failed"; no event at all = we don't know what was written
                 why = (fin.get("error") or fin.get("reason") or "") if fin else "no stopped event from Babble"
                 raise Refused("failed", f"status {fin.get('status')}, eye frames {eye_frames}" + (f", {why}" if why else ""))
-            out["outcome"] = "finished"
-            self.say(LINES["done"])
+            out["outcome"] = "check" if self.kind == "check" else "finished"
+            self.say(LINES["check_done" if self.kind == "check" else "done"])
         except Refused as e:
             out["outcome"] = e.code if e.code in MESSAGES else "io"
             out["message"] = e.message
@@ -418,9 +511,42 @@ class EyeRun:
             dr = sum((out.get("dropped") or {}).values()) if isinstance(out.get("dropped"), dict) else None
             if dr:
                 out["message"] += f" {dr} frames were dropped."
+        if self.kind == "check" and self.session:
+            out["check"] = self.check_report(out)
         if self.session and out["outcome"] != "taken_off":
             self.write_manifest(out["outcome"], out)
         return out
+
+    def _steps(self):
+        for k, (label, intro, segs) in enumerate(self.steps):
+            self._speak(intro)
+            for phase, seconds, cue in segs:
+                if cue:
+                    self.say(cue)
+                t0 = self.clock()
+                cut = None
+                try:
+                    self._hold(seconds)
+                except Refused as e:
+                    if e.code != "time_limit":
+                        raise
+                    cut = e                     # a part cut by the check's limit still gets its segment
+                t1 = self.clock()
+                self.c.send(dict(op="segment", label=label, start_ns=t0, end_ns=t1, step=k, phase=phase))
+                self.segments.append(dict(label=label, step=k, phase=phase, cue=cue, start_ns=t0, end_ns=t1))
+                if cut:
+                    raise cut
+
+    def check_report(self, out):
+        """Numbers for the first check, all measured here: frames and dropped from Babble's stopped event, frames per
+        second over our start answer -> stopped event time, the folder's size on disk, CPU busy share while it
+        recorded (the 'before' share is measured by the caller)."""
+        secs = (self.t_stopped - self.t_started) if (self.t_stopped and self.t_started) else None
+        eye = (out.get("frames") or {}).get("eye") if isinstance(out.get("frames"), dict) else None
+        return dict(recorded_s=round(secs, 2) if secs else None, eye_frames=eye,
+                    dropped=out.get("dropped"), fps=round(eye / secs, 1) if (eye and secs) else None,
+                    folder_bytes=folder_bytes(self.dir), cpu_during=cpu_share(self.cpu_start, self.cpu_stop),
+                    limit_s=self.max_record_s, stopped_at_limit=self.limit_hit)
 
     def _stop(self):
         if self.fin is not None:
@@ -432,6 +558,7 @@ class EyeRun:
         except Refused:
             return {}
         self.fin = self.c.wait_event("stopped", self.STOPPED_WAIT_S) or {}
+        self.t_stopped = time.monotonic()
         return self.fin
 
     def manifest_dir(self):
@@ -446,6 +573,8 @@ class EyeRun:
                         for l, i, g in self.steps])
         if result:
             m.update(frames=result.get("frames"), dropped=result.get("dropped"))
+            if result.get("check"):
+                m["check"] = result["check"]
         tmp = os.path.join(d, "manifest.json.part")
         with open(tmp, "w") as f:
             json.dump(m, f, indent=1)

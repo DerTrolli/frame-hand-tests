@@ -458,9 +458,10 @@ class Command(Base):
         self.assertEqual(handrec.main(["eyes", "--fake", "--no-voice", "--agree"]), 1)     # off: nothing runs
         handrec.Settings().set("help", True)
         self.assertEqual(handrec.main(["eyes", "--switch", "on"]), 0)
-        self.assertTrue(handrec.Settings()["eyes_test"])
+        self.assertTrue(eyes.enabled())
+        handrec.Settings().set("help", True)                    # an app that saves its settings keeps the switch
         self.assertEqual(handrec.main(["eyes", "--fake", "--no-voice"]), 1)                # no --agree: consent first
-        self.assertEqual(eyes.load_state(eyes.state_path()), {})
+        self.assertEqual([k for k in eyes.load_state(eyes.state_path()) if not k.startswith("_")], [])
         self.assertEqual(handrec.main(["eyes", "--fake", "--no-voice", "--agree"]), 1)     # no Babble: plain stop
         self.assertFalse(os.path.exists(eyes.lock_path()))                                 # lock gone again
         self.assertEqual(handrec.main(["eyes", "--switch", "off"]), 0)
@@ -473,7 +474,7 @@ class Command(Base):
         os.environ["TT_HANDREC_CONFIG"] = os.path.join(self.td, "handrec.json")
         os.environ["XDG_RUNTIME_DIR"] = self.td
         handrec.Settings().set("help", True)
-        handrec.Settings().set("eyes_test", True)
+        eyes.set_enabled(True)
         b = self.serve()
         proc = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "handrec.py"), "eyes", "--fake", "--no-voice",
                                  "--agree", "--person", "p1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -495,6 +496,113 @@ class Command(Base):
         m = json.load(open(os.path.join(eyes.eye_root(), b.sessions[0], "manifest.json")))
         self.assertEqual(m["outcome"], "cancelled")
         self.assertEqual(eyes.kept_runs("p1"), 0)
+
+
+
+class Check(Base):
+    """`eyes --probe` and `eyes --check` (Dec 25, before the first install)."""
+
+    def _cmd_env(self):
+        import handrec
+        os.environ["TT_HANDREC_CONFIG"] = os.path.join(self.td, "handrec.json")
+        os.environ["XDG_RUNTIME_DIR"] = self.td
+        os.environ["FHT_NO_HEADWATCH"] = "1"
+        return handrec
+
+    def test_probe_records_nothing_and_works_with_eye_runs_off(self):
+        handrec = self._cmd_env()
+        b = self.serve()
+        self.assertFalse(eyes.enabled())
+        self.assertEqual(handrec.main(["eyes", "--probe"]), 0)
+        self.assertEqual([m["op"] for m in b.received], ["hello", "status"])
+        self.assertEqual(b.sessions, [])
+        r = eyes.probe(eyes.Client())
+        self.assertEqual((r["ok"], r["recording"], r["streaming"]), (True, True, True))
+
+    def test_probe_reports_busy_and_no_babble(self):
+        handrec = self._cmd_env()
+        self.assertIn("no_babble", eyes.probe(eyes.Client())["error"])
+        self.assertEqual(handrec.main(["eyes", "--probe"]), 1)
+        b = self.serve()
+        b.busy = True
+        self.assertIn("busy", eyes.probe(eyes.Client())["error"])
+
+    def test_the_check_script_fits_its_limit(self):
+        self.assertLessEqual(sum(sec for _, _, g in eyes.CHECK_STEPS for _, sec, _ in g), eyes.CHECK_LIMIT_S)
+
+    def test_a_check_never_counts_as_a_run(self):
+        b = self.serve()
+        r = eyes.EyeRun(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+                        self.consent, 0, steps=eyes.CHECK_STEPS, step_scale=0.01, log=lambda m: None, kind="check",
+                        max_record_s=30)
+        out = r.run()
+        self.assertEqual(out["outcome"], "check", out)
+        self.assertEqual(eyes.kept_runs("p1"), 0)
+        self.assertEqual(b.sessions and json.load(open(os.path.join(eyes.eye_root(), b.sessions[0], "manifest.json")))
+                         ["meta"]["routine"], "eyes-check-v1")
+        c = out["check"]
+        self.assertEqual(c["eye_frames"], 1000)
+        self.assertGreater(c["fps"], 0)
+        self.assertGreater(c["folder_bytes"], 0)
+        self.assertFalse(c["stopped_at_limit"])
+        self.assertEqual([s["label"] for s in b.segments][:1], ["relaxed"])
+
+    def test_the_hard_limit_stops_a_check_by_itself(self):
+        b = self.serve()
+        r = eyes.EyeRun(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+                        self.consent, 0, steps=eyes.CHECK_STEPS, step_scale=1.0, log=lambda m: None, kind="check",
+                        max_record_s=0.5)
+        t0 = time.monotonic()
+        out = r.run()
+        self.assertLess(time.monotonic() - t0, 2.5)
+        self.assertEqual(out["outcome"], "check", out)
+        self.assertTrue(out["check"]["stopped_at_limit"])
+        self.assertEqual(b.stops, 1)
+        self.assertLess((b.stopped_ns - b.started_ns) / 1e9, 1.5)
+        self.assertEqual(len(b.segments), 1)            # the cut part still has its segment
+
+    def test_check_command_prints_numbers_and_how_to_delete(self):
+        import io
+        import contextlib
+        handrec = self._cmd_env()
+        os.environ["HANDREC_EYE_SCALE"] = "0.01"
+        handrec.Settings().set("help", True)
+        eyes.set_enabled(True)
+        b = self.serve()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = handrec.main(["eyes", "--check", "--fake", "--no-voice", "--agree"])
+        text = buf.getvalue()
+        self.assertEqual(rc, 0, text)
+        for want in ("eye frames 1000", "frames per second", "folder", "CPU busy before", "head tracking",
+                     f"handrec.py eyes --delete {b.sessions[0]}"):
+            self.assertIn(want, text)
+        m = json.load(open(os.path.join(eyes.eye_root(), b.sessions[0], "manifest.json")))
+        self.assertEqual(m["outcome"], "check")
+        self.assertIn("cpu_before", m["check"])
+        self.assertEqual(eyes.kept_runs("p1"), 0)
+        self.assertFalse(os.path.exists(eyes.lock_path()))
+        self.assertTrue(os.path.isdir(os.path.join(self.captures, b.sessions[0])))      # files kept for a look
+
+
+
+class Voice(unittest.TestCase):
+    def test_every_spoken_line_is_rendered_and_has_german(self):
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        import make_voice
+        import lang
+        every = set(make_voice.all_texts())
+        de = lang.table("de")
+        said = eyes.spoken_lines()
+        self.assertGreaterEqual(len(said), 40)
+        for t in said:
+            self.assertIn(t, every)
+            self.assertTrue(de.get(t), f"no German for: {t}")
+        # the points, every step intro and cue, the run and check lines
+        for steps in (eyes.STEPS, eyes.CHECK_STEPS):
+            for _, intro, parts in steps:
+                self.assertIn(intro, said)
+                self.assertTrue(all(c in said for _, _, c in parts if c))
 
 
 if __name__ == "__main__":

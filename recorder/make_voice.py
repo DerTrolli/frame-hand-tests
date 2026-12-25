@@ -26,12 +26,14 @@ sys.path.insert(0, os.path.join(HERE, "handrec"))
 import record_poses as rp  # noqa: E402
 import record_shots as rs  # noqa: E402
 import texts as app_texts  # noqa: E402
+import eyes  # noqa: E402
 import lang  # noqa: E402
 
 
 def all_texts():
     every = ({p["text"] for ps in rp.SETS.values() for p in ps} | set(rp.FIXED_PHRASES) | set(rs.all_phrases())
-             | set(app_texts.all_sentences()) | {app_texts.CONSENT_ASK + " " + app_texts.CONSENT})
+             | set(app_texts.all_sentences()) | {app_texts.CONSENT_ASK + " " + app_texts.CONSENT}
+             | set(eyes.spoken_lines()))     # the eye run and check (handrec/eyes.py), Dec 25
     return sorted(t for t in every if t and t.strip())   # later pieces of a take say nothing before they start
 
 

@@ -40,6 +40,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, REC)
 import compress  # noqa: E402
 import eyes  # noqa: E402
+import headwatch  # noqa: E402
 import gamemodes  # noqa: E402
 import ghost  # noqa: E402
 import handcheck  # noqa: E402
@@ -83,7 +84,7 @@ class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (TT_HANDREC_CONFIG; old HANDREC_CONFIG still read;
     the folder follows TT_CONFIG / TROLLI_CONFIG, docs/SETTINGS.md)."""
     DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, heights={}, consented={}, test_rooms=[], room_labels={}, bench_people={}, upper=True, intro=True,
-                    ghost=False, lang="en", game="off", sounds=True, check=False, practice=True, help=False, help_home=True, test_option=False, eyes_test=False)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # compress/delete_raw: gone Dec 22 (training takes are always thinned + HEVC, KEEP_EVERY)   # keepawake: user OK Dec 15 22:59 CET, runs only   # help: the opt-in "Help improve hand tracking" area (Dec 20): recording, game modes, storage and their options live behind it; per headset, off on a fresh one, on for a headset that already has consents
+                    ghost=False, lang="en", game="off", sounds=True, check=False, practice=True, help=False, help_home=True, test_option=False)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # compress/delete_raw: gone Dec 22 (training takes are always thinned + HEVC, KEEP_EVERY)   # keepawake: user OK Dec 15 22:59 CET, runs only   # help: the opt-in "Help improve hand tracking" area (Dec 20): recording, game modes, storage and their options live behind it; per headset, off on a fresh one, on for a headset that already has consents
 
     def __init__(self, path=None):
         self.path = path or trollimode.env("TT_HANDREC_CONFIG", "HANDREC_CONFIG") or os.path.join(
@@ -3401,9 +3402,19 @@ def cmd_eyes(args):
     """The eye test run (eyes.py): consent first, three wears with "headset off, on again" between them. Off by
     default: needs the opt-in area (help) and `eyes --switch on`. Never while a hand recording runs."""
     settings = Settings()
-    if args.switch:
-        settings.set("eyes_test", args.switch == "on")
+    if args.switch:     # kept in eyes.json, not handrec.json: an installed app that doesn't know the key would drop it
+        eyes.set_enabled(args.switch == "on")
         log(f"eyes: eye runs {args.switch}")
+        return 0
+    if args.probe:      # records nothing: works with eye runs off, no panel, headset not worn
+        r = eyes.probe(eyes.Client())
+        if not r["ok"]:
+            print(f"Babble: {r.get('error')}")
+            return 1
+        eye = r["eye"]
+        print(f"Babble capture socket: protocol {r['protocol']}, recording {'yes' if r['recording'] else 'no (no encoder)'}")
+        print(f"eye source: {json.dumps(eye) if eye is not None else 'none'}; streaming {'yes' if r['streaming'] else 'no'}")
+        print(f"status: {json.dumps(r['status'])}")
         return 0
     if args.list:
         for r in eyes.list_runs():
@@ -3413,7 +3424,7 @@ def cmd_eyes(args):
         gone = eyes.delete(args.delete)
         print("deleted: " + (", ".join(gone) if gone else "nothing (no such eye run)"))
         return 0 if gone else 1
-    if not (settings["help"] and settings["eyes_test"]):
+    if not (settings["help"] and eyes.enabled()):
         print("eye runs are off: turn on Help improve hand tracking, then `handrec.py eyes --switch on`", file=sys.stderr)
         return 1
     if not args.agree:
@@ -3461,10 +3472,13 @@ def cmd_eyes(args):
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: done.set())
     results = []
+    scale = float(os.environ.get("HANDREC_EYE_SCALE") or 1.0)       # tests only: shorter holds
+    if args.check is not None:
+        return eye_check(args, app, done, pump_end, panel, consent, scale)
     try:
         results = eyes.run_wears(eyes.Client, app.say, app.voice_wait, lambda: app.worn, wait_worn, args.person,
                                  args.place, args.light, VERSION, consent, wears=args.wears,
-                                 log=log, cancelled=done.is_set)
+                                 log=log, cancelled=done.is_set, step_scale=scale)
         if not done.is_set():
             app.voice_wait()
     finally:
@@ -3476,6 +3490,57 @@ def cmd_eyes(args):
             pass
         panel.close()
     return 0 if results and results[-1]["outcome"] == "finished" else 1
+
+
+def eye_check(args, app, done, pump_end, panel, consent, scale):
+    """`eyes --check [S]`: one worn run of at most S s (30) of recording, a short script, then it stops by itself.
+    Its own outcome "check": never one of the three runs. Prints and saves frames, dropped, frames per second, folder
+    size, CPU busy share before and during, head tracking (headwatch). Files are kept; it says how to delete them."""
+    limit = min(float(args.check or eyes.CHECK_LIMIT_S), eyes.CHECK_LIMIT_S)
+    head = None
+    if not os.environ.get("FHT_NO_HEADWATCH"):
+        head = headwatch.HeadWatch(journalctl=os.environ.get("FHT_HEADWATCH_JOURNALCTL")).start()
+    t0 = time.time()
+    cpu_before = eyes.cpu_share_now(1.0)
+    try:
+        run = eyes.EyeRun(eyes.Client(), app.say, app.voice_wait, lambda: app.worn, args.person, args.place, args.light,
+                          VERSION, consent, 0, steps=eyes.CHECK_STEPS, step_scale=scale, log=log,
+                          cancelled=done.is_set, kind="check", max_record_s=limit)
+        out = run.run()
+        if not done.is_set():
+            app.voice_wait()
+    finally:
+        done.set()
+        pump_end.set()
+        try:
+            os.remove(eyes.lock_path())
+        except OSError:
+            pass
+        panel.close()
+    rep = out.get("check") or {}
+    if head:
+        rep["head_tracking"] = dict(watched=head.available(), fault=head.tripped_since(t0))
+        head.stop()
+    else:
+        rep["head_tracking"] = dict(watched=False, fault=None)
+    rep["cpu_before"] = cpu_before
+    if run.session and out["outcome"] not in ("taken_off",):
+        run.write_manifest(out["outcome"], dict(out, check=rep))
+    print(f"eye check: {out['outcome']}. {out['message']}")
+    if run.session:
+        pct = lambda v: f"{v * 100:.0f}%" if isinstance(v, float) else "not measured"
+        print(f"  session {run.session}, recorded {rep.get('recorded_s')} s (limit {limit:g} s"
+              f"{', stopped at the limit' if rep.get('stopped_at_limit') else ''})")
+        print(f"  eye frames {rep.get('eye_frames')}, dropped {json.dumps(rep.get('dropped'))}, "
+              f"frames per second {rep.get('fps')}")
+        print(f"  folder {rep.get('folder_bytes')} bytes: {run.dir}")
+        print(f"  CPU busy before {pct(rep.get('cpu_before'))}, while recording {pct(rep.get('cpu_during'))}")
+        ht = rep["head_tracking"]
+        print("  head tracking: " + ("not watched (journal not readable)" if not ht["watched"]
+                                     else f"dropped ({ht['fault']})" if ht["fault"] else "no drop seen"))
+        print(f"  saved in {os.path.join(run.manifest_dir(), 'manifest.json')}; files are kept.")
+        print(f"  delete it with: handrec.py eyes --delete {run.session}")
+    return 0 if out["outcome"] == "check" else 1
 
 
 def cmd_ghost_demo(args):
@@ -3799,6 +3864,9 @@ def main(argv=None):
     ey.add_argument("--delete", metavar="SESSION", help="delete one eye run (Babble's folder and ours)")
     ey.add_argument("--no-voice", action="store_true")
     ey.add_argument("--fake", action="store_true", help="no SteamVR panel (tests)")
+    ey.add_argument("--probe", action="store_true", help="Babble status only (hello + status, never start): records nothing")
+    ey.add_argument("--check", nargs="?", type=float, const=eyes.CHECK_LIMIT_S, metavar="S",
+                    help="one short worn check, at most S s (30) of recording, then it stops; never one of the runs")
     gd = sub.add_parser("ghost-demo", help="30 s look at the pose guide hands on the headset (no recording)")
     gd.add_argument("--seconds", type=float, default=30.0)
     gd.add_argument("--position", choices=POSITIONS, default="sitting")
