@@ -26,7 +26,7 @@ class FakeBabble(threading.Thread):
         super().__init__(daemon=True)
         self.path, self.captures = path, captures
         self.recording, self.start_error, self.drop_after, self.dropped = recording, start_error, drop_after_segments, dropped
-        self.eye = eye if eye is not None else dict(state="streaming", streaming=True, camera_fps=90.0)
+        self.eye = eye if eye is not None else dict(state="Streaming", streaming=True, camera_fps=90.0)
         self.received, self.sessions, self.segments, self.busy = [], [], [], False
         self.started_ns = self.stopped_ns = None
         self.stop_status, self.eye_frames, self.no_stopped, self.self_stop_after = (stop_status, eye_frames, no_stopped,
@@ -1529,7 +1529,7 @@ class ReadyWait(Base):
     def test_cameras_start_3_s_late(self):
         b = self.serve(eye=dict(state="paused", streaming=False))
         # connect (0.3 s) + on for 5 s x 0.1, then the cameras 3 s x 0.1 later
-        threading.Timer(0.3 + 0.5 + 0.3, lambda: b.eye.update(state="streaming", streaming=True)).start()
+        threading.Timer(0.3 + 0.5 + 0.3, lambda: b.eye.update(state="Streaming", streaming=True)).start()
         t0 = time.monotonic()
         r, out = self.go(b, lambda: True)
         self.assertEqual(out["outcome"], "finished", out)
@@ -1552,7 +1552,7 @@ class ReadyWait(Base):
             if "t" in off and time.monotonic() - off["t"] < 0.06:
                 return False
             if "t" in off and "cam" not in off:
-                off["cam"] = threading.Timer(0.8, lambda: b.eye.update(state="streaming", streaming=True))
+                off["cam"] = threading.Timer(0.8, lambda: b.eye.update(state="Streaming", streaming=True))
                 off["cam"].start()
             return True
         r, out = self.go(b, worn)
@@ -1561,13 +1561,34 @@ class ReadyWait(Base):
         self.assertGreaterEqual(r.ready["waited_s"], 0.75 + 0.5)
         self.assertFalse(any(s["label"] == "taken_off" for s in r.segments))
 
+    def test_searching_then_backoff_then_streaming(self):
+        # Babble says streaming true while it still searches; only "Streaming" held 1 s counts (headset, Dec 25)
+        b = self.serve(eye=dict(state="Searching", streaming=True))
+        seq = [(0.9, dict(state="Streaming", streaming=True)), (0.93, dict(state="Searching", streaming=True)),
+               (1.2, dict(state="Backoff", streaming=False)), (1.6, dict(state="Streaming", streaming=True))]
+        t0 = time.monotonic()
+        for at, ev in seq:
+            threading.Timer(at, lambda ev=ev: b.eye.update(ev)).start()
+        r, out = self.go(b, lambda: True)
+        self.assertEqual(out["outcome"], "finished", out)
+        start_at = next(m for m in b.received if m["op"] == "start")
+        self.assertGreaterEqual(r.ready["camera_wait_s"], 1.6 - 0.8 - 0.05)    # not the 0.03 s flash at 0.9 s
+        self.assertEqual(r.ready["state"], "Streaming")
+        self.assertTrue(start_at)
+        self.assertGreaterEqual(time.monotonic() - t0, 1.6 + 0.1)
+
+    def test_probe_says_streaming_only_for_streaming(self):
+        b = self.serve(eye=dict(state="Searching", streaming=True))
+        r = eyes.probe(eyes.Client())
+        self.assertEqual((r["streaming"], r["state"]), (False, "Searching"))
+
     def test_cameras_never_start(self):
         b = self.serve(eye=dict(state="paused", streaming=False))
         t0 = time.monotonic()
         r, out = self.go(b, lambda: True)
         self.assertEqual(out["outcome"], "no_source")
         self.assertIn("eye cameras are not streaming", out["message"])
-        self.assertGreaterEqual(time.monotonic() - t0, 0.5 + 3.0)
+        self.assertGreaterEqual(time.monotonic() - t0, 0.5 + 9.0)            # 90 s x 0.1
         self.assertNotIn("start", [m["op"] for m in b.received])
 
 

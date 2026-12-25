@@ -3429,7 +3429,8 @@ def cmd_eyes(args):
             return 1
         eye = r["eye"]
         print(f"Babble capture socket: protocol {r['protocol']}, recording {'yes' if r['recording'] else 'no (no encoder)'}")
-        print(f"eye source: {json.dumps(eye) if eye is not None else 'none'}; streaming {'yes' if r['streaming'] else 'no'}")
+        print(f"eye source: {json.dumps(eye) if eye is not None else 'none'}; state {r.get('state') or 'none'}; "
+              f"streaming {'yes' if r['streaming'] else 'no'}")
         print(f"status: {json.dumps(r['status'])}")
         return 0
     if args.list:
@@ -4039,7 +4040,7 @@ def main(argv=None):
                     help="the eye card ahead/up/down, then three dots, about 15 s, records nothing (unworn check)")
     ey.add_argument("--probe", action="store_true", help="Babble status only (hello + status, never start): records nothing")
     ey.add_argument("--check", nargs="?", type=float, const=eyes.CHECK_LIMIT_S, metavar="S",
-                    help="one short worn check, stops by itself after S s (45) of recording; a sentence being spoken can add a few "
+                    help="one short worn check, stops by itself after S s (55) of recording; a sentence being spoken can add a few "
                          "seconds; never one of the runs")
     gd = sub.add_parser("ghost-demo", help="30 s look at the pose guide hands on the headset (no recording)")
     gd.add_argument("--seconds", type=float, default=30.0)

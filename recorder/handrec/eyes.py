@@ -365,7 +365,15 @@ def gaze_angle(eyes_now, yaw, pitch):
 # Before every run (eye thread, Dec 25): the eye cameras pause while the headset is off and need a moment, and the
 # headset is still being moved. Wait until it has been on READY_WORN_S without a break, then until Babble says the eye
 # cameras stream, READY_CAMERA_S at most (Babble's status request; nothing is recorded). Off in between: from the start.
-READY_WORN_S, READY_CAMERA_S, READY_POLL_S = 5.0, 30.0, 0.5
+# Babble says streaming: true while it still searches for the pictures ("state": "Searching"); real eye pictures only
+# come at "state": "Streaming", and on the headset it fell back to Searching after 0.1 s; a failed search took about
+# 15 s, then a pause of about 25 s (eye thread, Dec 25). So: Streaming held READY_HOLD_S, READY_CAMERA_S at most.
+READY_WORN_S, READY_CAMERA_S, READY_POLL_S, READY_HOLD_S = 5.0, 90.0, 0.5, 1.0
+
+
+def eye_streaming(eye):
+    """Real eye pictures: streaming true and state "Streaming" (not Searching, Backoff, ...)."""
+    return isinstance(eye, dict) and bool(eye.get("streaming")) and eye.get("state") == "Streaming"
 
 
 class Live:
@@ -871,7 +879,7 @@ def probe(client):
         out["status"] = client.request(dict(op="status"))
         eye = (h.get("sources") or {}).get("eye")
         out.update(ok=True, protocol=PROTOCOL, recording=bool(h.get("recording")), eye=eye,
-                   streaming=bool(isinstance(eye, dict) and eye.get("streaming")))
+                   streaming=eye_streaming(eye), state=eye.get("state") if isinstance(eye, dict) else None)
     except Refused as e:
         out["error"] = f"{e.code}: {MESSAGES.get(e.code, '')} {e.message}".strip()
     finally:
@@ -1004,13 +1012,18 @@ class EyeRun:
                 else:
                     t_on = None
                 self.sleep(min(0.05, READY_WORN_S * sc / 4 or 0.01))
-            t_cam, again = time.monotonic(), False
-            while True:                     # 2. the eye cameras
-                if isinstance(eye, dict) and eye.get("streaming"):
-                    self.ready = dict(waited_s=round(time.monotonic() - t_all, 2),
-                                      camera_wait_s=round(time.monotonic() - t_cam, 2), restarts=restarts)
-                    self.off_seen.clear()   # an off before the run is not an off in the run
-                    return
+            t_cam, again, t_ok = time.monotonic(), False, None
+            while True:                     # 2. the eye cameras: "Streaming" for READY_HOLD_S without a break
+                if eye_streaming(eye):
+                    t_ok = t_ok or time.monotonic()
+                    if time.monotonic() - t_ok >= READY_HOLD_S * sc:
+                        self.ready = dict(waited_s=round(time.monotonic() - t_all, 2),
+                                          camera_wait_s=round(time.monotonic() - t_cam, 2), restarts=restarts,
+                                          state=eye.get("state"))
+                        self.off_seen.clear()   # an off before the run is not an off in the run
+                        return
+                else:
+                    t_ok = None
                 if self.cancelled():
                     raise Refused("cancelled")
                 if self.worn() is False:
@@ -1018,7 +1031,7 @@ class EyeRun:
                     break
                 if time.monotonic() - t_cam >= READY_CAMERA_S * sc:
                     raise Refused("no_source", f"eye source {eye} after {READY_CAMERA_S:.0f} s")
-                self.sleep(max(0.01, READY_POLL_S * sc))
+                self.sleep(max(0.01, min(READY_POLL_S, READY_HOLD_S / 4) * sc))
                 r = self.c.request(dict(op="status"))
                 eye = (r.get("sources") or {}).get("eye") if r.get("op") == "status" else eye
             if again:

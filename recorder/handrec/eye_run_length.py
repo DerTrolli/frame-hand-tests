@@ -78,7 +78,7 @@ def length(kind="run", voice_dir=None, lang="en"):
                recorded_s=round(holds + sp(during), 2), spoken_before_and_after_s=round(sp(before) + sp(after), 2),
                total_s=round(holds + sp(during) + sp(before) + sp(after), 2), not_measured=missing,
                complete=not missing, max_live_wait_s=eyes.live_max_wait_s(steps),
-               ready_wait_s=dict(min=eyes.READY_WORN_S, max=eyes.READY_WORN_S + eyes.READY_CAMERA_S,
+               ready_wait_s=dict(min=eyes.READY_WORN_S + eyes.READY_HOLD_S, max=eyes.READY_WORN_S + eyes.READY_CAMERA_S,
                                  note="before each run, while worn; longer while the headset is off"))
     return out
 

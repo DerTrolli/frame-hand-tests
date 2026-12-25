@@ -160,10 +160,12 @@ tiny when they squint. This tests that first; the full 12-step run does not chan
 
 ## Before every run, card check, check limit (eye thread review of 780099e)
 - Before every run (the first too, and the check and screen test): the headset must be on 5 s without a break, then
-  Babble's `status` must say the eye cameras stream, 30 s at most (asked every 0.5 s; nothing is recorded). Coming
-  off in between starts the wait again; an off there does not end the run. Only after the 30 s: `no_source` as
-  before. Manifest `ready_wait` (waited_s, camera_wait_s, restarts). `eye_run_length.py` lists it apart (5-35 s
-  while worn).
+  Babble's `status` must say the eye cameras stream: `streaming: true` AND `state: "Streaming"` (while it still
+  searches it says streaming true with state "Searching"), held 1 s without a break, 90 s at most (a failed search
+  took about 15 s on the headset, then about 25 s of Backoff). Asked every 0.25 s; nothing is recorded. Coming off in
+  between starts the wait again; an off there does not end the run. Only after the 90 s: `no_source` as before.
+  Manifest `ready_wait` (waited_s, camera_wait_s, restarts, state). `eye_run_length.py` lists it apart (6-95 s while
+  worn). `--probe` prints the state and says "streaming yes" only for "Streaming".
 - `eyes --card-check`: no consent, no Babble, records nothing, about 15 s (needs GL): the card ahead, up and down,
   then three dots, then both hidden. Prints every panel report and error and whether both were hidden; exit 1 if
   anything is wrong. The unworn check before a person puts the headset on.
