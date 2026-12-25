@@ -3524,8 +3524,8 @@ def cmd_eyes(args):
     head = eye_headwatch()
     if args.screen_test:
         return eye_check(args, app, done, pump_end, panel, consent, scale, head, screen=screen)
-    if args.check is not None:
-        return eye_check(args, app, done, pump_end, panel, consent, scale, head)
+    if args.check is not None:          # the same card as the runs, where GL works (it is the first thing seen)
+        return eye_check(args, app, done, pump_end, panel, consent, scale, head, card=card if gl_ok else None)
     try:
         if not dots.load(eyes.write_dot_rgba(os.path.join(runtime_dir(), "eye-dot.rgba"))):
             log(f"eyes: the panel did not load the dot picture ({'; '.join(dots.errors) or 'no answer'})")
@@ -3603,7 +3603,7 @@ def eye_screen_check(done, pump_end, panel, screen, scale):
     return 0 if out["cleared"] and not out["errors"] else 1
 
 
-def eye_check(args, app, done, pump_end, panel, consent, scale, head, screen=None, own=True):
+def eye_check(args, app, done, pump_end, panel, consent, scale, head, screen=None, own=True, card=None):
     """`eyes --check [S]`: one worn run that stops by itself once S s (30) of recording are reached (checked between
     spoken lines, so a sentence being spoken can add a few seconds; the last step, eyes wide, may be cut).
     Its own outcome "check": never one of the three runs. Prints and saves frames, dropped, frames per second, folder
@@ -3619,7 +3619,7 @@ def eye_check(args, app, done, pump_end, panel, consent, scale, head, screen=Non
         run = eyes.EyeRun(eyes.Client(), app.say, app.voice_wait, lambda: app.worn, args.person, args.place, args.light,
                           VERSION, consent, 0, steps=steps, step_scale=scale, log=log,
                           cancelled=done.is_set, kind=kind, max_record_s=limit, head=head, screen=screen,
-                          face_spacer=args.face_spacer or "not given")
+                          face_spacer=args.face_spacer or "not given", card=card)
         out = run.run()
         if screen is not None:          # the scene is back before the panel goes (it would hide it at once)
             screen.off()

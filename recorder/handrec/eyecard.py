@@ -29,7 +29,7 @@ SHAPES = {
     "normal_open": dict(up=1.0),
     "wide": dict(up=1.3, brow=1.3),
     "half_closed": dict(up=0.42, low=0.85),
-    "shut": dict(up=0.0, low=0.9),
+    "shut": dict(up=0.0, low=0.0),
     "laugh": dict(up=0.85, low=0.6, curve=1.0, cheek=1.0, brow=1.05),
     "laugh_strong": dict(up=0.6, low=0.3, curve=0.85, cheek=1.0, brow=1.0),
     "evil_squint_light": dict(up=0.7, flat=1.0, tilt=0.55, low=0.85, brow=0.82, brow_in=0.85),
@@ -102,6 +102,7 @@ def stroke(cv, xs, ys, width, color, alpha=1.0, taper=False):
 
 EYE_WHITE = (226, 228, 234)
 IRIS = (88, 132, 196)
+SHUT_LINE = (200, 204, 214)
 LID = theme.FRAME          # the upper lid edge: darker than the eye white, so the opening reads
 
 
@@ -109,7 +110,7 @@ def draw_eye(cv, cx, cy, a, s, inner_sign, shut=0.0):
     """One eye centred at (cx, cy), half width a. inner_sign: +1 if the nose is to the right of this eye."""
     hu0, hl0 = a * 0.52, a * 0.34
     up = s["up"] * (1.0 - shut)
-    low = s["low"]
+    low = s["low"] * (1.0 - shut)          # shut: both lids meet in the middle
     xs, top, bot = [], [], []
     for x in range(int(cx - a), int(cx + a) + 1):
         t = (x - cx) / a * inner_sign             # -1 outer corner .. +1 inner corner
@@ -142,7 +143,7 @@ def draw_eye(cv, cx, cy, a, s, inner_sign, shut=0.0):
         stroke(cv, xs, bot, max(2.5, a * 0.04), theme.DIM, taper=True)
     else:                                          # shut: one lid line, curved down like a closed eye
         mid = [(u + b) / 2 + a * 0.10 * max(0.0, 1 - ((x - cx) / a) ** 2) for x, u, b in zip(xs, top, bot)]
-        stroke(cv, xs, mid, max(4.0, a * 0.07), LID, taper=True)
+        stroke(cv, xs, mid, max(5.0, a * 0.09), SHUT_LINE, taper=True)     # light, so a shut eye reads at once
     # the brow
     bxs, bys = [], []
     pull = s["pull"] * a * 0.18
@@ -193,9 +194,11 @@ BAR = {   # phase -> (font, colour, words); red only while recording
     "preview": ("bar_wait", theme.CARD, "Watch the drawing"),
     "break": ("bar_wait", theme.CARD, "Short break · blink"),
     "wait": ("bar_wait", theme.CARD, "Look at the drawing"),
+    "settle": ("bar_wait", theme.CARD, "Get ready"),
     "done": ("bar_ok", theme.GREEN, "Saved ✓"),
 }
-VIEW_X, VIEW_Y, VIEW = 40, 60, 390
+VIEW_X, VIEW_Y, VIEW = 40, 46, 420      # the hand card's picture box (handrec.App.draw_card, PICTURE)
+TEXT_X = 500                            # the hand card's text column
 # Where the drawing's middle is on the card, in metres from the card's centre (x right, y up; the card is 1.0 m wide,
 # 1120 px): the panel places that point, not the card's centre, at the asked look direction.
 PX_M = 1.0 / theme.CARD_W
@@ -206,7 +209,7 @@ DRAW_DY_M = round((theme.CARD_H / 2 - (VIEW_Y + VIEW / 2)) * PX_M, 4)
 DIRECTIONS = {"ahead": (0.0, -5.0), "up": (0.0, 15.0), "down": (0.0, -25.0)}
 CARD_DIST_M = 1.3
 # Phases in which the wearer copies the drawing: no text to read then, only the title and the bar (eye thread, Dec 25).
-QUIET = ("ramp", "hold", "rest", "wait")
+QUIET = ("ramp", "hold", "rest", "wait", "settle")
 
 
 def shape_name(label, strength=None):
@@ -232,7 +235,9 @@ def card_state(name, phase, t, seconds, motion=None):
         return shape(name, k), k
     if phase in ("ramp", "hold", "rest"):
         return shape_at(name, phase, t, seconds)
-    return shape("relaxed"), 0.0          # intro, break words, waiting
+    if phase in ("wait", "settle"):  # waiting for the fit, a hint up, settling: the target shape, held
+        return shape(name, 1.0), 1.0
+    return shape("relaxed"), 0.0          # intro, break words
 
 
 def draw_card(fonts, st):
@@ -245,7 +250,7 @@ def draw_card(fonts, st):
     s = st.get("shape") or shape(st.get("name") or "relaxed", st.get("strength", 0.0))
     cv.rect(VIEW_X, VIEW_Y, VIEW, VIEW, theme.PANEL, radius=12)
     cv.image(_Img(eyes_picture(s, VIEW - 24)), VIEW_X + 12, VIEW_Y + 12)
-    x, mw = VIEW_X + VIEW + 70, W - (VIEW_X + VIEW + 70) - 40
+    x, mw = TEXT_X, W - TEXT_X - 40
     mf = fonts.font("card_meta")
     cv.text(mf, x, 34, st.get("meta") or "Eyes", max_w=mw)
     hy = 34 + (mf.h + 4) + 20

@@ -143,7 +143,7 @@ tiny when they squint. This tests that first; the full 12-step run does not chan
   text shows only before a step; during ramp, hold and rest there is nothing to read.
 - The card is fixed to the head, 1.3 m away (the hand card's near distance), and placed so that the **drawing's
   middle**, not the card's centre, is at the look direction: ahead (0, -5), up (0, +15), down (0, -25) degrees. The
-  drawing's middle is 0.2902 m left and 0.0402 m above the card's centre (`DRAW_DX_M`, `DRAW_DY_M`; the panel's
+  drawing's middle is 0.2768 m left and 0.0393 m above the card's centre (`DRAW_DX_M`, `DRAW_DY_M`; the panel's
   `eyecard_transform` is tested by turning the matrix back into angles). It stays put within a block.
 - Hidden in the gaze dots, half closed and talk, and in the screen test and the check. Every end hides it, like the
   dot and the screen. A card error stops the run (outcome `card`).
@@ -153,6 +153,39 @@ tiny when they squint. This tests that first; the full 12-step run does not chan
 - Panel: `eyecard <card.rgba> <yaw> <pitch> <m> <dx> <dy>` (picture and place in one line), `eyecard-hide`; reports
   `eyecard <yaw> <pitch> <ns>` and `eyecard off <why> <ns>`. Same clear-itself rules as the dot. The app redraws only
   when something on it changed (about 20 pictures per part at most).
+
+- Settle (eye thread review): a hold with no ramp before it (normal open, relaxed, each half-closed point, wide, both
+  shut, the winks; in the check relaxed and wide) starts only after its cue was spoken, plus 0.7 s. That time is its
+  own segment `settle` (manifest: `before` names the step), never the expression. The check shows the same card.
+
+## Live check (EYE-RUN-V2-SPEC sections 2 and 6; Babble fork f001e5e)
+- On only if Babble's hello lists `features: ["live"]`; then `{"op":"live"}` is asked every 0.1 s from its own thread
+  (the client's sends are locked). Today's Babble, an `unavailable` error or no answer: the run goes on without it and
+  the manifest says `live_check: off (<why>)`; every hold then has `fit: off`.
+- Reference: each eye's median lid, widen and squint during the first normal open hold straight ahead (not relaxed).
+- Before every hold with a rule (table `LIVE_RULES`, limits `LIVE_LIMITS`, times `LIVE`, all first guesses in eyes.py):
+  wait until the rule holds for 0.3 s (only values that came during the wait count). Relaxed, normal open, frown, sad,
+  light evil squint, dots: not shut (rel > 0.3); wide: rel > 1.0 or widen above normal; half closed 0.1 < rel < 0.9
+  (no upper limit at "Down."); shut rel < 0.4; winks: the named eye 0.3 lower than the other (lid only); laugh, strong
+  evil squint, sun squint: rel < 0.95 or squint above normal. Looking down: only "not shut", except half closed.
+- After 1.5 s without a fit one hint per step, spoken and in the warn bar, with the target drawing: "Open your eyes."
+  (wide, half closed too far), "Close them a little more." (half closed, squints), "Close your eyes." (shut). Relaxed,
+  normal open and the winks get none. After 4 s in all it goes on with `fit: no`; otherwise `fit: yes`, or `no_data`
+  when no fresh values came within 0.5 s. It never blocks for longer, stops, repeats or deletes anything; a started
+  hold always runs to its end.
+- Gaze: before the first part of each block (the card moved) it waits until the mean gaze is within 12 degrees of
+  the drawing, 3 s at most (`gaze_wait` on the block's first segment). Dots: `gaze_far_off: true` only when every
+  value in the 1 s hold was more than 20 degrees away; nothing waits on it.
+- Every answer goes to `live.jsonl` next to our manifest (our time, Babble's t_ns, age, both eyes' values). Laugh and
+  evil squint can't be told apart this way, and nothing claims so.
+- Longest the check can add to a run: 181 s (4 s before each of the holds with a rule + 3 s per block;
+  `eye_run_length.py`). Not measured with a real Babble.
+
+## Pictures and the script walk (before the kit)
+- `python3 eye_render.py OUT --pairs`: every step with a card at the start, middle and end of each part, its intro,
+  settle and hint, English and German, plus the check; `pairs/` puts eye screens next to the matching hand cards.
+- `eye_run_length.walk()` gives the whole script in order (line, German, who waits, card place, segment, script time);
+  tested to hold every line and the same length as `length()`.
 
 ## Voice
 55 lines (`eyes.spoken_lines()`), all in `make_voice.py all_texts()` and in German in `lang_de.json` (tested).

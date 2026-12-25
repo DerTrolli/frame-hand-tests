@@ -265,7 +265,7 @@ The tab is 1280 x 800 (640 px per metre). It follows the same tokens and type sc
 The eye run uses the hand recording's card, not a second look: same size (1120 x 600, 1.0 m), colours, fonts, 85%
 opacity, 1.3 m, top progress bar, meta row ("Eyes · Part 2 of 3"), title, status bar and take bar
 (`recorder/handrec/eyecard.py`). New pieces:
-- The **eye drawing** fills the view box (390 px at x 40, y 60): two eyes, front view, a mirror (the wearer's left eye
+- The **eye drawing** fills the view box (the hand card's picture box: 420 px at x 40, y 46; text column at x 500): two eyes, front view, a mirror (the wearer's left eye
   on the left). Eye white 226,228,234; iris 88,132,196; pupil INK; upper lid edge FRAME, lower lid edge DIM; brows TEXT;
   the laugh's cheek line DIM. Drawn from a few numbers per shape, never from photos. Openness order: half closed <
   relaxed < normal open < wide.

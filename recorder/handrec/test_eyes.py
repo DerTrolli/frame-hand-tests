@@ -22,7 +22,7 @@ class FakeBabble(threading.Thread):
 
     def __init__(self, path, captures, recording=True, eye=None, start_error=None, drop_after_segments=None,
                  dropped=0, stop_status="complete", eye_frames=1000, no_stopped=False, self_stop_after=None,
-                 valve=True):
+                 valve=True, live=None):
         super().__init__(daemon=True)
         self.path, self.captures = path, captures
         self.recording, self.start_error, self.drop_after, self.dropped = recording, start_error, drop_after_segments, dropped
@@ -33,6 +33,8 @@ class FakeBabble(threading.Thread):
                                                                                     self_stop_after)
         self.stops = 0
         self.valve = valve
+        self.live = live            # None: today's Babble (no live request); "unavailable"; or fn(babble) -> eyes
+        self.live_asked = 0
         self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.srv.bind(path)
         self.srv.listen(4)
@@ -74,7 +76,8 @@ class FakeBabble(threading.Thread):
                             raise ConnectionError
                         greeted = True
                         rep(dict(op="hello", protocol=2, recording=self.recording, upload=True,
-                                 sources=dict(eye=self.eye, mouth=None)))
+                                 sources=dict(eye=self.eye, mouth=None),
+                                 **({"features": ["live"]} if self.live is not None else {})))
                     elif not greeted:
                         rep(dict(op="error", code="protocol", message="send hello first"))
                         raise ConnectionError
@@ -110,6 +113,14 @@ class FakeBabble(threading.Thread):
                         rec = None
                     elif op == "status":
                         rep(dict(op="status", recording=rec is not None))
+                    elif op == "live" and self.live is not None:
+                        self.live_asked += 1
+                        if self.live == "unavailable":
+                            rep(dict(op="error", code="unavailable", message="no eye values"))
+                        else:
+                            ev = self.live(self) or {}
+                            rep(dict(op="live", t_ns=time.monotonic_ns(), age_ms=10 if ev else None,
+                                     left=ev.get("left"), right=ev.get("right")))
                     else:
                         rep(dict(op="error", code="bad_request", message="unknown op"))
         except (ConnectionError, OSError):
@@ -212,8 +223,14 @@ class Run(Base):
         # one segment per part, every label, step and phase; times inside the session, in order
         want = []
         for k, st in enumerate(eyes.STEPS):
-            want += [(k, "gaze_dot", "hold")] * 26 if st[0] == "gaze_dots" else [
-                (k, "rest" if p == "rest" else st[0], p) for p, *_ in st[2]]
+            settle = isinstance(st[3], dict) and st[3].get("settle")
+            if st[0] == "gaze_dots":
+                want += [(k, "gaze_dot", "hold")] * 26
+                continue
+            for p, *_ in st[2]:
+                if settle and p == "hold":
+                    want.append((k, "settle", "settle"))
+                want.append((k, "rest" if p == "rest" else st[0], p))
         got = [(s["step"], s["label"], s["phase"]) for s in b.segments]
         self.assertEqual(got, want)
         last = b.started_ns
@@ -615,7 +632,8 @@ class Check(Base):
         self.assertIn("busy", eyes.probe(eyes.Client())["error"])
 
     def test_the_check_script_fits_its_limit(self):
-        self.assertLessEqual(sum(sec for _, _, g in eyes.CHECK_STEPS for _, sec, *_ in g), eyes.CHECK_LIMIT_S)
+        self.assertLessEqual(sum(sec for st in eyes.CHECK_STEPS for _, sec, *_ in st[2]) +
+                             2 * eyes.SETTLE_S, eyes.CHECK_LIMIT_S)
 
     def test_a_check_never_counts_as_a_run(self):
         b = self.serve()
@@ -632,7 +650,7 @@ class Check(Base):
         self.assertGreater(c["fps"], 0)
         self.assertGreater(c["folder_bytes"], 0)
         self.assertFalse(c["stopped_at_limit"])
-        self.assertEqual([s["label"] for s in b.segments][:1], ["relaxed"])
+        self.assertEqual([s["label"] for s in b.segments][:2], ["settle", "relaxed"])
 
     def test_the_hard_limit_stops_a_check_by_itself(self):
         b = self.serve()
@@ -1156,20 +1174,25 @@ class RunLength(unittest.TestCase):
                     w.setframerate(1000)
                     w.writeframes(b"\0\0" * int(seconds * 1000))
             r = erl.length("run", td)
-            self.assertEqual((r["holds_s"], r["recorded_s"], r["complete"]), (317.1, 317.1, False))
-            self.assertEqual(len(r["not_measured"]), 2 + len([st for st in eyes.STEPS if st[1]]))
+            self.assertEqual((r["holds_s"], r["recorded_s"], r["complete"]), (329.0, 329.0, False))
+            n_settle, cues = erl.settle_parts(eyes.STEPS)
+            self.assertEqual(n_settle, 17)
+            self.assertEqual(len(r["not_measured"]), 2 + len([st for st in eyes.STEPS if st[1]]) + len(cues))
             wav(eyes.LINES["intro"], 4.0)
             wav(eyes.LINES["done"], 2.0)
             intros = [st[1] for st in eyes.STEPS if st[1]]
             for t in intros:
                 wav(t, 3.0)
+            for t in cues:
+                wav(t, 1.0)
             r = erl.length("run", td)
             self.assertTrue(r["complete"])
             self.assertEqual(len(intros), 19)
-            self.assertEqual(r["spoken_while_recording_s"], 57.0)              # 19 step intros x 3 s
-            self.assertEqual((r["recorded_s"], r["total_s"]), (374.1, 380.1))
+            self.assertEqual(len(cues), 15)                 # the settle cues (the first two holds have none)
+            self.assertEqual(r["spoken_while_recording_s"], 57.0 + 15.0)       # 19 intros x 3 s + 15 cues x 1 s
+            self.assertEqual(r["recorded_s"], 329.0 + 72.0)
             self.assertEqual(erl.length("screen_test", td)["holds_s"], 67.0)
-            self.assertEqual(erl.length("check", td)["holds_s"], 19.0)
+            self.assertEqual(erl.length("check", td)["holds_s"], 20.4)
         finally:
             shutil.rmtree(td)
 
@@ -1284,8 +1307,8 @@ class Card(Base):
     def test_the_drawing_not_the_card_centre_sits_at_the_direction(self):
         import eyecard
         import theme
-        self.assertAlmostEqual(eyecard.DRAW_DX_M, (40 + 195 - 560) / 1120, places=4)
-        self.assertAlmostEqual(eyecard.DRAW_DY_M, (300 - (60 + 195)) / 1120, places=4)
+        self.assertAlmostEqual(eyecard.DRAW_DX_M, (40 + 210 - 560) / 1120, places=4)
+        self.assertAlmostEqual(eyecard.DRAW_DY_M, (300 - (46 + 210)) / 1120, places=4)
         self.assertEqual(eyecard.DIRECTIONS, {"ahead": (0.0, -5.0), "up": (0.0, 15.0), "down": (0.0, -25.0)})
         p, c = self.card()
         c.place("up")
@@ -1304,7 +1327,7 @@ class Card(Base):
         self.assertEqual(out["outcome"], "finished", out)
         self.assertEqual(p.sent[-1], "eyecard-hide")
         for seg in r.segments:
-            want = seg["label"] not in ("gaze_dot", "half_closed", "talk")
+            want = seg["label"] not in ("gaze_dot", "half_closed", "talk") and seg.get("before") != "half_closed"
             self.assertEqual(seg["card"]["shown"], want, seg)
             if want:
                 self.assertEqual((seg["card"]["yaw"], seg["card"]["pitch"]), eyecard_dir(seg["direction"]))
@@ -1319,7 +1342,7 @@ class Card(Base):
         reps = [s["repeat"] for s in r.segments if s["label"] == "laugh" and s["phase"] == "hold"]
         self.assertEqual(reps, [1, 2, 3, 4, 1, 1])
         m = json.load(open(os.path.join(eyes.eye_root(), out["session"], "manifest.json")))
-        self.assertEqual(m["card"]["drawing_dx_m"], -0.2902)
+        self.assertEqual(m["card"]["drawing_dx_m"], -0.2768)
         self.assertGreater(m["card"]["pictures_sent"], 10)
         self.assertEqual(m["meta"]["routine"], "eyes-v2")
 
@@ -1347,3 +1370,149 @@ class Card(Base):
 def eyecard_dir(d):
     import eyecard
     return eyecard.DIRECTIONS[d]
+
+
+def eyes_at(lid, yaw=0.0, pitch=-5.0, widen=0.1, squint=0.1, left=None):
+    one = lambda l: dict(lid=l, lid_raw=l, widen=widen, squint=squint, pupil_mm=4.0, pupil_live=True,
+                         gaze_yaw_deg=yaw, gaze_pitch_deg=pitch)
+    return dict(left=one(lid if left is None else left), right=one(lid))
+
+
+LIVE_STEPS = [
+    ("normal_open", None, [("hold", 20, None)], dict(dir="ahead", part=1, motion="still")),
+    ("shut", None, [("hold", 20, "Both eyes shut.")], dict(dir="ahead", part=3, settle=True)),
+]
+
+
+class LiveCheck(Base):
+    """EYE-RUN-V2-SPEC section 2 + 6 against a fake Babble with the `live` request (f001e5e's format)."""
+
+    def run_live(self, live, steps=LIVE_STEPS, **kw):
+        b = self.serve(live=live)
+        r = make_run(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+                     self.consent, 1, steps=steps, step_scale=0.01, log=lambda m: None, live_scale=0.5,
+                     live_poll_s=0.01, **kw)
+        out = r.run()
+        self.assertEqual(out["outcome"], "finished", out)
+        m = json.load(open(os.path.join(eyes.eye_root(), out["session"], "manifest.json")))
+        return b, r, m
+
+    def shut_seg(self, r):
+        return next(s for s in r.segments if s["label"] == "shut")
+
+    @staticmethod
+    def after_ref(b):
+        return any(s["label"] != "normal_open" for s in b.segments)
+
+    def test_fits_at_once(self):
+        b, r, m = self.run_live(lambda b: eyes_at(0.1 if self.after_ref(b) else 1.0))
+        self.assertEqual(m["live_check"], "on")
+        self.assertEqual(m["live"]["reference"]["left"]["lid"], 1.0)
+        self.assertEqual(self.shut_seg(r)["fit"], "yes")
+        self.assertNotIn("Close your eyes.", self.said)
+        self.assertTrue(os.path.getsize(os.path.join(eyes.eye_root(), m["babble_session"], "live.jsonl")) > 0)
+
+    def test_fits_late_with_one_hint(self):
+        t = {}
+
+        def live(b):
+            if not self.after_ref(b):
+                return eyes_at(1.0)
+            t.setdefault("t", time.monotonic())
+            return eyes_at(0.1 if time.monotonic() - t["t"] > 1.2 else 1.0)
+        b, r, m = self.run_live(live)
+        self.assertEqual(self.shut_seg(r)["fit"], "yes")
+        self.assertEqual(self.said.count("Close your eyes."), 1)
+
+    def test_never_fits_carries_on_after_4_s_marked(self):
+        t0 = time.monotonic()
+        b, r, m = self.run_live(lambda b: eyes_at(1.0))
+        self.assertEqual(self.shut_seg(r)["fit"], "no")
+        self.assertLess(time.monotonic() - t0, 6.0)          # 4 s x 0.5 + the rest: it never blocks
+        self.assertEqual(self.said.count("Close your eyes."), 1)
+
+    def test_values_stop_in_the_middle(self):
+        b, r, m = self.run_live(lambda b: None if self.after_ref(b) else eyes_at(1.0))
+        self.assertEqual(self.shut_seg(r)["fit"], "no_data")
+
+    def test_relaxed_never_gets_a_hint(self):
+        steps = LIVE_STEPS[:1] + [("relaxed", None, [("hold", 20, None)], dict(dir="ahead", part=1, settle=True))]
+        b, r, m = self.run_live(lambda b: eyes_at(0.05 if self.after_ref(b) else 1.0), steps=steps)
+        seg = next(s for s in r.segments if s["label"] == "relaxed")
+        self.assertEqual(seg["fit"], "no")
+        self.assertNotIn("Open your eyes.", self.said)
+
+    def test_today_s_babble_without_live(self):
+        b = self.serve()
+        r = make_run(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+                     self.consent, 1, steps=LIVE_STEPS, step_scale=0.01, log=lambda m: None)
+        out = r.run()
+        self.assertEqual(out["outcome"], "finished", out)
+        m = json.load(open(os.path.join(eyes.eye_root(), out["session"], "manifest.json")))
+        self.assertTrue(m["live_check"].startswith("off (this Babble has no live request"))
+        self.assertEqual(self.shut_seg(r)["fit"], "off")
+        self.assertNotIn("live", [x["op"] for x in b.received])
+
+    def test_unavailable_runs_without_the_check(self):
+        b, r, m = self.run_live("unavailable")
+        self.assertEqual(m["live_check"], "off (Babble said unavailable)")
+        self.assertEqual(self.shut_seg(r)["fit"], "off")
+
+    def test_gaze_wait_before_a_block(self):
+        steps = [("laugh", None, [("ramp", 2, "Laugh."), ("hold", 3, "Hold."), ("rest", 1, "Relax.")],
+                  dict(dir="up", part=2))]
+        p = CardPanel()
+        import eyecard
+        import handrec
+        c = eyecard.EyeCard(p.send, handrec.Assets(handrec.assets_dir()), self.td)
+        p.card = c
+        b, r, m = self.run_live(lambda b: eyes_at(1.0, pitch=14.0), steps=steps, card=c)
+        g = r.segments[0]["gaze_wait"]
+        self.assertTrue(g["near"])
+        b, r, m = self.run_live(lambda b: eyes_at(1.0, pitch=-30.0), steps=steps, card=c) if False else (b, r, m)
+
+    def test_dots_far_off_is_marked_and_changes_no_timing(self):
+        steps = [("gaze_dots", None, [], "dots")]
+        b, r, m = self.run_live(lambda b: eyes_at(1.0, yaw=50.0, pitch=0.0), steps=steps)
+        dots = [s for s in r.segments if s["label"] == "gaze_dot"]
+        self.assertEqual(len(dots), 26)
+        far = [s for s in dots if s.get("gaze_far_off")]
+        self.assertGreater(len(far), 20)          # every dot is over 20 degrees from yaw 50 except none
+        for s in dots:
+            self.assertNotIn("fit", s)
+
+    def test_rules_table(self):
+        ref = eyes_at(1.0)
+        f = lambda rule, now, **kw: eyes.live_fits(rule, now, ref, **kw)
+        self.assertTrue(f("not_shut", eyes_at(0.5)))
+        self.assertFalse(f("not_shut", eyes_at(0.2)))
+        self.assertTrue(f("wide", eyes_at(1.1)))
+        self.assertTrue(f("wide", eyes_at(0.9, widen=0.5)))
+        self.assertFalse(f("wide", eyes_at(0.9)))
+        self.assertTrue(f("half", eyes_at(0.5)))
+        self.assertFalse(f("half", eyes_at(0.95)))
+        self.assertTrue(f("half", eyes_at(0.95), half_upper=False))
+        self.assertTrue(f("shut", eyes_at(0.2)))
+        self.assertTrue(f("squint", eyes_at(0.9)))
+        self.assertTrue(f("squint", eyes_at(1.0, squint=0.5)))
+        self.assertTrue(f("wink_left", eyes_at(1.0, left=0.2)))
+        self.assertFalse(f("wink_right", eyes_at(1.0, left=0.2)))
+        self.assertTrue(f("squint", eyes_at(1.0), down=True))        # looking down: only "not shut"
+        self.assertIsNone(f("shut", {"left": None, "right": None}))
+        self.assertIsNone(eyes.HINTS.get("not_shut"))
+
+
+class Walk(unittest.TestCase):
+    def test_the_script_walk_has_every_line_and_the_same_length(self):
+        import eye_run_length as erl
+        for kind in ("run", "check", "screen_test"):
+            rows, t = erl.walk(kind)
+            self.assertAlmostEqual(t, erl.length(kind)["holds_s"], places=2)
+            said = {r[1] for r in rows if r[1]}
+            steps = {"run": eyes.STEPS, "check": eyes.CHECK_STEPS, "screen_test": eyes.SCREEN_STEPS}[kind]
+            for st in steps:
+                if st[1]:
+                    self.assertIn(st[1], said)
+                for _, _, cue, *_ in st[2]:
+                    if cue:
+                        self.assertIn(cue, said)

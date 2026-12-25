@@ -97,10 +97,13 @@ def write_dot_rgba(path, n=64):
 # opens once per part; "still": relaxed), part (1..3) and preview (the drawing plays the movement once while the
 # step's line is spoken; not a segment).
 # Version 2 (Dec 25, EYE-RUN-V2-SPEC, after Trolli's first check): three parts with a short break between them;
-# expressions at three look directions; one repeat = ramp 2 s, hold 3 s, rest 1 s; short words (the drawing shows it).
+# expressions at three look directions; settle=True: a hold with no ramp before it starts only once its cue has
+# been spoken, plus SETTLE_S (a "settle" segment; eye thread review, Dec 25: the first second was still the step
+# before); one repeat = ramp 2 s, hold 3 s, rest 1 s; short words (the drawing shows it).
 # 269 s of parts + the dots (26 x 1.85 s = 48.1 s) = 317.1 s; without the two 15 s breaks 287.1 s. The rests after an
 # expression or a wide hold are sent as label "rest" (with the drawing back at relaxed): never relaxed samples.
 HALF_POINTS = ("Up.", "Middle.", "Down.", "Left.", "Right.")
+SETTLE_S = 0.7
 R, H_, S_ = 2, 3, 1         # one repeat: ramp, hold, rest
 
 
@@ -111,24 +114,26 @@ def _block(direction, part=2):
 _A, _UP, _DOWN = _block("ahead"), _block("up"), _block("down")
 STEPS = [
     # Part 1 of 3: looking. Normal open and relaxed are two labels (Trolli, Dec 25 22:35, V2 spec section 6).
-    ("normal_open", "Look at me, as if we're talking.", [("hold", 5, None)], dict(dir="ahead", part=1, motion="still")),
-    ("relaxed", "Relax, as if you're watching TV.", [("hold", 5, None)], dict(dir="ahead", part=1, motion="still")),
+    ("normal_open", "Look at me, as if we're talking.", [("hold", 5, None)], dict(dir="ahead", part=1, motion="still", settle=True)),
+    ("relaxed", "Relax, as if you're watching TV.", [("hold", 5, None)],
+     dict(dir="ahead", part=1, motion="still", settle=True)),
     ("normal_open", "Now look up at the drawing.", [("hold", 3, "As if we're talking.")],
-     dict(dir="up", part=1, motion="still")),
-    ("relaxed", None, [("hold", 3, "As if you're watching TV.")], dict(dir="up", part=1, motion="still")),
+     dict(dir="up", part=1, motion="still", settle=True)),
+    ("relaxed", None, [("hold", 3, "As if you're watching TV.")], dict(dir="up", part=1, motion="still", settle=True)),
     ("normal_open", "Now look down at the drawing.", [("hold", 3, "As if we're talking.")],
-     dict(dir="down", part=1, motion="still")),
-    ("relaxed", None, [("hold", 3, "As if you're watching TV.")], dict(dir="down", part=1, motion="still")),
+     dict(dir="down", part=1, motion="still", settle=True)),
+    ("relaxed", None, [("hold", 3, "As if you're watching TV.")],
+     dict(dir="down", part=1, motion="still", settle=True)),
     ("gaze_dots", "Follow the dot with your eyes, normally open. Keep your head still.", [], "dots"),
     ("slow_close", "Close your eyes slowly, then open them slowly. Three times.",
      [("hold", 6, "Close slowly, then open."), ("hold", 7, "Again."), ("hold", 7, "Once more.")],
      dict(dir="ahead", part=1, motion="cycle", shape="shut")),
     ("half_closed", "Close your eyes halfway. Look where I say.", [("hold", 4, p) for p in HALF_POINTS],
-     dict(part=1, card=False)),
+     dict(part=1, card=False, settle=True)),
     ("wide", "Eyes wide open. Three times.", [x for k in range(3) for x in (("hold", 4, "Wide." if k == 0 else "Again.",
                                                                           "normal", k + 1),
                                                                          ("rest", 1, "Relax.", "normal", k + 1))],
-     dict(dir="ahead", part=1)),
+     dict(dir="ahead", part=1, settle=True)),
     ("break", "Short break. Blink and relax.", [("hold", 15, None)], dict(dir="ahead", part=1, motion="still")),
     # Part 2 of 3: expressions, straight ahead (each twice), then up and down (each once)
     ("laugh", "Laugh, like the drawing.", _rep(2, R, H_, S_, "Laugh.", "normal") +
@@ -149,9 +154,9 @@ STEPS = [
     # Part 3 of 3
     ("sun_squint", "Squint as if the sun is in your eyes.", _rep(2, R, H_, S_, "Sun."), dict(dir="ahead", part=3,
                                                                                            preview=True)),
-    ("shut", None, [("hold", 5, "Both eyes shut.")], dict(dir="ahead", part=3)),
-    ("wink_left", None, [("hold", 5, "Wink left.")], dict(dir="ahead", part=3)),
-    ("wink_right", None, [("hold", 5, "Wink right.")], dict(dir="ahead", part=3)),
+    ("shut", None, [("hold", 5, "Both eyes shut.")], dict(dir="ahead", part=3, settle=True)),
+    ("wink_left", None, [("hold", 5, "Wink left.")], dict(dir="ahead", part=3, settle=True)),
+    ("wink_right", None, [("hold", 5, "Wink right.")], dict(dir="ahead", part=3, settle=True)),
     ("talk", "Talk normally. Tell me about your day.", [("hold", 10, None)], dict(part=3, card=False)),
     ("relaxed", "Relaxed again. Look at the drawing.", [("hold", 5, None)], dict(dir="ahead", part=3, motion="still")),
 ]
@@ -166,12 +171,14 @@ TITLES = {   # the card's title per step (16 characters at most, STYLE.md)
 # The short first check (Dec 25): stops by itself once CHECK_LIMIT_S of recording are reached (checked between spoken
 # lines, so a sentence being spoken can add a few seconds); never one of the runs.
 CHECK_LIMIT_S = 30
-CHECK_STEPS = [
-    ("relaxed", "Relaxed again. Look straight ahead.", [("hold", 3, None)]),
-    ("laugh", "Laugh, like the drawing.", [("ramp", 2, "Laugh."), ("hold", 3, "Hold."), ("rest", 1, "Relax.")]),
-    ("evil_squint", "An evil squint, like the drawing.", [("ramp", 2, "Squint."), ("hold", 3, "Hold."),
-                                                               ("rest", 1, "Relax.")]),
-    ("wide", "Eyes wide open.", [("hold", 3, "Wide."), ("rest", 1, "Relax.")]),
+_CHK = dict(dir="ahead", part=None)
+CHECK_STEPS = [     # the same card as the runs (eye thread, Dec 25: it is the first thing Trolli sees)
+    ("relaxed", "Relaxed again. Look straight ahead.", [("hold", 3, None)], dict(_CHK, motion="still", settle=True)),
+    ("laugh", "Laugh, like the drawing.", [("ramp", 2, "Laugh."), ("hold", 3, "Hold."), ("rest", 1, "Relax.")],
+     dict(_CHK, preview=True)),
+    ("evil_squint", "An evil squint, like the drawing.", [("ramp", 2, "Squint.", "strong"), ("hold", 3, "Hold.", "strong"),
+                                                         ("rest", 1, "Relax.", "strong")], dict(_CHK, preview=True)),
+    ("wide", "Eyes wide open.", [("hold", 3, "Wide."), ("rest", 1, "Relax.")], dict(_CHK, settle=True)),
 ]
 
 # The screen test (Dec 25, Trolli: do the Frame's screens change pupils or lids at all? Pupils glitch to tiny when
@@ -252,13 +259,170 @@ EYE_LAYOUT = dict(size="800x400", halves="400x400 side by side", right_half_rota
 
 def spoken_lines():
     """Every line an eye run or check can say (make_voice.py renders these; lang_de.json has each in German)."""
-    out = set(LINES.values()) | set(HALF_POINTS)
+    out = set(LINES.values()) | set(HALF_POINTS) | set(HINTS.values())
     for steps in (STEPS, CHECK_STEPS, SCREEN_STEPS):
         for st in steps:
             if st[1]:
                 out.add(st[1])
             out |= {cue for _, _, cue, *_ in st[2] if cue}
     return sorted(out)
+
+
+# The live check (EYE-RUN-V2-SPEC section 2 + 6): Babble's `live` request (our fork, f001e5e; hello lists
+# features ["live"]) gives each eye's lid, widen, squint and gaze about 10 times a second. It only decides WHEN a
+# hold starts (roughly the asked eyes, held 0.3 s), never whether a part is kept: Babble reads Trolli's lids as too
+# closed, and it is what we want to improve. Never blocks for long, stops, repeats or deletes anything. All numbers
+# are first guesses, all here.
+LIVE = dict(poll_s=0.1, fresh_s=0.5, fit_hold_s=0.3, hint_after_s=1.5, give_up_s=4.0, no_data_s=0.5,
+            gaze_near_deg=12.0, gaze_wait_s=3.0, dot_far_deg=20.0)
+LIVE_RULES = {      # label -> rule (rel = lid / the normal open lid of the same eye, from the first normal open step)
+    "normal_open": "not_shut", "relaxed": "not_shut", "frown": "not_shut", "sad": "not_shut", "gaze_dot": "not_shut",
+    "evil_squint:light": "not_shut",
+    "wide": "wide", "half_closed": "half", "shut": "shut", "wink_left": "wink_left", "wink_right": "wink_right",
+    "laugh": "squint", "evil_squint": "squint", "sun_squint": "squint",
+}
+LIVE_LIMITS = dict(not_shut=0.3, wide=1.0, half_low=0.1, half_high=0.9, shut=0.4, squint=0.95, wink_gap=0.3)
+HINTS = {   # rule -> what to say and show when it has not fitted for hint_after_s (once per step at most)
+    "wide": "Open your eyes.", "half_open": "Open your eyes.", "half_closed": "Close them a little more.",
+    "squint": "Close them a little more.", "shut": "Close your eyes.",
+}   # not_shut (relaxed, normal open, ...) and the winks get no hint (section 6: relaxed never "too closed")
+
+
+def live_max_wait_s(steps):
+    """The longest the live check can add to a run: give_up_s before every hold with a rule, gaze_wait_s at every
+    block start (the card moves). Nothing waits without the live request."""
+    holds = sum(1 for st in steps for p, _, _, *r in st[2] if p == "hold" and live_rule(st[0], r[0] if r else None))
+    blocks, was = 0, None
+    for st in steps:
+        info = st[3] if len(st) > 3 and isinstance(st[3], dict) else None
+        if info and info.get("card", True) and info.get("dir") != was:
+            blocks += 1
+            was = info.get("dir")
+    return round(holds * LIVE["give_up_s"] + blocks * LIVE["gaze_wait_s"], 2)
+
+
+def live_rule(label, strength=None):
+    return LIVE_RULES.get(f"{label}:{strength}") or LIVE_RULES.get(label)
+
+
+def live_fits(rule, eyes_now, ref, down=False, half_upper=True):
+    """True / False / None (no values). eyes_now: {"left": {...}, "right": {...}} with lid, widen, squint (or None);
+    ref: the same per eye from the normal open step. Looking down lowers the lids by itself: then only "not shut",
+    except half closed, which keeps its lower limit only."""
+    L = LIVE_LIMITS
+    rel, widen, squint = {}, {}, {}
+    for e in ("left", "right"):
+        v, r = (eyes_now or {}).get(e) or {}, (ref or {}).get(e) or {}
+        lid, rl = v.get("lid"), r.get("lid")
+        if isinstance(lid, (int, float)) and isinstance(rl, (int, float)) and rl > 0:
+            rel[e] = lid / rl
+        if isinstance(v.get("widen"), (int, float)) and isinstance(r.get("widen"), (int, float)):
+            widen[e] = v["widen"] > r["widen"]
+        if isinstance(v.get("squint"), (int, float)) and isinstance(r.get("squint"), (int, float)):
+            squint[e] = v["squint"] > r["squint"]
+    if not rel:
+        return None
+    vals = list(rel.values())
+    if rule in ("wink_left", "wink_right"):
+        if len(rel) < 2:
+            return None
+        shut, other = ("left", "right") if rule == "wink_left" else ("right", "left")
+        return rel[shut] < rel[other] - L["wink_gap"]
+    if down and rule != "half":
+        rule = "not_shut"
+    if rule == "not_shut":
+        return all(x > L["not_shut"] for x in vals)
+    if rule == "wide":
+        return all(x > L["wide"] for x in vals) or (bool(widen) and all(widen.values()))
+    if rule == "half":
+        return all(x > L["half_low"] and (not half_upper or x < L["half_high"]) for x in vals)
+    if rule == "shut":
+        return all(x < L["shut"] for x in vals)
+    if rule == "squint":
+        return all(x < L["squint"] for x in vals) or (bool(squint) and all(squint.values()))
+    return None
+
+
+def live_hint(rule, eyes_now, ref):
+    if rule == "half":
+        rel = [v.get("lid") / r.get("lid") for e in ("left", "right")
+               for v, r in [((eyes_now or {}).get(e) or {}, (ref or {}).get(e) or {})]
+               if isinstance(v.get("lid"), (int, float)) and isinstance(r.get("lid"), (int, float)) and r["lid"] > 0]
+        return HINTS["half_open"] if rel and min(rel) <= LIVE_LIMITS["half_low"] else HINTS["half_closed"]
+    return HINTS.get(rule)
+
+
+def gaze_angle(eyes_now, yaw, pitch):
+    """Degrees between the mean gaze of the eyes that have one and (yaw, pitch); None without gaze."""
+    g = [(v["gaze_yaw_deg"], v["gaze_pitch_deg"]) for v in ((eyes_now or {}).get(e) or {} for e in ("left", "right"))
+         if isinstance(v.get("gaze_yaw_deg"), (int, float)) and isinstance(v.get("gaze_pitch_deg"), (int, float))]
+    if not g:
+        return None
+    gy, gp = sum(a for a, _ in g) / len(g), sum(b for _, b in g) / len(g)
+    return ((gy - yaw) ** 2 + (gp - pitch) ** 2) ** 0.5
+
+
+class Live:
+    """Asks Babble `live` every LIVE poll_s from its own thread; keeps the newest values and appends every answer to
+    live.jsonl next to our manifest. off: why there is no check ("Babble has no live request", "unavailable", ...)."""
+
+    def __init__(self, client, path=None, poll_s=None, clock=time.monotonic):
+        self.c, self.path, self.clock = client, path, clock
+        self.poll_s = poll_s if poll_s is not None else LIVE["poll_s"]
+        self.last, self.last_t, self.off, self.samples = None, None, None, 0
+        self._stop = threading.Event()
+        self._thread = None
+        self.lock = threading.Lock()
+
+    def start(self):
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(2.0)
+
+    def _run(self):
+        f = open(self.path, "a") if self.path else None
+        try:
+            while not self._stop.is_set():
+                try:
+                    r = self.c.request(dict(op="live"), timeout=1.0)
+                except Refused as e:
+                    with self.lock:
+                        self.off = self.off or f"no answer ({e.code})"
+                    if self.c.closed:
+                        return
+                    self._stop.wait(self.poll_s)
+                    continue
+                if r.get("op") == "error":
+                    with self.lock:
+                        self.off = f"Babble said {r.get('code')}"
+                    return
+                if r.get("op") == "live":
+                    now = self.clock()
+                    eyes_now = {e: r.get(e) for e in ("left", "right")}
+                    fresh = any(isinstance(v, dict) and v.get("lid") is not None for v in eyes_now.values())
+                    with self.lock:
+                        if fresh:
+                            self.last, self.last_t = eyes_now, now
+                        self.samples += 1
+                    if f:
+                        f.write(json.dumps(dict(t_ns=time.monotonic_ns(), babble_t_ns=r.get("t_ns"),
+                                                age_ms=r.get("age_ms"), left=r.get("left"), right=r.get("right"))) + "\n")
+                        f.flush()
+                self._stop.wait(self.poll_s)
+        finally:
+            if f:
+                f.close()
+
+    def now(self):
+        """The newest values if they are fresh (LIVE fresh_s), else None."""
+        with self.lock:
+            if self.last is None or self.clock() - self.last_t > LIVE["fresh_s"]:
+                return None
+            return self.last
 
 
 class Screen:
@@ -501,6 +665,7 @@ class Client:
         self.sock, self.sent, self.replies, self.events = None, [], {}, []
         self.closed, self.next_id = False, 1
         self.cv = threading.Condition()
+        self.wlock = threading.Lock()       # the live check asks from its own thread
 
     def connect(self):
         if not os.path.exists(self.path):
@@ -551,9 +716,10 @@ class Client:
         """Every message goes through here: the privacy rules are checked on what is really sent."""
         if msg.get("op") in self.FORBIDDEN_OPS or "consent" in msg:
             raise ValueError("never sent to Babble: upload op or consent (Babble then refuses to upload)")
-        self.sent.append(dict(msg))
         try:
-            self.sock.sendall((json.dumps(msg) + "\n").encode())
+            with self.wlock:
+                self.sent.append(dict(msg))
+                self.sock.sendall((json.dumps(msg) + "\n").encode())
         except OSError:
             with self.cv:
                 self.closed = True
@@ -561,8 +727,9 @@ class Client:
             raise Refused("lost", "send failed")
 
     def request(self, msg, timeout=None):
-        i = self.next_id
-        self.next_id += 1
+        with self.wlock:
+            i = self.next_id
+            self.next_id += 1
         msg = dict(msg, id=i)
         try:
             self.send(msg)
@@ -712,7 +879,7 @@ class EyeRun:
     def __init__(self, client, say, voice_wait, worn, person, place, light, version, consent, wear,
                  sleep=time.sleep, clock=time.monotonic_ns, steps=None, step_scale=1.0, log=print,
                  cancelled=lambda: False, kind="run", max_record_s=None, head=None, screen=None, dots=None, fit=None,
-                 face_spacer="not given", card=None):
+                 face_spacer="not given", card=None, live_scale=None, live_poll_s=None):
         self.c, self.say, self.voice_wait, self.worn = client, say, voice_wait, worn
         self.cancelled = cancelled
         self.kind, self.max_record_s = kind, max_record_s
@@ -733,6 +900,9 @@ class EyeRun:
             self.meta["routine"] = "eyes-screen-v1"
         self.screen, self.dots, self.dot_log = screen, dots, []
         self.card = card            # eyecard.EyeCard (or None: no card, e.g. tests and the screen test)
+        self.live, self.live_off, self.live_ref = None, None, None
+        self.live_scale = step_scale if live_scale is None else live_scale
+        self.live_poll_s, self._ref_samples, self._hinted, self._dir_was = live_poll_s, [], set(), None
         self.wear = wear
         self.steps, self.scale = steps or STEPS, step_scale
         self.session = self.dir = None
@@ -780,15 +950,99 @@ class EyeRun:
         self.voice_wait()
         self._check()
 
-    def _hold(self, seconds):
-        """Wait, watching for the headset coming off, a stop, Babble stopping and the connection; 0.1 s polls."""
+    def _hold(self, seconds, each=None):
+        """Wait, watching for the headset coming off, a stop, Babble stopping and the connection; 0.1 s polls.
+        each(): called on every poll (the live check's reference and the dots' gaze)."""
         end = time.monotonic() + seconds * self.scale
         while True:
             self._check()
+            if each:
+                each()
             left = end - time.monotonic()
             if left <= 0:
                 return
             self.sleep(min(0.1, left))
+
+    # ---- the live check (LIVE, LIVE_RULES): only decides when a hold starts
+    def _live_now(self):
+        return self.live.now() if self.live is not None and not self.live.off else None
+
+    def _take_ref(self):
+        v = self._live_now()
+        if v:
+            self._ref_samples.append(v)
+
+    def _set_ref(self):
+        ref = {}
+        for e in ("left", "right"):
+            vals = {}
+            for k in ("lid", "widen", "squint"):
+                xs = sorted(x[e][k] for x in self._ref_samples
+                            if isinstance(x.get(e), dict) and isinstance(x[e].get(k), (int, float)))
+                vals[k] = xs[len(xs) // 2] if xs else None
+            ref[e] = vals
+        if any(ref[e]["lid"] for e in ref):
+            self.live_ref = ref
+
+    def _fit_wait(self, k, label, info, cue, strength, run_p, show):
+        """Before a hold: wait until the rule has held for fit_hold_s; a hint once per step after hint_after_s; go on
+        after give_up_s (fit "no"). Returns the segment's fit: yes | no | no_data | off | reference."""
+        if self.live is None or self.live.off:
+            return "off"
+        rule = live_rule(label, strength)
+        if rule is None:
+            return None
+        if self.live_ref is None:
+            return "reference"
+        sc = self.live_scale
+        down = info.get("dir") == "down"
+        half_upper = not (label == "half_closed" and cue == "Down.")
+        t0 = time.monotonic()
+        ok_since, seen = None, False
+        while True:
+            self._check()
+            now = time.monotonic()
+            v = self._live_now()
+            if v is not None and (self.live.last_t or 0) < t0:
+                v = None                    # only values that came during this wait count
+            fit = live_fits(rule, v, self.live_ref, down=down, half_upper=half_upper) if v else None
+            if fit is not None:
+                seen = True
+            if fit:
+                ok_since = ok_since or now
+                if now - ok_since >= LIVE["fit_hold_s"] * sc:
+                    return "yes"
+            else:
+                ok_since = None
+            if not seen and now - t0 >= LIVE["no_data_s"] * sc:
+                return "no_data"
+            if now - t0 >= LIVE["give_up_s"] * sc:
+                return "no"
+            if now - t0 >= LIVE["hint_after_s"] * sc and k not in self._hinted and fit is False:
+                hint = live_hint(rule, v, self.live_ref)
+                if hint:
+                    self._hinted.add(k)
+                    self.say(hint)
+                    if show:
+                        self._card(info, label, "wait", 0, cue, strength, run_p, hint=hint)
+            self.sleep(0.02)
+
+    def _gaze_wait(self, direction):
+        """Before the first repeat of a block: until the gaze is within gaze_near_deg of the drawing, gaze_wait_s at
+        most. Returns dict(near, waited_s) or None (no live check)."""
+        if self.live is None or self.live.off:
+            return None
+        yaw, pitch = eyecard.DIRECTIONS[direction]
+        t0 = time.monotonic()
+        while True:
+            self._check()
+            a = gaze_angle(self._live_now(), yaw, pitch)
+            if a is not None and a <= LIVE["gaze_near_deg"]:
+                return dict(near=True, waited_s=round(time.monotonic() - t0, 2), deg=round(a, 1))
+            if time.monotonic() - t0 >= LIVE["gaze_wait_s"] * self.live_scale:
+                return dict(near=False, waited_s=round(time.monotonic() - t0, 2),
+                            deg=round(a, 1) if a is not None else None)
+            self.sleep(0.02)
 
     def run(self):
         stop_watch = threading.Event()
@@ -828,10 +1082,17 @@ class EyeRun:
                 f = self.head.fault()
                 raise Refused("head_tracking", f"{f}: {HEAD_MESSAGES.get(f, f)}")
             self._speak(LINES[dict(check="check_intro", screen_test="screen_intro").get(self.kind, "intro")])
+            has_live = "live" in (h.get("features") or [])
             r = self.c.request(dict(op="start", routine="eye", meta=self.meta))
             if r.get("op") != "started":
                 raise Refused(r.get("code", "io"), r.get("message", ""))
             self.session, self.dir = r.get("session"), r.get("dir")
+            if has_live and self.kind != "screen_test":
+                os.makedirs(self.manifest_dir(), exist_ok=True)
+                self.live = Live(self.c, os.path.join(self.manifest_dir(), "live.jsonl"), self.live_poll_s)
+                self.live.start()
+            else:
+                self.live_off = "this Babble has no live request" if not has_live else "not in the screen test"
             self.t_started, self.cpu_start = time.monotonic(), cpu_times()
             out.update(session=self.session, dir=self.dir)
             self.write_manifest("recording")
@@ -866,6 +1127,8 @@ class EyeRun:
                 fin = self._stop()
                 out.update(frames=fin.get("frames"), dropped=fin.get("dropped"))
         finally:
+            if self.live is not None:
+                self.live.stop()
             self.c.close()
         out["message"] = MESSAGES.get(out["outcome"], "") + (f" ({out['message']})" if out.get("message") else "")
         if out["outcome"] == "finished":
@@ -894,7 +1157,7 @@ class EyeRun:
         return sum(sec for st in self.steps for _, sec, *_ in st[2]) + sum(
             2 * len(DOTS13) * (DOT_GROW_S + DOT_SETTLE_S + DOT_HOLD_S) for st in self.steps if len(st) > 3 and st[3] == "dots")
 
-    def _card(self, step_info, label, phase, seconds, text, strength=None, run_p=None):
+    def _card(self, step_info, label, phase, seconds, text, strength=None, run_p=None, hint=None):
         if self.card is None:
             return
         info = step_info
@@ -903,7 +1166,37 @@ class EyeRun:
         if phase in ("intro", "preview"):
             motion = None if phase == "preview" else "still"
         self.card.set(name=name, phase=phase, seconds=seconds, motion=motion, title=TITLES.get(label, ""),
-                      text=text or "", meta=f"Eyes · Part {info.get('part', 1)} of {PARTS}", run_p=run_p)
+                      text=text or "", run_p=run_p, hint=hint,
+                      meta=f"Eyes · Part {info['part']} of {PARTS}" if info.get("part") else "Eyes · Check")
+
+    def _settle(self, k, label, info, cue, strength, run_p, show):
+        """Until the cue has been spoken, plus SETTLE_S: a "settle" segment, so the hold has the asked eyes only."""
+        t0 = self.clock()
+        if show:
+            self._card(info, label, "settle", 0, cue, strength, run_p)
+        cut = None
+        try:
+            self.voice_wait()
+            self._check()
+            self._hold(SETTLE_S)
+        except Refused as e:
+            if e.code != "time_limit":
+                raise
+            cut = e                         # the check's limit: the settle still gets its segment
+        t1 = self.clock()
+        self.c.send(dict(op="segment", label="settle", start_ns=t0, end_ns=t1, step=k, phase="settle"))
+        card = None
+        if show:
+            yaw, pitch = eyecard.DIRECTIONS[info.get("dir", "ahead")]
+            card = dict(shown=True, shape=info.get("shape") or eyecard.shape_name(label, strength), motion="held",
+                        yaw=yaw, pitch=pitch, dist_m=eyecard.CARD_DIST_M)
+        elif self.card is not None:
+            card = dict(shown=False)
+        self.segments.append(dict(label="settle", step=k, phase="settle", cue=cue, start_ns=t0, end_ns=t1, before=label,
+                                  part=info.get("part"), direction=info.get("dir") if show else None,
+                                  **({"card": card} if card else {})))
+        if cut:
+            raise cut
 
     def _steps(self):
         planned, done = self._planned(), 0.0
@@ -924,6 +1217,11 @@ class EyeRun:
                     self._card(info, label, "preview" if info.get("preview") else "intro", 0, intro, first,
                                done / planned if planned else None)
                 self._speak(intro)
+            gaze = None
+            if show and info.get("dir") != self._dir_was:     # a new block: the eyes on the drawing first
+                gaze = self._gaze_wait(info.get("dir", "ahead"))
+            if show:
+                self._dir_was = info.get("dir")
             if extra == "dots":
                 self._dots(k, label)
                 done += 2 * len(DOTS13) * (DOT_GROW_S + DOT_SETTLE_S + DOT_HOLD_S)
@@ -931,16 +1229,25 @@ class EyeRun:
                 strength = rest[0] if rest else None
                 if cue:
                     self.say(cue)
+                if info.get("settle") and phase == "hold":
+                    self._settle(k, label, info, cue, strength, done / planned if planned else None, show)
+                fit = None
+                if phase == "hold":
+                    fit = self._fit_wait(k, label, info, cue, strength, done / planned if planned else None, show)
+                is_ref = (label == "normal_open" and info.get("dir") == "ahead" and phase == "hold"
+                          and self.live_ref is None and self.live is not None)
                 t0 = self.clock()
                 if show:
                     self._card(info, label, phase, seconds * self.scale, cue, strength, done / planned if planned else None)
                 cut = None
                 try:
-                    self._hold(seconds)
+                    self._hold(seconds, each=self._take_ref if is_ref else None)
                 except Refused as e:
                     if e.code != "time_limit":
                         raise
                     cut = e                     # a part cut by the check's limit still gets its segment
+                if is_ref:
+                    self._set_ref()
                 t1 = self.clock()
                 done += seconds
                 sent = "rest" if phase == "rest" and self.kind == "run" else label
@@ -952,6 +1259,10 @@ class EyeRun:
                     seg["strength"] = rest[0]
                 if len(rest) > 1:
                     seg["repeat"] = rest[1]
+                if fit is not None:
+                    seg["fit"] = fit
+                if gaze is not None:
+                    seg["gaze_wait"], gaze = gaze, None     # on the block's first segment
                 if info:
                     seg["part"] = info.get("part")
                     seg["direction"] = info.get("dir") if info.get("card", True) else None
@@ -980,11 +1291,19 @@ class EyeRun:
                 self.dots.show(yaw, shown_pitch, DOT_DIST_M, DOT_GROW_S)
                 self._hold(DOT_GROW_S + DOT_SETTLE_S)
                 t0 = self.clock()
-                self._hold(DOT_HOLD_S)
+                angles = []
+
+                def far(yaw=yaw, pitch=shown_pitch):
+                    a = gaze_angle(self._live_now(), yaw, pitch)
+                    if a is not None:
+                        angles.append(a)
+                self._hold(DOT_HOLD_S, each=far if self.live is not None else None)
                 t1 = self.clock()
+                far_off = bool(angles) and all(a > LIVE["dot_far_deg"] for a in angles)   # marks only, never waits
                 self.c.send(dict(op="segment", label="gaze_dot", start_ns=t0, end_ns=t1, step=k, phase="hold"))
                 self.segments.append(dict(label="gaze_dot", step=k, phase="hold", cue=None, start_ns=t0, end_ns=t1,
-                                          dot=idx, round=rnd, **({"card": dict(shown=False)} if self.card else {})))
+                                          dot=idx, round=rnd, **({"card": dict(shown=False)} if self.card else {}),
+                                          **({"gaze_far_off": True} if far_off else {})))
                 self.dot_log.append(dict(index=idx, round=rnd, yaw=yaw, pitch=shown_pitch, layout_pitch=DOT_LAYOUT_PITCH,
                                          dist_m=DOT_DIST_M, asked_ns=asked_ns, shown_ns=self.dots.shown_ns(),
                                          start_ns=t0, end_ns=t1))
@@ -1039,6 +1358,12 @@ class EyeRun:
             m["dots"] = dict(layout_pitch=DOT_LAYOUT_PITCH, dist_m=DOT_DIST_M, grow_s=DOT_GROW_S, settle_s=DOT_SETTLE_S,
                              hold_s=DOT_HOLD_S, ipd_m=self.dots.ipd if self.dots else None,
                              steamvr_started=steamvr_started(), wear=self.wear, shown=self.dot_log)
+        m["live_check"] = "on" if (self.live is not None and not self.live.off) else \
+            f"off ({(self.live.off if self.live is not None else self.live_off) or 'not started'})"
+        if self.live is not None:
+            m["live"] = dict(file="live.jsonl", samples=self.live.samples, reference=self.live_ref,
+                             reference_label="normal_open", times=LIVE, rules=LIVE_RULES, limits=LIVE_LIMITS,
+                             note="decides only when a hold starts; fit is what Babble read, not a label")
         if self.card is not None:
             m["card"] = dict(directions=eyecard.DIRECTIONS, dist_m=eyecard.CARD_DIST_M, drawing_dx_m=eyecard.DRAW_DX_M,
                              drawing_dy_m=eyecard.DRAW_DY_M, pictures_sent=self.card.sent, errors=list(self.card.errors),
