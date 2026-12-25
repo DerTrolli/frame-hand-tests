@@ -62,8 +62,32 @@ CLOCK_MONOTONIC ns). The instruction is spoken before each step, only short cues
   folder needs the installed app closed first (`trolli-tab stop`) and started again after (`trolli-tab run`); `--probe`
   needs no panel.
 
+## Screen brightness test (Dec 25)
+Trolli doubts the Frame's screens are bright or dark enough to change pupils or lids; their pupils also glitch to
+tiny when they squint. This tests that first; the full 12-step run does not change.
+- handrec-panel `screen <level 0..1> <seconds>`, `screen-off <seconds>`, `screen-alive`: one plain overlay fixed to
+  the head (0.5 m in front, 4 m wide, sort order 30, no input), a 4x4 white GL texture loaded once, level =
+  SetOverlayColor, opacity = SetOverlayAlpha. Never SetOverlayRaw. Without GL there is no screen (`error screen`).
+- The panel enforces the glides (handrec::ScreenGlide, test_panel_core): level and opacity change at most one full
+  step per 3 s, in proportion for less, and it reports `screen <level> <opacity> <CLOCK_MONOTONIC ns>` every update.
+  It hides at once on quit, stdin EOF, a signal, 2 s without a screen line (the app sends `screen-alive` twice a
+  second), or after 8 minutes shown. Showing starts from the scene (opacity 0 -> 1 over 3 s); `screen-off` glides the
+  opacity back to 0 over 3 s, then hides.
+- `handrec.py eyes --screen-test` (needs `--agree`, eye runs on, headwatch, hard limit 85 s): one worn recording,
+  relaxed eyes straight ahead: fade in to black 3 s, black 15 s, squint 4 s ("Squint."), relaxed 3 s ("Relax."),
+  glide to white 5 s, white 15 s, the same squint, glide back 5 s, black 10 s = 67 s of recording plus the short
+  cues. Outcome `screen_test`: never one of the runs. Every part is its own segment with the screen level at its end;
+  the manifest keeps every asked change and every 10th panel report (CLOCK_MONOTONIC ns). The screen glides off at
+  every end (finished, stopped, failed, taken off, head tracking, Babble gone or stopping).
+- `handrec.py eyes --screen-check`: records nothing, needs no consent and no Babble: black, grey, white (3 s glides,
+  4 s each), off; about 17 s. Prints the reports and how it cleared. For the unworn safety test, before anyone wears
+  it: --screen-check, then kill -9 of handrec-panel while white (SteamVR must remove the overlay), compositor
+  process unchanged before and after. Not verified yet.
+- Not measured: the screens' real brightness (nits), and whether the eye cameras see the screen light at all (they
+  use infrared LEDs); the test shows it.
+
 ## Voice
-40 lines (`eyes.spoken_lines()`), all in `make_voice.py all_texts()` and in German in `lang_de.json` (tested).
+42 lines (`eyes.spoken_lines()`), all in `make_voice.py all_texts()` and in German in `lang_de.json` (tested).
 
 ## Only the headset can answer
 1. Does the installed Babble answer on the socket with `recording: true` (an encoder present)? Is its own capture app

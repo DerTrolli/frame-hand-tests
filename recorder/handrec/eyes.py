@@ -71,6 +71,25 @@ CHECK_STEPS = [
     ("wide", "Eyes wide open.", [("hold", 3, "Wide."), ("rest", 1, "Relax.")]),
 ]
 
+# The screen test (Dec 25, Trolli: do the Frame's screens change pupils or lids at all? Pupils glitch to tiny when
+# they squint): one worn recording, relaxed eyes straight ahead; black 15 s, a squint (4 s) and 3 s relaxed; glide to
+# white over 5 s; white 15 s, the same squint; glide back over 5 s; black 10 s. The 4th item of a step is the screen
+# change at its start: (level 0..1, glide seconds); the panel never glides faster than 3 s per full step. 67 s of
+# recording; the hard limit leaves room for the short cues.
+SCREEN_LIMIT_S = 85
+_SQUINT = [("hold", 4, "Squint."), ("rest", 3, "Relax.")]
+SCREEN_STEPS = [
+    ("screen_fade_in", None, [("hold", 3, None)], (0.0, 3.0)),
+    ("black", None, [("hold", 15, None)], None),
+    ("black_squint", None, list(_SQUINT), None),
+    ("glide_up", None, [("hold", 5, None)], (1.0, 5.0)),
+    ("white", None, [("hold", 15, None)], None),
+    ("white_squint", None, list(_SQUINT), None),
+    ("glide_down", None, [("hold", 5, None)], (0.0, 5.0)),
+    ("black_end", None, [("hold", 10, None)], None),
+]
+SCREEN_OFF_S = 3.0          # the scene comes back over 3 s at every end
+
 LINES = {   # every line a person hears (texts in English; German in lang_de.json; voice files from the PC)
     "intro": "Eye test. About five minutes. I say what to do, then hold it until the next word.",
     "done": "Eye run done. Thank you.",
@@ -79,6 +98,10 @@ LINES = {   # every line a person hears (texts in English; German in lang_de.jso
     "taken_off": "The headset came off. This run is not kept.",
     "check_intro": "Eye check. About half a minute. I say what to do, then hold it until the next word.",
     "check_done": "Eye check done. Thank you.",
+    "screen_intro": "Screen test. About one minute. Sit down and look straight ahead with relaxed eyes. The screen goes "
+                    "dark, then bright, then dark again. When I say squint, squint until I say relax. You will not see "
+                    "the room.",
+    "screen_done": "Screen test done. Thank you.",
 }
 
 MESSAGES = {   # outcome -> a plain message (log / command line)
@@ -95,6 +118,8 @@ MESSAGES = {   # outcome -> a plain message (log / command line)
     "babble_stopped": "Babble stopped the recording by itself. The run does not count.",
     "cancelled": "The eye run was stopped. The run does not count.",
     "check": "Eye check recorded. It is not one of the three runs.",
+    "screen_test": "Screen test recorded. It is not one of the three runs.",
+    "screen": "The screen overlay failed: the recording was stopped.",
     "head_tracking": "Head tracking failed during the eye run: the recording was stopped and does not count.",
     "hand_busy": "A hand recording is running. Eye and hand recording never run at the same time.",
     "stopped": "Stopped.",
@@ -105,11 +130,103 @@ MESSAGES = {   # outcome -> a plain message (log / command line)
 def spoken_lines():
     """Every line an eye run or check can say (make_voice.py renders these; lang_de.json has each in German)."""
     out = set(LINES.values()) | set(POINTS)
-    for steps in (STEPS, CHECK_STEPS):
-        for _, intro, parts in steps:
-            out.add(intro)
-            out |= {cue for _, _, cue in parts if cue}
+    for steps in (STEPS, CHECK_STEPS, SCREEN_STEPS):
+        for st in steps:
+            if st[1]:
+                out.add(st[1])
+            out |= {cue for _, _, cue in st[2] if cue}
     return sorted(out)
+
+
+class Screen:
+    """The panel's screen overlay (handrec-panel `screen`, `screen-off`, `screen-alive`). Sends "screen-alive" twice a
+    second while shown (the panel hides it after 2 s without); keeps what was asked and what the panel reported, both
+    with CLOCK_MONOTONIC ns, for the manifest. on_event() gets the panel's lines (the event pump hands them over)."""
+
+    ALIVE_S = 0.5
+
+    def __init__(self, send):
+        self.send = send
+        self.asked, self.reported, self.offs, self.errors = [], [], [], []
+        self.level = self.alpha = None
+        self.shown = self.off_sent = False
+        self.cv = threading.Condition()
+        self._stop = threading.Event()
+        self._alive = None
+
+    def _keep_alive(self):
+        while not self._stop.wait(self.ALIVE_S):
+            self.send("screen-alive")
+
+    def set(self, level, glide_s):
+        level = min(1.0, max(0.0, float(level)))
+        self.asked.append(dict(level=level, glide_s=glide_s, ns=time.monotonic_ns()))
+        self.send(f"screen {level:.3f} {glide_s:.2f}")
+        self.shown, self.off_sent = True, False
+        if self._alive is None:
+            self._stop.clear()
+            self._alive = threading.Thread(target=self._keep_alive, daemon=True)
+            self._alive.start()
+
+    def off(self, glide_s=SCREEN_OFF_S):
+        """Glide back to the scene; the panel hides it at the end. Keeps the alive line going until then."""
+        if not self.shown or self.off_sent:
+            return
+        self.off_sent = True
+        self.asked.append(dict(level=None, glide_s=glide_s, ns=time.monotonic_ns(), off=True))
+        self.send(f"screen-off {glide_s:.2f}")
+
+    def wait_off(self, timeout):
+        with self.cv:
+            ok = self.cv.wait_for(lambda: not self.shown, timeout)
+        self._stop.set()
+        self._alive = None
+        return ok
+
+    def close(self):
+        self._stop.set()
+        self._alive = None
+
+    def on_event(self, ev):
+        """True if the event was the screen's."""
+        if ev[:2] == ["error", "screen"]:
+            with self.cv:
+                self.errors.append(" ".join(ev[2:]))
+                self.cv.notify_all()
+            return True
+        if not ev or ev[0] != "screen":
+            return False
+        with self.cv:
+            if len(ev) >= 4 and ev[1] == "off":
+                self.offs.append(dict(why=ev[2], ns=int(ev[3])))
+                self.shown, self.alpha = False, 0.0
+            elif len(ev) >= 4:
+                self.level, self.alpha = float(ev[1]), float(ev[2])
+                self.reported.append((self.level, self.alpha, int(ev[3])))
+            self.cv.notify_all()
+        return True
+
+    def summary(self):
+        lv = [r[0] for r in self.reported]
+        steps = [abs(b - a) for a, b in zip(lv, lv[1:])]
+        return dict(asked=self.asked, reported=len(self.reported), offs=self.offs, errors=self.errors,
+                    max_step=round(max(steps), 4) if steps else None,
+                    levels=[list(r) for r in self.reported[::10]])      # every 10th report (~3 a second)
+
+
+def screen_check(screen, sleep=time.sleep, log=print):
+    """`eyes --screen-check`: records nothing. Black, grey, white, off, each glide at least 3 s, in about 17 s; for
+    the unworn safety test (it must glide, never jump, and clear itself)."""
+    for level, hold in ((0.0, 4.0), (0.5, 4.0), (1.0, 4.0)):
+        screen.set(level, 3.0)
+        sleep(hold)
+        if screen.errors:
+            break
+    screen.off(SCREEN_OFF_S)
+    cleared = screen.wait_off(SCREEN_OFF_S + 3.0)
+    out = screen.summary()
+    out["cleared"] = cleared
+    return out
 
 
 def socket_path():
@@ -385,7 +502,7 @@ class EyeRun:
 
     def __init__(self, client, say, voice_wait, worn, person, place, light, version, consent, wear,
                  sleep=time.sleep, clock=time.monotonic_ns, steps=None, step_scale=1.0, log=print,
-                 cancelled=lambda: False, kind="run", max_record_s=None, head=None):
+                 cancelled=lambda: False, kind="run", max_record_s=None, head=None, screen=None):
         self.c, self.say, self.voice_wait, self.worn = client, say, voice_wait, worn
         self.cancelled = cancelled
         self.kind, self.max_record_s = kind, max_record_s
@@ -399,6 +516,9 @@ class EyeRun:
         self.consent, self.sleep, self.clock, self.log = consent, sleep, clock, log
         if kind == "check":
             self.meta["routine"] = "eyes-check-v1"
+        elif kind == "screen_test":
+            self.meta["routine"] = "eyes-screen-v1"
+        self.screen = screen
         self.steps, self.scale = steps or STEPS, step_scale
         self.session = self.dir = None
         self.segments = []
@@ -416,6 +536,8 @@ class EyeRun:
     def _check(self):
         if self.cancelled():
             raise Refused("cancelled")
+        if self.screen is not None and self.screen.errors:
+            raise Refused("screen", self.screen.errors[-1])
         if self.head is not None:       # SteamVR's head tracking (Dec 15/17: it died during hand recordings)
             self.head.tick()
             f = self.head.tripped_since(self.t_wall0)
@@ -484,7 +606,7 @@ class EyeRun:
             if self.head is not None and self.head.fault():    # broken already: nothing is started
                 f = self.head.fault()
                 raise Refused("head_tracking", f"{f}: {HEAD_MESSAGES.get(f, f)}")
-            self._speak(LINES["check_intro" if self.kind == "check" else "intro"])
+            self._speak(LINES[dict(check="check_intro", screen_test="screen_intro").get(self.kind, "intro")])
             r = self.c.request(dict(op="start", routine="eye", meta=self.meta))
             if r.get("op") != "started":
                 raise Refused(r.get("code", "io"), r.get("message", ""))
@@ -506,8 +628,10 @@ class EyeRun:
                 # Babble's record_sink: "complete" or "failed"; no event at all = we don't know what was written
                 why = (fin.get("error") or fin.get("reason") or "") if fin else "no stopped event from Babble"
                 raise Refused("failed", f"status {fin.get('status')}, eye frames {eye_frames}" + (f", {why}" if why else ""))
-            out["outcome"] = "check" if self.kind == "check" else "finished"
-            self.say(LINES["check_done" if self.kind == "check" else "done"])
+            out["outcome"] = self.kind if self.kind in ("check", "screen_test") else "finished"
+            if self.screen is not None:     # the scene comes back before the last words
+                self.screen.off(SCREEN_OFF_S)
+            self.say(LINES[dict(check="check_done", screen_test="screen_done").get(self.kind, "done")])
         except Refused as e:
             out["outcome"] = e.code if e.code in MESSAGES else "io"
             out["message"] = e.message
@@ -527,15 +651,22 @@ class EyeRun:
             dr = sum((out.get("dropped") or {}).values()) if isinstance(out.get("dropped"), dict) else None
             if dr:
                 out["message"] += f" {dr} frames were dropped."
-        if self.kind == "check" and self.session:
+        if self.screen is not None:         # every end: finished, stopped, failed, taken off, head tracking, lost
+            self.screen.off(SCREEN_OFF_S)
+            out["screen"] = self.screen.summary()
+        if self.kind in ("check", "screen_test") and self.session:
             out["check"] = self.check_report(out)
         if self.session and out["outcome"] != "taken_off":
             self.write_manifest(out["outcome"], out)
         return out
 
     def _steps(self):
-        for k, (label, intro, segs) in enumerate(self.steps):
-            self._speak(intro)
+        for k, step in enumerate(self.steps):
+            label, intro, segs = step[:3]
+            if len(step) > 3 and step[3] is not None and self.screen is not None:
+                self.screen.set(*step[3])
+            if intro:
+                self._speak(intro)
             for phase, seconds, cue in segs:
                 if cue:
                     self.say(cue)
@@ -549,7 +680,11 @@ class EyeRun:
                     cut = e                     # a part cut by the check's limit still gets its segment
                 t1 = self.clock()
                 self.c.send(dict(op="segment", label=label, start_ns=t0, end_ns=t1, step=k, phase=phase))
-                self.segments.append(dict(label=label, step=k, phase=phase, cue=cue, start_ns=t0, end_ns=t1))
+                seg = dict(label=label, step=k, phase=phase, cue=cue, start_ns=t0, end_ns=t1)
+                if self.screen is not None:
+                    seg["screen"] = dict(asked=step[3][0] if len(step) > 3 and step[3] else None,
+                                         level_end=self.screen.level, alpha_end=self.screen.alpha)
+                self.segments.append(seg)
                 if cut:
                     raise cut
 
@@ -586,11 +721,13 @@ class EyeRun:
         m = dict(kind="eyes", version=1, outcome=outcome, babble_session=self.session, babble_dir=self.dir,
                  meta=self.meta, consent=self.consent, segments=self.segments,
                  steps=[dict(label=l, intro=i, parts=[dict(phase=p, seconds=s, cue=c) for p, s, c in g])
-                        for l, i, g in self.steps])
+                        for l, i, g, *_ in self.steps])
         if result:
             m.update(frames=result.get("frames"), dropped=result.get("dropped"))
             if result.get("check"):
                 m["check"] = result["check"]
+            if result.get("screen"):
+                m["screen"] = result["screen"]
         tmp = os.path.join(d, "manifest.json.part")
         with open(tmp, "w") as f:
             json.dump(m, f, indent=1)

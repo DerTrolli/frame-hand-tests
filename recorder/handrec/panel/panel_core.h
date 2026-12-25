@@ -6,6 +6,9 @@
 #include <string>
 #include <vector>
 
+#include <algorithm>
+#include <cmath>
+
 namespace handrec {
 
 // A card placed `dist` metres ahead of the head, turned to face it, level (yaw only), `up` metres above eye height.
@@ -175,5 +178,55 @@ inline std::string utf8_trim(std::string s) {
     if (need != k) s.resize(n - 1 - k + (lead >= 0xC0 ? 0 : 1));    // unfinished or stray: cut it
     return s;
 }
+
+// The screen overlay for the eye screen test (docs/EYES-RECORDING.md, Dec 25): a head-fixed plain overlay whose grey
+// level (0 black .. 1 white) and opacity only ever glide. The limits live here, in the panel, not only in Python:
+//   - any glide takes at least kFullS per full step (black -> white, or scene -> opaque), in proportion for less;
+//   - it hides at once (no glide) if no command or "screen-alive" came for kAliveS, or after kMaxShownS shown in one go.
+// step() returns what the panel must do now. Times are seconds on one monotonic clock.
+struct ScreenGlide {
+    static constexpr double kFullS = 3.0, kAliveS = 2.0, kMaxShownS = 480.0;
+    enum Step { Same = 0, Changed = 1, Hide = 2, HideAlive = 3, HideLimit = 4 };
+    bool shown = false, hide_at_end = false;
+    float level = 0.f, alpha = 0.f, l_from = 0.f, l_to = 0.f, a_from = 0.f, a_to = 0.f;
+    double t0 = 0.0, dur = 0.0, alive = 0.0, since = 0.0;
+
+    static float clamp01(float v) { return v != v ? 0.f : v < 0.f ? 0.f : v > 1.f ? 1.f : v; }   // NaN -> 0
+    void glide(float to_level, float to_alpha, double secs, double now) {
+        l_from = level, a_from = alpha, l_to = clamp01(to_level), a_to = clamp01(to_alpha), t0 = now;
+        const double need = std::max(std::fabs(l_to - l_from), std::fabs(a_to - a_from)) * kFullS;
+        dur = std::max(secs > 0.0 && secs < 3600.0 ? secs : 0.0, need);
+    }
+    // "screen <level> <seconds>": shown from the scene (opacity 0) at that level, or a level glide if already shown
+    void screen(float to_level, double secs, double now) {
+        if (!shown) {
+            shown = true, alpha = 0.f, level = clamp01(to_level), since = now;
+        }
+        alive = now, hide_at_end = false;
+        glide(to_level, 1.f, secs, now);
+    }
+    // "screen-off <seconds>": the opacity glides to 0 (the scene comes back slowly), then it hides
+    void off(double secs, double now) {
+        if (!shown) return;
+        alive = now, hide_at_end = true;
+        glide(level, 0.f, secs, now);
+    }
+    void ping(double now) { alive = now; }
+    void drop() { shown = false, hide_at_end = false, alpha = 0.f, dur = 0.0; }
+    Step step(double now) {
+        if (!shown) return Same;
+        if (now - alive > kAliveS) return drop(), HideAlive;
+        if (now - since > kMaxShownS) return drop(), HideLimit;
+        if (dur <= 0.0) return Same;
+        const double f = std::min(1.0, std::max(0.0, (now - t0) / dur));
+        level = l_from + float(f) * (l_to - l_from);
+        alpha = a_from + float(f) * (a_to - a_from);
+        if (f >= 1.0) {
+            dur = 0.0, level = l_to, alpha = a_to;
+            if (hide_at_end) return drop(), Hide;
+        }
+        return Changed;
+    }
+};
 
 }  // namespace handrec

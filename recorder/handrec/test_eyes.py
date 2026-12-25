@@ -663,6 +663,169 @@ class HeadTracking(Base):
         self.assertEqual(len(b.sessions), 1)
 
 
+class LoopPanel:
+    """Answers the screen lines the way handrec-panel does (levels at once, without the glide timing)."""
+    def __init__(self):
+        self.sent = []
+        self.screen = eyes.Screen(self.send)
+
+    def send(self, line):
+        self.sent.append(line)
+        w = line.split()
+        if w[0] == "screen":
+            self.screen.on_event(["screen", w[1], "1.000", str(time.monotonic_ns())])
+        elif w[0] == "screen-off":
+            self.screen.on_event(["screen", "off", "done", str(time.monotonic_ns())])
+
+
+class ScreenTest(Base):
+    def run_screen(self, **kw):
+        lp = LoopPanel()
+        r = eyes.EyeRun(eyes.Client(), self.said.append, lambda: None, kw.pop("worn", lambda: True), "p1", "bedroom",
+                        "C", "test", self.consent, 0, steps=eyes.SCREEN_STEPS, step_scale=0.01, log=lambda m: None,
+                        kind="screen_test", max_record_s=eyes.SCREEN_LIMIT_S, screen=lp.screen, **kw)
+        return lp, r, r.run()
+
+    def test_the_script(self):
+        total = sum(sec for st in eyes.SCREEN_STEPS for _, sec, _ in st[2])
+        self.assertEqual(total, 67)
+        self.assertLess(total + 10, eyes.SCREEN_LIMIT_S)        # room for the short cues
+        changes = [st[3] for st in eyes.SCREEN_STEPS if st[3]]
+        self.assertEqual(changes, [(0.0, 3.0), (1.0, 5.0), (0.0, 5.0)])
+        for lv_from, (lv, glide) in zip([None, 0.0, 1.0], changes):
+            if lv_from is not None:
+                self.assertGreaterEqual(glide, 3.0 * abs(lv - lv_from))   # never faster than the panel allows
+        # a squint at each brightness, after the pupils settled (15 s), with the existing cues only
+        labels = [st[0] for st in eyes.SCREEN_STEPS]
+        self.assertEqual(labels.index("black_squint") - labels.index("black"), 1)
+        self.assertEqual(labels.index("white_squint") - labels.index("white"), 1)
+        for st in eyes.SCREEN_STEPS:
+            self.assertIsNone(st[1])                             # nothing long is spoken while it records
+
+    def test_a_screen_test_records_levels_and_never_counts(self):
+        b = self.serve()
+        lp, r, out = self.run_screen()
+        self.assertEqual(out["outcome"], "screen_test", out)
+        self.assertEqual(eyes.kept_runs("p1"), 0)
+        self.assertEqual(self.said[0], eyes.LINES["screen_intro"])
+        self.assertEqual([x for x in lp.sent if x != "screen-alive"],
+                         ["screen 0.000 3.00", "screen 1.000 5.00", "screen 0.000 5.00", "screen-off 3.00"])
+        segs = [(s["label"], s["phase"]) for s in b.segments]
+        self.assertIn(("black_squint", "hold"), segs)
+        self.assertIn(("white_squint", "rest"), segs)
+        m = json.load(open(os.path.join(eyes.eye_root(), out["session"], "manifest.json")))
+        self.assertEqual(m["meta"]["routine"], "eyes-screen-v1")
+        lv = {s["label"]: s["screen"]["level_end"] for s in m["segments"]}
+        self.assertEqual((lv["black"], lv["white_squint"], lv["black_end"]), (0.0, 1.0, 0.0))
+        self.assertEqual([a["level"] for a in m["screen"]["asked"]], [0.0, 1.0, 0.0, None])
+        self.assertEqual(m["screen"]["offs"][0]["why"], "done")
+        self.assertIn("Squint.", self.said)
+
+    def _ends_cleared(self, want, babble=None, **kw):
+        self.serve(**(babble or {}))
+        lp, r, out = self.run_screen(**kw)
+        self.assertEqual(out["outcome"], want, out)
+        self.assertIn("screen 0.000 3.00", lp.sent)            # it was shown...
+        self.assertIn("screen-off 3.00", lp.sent)              # ...and cleared
+        self.assertFalse(lp.screen.shown)
+
+    def test_cleared_when_taken_off(self):
+        n = {"k": 0}
+
+        def worn():
+            n["k"] += 1
+            return n["k"] < 30
+        self._ends_cleared("taken_off", worn=worn)
+
+    def test_cleared_when_stopped(self):
+        t0 = time.monotonic()
+        self._ends_cleared("cancelled", cancelled=lambda: time.monotonic() - t0 > 0.6)
+
+    def test_cleared_on_a_head_tracking_fault(self):
+        self._ends_cleared("head_tracking", head=FakeHead(fault_after=0.8))
+
+    def test_cleared_when_babble_stops_by_itself(self):
+        self._ends_cleared("babble_stopped", babble=dict(self_stop_after=3))
+
+    def test_cleared_when_babble_goes_away(self):
+        self._ends_cleared("lost", babble=dict(drop_after_segments=3))
+
+    def test_cleared_when_the_recording_failed(self):
+        self._ends_cleared("failed", babble=dict(stop_status="failed"))
+
+    def test_a_panel_error_stops_the_recording(self):
+        b = self.serve()
+        lp = LoopPanel()
+        send = lp.send
+
+        def failing(line):                      # the panel refuses the glide to white
+            if line.startswith("screen 1.000"):
+                lp.sent.append(line)
+                lp.screen.on_event(["error", "screen", "TextureIsOnWrongThread"])
+            else:
+                send(line)
+        lp.screen.send = failing
+        r = eyes.EyeRun(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+                        self.consent, 0, steps=eyes.SCREEN_STEPS, step_scale=0.01, log=lambda m: None,
+                        kind="screen_test", max_record_s=85, screen=lp.screen)
+        out = r.run()
+        self.assertEqual(out["outcome"], "screen", out)
+        self.assertIn("TextureIsOnWrongThread", out["message"])
+        self.assertEqual(b.stops, 1)
+        self.assertIn("screen-off 3.00", lp.sent)
+
+    def test_alive_lines_only_while_shown(self):
+        lp = LoopPanel()
+        eyes.Screen.ALIVE_S, old = 0.05, eyes.Screen.ALIVE_S
+        try:
+            lp.screen.set(0.0, 3.0)
+            time.sleep(0.3)
+            self.assertGreaterEqual(lp.sent.count("screen-alive"), 3)
+            lp.screen.off()
+            self.assertTrue(lp.screen.wait_off(1.0))
+            n = lp.sent.count("screen-alive")
+            time.sleep(0.3)
+            self.assertEqual(lp.sent.count("screen-alive"), n)       # stops: the panel then hides it within 2 s
+        finally:
+            eyes.Screen.ALIVE_S = old
+
+    def _cmd(self, argv):
+        import io
+        import contextlib
+        import handrec
+        os.environ["TT_HANDREC_CONFIG"] = os.path.join(self.td, "handrec.json")
+        os.environ["XDG_RUNTIME_DIR"] = self.td
+        os.environ["FHT_NO_HEADWATCH"] = "1"
+        os.environ["HANDREC_EYE_SCALE"] = "0.01"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            rc = handrec.main(argv)
+        return handrec, rc, out.getvalue()
+
+    def test_screen_test_command(self):
+        import handrec
+        os.environ["TT_HANDREC_CONFIG"] = os.path.join(self.td, "handrec.json")
+        handrec.Settings().set("help", True)
+        eyes.set_enabled(True)
+        b = self.serve()
+        _, rc, text = self._cmd(["eyes", "--screen-test", "--fake", "--no-voice", "--agree"])
+        self.assertEqual(rc, 0, text)
+        self.assertIn("screen test: screen_test", text)
+        self.assertIn("cleared: done", text)
+        self.assertIn(f"handrec.py eyes --delete {b.sessions[0]}", text)
+        self.assertEqual(eyes.kept_runs("p1"), 0)
+        _, rc, text = self._cmd(["eyes", "--screen-test", "--fake", "--no-voice"])         # consent first
+        self.assertEqual(rc, 1)
+
+    def test_screen_check_records_nothing_and_needs_no_consent(self):
+        b = self.serve()
+        self.assertFalse(eyes.enabled())
+        _, rc, text = self._cmd(["eyes", "--screen-check", "--fake"])
+        self.assertEqual(rc, 0, text)
+        self.assertIn("cleared yes (done)", text)
+        self.assertEqual((b.received, b.sessions), ([], []))
+
+
 class Voice(unittest.TestCase):
     def test_every_spoken_line_is_rendered_and_has_german(self):
         sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

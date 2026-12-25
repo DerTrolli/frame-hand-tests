@@ -109,5 +109,64 @@ int main() {
         cp.recenter(h1);                                               // a new take past 30 degrees: glides back
         assert(cp.gliding);
     }
+    {   // the screen overlay only glides; it clears itself (eye screen test, Dec 25)
+        ScreenGlide g;
+        assert(g.step(0.0) == ScreenGlide::Same && !g.shown);
+        g.screen(1.f, 0.0, 0.0);                       // asked for an instant white from the scene: 3 s at least
+        float prev_a = 0.f, max_da = 0.f;
+        for (int k = 1; k <= 400; ++k) {
+            const double t = k * 0.01;
+            g.ping(t);
+            g.step(t);
+            max_da = std::max(max_da, g.alpha - prev_a);
+            prev_a = g.alpha;
+        }
+        assert(near(g.alpha, 1.f) && near(g.level, 1.f));
+        assert(max_da <= 0.01f / 3.f + 1e-4f);         // never faster than full in 3 s
+        g.screen(0.f, 1.0, 4.0);                        // white -> black asked in 1 s: still 3 s
+        g.ping(5.0);
+        g.step(5.0);
+        assert(g.level > 0.6f && g.level < 0.7f);       // 1 s of 3 s
+        g.ping(7.0);
+        g.step(7.0);
+        assert(near(g.level, 0.f));
+        g.screen(0.5f, 5.0, 7.0);                        // slower than the limit is kept
+        g.ping(9.5);
+        g.step(9.5);
+        assert(near(g.level, 0.25f));
+        g.screen(1.f, 0.0, 9.5);                         // a new glide starts where the old one is
+        g.ping(9.6);
+        g.step(9.6);
+        assert(g.level > 0.25f && g.level < 0.3f);
+        g.off(0.0, 10.0);                                // glide out: opacity to 0 in 3 s, then hide
+        g.ping(11.0);
+        assert(g.step(11.0) == ScreenGlide::Changed && g.alpha < 0.7f && g.alpha > 0.6f);
+        g.ping(13.1);
+        assert(g.step(13.1) == ScreenGlide::Hide && !g.shown);
+        // no alive line for 2 s: hidden at once
+        ScreenGlide a;
+        a.screen(0.f, 3.0, 0.0);
+        assert(a.step(1.9) == ScreenGlide::Changed);
+        assert(a.step(2.1) == ScreenGlide::HideAlive && !a.shown);
+        // 8 minutes shown in one go: hidden at once
+        ScreenGlide m;
+        m.screen(0.f, 3.0, 0.0);
+        for (double t = 1.0; t < 480.0; t += 1.0) {
+            m.ping(t);
+            assert(m.step(t) != ScreenGlide::HideLimit);
+        }
+        m.ping(480.5);
+        assert(m.step(480.5) == ScreenGlide::HideLimit && !m.shown);
+        // levels outside 0..1 and NaN are clamped
+        ScreenGlide c;
+        c.screen(7.f, 100.0, 0.0);
+        assert(near(c.l_to, 1.f));
+        c.screen(0.f / 0.f, 3.0, 0.0);
+        assert(near(c.l_to, 0.f));
+        c.off(0.0, 0.0);
+        ScreenGlide h;
+        h.off(1.0, 0.0);                                  // off while hidden: nothing
+        assert(!h.shown && h.step(1.0) == ScreenGlide::Same);
+    }
     return 0;
 }

@@ -4,10 +4,15 @@
 // The app draws every picture as a PNG and sends one command per line on stdin; this helper answers on stdout.
 //   stdin:  menu <png> | card <png> | card-hide | cams <png> <metres above the card, - below> [<metres right, - left>] | cams-hide | place | distance <m> | keyboard <pN|room> [name] | open | keepawake on|off |
 //           ghost-shapes <file> | ghost on|off | ghost-recenter | ghost <L|R> hide |
-//           ghost <L|R> <glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz> | quit
+//           ghost <L|R> <glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz> |
+//           screen <level 0..1> <seconds> | screen-off <seconds> | screen-alive | quit
 //   stdout: ready | click <x> <y> (pixels, origin top left) | dashboard 1|0 | worn 1|0 | standby 1|0 |
 //           activity <0-4> | moving | keepawake <seconds before> <seconds now> | card <shown 0|1> <degrees from gaze, -1> |
-//           ghost <n> shapes | error ... | bye
+//           ghost <n> shapes | screen <level> <opacity> <CLOCK_MONOTONIC ns> | screen off <why> <ns> | error ... | bye
+// The screen (eye screen test, Dec 25): a plain head-fixed overlay over the whole view; grey level and opacity only
+// glide, at least 3 s per full step (handrec::ScreenGlide). It hides at once on quit, stdin EOF, a signal, 2 s
+// without a screen line ("screen-alive"), or after 8 minutes shown. Its colour is SetOverlayColor on one small white
+// GL texture loaded once; without GL there is no screen ("error screen ...").
 // The ghost (docs/GHOST-HAND.md): two see-through guide hands drawn by fht_handview from UDP packets to 127.0.0.1:27873
 // (HANDREC_GHOST_PORT overrides the port, for tests). A sender thread owns the timing (60 Hz while something glides,
 // 10 Hz otherwise); the main loop only hands it commands and the head pose. "ghost off", quit, stdin EOF and signals
@@ -33,6 +38,7 @@
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -577,6 +583,54 @@ int main(int argc, char** argv) {
     }
     glt::Gl gl;
     const bool use_gl = !std::getenv("HANDREC_NO_GL") && gl.start();
+    // The screen overlay: in front of the eyes, fixed to the head, wide enough to fill the view with margin.
+    vr::VROverlayHandle_t screen = vr::k_ulOverlayHandleInvalid;
+    std::string screen_why;
+    if (!use_gl) {
+        screen_why = "needs GL";
+    } else {
+        char key[64];
+        std::snprintf(key, sizeof key, "trolli.tools.screen.%d", int(::getpid()));
+        const vr::EVROverlayError se = ov->CreateOverlay(key, "Trolli Tools screen", &screen);
+        if (se != vr::VROverlayError_None) {
+            screen_why = ov->GetOverlayErrorNameFromEnum(se);
+            screen = vr::k_ulOverlayHandleInvalid;
+        } else {
+            static unsigned char white[4 * 4 * 4];
+            std::memset(white, 255, sizeof white);
+            const glt::GLuint st = gl.texture();
+            gl.upload(st, 4, 4, white);
+            vr::Texture_t t{reinterpret_cast<void*>(uintptr_t(st)), vr::TextureType_OpenGL, vr::ColorSpace_Auto};
+            ov->SetOverlayTexture(screen, &t);
+            ov->SetOverlayWidthInMeters(screen, 4.0f);          // 4 m at 0.5 m: about 152 degrees across
+            ov->SetOverlaySortOrder(screen, 30);                 // over the card and the tab
+            ov->SetOverlayInputMethod(screen, vr::VROverlayInputMethod_None);
+            vr::HmdMatrix34_t at{};
+            at.m[0][0] = at.m[1][1] = at.m[2][2] = 1.f;
+            at.m[2][3] = -0.5f;                                  // 0.5 m in front, centred
+            ov->SetOverlayTransformTrackedDeviceRelative(screen, vr::k_unTrackedDeviceIndex_Hmd, &at);
+            ov->SetOverlayColor(screen, 0.f, 0.f, 0.f);
+            ov->SetOverlayAlpha(screen, 0.f);
+        }
+    }
+    handrec::ScreenGlide sg;
+    auto mono = []() -> double {
+        timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return double(ts.tv_sec) + double(ts.tv_nsec) * 1e-9;
+    };
+    auto mono_ns = []() -> long long {
+        timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+    };
+    auto screen_hide = [&](const char* why) {
+        if (screen != vr::k_ulOverlayHandleInvalid) {
+            ov->SetOverlayAlpha(screen, 0.f);
+            ov->HideOverlay(screen);
+        }
+        say("screen off %s %lld", why, mono_ns());
+    };
     glt::GLuint dash_tex[2] = {0, 0}, card_tex[2] = {0, 0}, cams_tex[2] = {0, 0};
     int dash_k = 0, card_k = 0, cams_k = 0;
     if (use_gl) {
@@ -742,8 +796,54 @@ int main(int argc, char** argv) {
                 say("keepawake off %s %g", ch ? "restored" : "unchanged", screens_timeout());
             } else if (c.verb.compare(0, 5, "ghost") == 0) {
                 for (const auto& l : ghost_tx.command(line)) say("%s", l.c_str());
+            } else if (c.verb == "screen" || c.verb == "screen-off" || c.verb == "screen-alive") {
+                if (screen == vr::k_ulOverlayHandleInvalid) {
+                    if (c.verb != "screen-alive") say("error screen %s", screen_why.c_str());
+                } else if (c.verb == "screen-alive") {
+                    sg.ping(mono());
+                } else if (c.verb == "screen-off") {
+                    sg.off(std::atof(c.arg.c_str()), mono());
+                } else {
+                    float lv = 0.f;
+                    double secs = 0.0;
+                    if (std::sscanf(c.arg.c_str(), "%f %lf", &lv, &secs) != 2) {
+                        say("error screen wants <level 0..1> <seconds>");
+                    } else {
+                        const bool was = sg.shown;
+                        sg.screen(lv, secs, mono());
+                        if (!was) {
+                            ov->SetOverlayAlpha(screen, 0.f);
+                            ov->SetOverlayColor(screen, sg.level, sg.level, sg.level);
+                            const vr::EVROverlayError e = ov->ShowOverlay(screen);
+                            if (e != vr::VROverlayError_None) {
+                                say("error screen %s", ov->GetOverlayErrorNameFromEnum(e));
+                                sg.drop();
+                            }
+                        }
+                    }
+                }
             } else if (c.verb == "quit") {
                 quit = true;
+            }
+        }
+        if (screen != vr::k_ulOverlayHandleInvalid) {
+            const handrec::ScreenGlide::Step st = sg.step(mono());
+            if (st == handrec::ScreenGlide::Changed) {
+                const vr::EVROverlayError e1 = ov->SetOverlayColor(screen, sg.level, sg.level, sg.level);
+                const vr::EVROverlayError e2 = ov->SetOverlayAlpha(screen, sg.alpha);
+                if (e1 != vr::VROverlayError_None || e2 != vr::VROverlayError_None) {
+                    say("error screen %s", ov->GetOverlayErrorNameFromEnum(e1 != vr::VROverlayError_None ? e1 : e2));
+                    sg.drop();
+                    screen_hide("error");
+                } else {
+                    say("screen %.3f %.3f %lld", sg.level, sg.alpha, mono_ns());
+                }
+            } else if (st == handrec::ScreenGlide::Hide) {
+                screen_hide("done");
+            } else if (st == handrec::ScreenGlide::HideAlive) {
+                screen_hide("alive-timeout");
+            } else if (st == handrec::ScreenGlide::HideLimit) {
+                screen_hide("limit");
             }
         }
 
@@ -909,6 +1009,10 @@ int main(int argc, char** argv) {
         }
         sleep_ms(30);
     }
+    if (sg.shown) {                  // quit, stdin EOF or a signal: the screen goes at once, before anything else
+        sg.drop();
+        screen_hide(g_stop ? "signal" : "quit");
+    }
     ghost_tx.command("ghost off");   // quit, stdin EOF or a signal: the hands go first, the viewer need not wait 300 ms
     ghost_tx.stop();
     if (awake_on || access(orig_path().c_str(), F_OK) == 0) restore_awake();
@@ -922,6 +1026,10 @@ int main(int argc, char** argv) {
     if (cams != vr::k_ulOverlayHandleInvalid) {
         ov->HideOverlay(cams);
         ov->DestroyOverlay(cams);
+    }
+    if (screen != vr::k_ulOverlayHandleInvalid) {
+        ov->HideOverlay(screen);
+        ov->DestroyOverlay(screen);
     }
     if (cover != vr::k_ulOverlayHandleInvalid) {
         ov->HideOverlay(cover);
