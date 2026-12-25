@@ -3494,6 +3494,7 @@ def cmd_eyes(args):
     screen, dots = eyes.Screen(panel.send), eyes.Dots(panel.send)
     card = eyecard.EyeCard(panel.send, app.a, runtime_dir())      # the hand card's look, head-fixed (V2 spec 5)
     done = threading.Event()        # SIGTERM / `handrec.py stop`: the run stops Babble's session within ~0.1 s
+    panel_gone = threading.Event()  # handrec-panel said "bye" (killed, crashed): every eye command ends at once
     pump_end = threading.Event()    # the panel's events (worn) keep coming until the run has really ended
 
     def pump():
@@ -3501,6 +3502,11 @@ def cmd_eyes(args):
             try:
                 ev = panel.events.get(timeout=0.5)
             except queue.Empty:
+                continue
+            if ev[:1] == ["bye"]:       # the panel is gone (killed, crashed): everything ends at once
+                panel_gone.set()
+                done.set()
+                log("eyes: handrec-panel ended")
                 continue
             if not screen.on_event(ev) and not dots.on_event(ev) and not card.on_event(ev):
                 app.handle(ev)
@@ -3520,10 +3526,14 @@ def cmd_eyes(args):
         signal.signal(sig, lambda *_: done.set())
     results = []
     scale = float(os.environ.get("HANDREC_EYE_SCALE") or 1.0)       # tests only: shorter holds
-    if args.screen_check:
-        return eye_screen_check(done, pump_end, panel, screen, scale)
-    if args.card_check:
-        return eye_card_check(done, pump_end, panel, card, dots, scale)
+    if args.screen_check or args.card_check:
+        rc = (eye_screen_check(done, pump_end, panel, screen, scale) if args.screen_check else
+              eye_card_check(done, pump_end, panel, card, dots, scale))
+        if panel_gone.is_set():
+            print("NOT OK: " + eyes.MESSAGES["panel_gone"])
+            return 1
+        return rc
+    eyes.PANEL_GONE = panel_gone.is_set     # the runs, the check and the screen test read it
     head = eye_headwatch()
     if args.screen_test:
         return eye_check(args, app, done, pump_end, panel, consent, scale, head, screen=screen)
@@ -3535,7 +3545,8 @@ def cmd_eyes(args):
         results = eyes.run_wears(eyes.Client, app.say, app.voice_wait, lambda: app.worn, wait_worn, args.person,
                                  args.place, args.light, VERSION, consent, wears=args.wears,
                                  log=log, cancelled=done.is_set, step_scale=scale, head=head, dots=dots,
-                                 face_spacer=args.face_spacer or "not given", card=card)
+                                 face_spacer=args.face_spacer or "not given", card=card,
+                                 panel_gone=eyes.PANEL_GONE)
         kept_all = bool(results) and results[-1]["outcome"] == "finished" and \
             eyes.kept_runs(args.person) >= args.wears
         if args.then_screen_test and kept_all and not done.is_set():
@@ -3564,7 +3575,7 @@ def cmd_eyes(args):
         except OSError:
             pass
         panel.close()
-    if results and results[-1]["outcome"] in ("head_tracking", "dots"):
+    if results and results[-1]["outcome"] in ("head_tracking", "dots", "panel_gone"):
         print(f"eye run: {results[-1]['message']}", file=sys.stderr)
     return 0 if results and results[-1]["outcome"] == "finished" else 1
 
@@ -3654,7 +3665,7 @@ def eye_check(args, app, done, pump_end, panel, consent, scale, head, screen=Non
         run = eyes.EyeRun(eyes.Client(), app.say, app.voice_wait, lambda: app.worn, args.person, args.place, args.light,
                           VERSION, consent, 0, steps=steps, step_scale=scale, log=log,
                           cancelled=done.is_set, kind=kind, max_record_s=limit, head=head, screen=screen,
-                          face_spacer=args.face_spacer or "not given", card=card)
+                          face_spacer=args.face_spacer or "not given", card=card, panel_gone=eyes.PANEL_GONE)
         out = run.run()
         if screen is not None:          # the scene is back before the panel goes (it would hide it at once)
             screen.off()

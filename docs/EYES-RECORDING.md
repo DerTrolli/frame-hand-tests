@@ -174,6 +174,10 @@ tiny when they squint. This tests that first; the full 12-step run does not chan
   before the live check's waits (up to 181 s) and the wait before the run.
 - The breaks show the grey "Short break · blink" bar with a grey take bar (Babble still gets label `break`).
 
+- The panel gone (killed, crashed: its "bye"; eye thread, Dec 26): every eye command ends at once. A run, the check
+  and the screen test stop Babble's session and end with outcome `panel_gone` (never a kept run, no further run);
+  `--screen-check` and `--card-check` print "NOT OK: ..." and exit 1.
+
 ## Live check (EYE-RUN-V2-SPEC sections 2 and 6; Babble fork f001e5e)
 - On only if Babble's hello lists `features: ["live"]`; then `{"op":"live"}` is asked every 0.1 s from its own thread
   (the client's sends are locked). Today's Babble, an `unavailable` error or no answer: the run goes on without it and

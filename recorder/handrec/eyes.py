@@ -242,6 +242,8 @@ MESSAGES = {   # outcome -> a plain message (log / command line)
     "dots": "The gaze dot could not be shown: the run was stopped and does not count.",
     "card": "The eye card could not be shown: the run was stopped and does not count.",
     "head_tracking": "Head tracking failed during the eye run: the recording was stopped and does not count.",
+    "panel_gone": "The headset panel (handrec-panel) ended: no card, screen, dot or headset-off check any more. The "
+                  "recording was stopped and does not count. Start the eye command again.",
     "hand_busy": "A hand recording is running. Eye and hand recording never run at the same time.",
     "stopped": "Stopped.",
     "finished": "Finished.",
@@ -368,6 +370,8 @@ def gaze_angle(eyes_now, yaw, pitch):
 # Babble says streaming: true while it still searches for the pictures ("state": "Searching"); real eye pictures only
 # come at "state": "Streaming", and on the headset it fell back to Searching after 0.1 s; a failed search took about
 # 15 s, then a pause of about 25 s (eye thread, Dec 25). So: Streaming held READY_HOLD_S, READY_CAMERA_S at most.
+PANEL_GONE = lambda: False      # handrec.cmd_eyes sets it to its panel's "bye"
+
 READY_WORN_S, READY_CAMERA_S, READY_POLL_S, READY_HOLD_S = 5.0, 90.0, 0.5, 1.0
 
 
@@ -924,9 +928,11 @@ class EyeRun:
     def __init__(self, client, say, voice_wait, worn, person, place, light, version, consent, wear,
                  sleep=time.sleep, clock=time.monotonic_ns, steps=None, step_scale=1.0, log=print,
                  cancelled=lambda: False, kind="run", max_record_s=None, head=None, screen=None, dots=None, fit=None,
-                 face_spacer="not given", card=None, live_scale=None, live_poll_s=None, ready_scale=None):
+                 face_spacer="not given", card=None, live_scale=None, live_poll_s=None, ready_scale=None,
+                 panel_gone=lambda: False):
         self.c, self.say, self.voice_wait, self.worn = client, say, voice_wait, worn
         self.cancelled = cancelled
+        self.panel_gone = panel_gone        # handrec-panel ended ("bye"): no card, screen, dot or worn any more
         self.kind, self.max_record_s = kind, max_record_s
         self.head, self.t_wall0 = head, None     # headwatch.HeadWatch (or None: not watched); faults from run start
         self.t_started = self.t_stopped = None      # monotonic: Babble's start answer, its stopped event
@@ -966,6 +972,8 @@ class EyeRun:
             stop.wait(0.1)
 
     def _check(self):
+        if self.panel_gone():
+            raise Refused("panel_gone")
         if self.cancelled():
             raise Refused("cancelled")
         if self.screen is not None and self.screen.errors:
@@ -1000,6 +1008,8 @@ class EyeRun:
         while True:
             t_on = None
             while True:                     # 1. on, without a break
+                if self.panel_gone():
+                    raise Refused("panel_gone")
                 if self.cancelled():
                     raise Refused("cancelled")
                 if self.c.closed:
@@ -1024,6 +1034,8 @@ class EyeRun:
                         return
                 else:
                     t_ok = None
+                if self.panel_gone():
+                    raise Refused("panel_gone")
                 if self.cancelled():
                     raise Refused("cancelled")
                 if self.worn() is False:

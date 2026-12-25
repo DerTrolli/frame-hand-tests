@@ -1636,3 +1636,53 @@ class BreakCard(unittest.TestCase):
         c.hide()
         self.assertIn(("Short break", "break"), phases)
         self.assertNotIn(("Short break", "hold"), phases)
+
+
+class PanelGone(Base):
+    """handrec-panel ending (killed, crashed: "bye") ends every eye command at once (eye thread, Dec 26)."""
+
+    def test_panel_ends_in_the_middle_of_a_hold(self):
+        b = self.serve()
+        gone = threading.Event()
+        steps = [("normal_open", None, [("hold", 20, None)], dict(dir="ahead", part=1, motion="still"))]
+        r = make_run(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+                     self.consent, 1, steps=steps, step_scale=0.1, log=lambda m: None, ready_scale=0.01,
+                     panel_gone=gone.is_set)
+        threading.Timer(0.8, gone.set).start()                    # the hold runs 2 s
+        t0 = time.monotonic()
+        out = r.run()
+        self.assertEqual(out["outcome"], "panel_gone", out)
+        self.assertIn("handrec-panel", out["message"])
+        self.assertLess(time.monotonic() - t0, 2.0)              # at once, not at the end of the hold
+        self.assertEqual(b.stops, 1)                              # Babble's session stopped
+        self.assertEqual(eyes.kept_runs("p1"), 0)                 # never a kept run
+        m = json.load(open(os.path.join(eyes.eye_root(), out["session"], "manifest.json")))
+        self.assertEqual(m["outcome"], "panel_gone")
+
+    def test_run_wears_stops_after_it(self):
+        self.serve()
+        rs = run_wears_t(eyes.Client, self.said.append, lambda: None, lambda: True, lambda w: True, "p1",
+                         "bedroom", "C", "test", self.consent, step_scale=0.002, log=lambda m: None,
+                         panel_gone=lambda: True)
+        self.assertEqual([r["outcome"] for r in rs], ["panel_gone"])
+
+    def test_commands_end_with_a_clear_message(self):
+        import handrec
+        orig = handrec.FakePanel.__init__
+
+        def init(p):
+            orig(p)
+            threading.Timer(0.05, lambda: p.events.put(["bye"])).start()
+        handrec.FakePanel.__init__ = init
+        try:
+            self.serve()
+            for argv in (["eyes", "--screen-check", "--fake"], ["eyes", "--card-check", "--fake"]):
+                t0 = time.monotonic()
+                rc, text = Gl._cmd(self, argv, "1 fake")
+                self.assertEqual(rc, 1, text)
+                self.assertIn("NOT OK: The headset panel (handrec-panel) ended", text)
+            rc, text = Gl._cmd(self, ["eyes", "--check", "--fake", "--agree", "--no-voice"], "1 fake")
+            self.assertEqual(rc, 1, text)
+            self.assertIn("panel_gone", text)
+        finally:
+            handrec.FakePanel.__init__ = orig
