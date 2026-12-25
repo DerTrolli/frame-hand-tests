@@ -62,6 +62,28 @@ CLOCK_MONOTONIC ns). The instruction is spoken before each step, only short cues
   folder needs the installed app closed first (`trolli-tab stop`) and started again after (`trolli-tab run`); `--probe`
   needs no panel.
 
+## Gaze dots, positions, face spacer (Dec 25)
+- New step `gaze_dots` right after `relaxed_dots` (GAZE-DOTS-SPEC): "Follow the dot with your eyes only. Keep your
+  head still." 13 dots (kDots13 of the Babble fork, yaw + right, pitch + up) around a centre 5 degrees below straight
+  ahead, 2 m away, shown twice in two orders fixed per wear number (`dot_orders`). Per dot 0.25 s grow, 0.6 s settle,
+  1.0 s hold; the hold is one segment `gaze_dot` (phase `hold`). 26 x 1.85 s = 48.1 s. No click or pinch.
+- Panel: `dot-file <ring.rgba>` loads the ring once (GL), `dot <yaw> <pitch> <m> <grow s>` only moves it
+  (handrec::dot_transform, checked against an independent angle calculation), `dot-hide`. It reports `dot <yaw>
+  <pitch> <ns>`, `dot off <why> <ns>` and `ipd <m>`. Same clear-itself rules as the screen (quit, EOF, signal, 2 s
+  without `alive`, 8 min). If the ring isn't loaded, nothing is started (outcome `dots`); a dot error mid-run stops it.
+- Manifest `dots`: every dot's index, round, shown yaw and pitch from the head centre, distance, asked/shown/start/end
+  (CLOCK_MONOTONIC ns), plus IPD (if SteamVR gives it), when vrserver started, wear, layout pitch. After a kept run
+  `valve_eye_bytes` (Babble's SteamVR gaze file); missing or empty adds a warning. Nothing is fitted or corrected.
+- Positions (Trolli): run 1 "as you always do", run 2 "a little higher", run 3 "a little lower" (`meta.fit` usual |
+  higher | lower), counted from the kept runs, so a repeat asks for the same position again.
+- `--face-spacer yes|no` goes into every manifest (`meta.face_spacer`); without it "not given".
+- `--then-screen-test`: once all runs are kept, "Next, a short screen test..." and a 5 s pause, then the screen test
+  with the headset still on. Not if the runs ended early or the headset came off in the pause; a failing screen test
+  leaves the kept runs alone.
+- Length: `eye_run_length.py` adds the real voice files (WAV durations) to the script. Script holds: run 290.1 s,
+  check 19.0 s, screen test 67.0 s. Spoken time not measured in the cloud (no voice files here); the intro says "About
+  six minutes" until the tool confirms it on the PC.
+
 ## Screen brightness test (Dec 25)
 Trolli doubts the Frame's screens are bright or dark enough to change pupils or lids; their pupils also glitch to
 tiny when they squint. This tests that first; the full 12-step run does not change.
@@ -87,7 +109,7 @@ tiny when they squint. This tests that first; the full 12-step run does not chan
   use infrared LEDs); the test shows it.
 
 ## Voice
-42 lines (`eyes.spoken_lines()`), all in `make_voice.py all_texts()` and in German in `lang_de.json` (tested).
+47 lines (`eyes.spoken_lines()`), all in `make_voice.py all_texts()` and in German in `lang_de.json` (tested).
 
 ## Only the headset can answer
 1. Does the installed Babble answer on the socket with `recording: true` (an encoder present)? Is its own capture app

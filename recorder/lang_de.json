@@ -1505,7 +1505,6 @@
  "Wink left.": "Links zwinkern.",
  "Wink right.": "Rechts zwinkern.",
  "Relaxed again. Look straight ahead.": "Wieder entspannt. Schau geradeaus.",
- "Eye test. About five minutes. I say what to do, then hold it until the next word.": "Augentest. Etwa fünf Minuten. Ich sage, was du tun sollst, dann halte es bis zum nächsten Wort.",
  "Eye run done. Thank you.": "Augen-Durchgang fertig. Danke.",
  "Take the headset off, then put it on again for the next run.": "Nimm das Headset ab und setz es für den nächsten Durchgang wieder auf.",
  "All three eye runs are done. Thank you.": "Alle drei Augen-Durchgänge sind fertig. Danke.",
@@ -1517,5 +1516,11 @@
  "An evil squint, from light to strong.": "Ein böses Zusammenkneifen, von leicht bis stark.",
  "Eyes wide open.": "Augen weit auf.",
  "Screen test. About one minute. Sit down and look straight ahead with relaxed eyes. The screen goes dark, then bright, then dark again. When I say squint, squint until I say relax. You will not see the room.": "Bildschirm-Test. Etwa eine Minute. Setz dich hin und schau mit entspannten Augen geradeaus. Der Bildschirm wird dunkel, dann hell, dann wieder dunkel. Wenn ich Kneifen sage, kneif die Augen zusammen, bis ich Entspannen sage. Du siehst den Raum dabei nicht.",
- "Screen test done. Thank you.": "Bildschirm-Test fertig. Danke."
+ "Screen test done. Thank you.": "Bildschirm-Test fertig. Danke.",
+ "Eye test. About six minutes. I say what to do, then hold it until the next word.": "Augentest. Etwa sechs Minuten. Ich sage, was du tun sollst, dann halte es bis zum nächsten Wort.",
+ "Wear the headset as you always do.": "Trag das Headset so wie immer.",
+ "Take the headset off. Put it back on a little higher than usual, but still comfortable and sharp.": "Nimm das Headset ab. Setz es etwas höher auf als sonst, aber immer noch bequem und scharf.",
+ "Take the headset off. Put it back on a little lower than usual, but still comfortable and sharp.": "Nimm das Headset ab. Setz es etwas tiefer auf als sonst, aber immer noch bequem und scharf.",
+ "Next, a short screen test of about one minute. Keep the headset on.": "Als Nächstes ein kurzer Bildschirm-Test, etwa eine Minute. Lass das Headset auf.",
+ "Follow the dot with your eyes only. Keep your head still.": "Folge dem Punkt nur mit den Augen. Halte den Kopf still."
 }

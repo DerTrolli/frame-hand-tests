@@ -514,6 +514,12 @@ class FakePanel:
             self.events.put(["screen", w[1], "1.000", str(time.monotonic_ns())])
         elif w and w[0] == "screen-off":
             self.events.put(["screen", "off", "done", str(time.monotonic_ns())])
+        elif w and w[0] == "dot-file":
+            self.events.put(["dot", "loaded"])
+        elif w and w[0] == "dot" and len(w) == 5:
+            self.events.put(["dot", w[1], w[2], str(time.monotonic_ns())])
+        elif w and w[0] == "dot-hide":
+            self.events.put(["dot", "off", "done", str(time.monotonic_ns())])
 
     def close(self):
         self.sent.append("quit")
@@ -3454,7 +3460,7 @@ def cmd_eyes(args):
     app = App(Assets(assets_dir(), private_dir()), panel, default_root(), voice=not args.no_voice)
     if args.no_voice:
         app.settings.override("voice", False)
-    screen = eyes.Screen(panel.send)
+    screen, dots = eyes.Screen(panel.send), eyes.Dots(panel.send)
     done = threading.Event()        # SIGTERM / `handrec.py stop`: the run stops Babble's session within ~0.1 s
     pump_end = threading.Event()    # the panel's events (worn) keep coming until the run has really ended
 
@@ -3464,7 +3470,7 @@ def cmd_eyes(args):
                 ev = panel.events.get(timeout=0.5)
             except queue.Empty:
                 continue
-            if not screen.on_event(ev):
+            if not screen.on_event(ev) and not dots.on_event(ev):
                 app.handle(ev)
     threading.Thread(target=pump, daemon=True).start()
 
@@ -3490,12 +3496,31 @@ def cmd_eyes(args):
     if args.check is not None:
         return eye_check(args, app, done, pump_end, panel, consent, scale, head)
     try:
+        if not dots.load(eyes.write_dot_rgba(os.path.join(runtime_dir(), "eye-dot.rgba"))):
+            log(f"eyes: the panel did not load the dot picture ({'; '.join(dots.errors) or 'no answer'})")
         results = eyes.run_wears(eyes.Client, app.say, app.voice_wait, lambda: app.worn, wait_worn, args.person,
                                  args.place, args.light, VERSION, consent, wears=args.wears,
-                                 log=log, cancelled=done.is_set, step_scale=scale, head=head)
-        if not done.is_set():
+                                 log=log, cancelled=done.is_set, step_scale=scale, head=head, dots=dots,
+                                 face_spacer=args.face_spacer or "not given")
+        kept_all = bool(results) and results[-1]["outcome"] == "finished" and \
+            eyes.kept_runs(args.person) >= args.wears
+        if args.then_screen_test and kept_all and not done.is_set():
+            # Trolli (Dec 25): the screen test right after the third run, the headset still on; never if the runs
+            # ended early; its result does not touch the three kept runs.
+            app.say(eyes.LINES["screen_next"])
+            app.voice_wait()
+            end = time.monotonic() + max(0.5, eyes.SCREEN_PAUSE_S * scale)
+            while time.monotonic() < end and app.worn is not False and not done.is_set():
+                time.sleep(0.05)
+            if app.worn is False:
+                log("eyes: screen test not started: the headset came off during the pause")
+                print("screen test not started: the headset came off during the pause")
+            elif not done.is_set():
+                eye_check(args, app, done, pump_end, panel, consent, scale, head, screen=screen, own=False)
+        elif not done.is_set():
             app.voice_wait()
     finally:
+        dots.hide()
         done.set()
         pump_end.set()
         if head:
@@ -3505,7 +3530,7 @@ def cmd_eyes(args):
         except OSError:
             pass
         panel.close()
-    if results and results[-1]["outcome"] == "head_tracking":
+    if results and results[-1]["outcome"] in ("head_tracking", "dots"):
         print(f"eye run: {results[-1]['message']}", file=sys.stderr)
     return 0 if results and results[-1]["outcome"] == "finished" else 1
 
@@ -3547,7 +3572,7 @@ def eye_screen_check(done, pump_end, panel, screen, scale):
     return 0 if out["cleared"] and not out["errors"] else 1
 
 
-def eye_check(args, app, done, pump_end, panel, consent, scale, head, screen=None):
+def eye_check(args, app, done, pump_end, panel, consent, scale, head, screen=None, own=True):
     """`eyes --check [S]`: one worn run that stops by itself once S s (30) of recording are reached (checked between
     spoken lines, so a sentence being spoken can add a few seconds; the last step, eyes wide, may be cut).
     Its own outcome "check": never one of the three runs. Prints and saves frames, dropped, frames per second, folder
@@ -3562,7 +3587,8 @@ def eye_check(args, app, done, pump_end, panel, consent, scale, head, screen=Non
     try:
         run = eyes.EyeRun(eyes.Client(), app.say, app.voice_wait, lambda: app.worn, args.person, args.place, args.light,
                           VERSION, consent, 0, steps=steps, step_scale=scale, log=log,
-                          cancelled=done.is_set, kind=kind, max_record_s=limit, head=head, screen=screen)
+                          cancelled=done.is_set, kind=kind, max_record_s=limit, head=head, screen=screen,
+                          face_spacer=args.face_spacer or "not given")
         out = run.run()
         if screen is not None:          # the scene is back before the panel goes (it would hide it at once)
             screen.off()
@@ -3573,17 +3599,19 @@ def eye_check(args, app, done, pump_end, panel, consent, scale, head, screen=Non
     finally:
         if screen is not None:
             screen.close()
-        done.set()
-        pump_end.set()
-        try:
-            os.remove(eyes.lock_path())
-        except OSError:
-            pass
-        panel.close()
+        if own:                         # own=False: after the three runs (--then-screen-test), the caller cleans up
+            done.set()
+            pump_end.set()
+            try:
+                os.remove(eyes.lock_path())
+            except OSError:
+                pass
+            panel.close()
     rep = out.get("check") or {}
     if head:
         rep["head_tracking"] = dict(watched=head.available(), fault=head.tripped_since(t0))
-        head.stop()
+        if own:
+            head.stop()
     else:
         rep["head_tracking"] = dict(watched=False, fault=None)
     rep["cpu_before"] = cpu_before
@@ -3936,6 +3964,10 @@ def main(argv=None):
     ey.add_argument("--fake", action="store_true", help="no SteamVR panel (tests)")
     ey.add_argument("--screen-test", action="store_true",
                     help="one worn minute, relaxed eyes: screen black, slowly white, slowly black; never one of the runs")
+    ey.add_argument("--face-spacer", choices=("yes", "no"),
+                    help="the headset has a face spacer (eye cameras further away); saved in every manifest")
+    ey.add_argument("--then-screen-test", action="store_true",
+                    help="once all runs are kept, go on with the screen test, the headset still on")
     ey.add_argument("--screen-check", action="store_true",
                     help="the screen overlay alone, about 17 s, records nothing (unworn safety test)")
     ey.add_argument("--probe", action="store_true", help="Babble status only (hello + status, never start): records nothing")

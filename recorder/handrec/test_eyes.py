@@ -21,7 +21,8 @@ class FakeBabble(threading.Thread):
     """One client at a time (a second gets "busy" and is closed), like capture_server.cpp."""
 
     def __init__(self, path, captures, recording=True, eye=None, start_error=None, drop_after_segments=None,
-                 dropped=0, stop_status="complete", eye_frames=1000, no_stopped=False, self_stop_after=None):
+                 dropped=0, stop_status="complete", eye_frames=1000, no_stopped=False, self_stop_after=None,
+                 valve=True):
         super().__init__(daemon=True)
         self.path, self.captures = path, captures
         self.recording, self.start_error, self.drop_after, self.dropped = recording, start_error, drop_after_segments, dropped
@@ -31,6 +32,7 @@ class FakeBabble(threading.Thread):
         self.stop_status, self.eye_frames, self.no_stopped, self.self_stop_after = (stop_status, eye_frames, no_stopped,
                                                                                     self_stop_after)
         self.stops = 0
+        self.valve = valve
         self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.srv.bind(path)
         self.srv.listen(4)
@@ -85,6 +87,7 @@ class FakeBabble(threading.Thread):
                         os.makedirs(d)
                         json.dump(dict(id=sid, routine=req.get("routine")), open(os.path.join(d, "session.json"), "w"))
                         open(os.path.join(d, "eye.mkv"), "wb").write(b"\0" * 64)
+                        open(os.path.join(d, "valve_eye.bin"), "wb").write(b"\1" * (32 if self.valve else 0))
                         rec = sid
                         self.sessions.append(sid)
                         self.started_ns = time.monotonic_ns()
@@ -120,6 +123,46 @@ class FakeBabble(threading.Thread):
         self.srv.close()
 
 
+class LoopPanel:
+    """Answers the screen lines the way handrec-panel does (levels at once, without the glide timing)."""
+    def __init__(self):
+        self.sent = []
+        self.screen = eyes.Screen(self.send)
+        self.dots = eyes.Dots(self.send)
+
+    def send(self, line):
+        self.sent.append(line)
+        w = line.split()
+        if w[0] == "screen":
+            self.screen.on_event(["screen", w[1], "1.000", str(time.monotonic_ns())])
+        elif w[0] == "screen-off":
+            self.screen.on_event(["screen", "off", "done", str(time.monotonic_ns())])
+        elif w[0] == "dot-file":
+            self.dots.on_event(["dot", "loaded"])
+        elif w[0] == "dot":
+            self.dots.on_event(["dot", w[1], w[2], str(time.monotonic_ns())])
+        elif w[0] == "dot-hide":
+            self.dots.on_event(["dot", "off", "done", str(time.monotonic_ns())])
+
+
+
+
+def loop_dots():
+    p = LoopPanel()
+    p.dots.load("/nonexistent/dot.rgba")
+    return p.dots
+
+
+def make_run(*a, **kw):
+    kw.setdefault("dots", loop_dots())
+    return eyes.EyeRun(*a, **kw)
+
+
+def run_wears_t(*a, **kw):
+    kw.setdefault("dots", loop_dots())
+    return eyes.run_wears(*a, **kw)
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.mkdtemp()
@@ -147,7 +190,7 @@ class Base(unittest.TestCase):
         return self.babble
 
     def run_once(self, worn=None, **kw):
-        r = eyes.EyeRun(eyes.Client(), self.said.append, lambda: None, worn or (lambda: self.worn), "p1", "bedroom",
+        r = make_run(eyes.Client(), self.said.append, lambda: None, worn or (lambda: self.worn), "p1", "bedroom",
                         "C", "test", self.consent, 1, step_scale=SCALE, log=lambda m: None, **kw)
         return r, r.run()
 
@@ -165,9 +208,11 @@ class Run(Base):
         self.assertIn("3 frames were dropped", out["message"])
         start = next(m for m in b.received if m["op"] == "start")
         self.assertEqual(start["routine"], "eye")
-        self.assertEqual(set(start["meta"]), {"person", "room", "light", "wear", "app_version", "routine"})
+        self.assertEqual(set(start["meta"]), {"person", "room", "light", "wear", "app_version", "routine", "face_spacer"})
         # one segment per part, every label, step and phase; times inside the session, in order
-        want = [(k, label, p) for k, (label, _, parts) in enumerate(eyes.STEPS) for p, _, _ in parts]
+        want = []
+        for k, st in enumerate(eyes.STEPS):
+            want += [(k, "gaze_dot", "hold")] * 26 if st[0] == "gaze_dots" else [(k, st[0], p) for p, _, _ in st[2]]
         got = [(s["step"], s["label"], s["phase"]) for s in b.segments]
         self.assertEqual(got, want)
         last = b.started_ns
@@ -184,13 +229,14 @@ class Run(Base):
         self.assertEqual(self.said[0], eyes.LINES["intro"])
         self.assert_private()
 
-    def test_the_script_is_242_seconds(self):
-        self.assertEqual(sum(s for _, _, parts in eyes.STEPS for _, s, _ in parts), 242)
-        self.assertEqual([l for l, _, _ in eyes.STEPS],
-                         ["relaxed_dots", "talk", "slow_close", "look_down", "half_dots", "wide", "laugh",
+    def test_the_script_is_242_seconds_plus_the_dots(self):
+        self.assertEqual(sum(s for st in eyes.STEPS for _, s, _ in st[2]), 242)
+        self.assertAlmostEqual(len(eyes.DOTS13) * 2 * (eyes.DOT_GROW_S + eyes.DOT_SETTLE_S + eyes.DOT_HOLD_S), 48.1)
+        self.assertEqual([st[0] for st in eyes.STEPS],
+                         ["relaxed_dots", "gaze_dots", "talk", "slow_close", "look_down", "half_dots", "wide", "laugh",
                           "evil_squint", "sun_squint", "sad", "shut_wink", "relaxed_end"])
-        for _, _, parts in eyes.STEPS:
-            self.assertTrue(all(p in ("ramp", "hold", "rest") for p, _, _ in parts))
+        for st in eyes.STEPS:
+            self.assertTrue(all(p in ("ramp", "hold", "rest") for p, _, _ in st[2]))
 
 
 class Failures(Base):
@@ -330,31 +376,38 @@ class Wears(Base):
         def wait_worn(want):
             seen.append(want)
             return True
-        rs = eyes.run_wears(eyes.Client, self.said.append, lambda: None, lambda: True, wait_worn, "p1", "bedroom",
+        rs = run_wears_t(eyes.Client, self.said.append, lambda: None, lambda: True, wait_worn, "p1", "bedroom",
                             "C", "test", self.consent, step_scale=SCALE, log=lambda m: None)
         self.assertEqual([r["outcome"] for r in rs], ["finished"] * 3)
         self.assertEqual(seen, [False, True, False, True])
-        self.assertEqual(self.said.count(eyes.LINES["off_on"]), 2)
+        for f in ("usual", "higher", "lower"):                  # a different position each wear, in this order
+            self.assertEqual(self.said.count(eyes.LINES["fit_" + f]), 1)
+        self.assertLess(self.said.index(eyes.LINES["fit_higher"]), self.said.index(eyes.LINES["fit_lower"]))
+        fits = {}
+        for r in eyes.list_runs():
+            m = json.load(open(os.path.join(eyes.eye_root(), r["session"], "manifest.json")))
+            fits[m["meta"]["wear"]] = m["meta"]["fit"]
+        self.assertEqual(fits, {1: "usual", 2: "higher", 3: "lower"})
         self.assertIn(eyes.LINES["all_done"], self.said)
         self.assertEqual(sorted(r["wear"] for r in eyes.list_runs()), [1, 2, 3])
         st = eyes.load_state(eyes.state_path())["p1"]
         self.assertEqual((eyes.kept_runs("p1"), st["wear"]), (3, 3))
         # another command later: all kept, nothing runs
-        self.assertEqual(eyes.run_wears(eyes.Client, self.said.append, lambda: None, lambda: True, wait_worn, "p1",
+        self.assertEqual(run_wears_t(eyes.Client, self.said.append, lambda: None, lambda: True, wait_worn, "p1",
                                         "bedroom", "C", "test", self.consent, log=lambda m: None), [])
 
     def test_a_wear_only_counts_when_the_headset_came_off(self):
         self.serve()
         # the headset never comes off after run 1: the command ends, run 2 later is still wear 1... only once
-        rs = eyes.run_wears(eyes.Client, self.said.append, lambda: None, lambda: True, lambda want: False, "p1",
+        rs = run_wears_t(eyes.Client, self.said.append, lambda: None, lambda: True, lambda want: False, "p1",
                             "bedroom", "C", "test", self.consent, step_scale=SCALE, log=lambda m: None)
         self.assertEqual(len(rs), 1)
-        rs = eyes.run_wears(eyes.Client, self.said.append, lambda: None, lambda: True, lambda want: False, "p1",
+        rs = run_wears_t(eyes.Client, self.said.append, lambda: None, lambda: True, lambda want: False, "p1",
                             "bedroom", "C", "test", self.consent, step_scale=SCALE, log=lambda m: None)
         self.assertEqual(sorted(r["wear"] for r in eyes.list_runs()), [1, 1])
 
     def test_stops_on_a_babble_problem(self):
-        rs = eyes.run_wears(eyes.Client, self.said.append, lambda: None, lambda: True, lambda want: True, "p1",
+        rs = run_wears_t(eyes.Client, self.said.append, lambda: None, lambda: True, lambda want: True, "p1",
                             "bedroom", "C", "test", self.consent, step_scale=SCALE, log=lambda m: None)
         self.assertEqual([r["outcome"] for r in rs], ["no_babble"])
 
@@ -385,7 +438,7 @@ class Review(Base):
 
     def test_deleting_a_run_frees_its_place(self):
         self.serve()
-        go = lambda: eyes.run_wears(eyes.Client, self.said.append, lambda: None, lambda: True, lambda w: True, "p1",
+        go = lambda: run_wears_t(eyes.Client, self.said.append, lambda: None, lambda: True, lambda w: True, "p1",
                                     "bedroom", "C", "test", self.consent, step_scale=SCALE, log=lambda m: None)
         self.assertEqual(len(go()), 3)
         first = eyes.list_runs()[0]["session"]
@@ -415,7 +468,7 @@ class Review(Base):
             stamp["t"] = time.monotonic()
             cancel.set()
         threading.Timer(1.0, stop).start()              # the run takes 242 x 0.02 = 4.8 s here
-        r = eyes.EyeRun(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+        r = make_run(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
                         self.consent, 1, step_scale=0.02, log=lambda m: None, cancelled=cancel.is_set)
         out = r.run()
         self.assertLess(time.monotonic() - stamp["t"], 1.0)
@@ -433,7 +486,7 @@ class Review(Base):
                 state["worn"] = False
                 time.sleep(0.3)
                 state["worn"] = True
-        r = eyes.EyeRun(eyes.Client(), self.said.append, voice_wait, lambda: state["worn"], "p1", "bedroom", "C",
+        r = make_run(eyes.Client(), self.said.append, voice_wait, lambda: state["worn"], "p1", "bedroom", "C",
                         "test", self.consent, 1, step_scale=SCALE, log=lambda m: None)
         out = r.run()
         self.assertEqual(out["outcome"], "taken_off", out)
@@ -533,7 +586,7 @@ class Check(Base):
 
     def test_a_check_never_counts_as_a_run(self):
         b = self.serve()
-        r = eyes.EyeRun(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+        r = make_run(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
                         self.consent, 0, steps=eyes.CHECK_STEPS, step_scale=0.01, log=lambda m: None, kind="check",
                         max_record_s=30)
         out = r.run()
@@ -550,7 +603,7 @@ class Check(Base):
 
     def test_the_hard_limit_stops_a_check_by_itself(self):
         b = self.serve()
-        r = eyes.EyeRun(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+        r = make_run(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
                         self.consent, 0, steps=eyes.CHECK_STEPS, step_scale=1.0, log=lambda m: None, kind="check",
                         max_record_s=0.5)
         t0 = time.monotonic()
@@ -615,7 +668,7 @@ class HeadTracking(Base):
         b = self.serve()
         head = FakeHead(fault_after=1.0)
         t = {}
-        rs = eyes.run_wears(eyes.Client, self.said.append, lambda: None, lambda: True, lambda w: True, "p1",
+        rs = run_wears_t(eyes.Client, self.said.append, lambda: None, lambda: True, lambda w: True, "p1",
                             "bedroom", "C", "test", self.consent, step_scale=0.02, log=lambda m: None, head=head)
         self.assertEqual([r["outcome"] for r in rs], ["head_tracking"])
         self.assertIn("vision chip", rs[0]["message"])                  # headwatch's own message
@@ -627,7 +680,7 @@ class HeadTracking(Base):
 
     def test_a_fault_during_a_check_stops_it(self):
         b = self.serve()
-        r = eyes.EyeRun(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+        r = make_run(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
                         self.consent, 0, steps=eyes.CHECK_STEPS, step_scale=0.1, log=lambda m: None, kind="check",
                         max_record_s=30, head=FakeHead(fault_after=0.8))
         out = r.run()
@@ -663,25 +716,10 @@ class HeadTracking(Base):
         self.assertEqual(len(b.sessions), 1)
 
 
-class LoopPanel:
-    """Answers the screen lines the way handrec-panel does (levels at once, without the glide timing)."""
-    def __init__(self):
-        self.sent = []
-        self.screen = eyes.Screen(self.send)
-
-    def send(self, line):
-        self.sent.append(line)
-        w = line.split()
-        if w[0] == "screen":
-            self.screen.on_event(["screen", w[1], "1.000", str(time.monotonic_ns())])
-        elif w[0] == "screen-off":
-            self.screen.on_event(["screen", "off", "done", str(time.monotonic_ns())])
-
-
 class ScreenTest(Base):
     def run_screen(self, **kw):
         lp = LoopPanel()
-        r = eyes.EyeRun(eyes.Client(), self.said.append, lambda: None, kw.pop("worn", lambda: True), "p1", "bedroom",
+        r = make_run(eyes.Client(), self.said.append, lambda: None, kw.pop("worn", lambda: True), "p1", "bedroom",
                         "C", "test", self.consent, 0, steps=eyes.SCREEN_STEPS, step_scale=0.01, log=lambda m: None,
                         kind="screen_test", max_record_s=eyes.SCREEN_LIMIT_S, screen=lp.screen, **kw)
         return lp, r, r.run()
@@ -765,7 +803,7 @@ class ScreenTest(Base):
             else:
                 send(line)
         lp.screen.send = failing
-        r = eyes.EyeRun(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+        r = make_run(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
                         self.consent, 0, steps=eyes.SCREEN_STEPS, step_scale=0.01, log=lambda m: None,
                         kind="screen_test", max_record_s=85, screen=lp.screen)
         out = r.run()
@@ -826,6 +864,239 @@ class ScreenTest(Base):
         self.assertEqual((b.received, b.sessions), ([], []))
 
 
+class GazeDots(Base):
+    def test_orders(self):
+        for wear in (1, 2, 3):
+            a, b = eyes.dot_orders(wear)
+            self.assertEqual(sorted(a), list(range(13)))
+            self.assertEqual(sorted(b), list(range(13)))
+            self.assertNotEqual(a, b)
+            self.assertEqual((a, b), eyes.dot_orders(wear))         # repeatable
+        self.assertNotEqual(eyes.dot_orders(1), eyes.dot_orders(2))
+        self.assertEqual(eyes.DOTS13, [(0, 0), (-12, 0), (12, 0), (0, 9), (0, -9), (-30, 0), (30, 0), (0, 20),
+                                       (0, -24), (-24, 18), (24, 18), (-24, -18), (24, -18)])
+
+    def test_all_26_dots_recorded_in_order(self):
+        b = self.serve()
+        lp = LoopPanel()
+        lp.dots.load("x")
+        lp.dots.on_event(["ipd", "0.0632"])
+        r, out = self.run_once(dots=lp.dots)
+        self.assertEqual(out["outcome"], "finished", out)
+        m = json.load(open(os.path.join(eyes.eye_root(), out["session"], "manifest.json")))
+        shown = m["dots"]["shown"]
+        self.assertEqual(len(shown), 26)
+        a, o2 = eyes.dot_orders(1)
+        self.assertEqual([d["index"] for d in shown], a + o2)
+        self.assertEqual([d["round"] for d in shown], [1] * 13 + [2] * 13)
+        for d in shown:
+            yaw, pitch = eyes.DOTS13[d["index"]]
+            self.assertEqual((d["yaw"], d["pitch"], d["dist_m"]), (yaw, pitch - 5.0, 2.0))
+            self.assertLess(d["start_ns"], d["end_ns"])
+            self.assertIsNotNone(d["shown_ns"])
+            self.assertLessEqual(d["shown_ns"], d["start_ns"])
+        self.assertEqual((m["dots"]["ipd_m"], m["dots"]["layout_pitch"]), (0.0632, -5.0))
+        segs = [s for s in b.segments if s["label"] == "gaze_dot"]
+        self.assertEqual(len(segs), 26)
+        self.assertTrue(all(s["phase"] == "hold" and s["step"] == 1 for s in segs))
+        self.assertTrue(all(b.started_ns <= s["start_ns"] < s["end_ns"] <= b.stopped_ns for s in segs))
+        self.assertEqual([x.split()[1:3] for x in lp.sent if x.startswith("dot ")][:1],
+                         [[f"{eyes.DOTS13[a[0]][0]:.2f}", f"{eyes.DOTS13[a[0]][1] - 5:.2f}"]])
+        self.assertEqual(lp.sent[-1] if lp.sent[-1] != "alive" else "dot-hide", "dot-hide")
+        self.assertFalse(lp.dots.shown)
+        self.assertEqual(m["valve_eye_bytes"], 32)
+        self.assert_private()
+
+    def _mid_dots(self, want, **kw):
+        self.serve()
+        lp = LoopPanel()
+        lp.dots.load("x")
+        r = make_run(eyes.Client(), self.said.append, lambda: None, kw.pop("worn", lambda: True), "p1", "bedroom",
+                     "C", "test", self.consent, 1, step_scale=0.02, log=lambda m: None, dots=lp.dots, **kw)
+        out = r.run()
+        self.assertEqual(out["outcome"], want, out)
+        n = len([x for x in lp.sent if x.startswith("dot ")])
+        self.assertTrue(0 < n < 26, n)                  # it ended in the middle of the dots
+        self.assertIn("dot-hide", lp.sent)
+        self.assertFalse(lp.dots.shown)
+
+    def test_stop_in_the_dots(self):
+        t0 = time.monotonic()
+        self._mid_dots("cancelled", cancelled=lambda: time.monotonic() - t0 > 1.1)
+
+    def test_headset_off_in_the_dots(self):
+        t0 = time.monotonic()
+        self._mid_dots("taken_off", worn=lambda: time.monotonic() - t0 < 1.1)
+
+    def test_head_tracking_fault_in_the_dots(self):
+        self._mid_dots("head_tracking", head=FakeHead(fault_after=1.1))
+
+    def test_no_dot_picture_starts_nothing(self):
+        b = self.serve()
+        lp = LoopPanel()                                    # never loaded
+        _, out = self.run_once(dots=lp.dots)
+        self.assertEqual((out["outcome"], b.sessions), ("dots", []))
+        self.assertIn("could not be shown", out["message"])
+
+    def test_a_dot_error_mid_run_is_not_kept(self):
+        b = self.serve()
+        lp = LoopPanel()
+        lp.dots.load("x")
+        send = lp.send
+
+        def failing(line):
+            if line.startswith("dot ") and len([x for x in lp.sent if x.startswith("dot ")]) == 3:
+                lp.sent.append(line)
+                lp.dots.on_event(["error", "dot", "InvalidHandle"])
+            else:
+                send(line)
+        lp.dots.send = failing
+        _, out = self.run_once(dots=lp.dots)
+        self.assertEqual(out["outcome"], "dots", out)
+        self.assertEqual(b.stops, 1)
+        self.assertEqual(eyes.kept_runs("p1"), 0)
+
+    def test_missing_valve_gaze_file_is_reported(self):
+        self.serve(valve=False)
+        _, out = self.run_once()
+        self.assertEqual(out["outcome"], "finished")
+        self.assertIn("valve_eye.bin", out["message"])
+
+
+class Fits(Base):
+    def test_a_repeat_asks_for_the_same_position(self):
+        self.serve()
+        n = {"run": 0, "k": 0}
+        real = eyes.EyeRun.run
+
+        def run(self_):
+            n["run"] += 1
+            if n["run"] == 2:                               # run 2 (higher): the headset comes off in the middle
+                self_.worn = lambda: (n.__setitem__("k", n["k"] + 1) or n["k"] < 30)
+            return real(self_)
+        eyes.EyeRun.run = run
+        try:
+            rs = run_wears_t(eyes.Client, self.said.append, lambda: None, lambda: True, lambda w: True, "p1",
+                             "bedroom", "C", "test", self.consent, step_scale=SCALE, log=lambda m: None)
+        finally:
+            eyes.EyeRun.run = real
+        self.assertEqual([(r["outcome"], r["fit"]) for r in rs],
+                         [("finished", "usual"), ("taken_off", "higher"), ("finished", "higher"), ("finished", "lower")])
+        self.assertEqual(self.said.count(eyes.LINES["fit_higher"]), 2)       # asked again for the repeat
+
+
+class FaceSpacer(Base):
+    def test_written_as_given_or_not_given(self):
+        self.serve()
+        _, out = self.run_once()
+        m = json.load(open(os.path.join(eyes.eye_root(), out["session"], "manifest.json")))
+        self.assertEqual(m["meta"]["face_spacer"], "not given")
+        _, out = self.run_once(face_spacer="yes")
+        m = json.load(open(os.path.join(eyes.eye_root(), out["session"], "manifest.json")))
+        self.assertEqual(m["meta"]["face_spacer"], "yes")
+
+
+class Chain(Base):
+    def _cmd(self, extra=(), on_say=None):
+        import io
+        import contextlib
+        import handrec
+        os.environ["TT_HANDREC_CONFIG"] = os.path.join(self.td, "handrec.json")
+        os.environ["XDG_RUNTIME_DIR"] = self.td
+        os.environ["FHT_NO_HEADWATCH"] = "1"
+        os.environ["HANDREC_EYE_SCALE"] = "0.01"
+        handrec.Settings().set("help", True)
+        eyes.set_enabled(True)
+        real = handrec.App.say
+
+        def say(app, text, *a, **kw):
+            if on_say:
+                on_say(app, text)
+            return real(app, text, *a, **kw)
+        handrec.App.say = say
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                rc = handrec.main(["eyes", "--fake", "--no-voice", "--agree", "--wears", "1", "--then-screen-test"]
+                                  + list(extra))
+        finally:
+            handrec.App.say = real
+        return rc, out.getvalue()
+
+    def routines(self):
+        return [json.load(open(os.path.join(eyes.eye_root(), r["session"], "manifest.json")))["meta"]["routine"]
+                for r in eyes.list_runs()]
+
+    def test_all_kept_then_the_screen_test(self):
+        self.serve()
+        rc, text = self._cmd(["--face-spacer", "yes"])
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(sorted(self.routines()), ["eyes-screen-v1", "eyes-v1"])
+        for r in eyes.list_runs():
+            m = json.load(open(os.path.join(eyes.eye_root(), r["session"], "manifest.json")))
+            self.assertEqual(m["meta"]["face_spacer"], "yes")           # in the run and the screen test
+        self.assertIn("screen test: screen_test", text)
+        self.assertEqual(eyes.kept_runs("p1"), 1)
+
+    def test_runs_ending_early_start_no_screen_test(self):
+        self.serve(start_error="disk")
+        rc, text = self._cmd()
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.routines(), [])
+        self.assertNotIn("screen test", text)
+
+    def test_a_failing_screen_test_keeps_the_runs(self):
+        b = self.serve()
+
+        def on_say(app, text):
+            if text == eyes.LINES["screen_next"]:
+                b.start_error = "disk"
+        rc, text = self._cmd(on_say=on_say)
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(eyes.kept_runs("p1"), 1)
+        self.assertIn("screen test: disk", text)
+
+    def test_headset_off_in_the_pause_starts_no_screen_test(self):
+        b = self.serve()
+
+        def on_say(app, text):
+            if text == eyes.LINES["screen_next"]:
+                app.panel.events.put(["worn", "0"])
+        rc, text = self._cmd(on_say=on_say)
+        self.assertEqual(rc, 0, text)
+        self.assertIn("screen test not started", text)
+        self.assertEqual(self.routines(), ["eyes-v1"])
+
+
+class RunLength(unittest.TestCase):
+    def test_measured_from_the_voice_files_and_honest_about_the_rest(self):
+        import wave
+        import eye_run_length as erl
+        td = tempfile.mkdtemp()
+        try:
+            def wav(text, seconds):
+                with wave.open(erl.voice_path(text, td, "en"), "wb") as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(1000)
+                    w.writeframes(b"\0\0" * int(seconds * 1000))
+            r = erl.length("run", td)
+            self.assertEqual((r["holds_s"], r["recorded_s"], r["complete"]), (290.1, 290.1, False))
+            self.assertEqual(len(r["not_measured"]), 2 + len([st for st in eyes.STEPS if st[1]]))
+            wav(eyes.LINES["intro"], 4.0)
+            wav(eyes.LINES["done"], 2.0)
+            for st in eyes.STEPS:
+                wav(st[1], 3.0)
+            r = erl.length("run", td)
+            self.assertTrue(r["complete"])
+            self.assertEqual(r["spoken_while_recording_s"], 39.0)              # 13 step intros x 3 s
+            self.assertEqual((r["recorded_s"], r["total_s"]), (329.1, 335.1))
+            self.assertEqual(erl.length("screen_test", td)["holds_s"], 67.0)
+            self.assertEqual(erl.length("check", td)["holds_s"], 19.0)
+        finally:
+            shutil.rmtree(td)
+
+
 class Voice(unittest.TestCase):
     def test_every_spoken_line_is_rendered_and_has_german(self):
         sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -839,10 +1110,10 @@ class Voice(unittest.TestCase):
             self.assertIn(t, every)
             self.assertTrue(de.get(t), f"no German for: {t}")
         # the points, every step intro and cue, the run and check lines
-        for steps in (eyes.STEPS, eyes.CHECK_STEPS):
-            for _, intro, parts in steps:
-                self.assertIn(intro, said)
-                self.assertTrue(all(c in said for _, _, c in parts if c))
+        for steps in (eyes.STEPS, eyes.CHECK_STEPS, eyes.SCREEN_STEPS):
+            for st in steps:
+                self.assertTrue(st[1] is None or st[1] in said)
+                self.assertTrue(all(c in said for _, _, c in st[2] if c))
 
 
 if __name__ == "__main__":

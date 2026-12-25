@@ -13,6 +13,8 @@ session without it). Our own eye consent (its own text and version, not the hand
 """
 import json
 import os
+import random
+import struct
 import shutil
 import socket
 import subprocess
@@ -41,9 +43,54 @@ def _rep(n, ramp, hold, rest, cue):
     return out
 
 
-# (label, spoken before the step, [(phase, seconds, short cue inside the step or None)]); 242 s in all
+# The gaze dots (Dec 25, GAZE-DOTS-SPEC): where the wearer really looks, to compare SteamVR's gaze between wears.
+# 13 positions (yaw, pitch degrees; yaw + right, pitch + up) as kDots13 in the Babble fork (gaze_fit.h), around a
+# layout centre 5 degrees below straight ahead; shown twice, the second time in another order (seeded by the wear);
+# per dot 0.25 s grow, 0.6 s settle, 1.0 s hold (the hold is the segment). No click or pinch anywhere in it.
+DOTS13 = [(0, 0), (-12, 0), (12, 0), (0, 9), (0, -9), (-30, 0), (30, 0), (0, 20), (0, -24), (-24, 18), (24, 18),
+          (-24, -18), (24, -18)]
+DOT_LAYOUT_PITCH, DOT_DIST_M, DOT_GROW_S, DOT_SETTLE_S, DOT_HOLD_S = -5.0, 2.0, 0.25, 0.6, 1.0
+
+
+def dot_orders(wear):
+    """Two different orders of the 13 dots, the same every time for this wear number."""
+    rng = random.Random(f"eyes-dots-{wear}")
+    a = list(range(len(DOTS13)))
+    rng.shuffle(a)
+    b = list(a)
+    while b == a:
+        rng.shuffle(b)
+    return a, b
+
+
+def write_dot_rgba(path, n=64):
+    """The dot picture for the panel's GL path (8-byte header w, h; then RGBA rows): a white ring with a dark edge
+    and a clear centre point to fixate, transparent around it."""
+    px = bytearray(n * n * 4)
+    c = (n - 1) / 2.0
+    for y in range(n):
+        for x in range(n):
+            r = ((x - c) ** 2 + (y - c) ** 2) ** 0.5 / c
+            col = None
+            if r <= 0.12:
+                col = (255, 255, 255, 255)
+            elif 0.62 <= r <= 0.82:
+                col = (255, 255, 255, 255)
+            elif 0.56 <= r < 0.62 or 0.82 < r <= 0.9 or 0.12 < r <= 0.18:
+                col = (20, 20, 20, 255)
+            if col:
+                k = (y * n + x) * 4
+                px[k:k + 4] = bytes(col)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<II", n, n) + bytes(px))
+    return path
+
+
+# (label, spoken before the step, [(phase, seconds, short cue inside the step or None)], optional extra: "dots" for
+# the gaze dots, (level, glide s) for a screen change); 242 s + the dots (26 x 1.85 s = 48.1 s) in all
 STEPS = [
     ("relaxed_dots", "Relaxed face. Look where I say, with your eyes only.", [("hold", 4, p) for p in POINTS]),
+    ("gaze_dots", "Follow the dot with your eyes only. Keep your head still.", [], "dots"),
     ("talk", "Talk normally. Tell me about your day.", [("hold", 20, None)]),
     ("slow_close", "Close your eyes slowly, then open them slowly. Three times.",
      [("hold", 6, "Close slowly, then open."), ("hold", 7, "Again."), ("hold", 7, "Once more.")]),
@@ -89,9 +136,10 @@ SCREEN_STEPS = [
     ("black_end", None, [("hold", 10, None)], None),
 ]
 SCREEN_OFF_S = 3.0          # the scene comes back over 3 s at every end
+SCREEN_PAUSE_S = 5.0        # --then-screen-test: the short pause after the third run (headset off in it: no test)
 
 LINES = {   # every line a person hears (texts in English; German in lang_de.json; voice files from the PC)
-    "intro": "Eye test. About five minutes. I say what to do, then hold it until the next word.",
+    "intro": "Eye test. About six minutes. I say what to do, then hold it until the next word.",
     "done": "Eye run done. Thank you.",
     "off_on": "Take the headset off, then put it on again for the next run.",
     "all_done": "All three eye runs are done. Thank you.",
@@ -102,7 +150,15 @@ LINES = {   # every line a person hears (texts in English; German in lang_de.jso
                     "dark, then bright, then dark again. When I say squint, squint until I say relax. You will not see "
                     "the room.",
     "screen_done": "Screen test done. Thank you.",
+    "fit_usual": "Wear the headset as you always do.",
+    "fit_higher": "Take the headset off. Put it back on a little higher than usual, but still comfortable and sharp.",
+    "fit_lower": "Take the headset off. Put it back on a little lower than usual, but still comfortable and sharp.",
+    "screen_next": "Next, a short screen test of about one minute. Keep the headset on.",
 }
+
+# Trolli (Dec 25): the headset sits a bit differently each wear, for variety: run n (counted from the kept runs, so a
+# repeat asks for the same position again) uses FITS[n].
+FITS = ("usual", "higher", "lower")
 
 MESSAGES = {   # outcome -> a plain message (log / command line)
     "no_babble": "Babble is not running: no capture socket. Start Babble Frame Runtime, then try again.",
@@ -120,6 +176,7 @@ MESSAGES = {   # outcome -> a plain message (log / command line)
     "check": "Eye check recorded. It is not one of the three runs.",
     "screen_test": "Screen test recorded. It is not one of the three runs.",
     "screen": "The screen overlay failed: the recording was stopped.",
+    "dots": "The gaze dot could not be shown: the run was stopped and does not count.",
     "head_tracking": "Head tracking failed during the eye run: the recording was stopped and does not count.",
     "hand_busy": "A hand recording is running. Eye and hand recording never run at the same time.",
     "stopped": "Stopped.",
@@ -212,6 +269,92 @@ class Screen:
         return dict(asked=self.asked, reported=len(self.reported), offs=self.offs, errors=self.errors,
                     max_step=round(max(steps), 4) if steps else None,
                     levels=[list(r) for r in self.reported[::10]])      # every 10th report (~3 a second)
+
+
+class Dots:
+    """The panel's gaze dot (handrec-panel `dot-file`, `dot`, `dot-hide`; "alive" twice a second while shown)."""
+
+    ALIVE_S = 0.5
+
+    def __init__(self, send):
+        self.send = send
+        self.loaded = self.shown = False
+        self.errors, self.reports, self.offs = [], [], []
+        self.ipd = None
+        self.cv = threading.Condition()
+        self._stop = threading.Event()
+        self._alive = None
+
+    def load(self, path, timeout=3.0):
+        self.send(f"dot-file {path}")
+        with self.cv:
+            return self.cv.wait_for(lambda: self.loaded or self.errors, timeout) and self.loaded
+
+    def _keep_alive(self):
+        while not self._stop.wait(self.ALIVE_S):
+            self.send("alive")
+
+    def show(self, yaw, pitch, dist, grow_s):
+        self.send(f"dot {yaw:.2f} {pitch:.2f} {dist:.2f} {grow_s:.2f}")
+        self.shown = True
+        if self._alive is None:
+            self._stop.clear()
+            self._alive = threading.Thread(target=self._keep_alive, daemon=True)
+            self._alive.start()
+
+    def hide(self):
+        if self.shown:
+            self.send("dot-hide")
+            self.shown = False
+        self._stop.set()
+        self._alive = None
+
+    def shown_ns(self):
+        with self.cv:
+            return self.reports[-1][2] if self.reports else None
+
+    def on_event(self, ev):
+        if ev[:1] == ["ipd"] and len(ev) >= 2:
+            try:
+                self.ipd = float(ev[1])
+            except ValueError:
+                pass
+            return True
+        if ev[:2] == ["error", "dot"]:
+            with self.cv:
+                self.errors.append(" ".join(ev[2:]))
+                self.cv.notify_all()
+            return True
+        if not ev or ev[0] != "dot":
+            return False
+        with self.cv:
+            if ev[1:2] == ["loaded"]:
+                self.loaded = True
+            elif ev[1:2] == ["off"] and len(ev) >= 4:
+                self.offs.append(dict(why=ev[2], ns=int(ev[3])))
+                self.shown = False
+            elif len(ev) >= 4:
+                self.reports.append((float(ev[1]), float(ev[2]), int(ev[3])))
+            self.cv.notify_all()
+        return True
+
+
+def steamvr_started():
+    """When vrserver started (Unix seconds), from /proc, or None."""
+    try:
+        btime = next(int(l.split()[1]) for l in open("/proc/stat") if l.startswith("btime"))
+        hz = os.sysconf("SC_CLK_TCK")
+        for pid in os.listdir("/proc"):
+            if pid.isdigit():
+                try:
+                    if open(f"/proc/{pid}/comm").read().strip() == "vrserver":
+                        st = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()
+                        return btime + int(st[19]) / hz
+                except OSError:
+                    continue
+    except (OSError, StopIteration, ValueError):
+        pass
+    return None
 
 
 def screen_check(screen, sleep=time.sleep, log=print):
@@ -502,7 +645,8 @@ class EyeRun:
 
     def __init__(self, client, say, voice_wait, worn, person, place, light, version, consent, wear,
                  sleep=time.sleep, clock=time.monotonic_ns, steps=None, step_scale=1.0, log=print,
-                 cancelled=lambda: False, kind="run", max_record_s=None, head=None, screen=None):
+                 cancelled=lambda: False, kind="run", max_record_s=None, head=None, screen=None, dots=None, fit=None,
+                 face_spacer="not given"):
         self.c, self.say, self.voice_wait, self.worn = client, say, voice_wait, worn
         self.cancelled = cancelled
         self.kind, self.max_record_s = kind, max_record_s
@@ -514,11 +658,15 @@ class EyeRun:
         self.fin = None                     # Babble's "stopped" event once it came
         self.meta = dict(person=person, room=place, light=light, wear=wear, app_version=version, routine="eyes-v1")
         self.consent, self.sleep, self.clock, self.log = consent, sleep, clock, log
+        self.meta["face_spacer"] = face_spacer      # yes | no | not given (never guessed; cameras sit further away)
+        if fit:
+            self.meta["fit"] = fit
         if kind == "check":
             self.meta["routine"] = "eyes-check-v1"
         elif kind == "screen_test":
             self.meta["routine"] = "eyes-screen-v1"
-        self.screen = screen
+        self.screen, self.dots, self.dot_log = screen, dots, []
+        self.wear = wear
         self.steps, self.scale = steps or STEPS, step_scale
         self.session = self.dir = None
         self.segments = []
@@ -538,6 +686,8 @@ class EyeRun:
             raise Refused("cancelled")
         if self.screen is not None and self.screen.errors:
             raise Refused("screen", self.screen.errors[-1])
+        if self.dots is not None and self.dots.errors:
+            raise Refused("dots", self.dots.errors[-1])
         if self.head is not None:       # SteamVR's head tracking (Dec 15/17: it died during hand recordings)
             self.head.tick()
             f = self.head.tripped_since(self.t_wall0)
@@ -603,6 +753,8 @@ class EyeRun:
             eye = (h.get("sources") or {}).get("eye")
             if not isinstance(eye, dict) or not eye.get("streaming"):
                 raise Refused("no_source", f"eye source {eye}")
+            if any(len(st) > 3 and st[3] == "dots" for st in self.steps) and not (self.dots and self.dots.loaded):
+                raise Refused("dots", "the dot picture is not loaded in the panel" if self.dots else "no panel")
             if self.head is not None and self.head.fault():    # broken already: nothing is started
                 f = self.head.fault()
                 raise Refused("head_tracking", f"{f}: {HEAD_MESSAGES.get(f, f)}")
@@ -651,6 +803,13 @@ class EyeRun:
             dr = sum((out.get("dropped") or {}).values()) if isinstance(out.get("dropped"), dict) else None
             if dr:
                 out["message"] += f" {dr} frames were dropped."
+        if self.dots is not None:           # every end: the dot goes
+            self.dots.hide()
+        if out["outcome"] == "finished":    # SteamVR's own gaze, as Babble records it: there and not empty?
+            vb = os.path.join(self.dir or "", "valve_eye.bin")
+            out["valve_eye_bytes"] = os.path.getsize(vb) if os.path.isfile(vb) else None
+            if not out["valve_eye_bytes"]:
+                out["message"] += " Warning: Babble's valve_eye.bin (SteamVR's gaze) is missing or empty."
         if self.screen is not None:         # every end: finished, stopped, failed, taken off, head tracking, lost
             self.screen.off(SCREEN_OFF_S)
             out["screen"] = self.screen.summary()
@@ -663,10 +822,13 @@ class EyeRun:
     def _steps(self):
         for k, step in enumerate(self.steps):
             label, intro, segs = step[:3]
-            if len(step) > 3 and step[3] is not None and self.screen is not None:
-                self.screen.set(*step[3])
+            extra = step[3] if len(step) > 3 else None
+            if isinstance(extra, tuple) and self.screen is not None:
+                self.screen.set(*extra)
             if intro:
                 self._speak(intro)
+            if extra == "dots":
+                self._dots(k, label)
             for phase, seconds, cue in segs:
                 if cue:
                     self.say(cue)
@@ -682,11 +844,31 @@ class EyeRun:
                 self.c.send(dict(op="segment", label=label, start_ns=t0, end_ns=t1, step=k, phase=phase))
                 seg = dict(label=label, step=k, phase=phase, cue=cue, start_ns=t0, end_ns=t1)
                 if self.screen is not None:
-                    seg["screen"] = dict(asked=step[3][0] if len(step) > 3 and step[3] else None,
+                    seg["screen"] = dict(asked=extra[0] if isinstance(extra, tuple) else None,
                                          level_end=self.screen.level, alpha_end=self.screen.alpha)
                 self.segments.append(seg)
                 if cut:
                     raise cut
+
+    def _dots(self, k, label):
+        """26 dots: show, grow + settle, then a 1 s hold that is one segment ("gaze_dot"). Records only."""
+        for rnd, order in enumerate(dot_orders(self.wear), 1):
+            for idx in order:
+                yaw, pitch = DOTS13[idx]
+                shown_pitch = pitch + DOT_LAYOUT_PITCH
+                asked_ns = self.clock()
+                self.dots.show(yaw, shown_pitch, DOT_DIST_M, DOT_GROW_S)
+                self._hold(DOT_GROW_S + DOT_SETTLE_S)
+                t0 = self.clock()
+                self._hold(DOT_HOLD_S)
+                t1 = self.clock()
+                self.c.send(dict(op="segment", label="gaze_dot", start_ns=t0, end_ns=t1, step=k, phase="hold"))
+                self.segments.append(dict(label="gaze_dot", step=k, phase="hold", cue=None, start_ns=t0, end_ns=t1,
+                                          dot=idx, round=rnd))
+                self.dot_log.append(dict(index=idx, round=rnd, yaw=yaw, pitch=shown_pitch, layout_pitch=DOT_LAYOUT_PITCH,
+                                         dist_m=DOT_DIST_M, asked_ns=asked_ns, shown_ns=self.dots.shown_ns(),
+                                         start_ns=t0, end_ns=t1))
+        self.dots.hide()
 
     def check_report(self, out):
         """Numbers for the first check, all measured here: frames and dropped from Babble's stopped event, frames per
@@ -728,6 +910,12 @@ class EyeRun:
                 m["check"] = result["check"]
             if result.get("screen"):
                 m["screen"] = result["screen"]
+            if "valve_eye_bytes" in result:
+                m["valve_eye_bytes"] = result["valve_eye_bytes"]
+        if self.dot_log or (self.dots is not None):
+            m["dots"] = dict(layout_pitch=DOT_LAYOUT_PITCH, dist_m=DOT_DIST_M, grow_s=DOT_GROW_S, settle_s=DOT_SETTLE_S,
+                             hold_s=DOT_HOLD_S, ipd_m=self.dots.ipd if self.dots else None,
+                             steamvr_started=steamvr_started(), wear=self.wear, shown=self.dot_log)
         tmp = os.path.join(d, "manifest.json.part")
         with open(tmp, "w") as f:
             json.dump(m, f, indent=1)
@@ -786,22 +974,30 @@ def kept_runs(person):
 
 def run_wears(make_client, say, voice_wait, worn, wait_worn, person, place, light, version, consent, wears=WEARS,
               state=None, log=print, **kw):
-    """Runs until `wears` runs are kept for this person, with "headset off, on again" between them. A wear only
-    counts as new if the proximity sensor saw the headset come off (wait_worn(False) then wait_worn(True))."""
+    """Runs until `wears` runs are kept for this person. Before each run it says how to wear the headset (FITS: as
+    usual, a little higher, a little lower; a repeat asks for the same position again), and between runs the headset
+    comes off and on again. A wear only counts as new if the proximity sensor saw the headset come off
+    (wait_worn(False) then wait_worn(True))."""
     state = state or state_path()
     st = load_state(state)
     p = st.setdefault(person, dict(wear=0, off_seen=True))
     p.pop("kept", None)                 # counted from the finished runs on disk: a deleted run frees its place
     results = []
+    first = True
     while kept_runs(person) < wears:
+        fit = FITS[min(kept_runs(person), len(FITS) - 1)]
+        if first and fit == "usual":
+            say(LINES["fit_usual"])
+        first = False
         if p["off_seen"]:
             p["wear"] += 1
             p["off_seen"] = False
         save_state(state, st)
         r = EyeRun(make_client(), say, voice_wait, worn, person, place, light, version, consent, p["wear"],
-                   log=log, **kw).run()
+                   log=log, fit=fit, **kw).run()
+        r["fit"] = fit
         results.append(r)
-        log(f"eyes: wear {p['wear']}: {r['outcome']}. {r['message']}")
+        log(f"eyes: wear {p['wear']} ({fit}): {r['outcome']}. {r['message']}")
         if r["outcome"] == "finished":
             pass
         elif r["outcome"] == "taken_off":
@@ -812,8 +1008,9 @@ def run_wears(make_client, say, voice_wait, worn, wait_worn, person, place, ligh
         if kept_runs(person) >= wears:
             say(LINES["all_done"])
             break
+        nxt = FITS[min(kept_runs(person), len(FITS) - 1)]
+        say(LINES["fit_" + nxt] if nxt != "usual" else LINES["off_on"] if not p["off_seen"] else LINES["fit_usual"])
         if not p["off_seen"]:
-            say(LINES["off_on"])
             if not wait_worn(False):
                 break
             p["off_seen"] = True

@@ -168,5 +168,40 @@ int main() {
         h.off(1.0, 0.0);                                  // off while hidden: nothing
         assert(!h.shown && h.step(1.0) == ScreenGlide::Same);
     }
+    {   // gaze dot geometry, checked by turning the matrix back into angles (an independent route)
+        const float cases[][2] = {{0, 0}, {-12, 0}, {12, 0}, {0, 9}, {0, -9}, {-30, -5}, {30, -5}, {0, 15}, {0, -29},
+                                  {-24, 13}, {24, 13}, {-24, -23}, {24, -23}};
+        for (const auto& c : cases) {
+            float m[3][4];
+            dot_transform(c[0], c[1], 2.f, m);
+            const float px = m[0][3], py = m[1][3], pz = m[2][3];
+            const float r = std::sqrt(px * px + py * py + pz * pz);
+            assert(std::fabs(r - 2.f) < 1e-4f);
+            const float yaw = std::atan2(px, -pz) * 180.f / 3.14159265f;
+            const float pitch = std::asin(py / r) * 180.f / 3.14159265f;
+            assert(std::fabs(yaw - c[0]) < 0.01f && std::fabs(pitch - c[1]) < 0.01f);
+            // faces the head: +Z column points from the dot back to the origin; +X is level; columns orthonormal
+            assert(std::fabs(m[0][2] + px / r) < 1e-4f && std::fabs(m[1][2] + py / r) < 1e-4f && std::fabs(m[2][2] + pz / r) < 1e-4f);
+            assert(std::fabs(m[1][0]) < 1e-5f);
+            for (int a = 0; a < 3; ++a)
+                for (int b = 0; b < 3; ++b) {
+                    float d = 0.f;
+                    for (int k = 0; k < 3; ++k) d += m[k][a] * m[k][b];
+                    assert(std::fabs(d - (a == b ? 1.f : 0.f)) < 1e-4f);
+                }
+            assert(m[1][1] > 0.f);                                     // upright
+        }
+        DotState d;
+        d.show(0.05f, 0.25, 0.0);
+        assert(d.step(0.125) == DotState::Grow && std::fabs(d.width - 0.025f) < 1e-4f);
+        assert(d.step(0.3) == DotState::Grow && std::fabs(d.width - 0.05f) < 1e-6f);
+        assert(d.step(0.4) == DotState::Same);
+        assert(d.step(2.1) == DotState::HideAlive && !d.shown);
+        DotState l;
+        l.show(0.05f, 0.0, 0.0);
+        for (double t = 1.0; t < 480.0; t += 1.0) l.ping(t), l.step(t);
+        l.ping(480.5);
+        assert(l.step(480.5) == DotState::HideLimit);
+    }
     return 0;
 }

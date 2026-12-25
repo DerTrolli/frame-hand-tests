@@ -5,10 +5,15 @@
 //   stdin:  menu <png> | card <png> | card-hide | cams <png> <metres above the card, - below> [<metres right, - left>] | cams-hide | place | distance <m> | keyboard <pN|room> [name] | open | keepawake on|off |
 //           ghost-shapes <file> | ghost on|off | ghost-recenter | ghost <L|R> hide |
 //           ghost <L|R> <glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz> |
-//           screen <level 0..1> <seconds> | screen-off <seconds> | screen-alive | quit
+//           screen <level 0..1> <seconds> | screen-off <seconds> | alive (or screen-alive) |
+//           dot-file <ring.rgba> | dot <yaw deg> <pitch deg> <metres> <grow s> | dot-hide | quit
 //   stdout: ready | click <x> <y> (pixels, origin top left) | dashboard 1|0 | worn 1|0 | standby 1|0 |
 //           activity <0-4> | moving | keepawake <seconds before> <seconds now> | card <shown 0|1> <degrees from gaze, -1> |
-//           ghost <n> shapes | screen <level> <opacity> <CLOCK_MONOTONIC ns> | screen off <why> <ns> | error ... | bye
+//           ghost <n> shapes | screen <level> <opacity> <CLOCK_MONOTONIC ns> | screen off <why> <ns> |
+//           dot <yaw> <pitch> <ns shown> | dot off <why> <ns> | ipd <metres> | error ... | bye
+// The gaze dot (eye run, GAZE-DOTS-SPEC): a ring fixed to the head (handrec::dot_transform), its picture loaded once
+// ("dot-file", GL), then only moved. Same rules as the screen: hidden at once on quit, EOF, a signal, 2 s without a
+// line, 8 minutes; no input on it (no laser click can reach SteamVR's calibration from it).
 // The screen (eye screen test, Dec 25): a plain head-fixed overlay over the whole view; grey level and opacity only
 // glide, at least 3 s per full step (handrec::ScreenGlide). It hides at once on quit, stdin EOF, a signal, 2 s
 // without a screen line ("screen-alive"), or after 8 minutes shown. Its colour is SetOverlayColor on one small white
@@ -613,6 +618,23 @@ int main(int argc, char** argv) {
             ov->SetOverlayAlpha(screen, 0.f);
         }
     }
+    // The gaze dot: its own overlay, same GL texture path as the cards; the picture comes once with "dot-file".
+    vr::VROverlayHandle_t dot = vr::k_ulOverlayHandleInvalid;
+    glt::GLuint dot_tex = 0;
+    bool dot_loaded = false;
+    if (use_gl) {
+        char key[64];
+        std::snprintf(key, sizeof key, "trolli.tools.dot.%d", int(::getpid()));
+        if (ov->CreateOverlay(key, "Trolli Tools dot", &dot) == vr::VROverlayError_None) {
+            ov->SetOverlaySortOrder(dot, 31);
+            ov->SetOverlayInputMethod(dot, vr::VROverlayInputMethod_None);
+            dot_tex = gl.texture();
+        } else {
+            dot = vr::k_ulOverlayHandleInvalid;
+        }
+    }
+    handrec::DotState ds;
+    constexpr float kDotWidthM = 0.05f;      // 0.05 m at 2 m: about 1.4 degrees
     handrec::ScreenGlide sg;
     auto mono = []() -> double {
         timespec ts{};
@@ -623,6 +645,10 @@ int main(int argc, char** argv) {
         timespec ts{};
         clock_gettime(CLOCK_MONOTONIC, &ts);
         return (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+    };
+    auto dot_hide = [&](const char* why) {
+        if (dot != vr::k_ulOverlayHandleInvalid) ov->HideOverlay(dot);
+        say("dot off %s %lld", why, mono_ns());
     };
     auto screen_hide = [&](const char* why) {
         if (screen != vr::k_ulOverlayHandleInvalid) {
@@ -670,6 +696,12 @@ int main(int argc, char** argv) {
     say("ready");
     if (use_gl) say("gl 1");
     else say("gl 0 %s", gl.why.empty() ? "off" : gl.why.c_str());
+    {
+        vr::ETrackedPropertyError pe = vr::TrackedProp_Success;
+        const float ipd = vr::VRSystem()->GetFloatTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd,
+                                                                        vr::Prop_UserIpdMeters_Float, &pe);
+        if (pe == vr::TrackedProp_Success) say("ipd %.4f", ipd);
+    }
     say("worn %d", vr::VRSystem()->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd) ==
                            vr::k_EDeviceActivityLevel_UserInteraction ? 1 : 0);
 
@@ -796,11 +828,58 @@ int main(int argc, char** argv) {
                 say("keepawake off %s %g", ch ? "restored" : "unchanged", screens_timeout());
             } else if (c.verb.compare(0, 5, "ghost") == 0) {
                 for (const auto& l : ghost_tx.command(line)) say("%s", l.c_str());
-            } else if (c.verb == "screen" || c.verb == "screen-off" || c.verb == "screen-alive") {
+            } else if (c.verb == "alive" || c.verb == "screen-alive") {
+                sg.ping(mono());
+                ds.ping(mono());
+            } else if (c.verb == "dot-file" || c.verb == "dot" || c.verb == "dot-hide") {
+                if (dot == vr::k_ulOverlayHandleInvalid) {
+                    say("error dot %s", use_gl ? "no overlay" : "needs GL");
+                } else if (c.verb == "dot-file") {
+                    int w = 0, hh = 0;
+                    if (!glt::read_rgba(c.arg, w, hh, px)) {
+                        say("error dot picture %s", c.arg.c_str());
+                    } else {
+                        if (flip) handrec::flip_rows(px.data(), w, hh);
+                        gl.upload(dot_tex, w, hh, px.data());
+                        vr::Texture_t t{reinterpret_cast<void*>(uintptr_t(dot_tex)), vr::TextureType_OpenGL, vr::ColorSpace_Auto};
+                        const vr::EVROverlayError e = ov->SetOverlayTexture(dot, &t);
+                        dot_loaded = e == vr::VROverlayError_None;
+                        if (dot_loaded) say("dot loaded");
+                        else say("error dot %s", ov->GetOverlayErrorNameFromEnum(e));
+                    }
+                } else if (c.verb == "dot-hide") {
+                    if (ds.shown) {
+                        ds.hide();
+                        dot_hide("done");
+                    }
+                } else {
+                    float yaw = 0.f, pitch = 0.f, dist = 0.f;
+                    double grow = 0.0;
+                    if (!dot_loaded) {
+                        say("error dot no picture");
+                    } else if (std::sscanf(c.arg.c_str(), "%f %f %f %lf", &yaw, &pitch, &dist, &grow) != 4 ||
+                               !(dist > 0.3f && dist < 10.f) || std::fabs(yaw) > 60.f || std::fabs(pitch) > 60.f) {
+                        say("error dot wants <yaw> <pitch> <metres> <grow s>");
+                    } else {
+                        vr::HmdMatrix34_t at{};
+                        handrec::dot_transform(yaw, pitch, dist, at.m);
+                        ds.show(kDotWidthM, grow, mono());
+                        ov->SetOverlayWidthInMeters(dot, ds.width);
+                        const vr::EVROverlayError e1 =
+                            ov->SetOverlayTransformTrackedDeviceRelative(dot, vr::k_unTrackedDeviceIndex_Hmd, &at);
+                        const vr::EVROverlayError e2 = e1 == vr::VROverlayError_None ? ov->ShowOverlay(dot) : e1;
+                        if (e2 != vr::VROverlayError_None) {
+                            say("error dot %s", ov->GetOverlayErrorNameFromEnum(e2));
+                            ds.hide();
+                            dot_hide("error");
+                        } else {
+                            say("dot %.2f %.2f %lld", yaw, pitch, mono_ns());
+                        }
+                    }
+                }
+            } else if (c.verb == "screen" || c.verb == "screen-off") {
                 if (screen == vr::k_ulOverlayHandleInvalid) {
-                    if (c.verb != "screen-alive") say("error screen %s", screen_why.c_str());
-                } else if (c.verb == "screen-alive") {
-                    sg.ping(mono());
+                    say("error screen %s", screen_why.c_str());
                 } else if (c.verb == "screen-off") {
                     sg.off(std::atof(c.arg.c_str()), mono());
                 } else {
@@ -825,6 +904,12 @@ int main(int argc, char** argv) {
             } else if (c.verb == "quit") {
                 quit = true;
             }
+        }
+        if (dot != vr::k_ulOverlayHandleInvalid) {
+            const handrec::DotState::Step dst = ds.step(mono());
+            if (dst == handrec::DotState::Grow) ov->SetOverlayWidthInMeters(dot, ds.width);
+            else if (dst == handrec::DotState::HideAlive) dot_hide("alive-timeout");
+            else if (dst == handrec::DotState::HideLimit) dot_hide("limit");
         }
         if (screen != vr::k_ulOverlayHandleInvalid) {
             const handrec::ScreenGlide::Step st = sg.step(mono());
@@ -1009,7 +1094,11 @@ int main(int argc, char** argv) {
         }
         sleep_ms(30);
     }
-    if (sg.shown) {                  // quit, stdin EOF or a signal: the screen goes at once, before anything else
+    if (ds.shown) {                  // quit, stdin EOF or a signal: the dot and the screen go at once, first
+        ds.hide();
+        dot_hide(g_stop ? "signal" : "quit");
+    }
+    if (sg.shown) {
         sg.drop();
         screen_hide(g_stop ? "signal" : "quit");
     }
@@ -1030,6 +1119,10 @@ int main(int argc, char** argv) {
     if (screen != vr::k_ulOverlayHandleInvalid) {
         ov->HideOverlay(screen);
         ov->DestroyOverlay(screen);
+    }
+    if (dot != vr::k_ulOverlayHandleInvalid) {
+        ov->HideOverlay(dot);
+        ov->DestroyOverlay(dot);
     }
     if (cover != vr::k_ulOverlayHandleInvalid) {
         ov->HideOverlay(cover);

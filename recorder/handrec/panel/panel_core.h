@@ -229,4 +229,50 @@ struct ScreenGlide {
     }
 };
 
+// The gaze dot (eye run, Dec 25, GAZE-DOTS-SPEC): a small ring fixed to the head at (yaw, pitch) degrees and dist
+// metres, yaw + = right, pitch + = up, seen from the head centre. dot_transform gives the head-relative pose: the
+// point is dist along that direction and the overlay faces back at the head (its +Z points to the eye), kept level
+// (its +X has no up component).
+inline void dot_transform(float yaw_deg, float pitch_deg, float dist, float out[3][4]) {
+    const float d2r = 3.14159265f / 180.f, y = yaw_deg * d2r, p = pitch_deg * d2r;
+    const float dir[3] = {std::sin(y) * std::cos(p), std::sin(p), -std::cos(y) * std::cos(p)};   // -Z is forward
+    const float z[3] = {-dir[0], -dir[1], -dir[2]};                  // back at the head
+    float x[3] = {z[2], 0.f, -z[0]};                                 // up x z, level
+    const float xn = std::sqrt(x[0] * x[0] + x[2] * x[2]);
+    if (xn < 1e-6f) x[0] = 1.f, x[2] = 0.f;
+    else x[0] /= xn, x[2] /= xn;
+    const float yv[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};   // z x x
+    for (int r = 0; r < 3; ++r) {
+        out[r][0] = x[r], out[r][1] = yv[r], out[r][2] = z[r], out[r][3] = dir[r] * dist;
+    }
+}
+
+// The dot's lifetime rules, the same as the screen's: hidden at once after kAliveS without a line, or kMaxShownS in
+// one go; it grows from 0 to full width over grow_s when shown.
+struct DotState {
+    static constexpr double kAliveS = 2.0, kMaxShownS = 480.0;
+    enum Step { Same = 0, Grow = 1, HideAlive = 3, HideLimit = 4 };
+    bool shown = false, growing = false;
+    double since = 0.0, alive = 0.0, t_show = 0.0, grow = 0.0;
+    float width = 0.f, full = 0.f;
+    void show(float full_width, double grow_s, double now) {
+        if (!shown) since = now;
+        shown = true, growing = true, full = full_width, t_show = now, alive = now;
+        grow = grow_s > 0.0 && grow_s < 10.0 ? grow_s : 0.0;
+        width = grow > 0.0 ? 0.001f : full;
+    }
+    void ping(double now) { alive = now; }
+    void hide() { shown = false, growing = false; }
+    Step step(double now) {
+        if (!shown) return Same;
+        if (now - alive > kAliveS) return hide(), HideAlive;
+        if (now - since > kMaxShownS) return hide(), HideLimit;
+        if (!growing) return Same;
+        const double f = grow > 0.0 ? std::min(1.0, (now - t_show) / grow) : 1.0;
+        width = std::max(0.001f, float(f) * full);
+        if (f >= 1.0) growing = false;
+        return Grow;
+    }
+};
+
 }  // namespace handrec
