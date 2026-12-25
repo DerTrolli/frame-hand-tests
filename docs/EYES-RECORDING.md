@@ -28,6 +28,16 @@ CLOCK_MONOTONIC ns). The instruction is spoken before each step, only short cues
   again" between them; a wear is new only if the proximity sensor saw it come off (state `~/.local/state/trolli-tools/handrec/eyes.json`).
 - Eye and hand recording never at once: the eye run holds `$XDG_RUNTIME_DIR/handrec-eyes.lock` (pid); a hand run does
   not start a group while it is held; the eye run does not start while `record_shots.py` runs.
+- A run counts only if Babble's `stopped` event says `status: complete` with more than 0 eye frames; anything else
+  (failed, 0 frames, no event within 60 s) is outcome `failed` and does not count. Kept runs are counted from the
+  finished manifests on disk, so `--delete` frees the place for a new run.
+- Babble stopping by itself mid-run (a `stopped` event we did not ask for, e.g. low disk) ends the run at once
+  (`babble_stopped`), no more instructions.
+- `handrec.py stop`, SIGTERM or Ctrl+C: the run stops Babble's session within about 0.1 s and ends (`cancelled`, kept on
+  disk, does not count, can be deleted).
+- Headset off: a watcher polls the proximity state every 0.1 s for the whole run, also while a sentence plays, so off
+  and on again during an instruction still ends the run. Limit: an off shorter than one poll (0.1 s) or one the panel
+  never reports is not seen.
 - Failure paths, each with a plain message: no socket, busy (retried 3 times, 1 s apart), other protocol, no encoder,
   eye cameras not streaming, start refused (busy, disk, io, no_source), headset off mid-run (run stopped and deleted),
   connection lost (kept, marked lost), dropped frames (number in the message and the manifest).

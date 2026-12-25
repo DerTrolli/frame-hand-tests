@@ -20,13 +20,16 @@ class FakeBabble(threading.Thread):
     """One client at a time (a second gets "busy" and is closed), like capture_server.cpp."""
 
     def __init__(self, path, captures, recording=True, eye=None, start_error=None, drop_after_segments=None,
-                 dropped=0):
+                 dropped=0, stop_status="complete", eye_frames=1000, no_stopped=False, self_stop_after=None):
         super().__init__(daemon=True)
         self.path, self.captures = path, captures
         self.recording, self.start_error, self.drop_after, self.dropped = recording, start_error, drop_after_segments, dropped
         self.eye = eye if eye is not None else dict(state="streaming", streaming=True, camera_fps=90.0)
         self.received, self.sessions, self.segments, self.busy = [], [], [], False
         self.started_ns = self.stopped_ns = None
+        self.stop_status, self.eye_frames, self.no_stopped, self.self_stop_after = (stop_status, eye_frames, no_stopped,
+                                                                                    self_stop_after)
+        self.stops = 0
         self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.srv.bind(path)
         self.srv.listen(4)
@@ -89,11 +92,18 @@ class FakeBabble(threading.Thread):
                         self.segments.append(req)
                         if self.drop_after and len(self.segments) >= self.drop_after:
                             raise ConnectionError          # Babble went away
+                        if self.self_stop_after and len(self.segments) == self.self_stop_after and rec:
+                            self.send(c, dict(op="stopped", session=rec, status="failed", error="disk low",
+                                              reason="disk", frames=dict(eye=40), dropped=dict(eye=0)))
+                            rec = None                     # Babble ended the session by itself
                     elif op == "stop":
                         self.stopped_ns = time.monotonic_ns()
-                        ev = dict(op="stopped", session=rec, status="ok", reason="stopped by the app",
-                                  frames=dict(eye=1000), dropped=dict(eye=self.dropped))
-                        self.send(c, dict(ev, id=rid) if rid is not None else ev)
+                        self.stops += 1
+                        ev = dict(op="stopped", session=rec, status=self.stop_status, reason="stopped by the app",
+                                  frames=dict(eye=self.eye_frames), dropped=dict(eye=self.dropped))
+                        if rec and not self.no_stopped:
+                            self.send(c, dict(ev, id=rid) if rid is not None else ev)
+                        rec = None
                     elif op == "status":
                         rep(dict(op="status", recording=rec is not None))
                     else:
@@ -318,7 +328,7 @@ class Wears(Base):
         self.assertIn(eyes.LINES["all_done"], self.said)
         self.assertEqual(sorted(r["wear"] for r in eyes.list_runs()), [1, 2, 3])
         st = eyes.load_state(eyes.state_path())["p1"]
-        self.assertEqual((st["kept"], st["wear"]), (3, 3))
+        self.assertEqual((eyes.kept_runs("p1"), st["wear"]), (3, 3))
         # another command later: all kept, nothing runs
         self.assertEqual(eyes.run_wears(eyes.Client, self.said.append, lambda: None, lambda: True, wait_worn, "p1",
                                         "bedroom", "C", "test", self.consent, log=lambda m: None), [])
@@ -337,6 +347,87 @@ class Wears(Base):
         rs = eyes.run_wears(eyes.Client, self.said.append, lambda: None, lambda: True, lambda want: True, "p1",
                             "bedroom", "C", "test", self.consent, step_scale=SCALE, log=lambda m: None)
         self.assertEqual([r["outcome"] for r in rs], ["no_babble"])
+
+
+class Review(Base):
+    """Eye thread's review of 13be550 (Dec 25)."""
+
+    def _not_kept(self, **kw):
+        self.serve(**kw)
+        eyes.EyeRun.STOPPED_WAIT_S = 1
+        try:
+            _, out = self.run_once()
+        finally:
+            eyes.EyeRun.STOPPED_WAIT_S = 60
+        self.assertEqual(out["outcome"], "failed", out)
+        self.assertNotIn(eyes.LINES["done"], self.said)
+        self.assertEqual(eyes.kept_runs("p1"), 0)
+        return out
+
+    def test_a_failed_recording_is_not_kept(self):
+        self.assertIn("status failed", self._not_kept(stop_status="failed")["message"])
+
+    def test_no_eye_frames_is_not_kept(self):
+        self.assertIn("eye frames 0", self._not_kept(eye_frames=0)["message"])
+
+    def test_no_stopped_event_is_not_kept(self):
+        self.assertIn("no stopped event", self._not_kept(no_stopped=True)["message"])
+
+    def test_deleting_a_run_frees_its_place(self):
+        self.serve()
+        go = lambda: eyes.run_wears(eyes.Client, self.said.append, lambda: None, lambda: True, lambda w: True, "p1",
+                                    "bedroom", "C", "test", self.consent, step_scale=SCALE, log=lambda m: None)
+        self.assertEqual(len(go()), 3)
+        first = eyes.list_runs()[0]["session"]
+        self.assertTrue(eyes.delete(first))
+        self.assertEqual(eyes.kept_runs("p1"), 2)
+        rs = go()                                       # one replacement run, then all three again
+        self.assertEqual([r["outcome"] for r in rs], ["finished"])
+        self.assertEqual(eyes.kept_runs("p1"), 3)
+
+    def test_babble_stopping_by_itself_ends_the_run(self):
+        b = self.serve(self_stop_after=4)
+        _, out = self.run_once()
+        self.assertEqual(out["outcome"], "babble_stopped", out)
+        self.assertIn("disk low", out["message"])
+        self.assertLessEqual(len(b.segments), 5)        # no more instructions after Babble stopped
+        self.assertEqual(b.stops, 0)                    # nothing to stop any more
+        m = json.load(open(os.path.join(eyes.eye_root(), out["session"], "manifest.json")))
+        self.assertEqual((m["outcome"], m["frames"]), ("babble_stopped", {"eye": 40}))
+        self.assertEqual(eyes.kept_runs("p1"), 0)
+
+    def test_a_stop_ends_the_run_and_babbles_session_quickly(self):
+        b = self.serve()
+        cancel = threading.Event()
+        stamp = {}
+
+        def stop():
+            stamp["t"] = time.monotonic()
+            cancel.set()
+        threading.Timer(1.0, stop).start()              # the run takes 242 x 0.02 = 4.8 s here
+        r = eyes.EyeRun(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+                        self.consent, 1, step_scale=0.02, log=lambda m: None, cancelled=cancel.is_set)
+        out = r.run()
+        self.assertLess(time.monotonic() - stamp["t"], 1.0)
+        self.assertEqual(out["outcome"], "cancelled", out)
+        self.assertEqual(b.stops, 1)
+        self.assertEqual(eyes.kept_runs("p1"), 0)
+
+    def test_off_and_on_during_a_spoken_instruction_is_noticed(self):
+        b = self.serve()
+        state = {"worn": True, "n": 0}
+
+        def voice_wait():                               # the headset comes off and back on while a sentence plays
+            state["n"] += 1
+            if state["n"] == 3:
+                state["worn"] = False
+                time.sleep(0.3)
+                state["worn"] = True
+        r = eyes.EyeRun(eyes.Client(), self.said.append, voice_wait, lambda: state["worn"], "p1", "bedroom", "C",
+                        "test", self.consent, 1, step_scale=SCALE, log=lambda m: None)
+        out = r.run()
+        self.assertEqual(out["outcome"], "taken_off", out)
+        self.assertEqual(os.listdir(self.captures), [])
 
 
 class Lock(Base):
@@ -364,6 +455,37 @@ class Command(Base):
         self.assertEqual(handrec.main(["eyes", "--fake", "--no-voice", "--agree"]), 1)     # no Babble: plain stop
         self.assertFalse(os.path.exists(eyes.lock_path()))                                 # lock gone again
         self.assertEqual(handrec.main(["eyes", "--switch", "off"]), 0)
+
+
+    def test_handrec_stop_ends_a_running_eye_run(self):
+        """SIGTERM via `handrec.py stop`: Babble's session is stopped and the command ends within about a second."""
+        import subprocess
+        import handrec
+        os.environ["TT_HANDREC_CONFIG"] = os.path.join(self.td, "handrec.json")
+        os.environ["XDG_RUNTIME_DIR"] = self.td
+        handrec.Settings().set("help", True)
+        handrec.Settings().set("eyes_test", True)
+        b = self.serve()
+        proc = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "handrec.py"), "eyes", "--fake", "--no-voice",
+                                 "--agree", "--person", "p1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            end = time.monotonic() + 30
+            while not (b.sessions and eyes.eye_run_active()) and time.monotonic() < end:
+                time.sleep(0.05)
+            self.assertTrue(b.sessions, "the eye run did not start")
+            time.sleep(0.5)
+            self.assertEqual(handrec.main(["stop"]), 0)
+            t0 = time.monotonic()
+            proc.wait(timeout=10)
+            self.assertLess(time.monotonic() - t0, 2.0)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        self.assertEqual(b.stops, 1)
+        self.assertFalse(os.path.exists(eyes.lock_path()))
+        m = json.load(open(os.path.join(eyes.eye_root(), b.sessions[0], "manifest.json")))
+        self.assertEqual(m["outcome"], "cancelled")
+        self.assertEqual(eyes.kept_runs("p1"), 0)
 
 
 if __name__ == "__main__":

@@ -74,6 +74,9 @@ MESSAGES = {   # outcome -> a plain message (log / command line)
     "io": "Babble could not write the recording.",
     "lost": "The connection to Babble was lost. Babble stopped the recording.",
     "taken_off": "The headset came off during the run: the run was discarded.",
+    "failed": "Babble did not finish the recording (no eye frames, or it reported a failure). The run does not count.",
+    "babble_stopped": "Babble stopped the recording by itself. The run does not count.",
+    "cancelled": "The eye run was stopped. The run does not count.",
     "hand_busy": "A hand recording is running. Eye and hand recording never run at the same time.",
     "stopped": "Stopped.",
     "finished": "Finished.",
@@ -288,32 +291,66 @@ class EyeRun:
     worn(): True/False/None (proximity); a False during the run discards it. sleep(s) can be shortened in tests."""
 
     def __init__(self, client, say, voice_wait, worn, person, place, light, version, consent, wear,
-                 sleep=time.sleep, clock=time.monotonic_ns, steps=None, step_scale=1.0, log=print):
+                 sleep=time.sleep, clock=time.monotonic_ns, steps=None, step_scale=1.0, log=print,
+                 cancelled=lambda: False):
         self.c, self.say, self.voice_wait, self.worn = client, say, voice_wait, worn
+        self.cancelled = cancelled
+        self.off_seen = threading.Event()   # set by the watcher: the headset was off at some moment, also mid-sentence
+        self.fin = None                     # Babble's "stopped" event once it came
         self.meta = dict(person=person, room=place, light=light, wear=wear, app_version=version, routine="eyes-v1")
         self.consent, self.sleep, self.clock, self.log = consent, sleep, clock, log
         self.steps, self.scale = steps or STEPS, step_scale
         self.session = self.dir = None
         self.segments = []
 
-    CONNECT_TRIES, BUSY_WAIT_S = 3, 1.0
+    CONNECT_TRIES, BUSY_WAIT_S, STOPPED_WAIT_S = 3, 1.0, 60
+
+    def _watch(self, stop):
+        """Polls the proximity sensor every 0.1 s for the whole run, also while a sentence is spoken (voice_wait
+        blocks): off and on again during an instruction still ends the run."""
+        while not stop.is_set():
+            if self.worn() is False:
+                self.off_seen.set()
+            stop.wait(0.1)
+
+    def _check(self):
+        if self.cancelled():
+            raise Refused("cancelled")
+        if self.off_seen.is_set() or self.worn() is False:
+            raise Refused("taken_off")
+        ev = self.c.wait_event("stopped", 0) if self.session else None
+        if ev:                              # Babble ended the session on its own (disk low, encoder error...)
+            self.fin = ev
+            raise Refused("babble_stopped", f"{ev.get('status')}: {ev.get('error') or ev.get('reason') or ''}".strip())
+        if self.c.closed:
+            raise Refused("lost")
+        for e in self.c.errors():
+            self.log(f"eyes: Babble: {e.get('code')} {e.get('message')}")
+
+    def _speak(self, text):
+        self.say(text)
+        self.voice_wait()
+        self._check()
 
     def _hold(self, seconds):
-        """Wait, watching for the headset coming off and the connection; 0.1 s polls."""
+        """Wait, watching for the headset coming off, a stop, Babble stopping and the connection; 0.1 s polls."""
         end = time.monotonic() + seconds * self.scale
         while True:
-            if self.worn() is False:
-                raise Refused("taken_off")
-            if self.c.closed:
-                raise Refused("lost")
-            for e in self.c.errors():
-                self.log(f"eyes: Babble: {e.get('code')} {e.get('message')}")
+            self._check()
             left = end - time.monotonic()
             if left <= 0:
                 return
             self.sleep(min(0.1, left))
 
     def run(self):
+        stop_watch = threading.Event()
+        threading.Thread(target=self._watch, args=(stop_watch,), daemon=True).start()
+        try:
+            return self._run()
+        finally:
+            stop_watch.set()
+
+    def _run(self):
         out = dict(outcome=None, session=None, dir=None, frames=None, dropped=None, message=None)
         try:
             for k in range(self.CONNECT_TRIES):     # "busy" right after an earlier run: Babble drops it a moment later
@@ -336,8 +373,7 @@ class EyeRun:
             eye = (h.get("sources") or {}).get("eye")
             if not isinstance(eye, dict) or not eye.get("streaming"):
                 raise Refused("no_source", f"eye source {eye}")
-            self.say(LINES["intro"])
-            self.voice_wait()
+            self._speak(LINES["intro"])
             r = self.c.request(dict(op="start", routine="eye", meta=self.meta))
             if r.get("op") != "started":
                 raise Refused(r.get("code", "io"), r.get("message", ""))
@@ -345,8 +381,7 @@ class EyeRun:
             out.update(session=self.session, dir=self.dir)
             self.write_manifest("recording")
             for k, (label, intro, segs) in enumerate(self.steps):
-                self.say(intro)
-                self.voice_wait()
+                self._speak(intro)
                 for phase, seconds, cue in segs:
                     if cue:
                         self.say(cue)
@@ -356,15 +391,26 @@ class EyeRun:
                     self.c.send(dict(op="segment", label=label, start_ns=t0, end_ns=t1, step=k, phase=phase))
                     self.segments.append(dict(label=label, step=k, phase=phase, cue=cue, start_ns=t0, end_ns=t1))
             fin = self._stop()
-            out.update(frames=fin.get("frames"), dropped=fin.get("dropped"), outcome="finished")
+            out.update(frames=fin.get("frames"), dropped=fin.get("dropped"))
+            eye_frames = (fin.get("frames") or {}).get("eye") if isinstance(fin.get("frames"), dict) else None
+            if fin.get("status") != "complete" or not isinstance(eye_frames, int) or eye_frames <= 0:
+                # Babble's record_sink: "complete" or "failed"; no event at all = we don't know what was written
+                why = (fin.get("error") or fin.get("reason") or "") if fin else "no stopped event from Babble"
+                raise Refused("failed", f"status {fin.get('status')}, eye frames {eye_frames}" + (f", {why}" if why else ""))
+            out["outcome"] = "finished"
             self.say(LINES["done"])
         except Refused as e:
             out["outcome"] = e.code if e.code in MESSAGES else "io"
             out["message"] = e.message
+            if self.fin:
+                out.update(frames=self.fin.get("frames"), dropped=self.fin.get("dropped"))
             if e.code == "taken_off" and self.session:
                 self.say(LINES["taken_off"])
                 self._stop()
                 self.discard()
+            elif self.session and not self.fin:     # stopped, lost...: end Babble's session too (it keeps its files)
+                fin = self._stop()
+                out.update(frames=fin.get("frames"), dropped=fin.get("dropped"))
         finally:
             self.c.close()
         out["message"] = MESSAGES.get(out["outcome"], "") + (f" ({out['message']})" if out.get("message") else "")
@@ -377,13 +423,16 @@ class EyeRun:
         return out
 
     def _stop(self):
+        if self.fin is not None:
+            return self.fin
         if self.c.closed:
             return {}
         try:
             self.c.send(dict(op="stop", id=9000))
         except Refused:
             return {}
-        return self.c.wait_event("stopped", 60) or {}
+        self.fin = self.c.wait_event("stopped", self.STOPPED_WAIT_S) or {}
+        return self.fin
 
     def manifest_dir(self):
         return os.path.join(eye_root(), str(self.session))
@@ -449,15 +498,20 @@ def list_runs():
     return out
 
 
+def kept_runs(person):
+    return sum(1 for r in list_runs() if r["person"] == person and r["outcome"] == "finished")
+
+
 def run_wears(make_client, say, voice_wait, worn, wait_worn, person, place, light, version, consent, wears=WEARS,
               state=None, log=print, **kw):
     """Runs until `wears` runs are kept for this person, with "headset off, on again" between them. A wear only
     counts as new if the proximity sensor saw the headset come off (wait_worn(False) then wait_worn(True))."""
     state = state or state_path()
     st = load_state(state)
-    p = st.setdefault(person, dict(wear=0, off_seen=True, kept=0))
+    p = st.setdefault(person, dict(wear=0, off_seen=True))
+    p.pop("kept", None)                 # counted from the finished runs on disk: a deleted run frees its place
     results = []
-    while p["kept"] < wears:
+    while kept_runs(person) < wears:
         if p["off_seen"]:
             p["wear"] += 1
             p["off_seen"] = False
@@ -467,13 +521,13 @@ def run_wears(make_client, say, voice_wait, worn, wait_worn, person, place, ligh
         results.append(r)
         log(f"eyes: wear {p['wear']}: {r['outcome']}. {r['message']}")
         if r["outcome"] == "finished":
-            p["kept"] += 1
+            pass
         elif r["outcome"] == "taken_off":
             p["off_seen"] = True        # it came off: the next run is a new wear once it is back on
         else:
             break                        # Babble, cameras, disk...: the message says what to do
         save_state(state, st)
-        if p["kept"] >= wears:
+        if kept_runs(person) >= wears:
             say(LINES["all_done"])
             break
         if not p["off_seen"]:
@@ -485,5 +539,5 @@ def run_wears(make_client, say, voice_wait, worn, wait_worn, person, place, ligh
         if not wait_worn(True):
             break
     save_state(state, st)
-    log(f"eyes: {p['kept']} of {wears} runs kept for {person} (wears so far: {p['wear']})")
+    log(f"eyes: {kept_runs(person)} of {wears} runs kept for {person} (wears so far: {p['wear']})")
     return results

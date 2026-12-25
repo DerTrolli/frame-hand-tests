@@ -3436,10 +3436,11 @@ def cmd_eyes(args):
     app = App(Assets(assets_dir(), private_dir()), panel, default_root(), voice=not args.no_voice)
     if args.no_voice:
         app.settings.override("voice", False)
-    done = threading.Event()
+    done = threading.Event()        # SIGTERM / `handrec.py stop`: the run stops Babble's session within ~0.1 s
+    pump_end = threading.Event()    # the panel's events (worn) keep coming until the run has really ended
 
     def pump():
-        while not done.is_set():
+        while not pump_end.is_set():
             try:
                 ev = panel.events.get(timeout=0.5)
             except queue.Empty:
@@ -3457,14 +3458,18 @@ def cmd_eyes(args):
     consent = dict(version=eyes.CONSENT_VERSION, text=eyes.CONSENT_TEXT, approved_wording=eyes.CONSENT_APPROVED,
                    how="command line, --agree", time=datetime.now().isoformat(timespec="seconds"), person=args.person)
     open(eyes.lock_path(), "w").write(str(os.getpid()))
-    signal.signal(signal.SIGTERM, lambda *_: done.set())
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: done.set())
+    results = []
     try:
         results = eyes.run_wears(eyes.Client, app.say, app.voice_wait, lambda: app.worn, wait_worn, args.person,
                                  args.place, args.light, VERSION, consent, wears=args.wears,
-                                 log=log)
-        app.voice_wait()
+                                 log=log, cancelled=done.is_set)
+        if not done.is_set():
+            app.voice_wait()
     finally:
         done.set()
+        pump_end.set()
         try:
             os.remove(eyes.lock_path())
         except OSError:
@@ -3596,6 +3601,11 @@ def cmd_mode(args):
 
 
 def cmd_stop(_):
+    if eyes.eye_run_active():       # an eye run (handrec.py eyes) has no menu: it is stopped by its signal
+        pid = int(open(eyes.lock_path()).read().strip())
+        os.kill(pid, signal.SIGTERM)
+        print("asked the eye run to stop; Babble's recording is stopped and the run does not count")
+        return 0
     p = os.path.join(runtime_dir(), "ctl")
     try:
         fd = os.open(p, os.O_WRONLY | os.O_NONBLOCK)
