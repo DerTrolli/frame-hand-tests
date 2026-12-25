@@ -1,0 +1,489 @@
+"""Eyes test run (draft, Dec 25; spec /mnt/project-files/eye-tracking/EYES-RECORDING-SPEC.md).
+
+One spoken run of eye expressions (laugh squint, evil squint and others) for Trolli's three test wears, to learn
+whether the Frame's eye cameras tell them apart. No camera code here: Babble Frame Runtime records the eye cameras;
+this is a client of its local capture socket (protocol 2, runtime/src/capture/capture_protocol.cpp):
+  one JSON object per line; hello first; start {"routine": "eye", "meta"} -> started {session, dir};
+  segment {label, start_ns, end_ns (CLOCK_MONOTONIC ns), step, phase}; stop -> later a "stopped" event with frames
+  and dropped per source; status events every second while it records; if our connection drops, Babble stops.
+
+Privacy, fixed: we never send the "upload" op and never put "consent" in Babble's start (Babble refuses to upload a
+session without it). Our own eye consent (its own text and version, not the hand consent) goes in our manifest,
+~/eye-shots/<session>/manifest.json, next to Babble's session folder. Hand and eye recording never run at once.
+"""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import threading
+import time
+
+PROTOCOL = 2
+CONSENT_VERSION = "eyes-draft-1"
+CONSENT_APPROVED = False        # Trolli has not approved the wording yet (Dec 25)
+CONSENT_TEXT = ("This records close-up pictures of your eyes and the skin around them. Eye pictures can identify you. "
+                "They are used only to train and test eye tracking for this headset. They stay on this headset and "
+                "on Trolli's own computers. They are never uploaded or shared. You can delete them at any time.")
+WEARS = 3                       # Trolli's three test runs, headset off and on between them
+
+POINTS = ("Middle.", "Left.", "Right.", "Up.", "Down.")
+
+
+def _rep(n, ramp, hold, rest, cue):
+    out = []
+    for k in range(n):
+        out += [("ramp", ramp, cue if k == 0 else "Again."), ("hold", hold, "Hold."), ("rest", rest, "Relax.")]
+    return out
+
+
+# (label, spoken before the step, [(phase, seconds, short cue inside the step or None)]); 242 s in all
+STEPS = [
+    ("relaxed_dots", "Relaxed face. Look where I say, with your eyes only.", [("hold", 4, p) for p in POINTS]),
+    ("talk", "Talk normally. Tell me about your day.", [("hold", 20, None)]),
+    ("slow_close", "Close your eyes slowly, then open them slowly. Three times.",
+     [("hold", 6, "Close slowly, then open."), ("hold", 7, "Again."), ("hold", 7, "Once more.")]),
+    ("look_down", "Relaxed. Look down.", [("hold", 10, None)]),
+    ("half_dots", "Eyes half closed. Look where I say.", [("hold", 3, p) for p in POINTS]),
+    ("wide", "Eyes wide open. Three times.", [x for k in range(3) for x in (("hold", 4, "Wide." if k == 0 else "Again."),
+                                                                         ("rest", 1, "Relax."))]),
+    ("laugh", "Laugh, from a small smile to a big laugh. Four times.", _rep(4, 3, 4, 1, "Laugh.")),
+    ("evil_squint", "An evil squint, from light to strong. Four times.", _rep(4, 3, 4, 1, "Squint.")),
+    ("sun_squint", "Squint as if the sun is in your eyes. Three times.", _rep(3, 3, 4, 1, "Sun.")),
+    ("sad", "A sad or crying face. Three times.", _rep(3, 3, 4, 1, "Sad.")),
+    ("shut_wink", "Squeeze both eyes shut, then wink left, then right.",
+     [("hold", 7, "Both shut."), ("hold", 6, "Wink left."), ("hold", 7, "Wink right.")]),
+    ("relaxed_end", "Relaxed again. Look straight ahead.", [("hold", 10, None)]),
+]
+
+LINES = {   # every line a person hears (texts in English; German in lang_de.json; voice files from the PC)
+    "intro": "Eye test. About five minutes. I say what to do, then hold it until the next word.",
+    "done": "Eye run done. Thank you.",
+    "off_on": "Take the headset off, then put it on again for the next run.",
+    "all_done": "All three eye runs are done. Thank you.",
+    "taken_off": "The headset came off. This run is not kept.",
+}
+
+MESSAGES = {   # outcome -> a plain message (log / command line)
+    "no_babble": "Babble is not running: no capture socket. Start Babble Frame Runtime, then try again.",
+    "busy": "Another app is connected to Babble's capture socket. Close it, then try again.",
+    "protocol": "This Babble speaks another capture protocol. Update Babble Frame Runtime or this app.",
+    "unavailable": "This Babble cannot record (no encoder).",
+    "no_source": "The eye cameras are not streaming. Put the headset on and wait until eye tracking works.",
+    "disk": "Not enough space on the headset for an eye recording.",
+    "io": "Babble could not write the recording.",
+    "lost": "The connection to Babble was lost. Babble stopped the recording.",
+    "taken_off": "The headset came off during the run: the run was discarded.",
+    "hand_busy": "A hand recording is running. Eye and hand recording never run at the same time.",
+    "stopped": "Stopped.",
+    "finished": "Finished.",
+}
+
+
+def socket_path():
+    p = os.environ.get("BABBLE_CAPTURE_SOCKET")
+    if p:
+        return p
+    rt = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return os.path.join(rt, "babble-frame-runtime", "capture.sock")
+
+
+def captures_root():
+    d = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(d, "babble-frame-runtime", "captures")
+
+
+def eye_root():
+    return os.environ.get("HANDREC_EYE_ROOT") or os.path.expanduser("~/eye-shots")
+
+
+def lock_path():
+    rt = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    return os.path.join(rt, "handrec-eyes.lock")
+
+
+def eye_run_active():
+    """True while an eye run holds its lock (the pid in it is alive): the hand app does not start a run then."""
+    try:
+        pid = int(open(lock_path()).read().strip() or 0)
+    except (OSError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def hand_run_active():
+    """A hand recording (record_shots.py) is running."""
+    try:
+        return subprocess.run(["pgrep", "-f", "[r]ecord_shots.py"], capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+class Refused(Exception):
+    def __init__(self, code, message=""):
+        super().__init__(f"{code}: {message}")
+        self.code, self.message = code, message
+
+
+class Client:
+    """Babble's capture socket. One reader thread collects replies by id and events (status, stopped)."""
+    FORBIDDEN_OPS = {"upload"}
+    CONNECT_WAIT_S = 0.3
+
+    def __init__(self, path=None, timeout=10.0):
+        self.path, self.timeout = path or socket_path(), timeout
+        self.sock, self.sent, self.replies, self.events = None, [], {}, []
+        self.closed, self.next_id = False, 1
+        self.cv = threading.Condition()
+
+    def connect(self):
+        if not os.path.exists(self.path):
+            raise Refused("no_babble", self.path)
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            s.connect(self.path)
+        except OSError as e:
+            s.close()
+            raise Refused("no_babble", str(e))
+        self.sock = s
+        threading.Thread(target=self._read, daemon=True).start()
+        # Babble answers a second app with "busy" at once and closes (capture_server.cpp accept_client). Wait a moment
+        # for that before sending: data sent into a socket that is being closed resets it, and the "busy" is lost.
+        with self.cv:
+            self.cv.wait_for(lambda: self.closed or self.events, self.CONNECT_WAIT_S)
+            if self.closed:
+                err = next((e for e in self.events if e.get("op") == "error"), None)
+                raise Refused(err.get("code", "busy") if err else "busy", (err or {}).get("message", "closed at once"))
+
+    def _read(self):
+        buf = b""
+        try:
+            while True:
+                b = self.sock.recv(65536)
+                if not b:
+                    break
+                buf += b
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    try:
+                        m = json.loads(line)
+                    except ValueError:
+                        continue
+                    with self.cv:
+                        if m.get("id") is not None and m.get("op") != "stopped":
+                            self.replies[m["id"]] = m
+                        else:
+                            self.events.append(m)
+                        self.cv.notify_all()
+        except OSError:
+            pass
+        with self.cv:
+            self.closed = True
+            self.cv.notify_all()
+
+    def send(self, msg):
+        """Every message goes through here: the privacy rules are checked on what is really sent."""
+        if msg.get("op") in self.FORBIDDEN_OPS or "consent" in msg:
+            raise ValueError("never sent to Babble: upload op or consent (Babble then refuses to upload)")
+        self.sent.append(dict(msg))
+        try:
+            self.sock.sendall((json.dumps(msg) + "\n").encode())
+        except OSError:
+            with self.cv:
+                self.closed = True
+                self.cv.notify_all()
+            raise Refused("lost", "send failed")
+
+    def request(self, msg, timeout=None):
+        i = self.next_id
+        self.next_id += 1
+        msg = dict(msg, id=i)
+        try:
+            self.send(msg)
+        except Refused:
+            with self.cv:       # closed on us: Babble may have said why first ("busy" on connect)
+                self.cv.wait_for(lambda: self.closed, 1.0)
+                err = next((e for e in self.events if e.get("op") == "error" and "id" not in e), None)
+            if err:
+                return err
+            raise
+        end = time.monotonic() + (timeout or self.timeout)
+        with self.cv:
+            while i not in self.replies:
+                # an error without an id (busy on connect) also answers
+                err = next((e for e in self.events if e.get("op") == "error" and "id" not in e), None)
+                if err:
+                    self.events.remove(err)
+                    return err
+                if self.closed:
+                    raise Refused("lost", "closed")
+                left = end - time.monotonic()
+                if left <= 0:
+                    raise Refused("lost", f"no answer to {msg['op']}")
+                self.cv.wait(left)
+            return self.replies.pop(i)
+
+    def wait_event(self, op, timeout):
+        end = time.monotonic() + timeout
+        with self.cv:
+            while True:
+                ev = next((e for e in self.events if e.get("op") == op), None)
+                if ev:
+                    self.events.remove(ev)
+                    return ev
+                if self.closed:
+                    return None
+                left = end - time.monotonic()
+                if left <= 0:
+                    return None
+                self.cv.wait(left)
+
+    def errors(self):
+        with self.cv:
+            out = [e for e in self.events if e.get("op") == "error"]
+            self.events = [e for e in self.events if e.get("op") != "error"]
+            return out
+
+    def close(self):
+        try:                    # shutdown first: a close alone leaves the socket open while the reader waits in recv
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except (OSError, AttributeError):
+            pass
+        try:
+            self.sock.close()
+        except (OSError, AttributeError):
+            pass
+
+
+def load_state(path):
+    try:
+        return json.load(open(path))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(path, st):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".part"
+    with open(tmp, "w") as f:
+        json.dump(st, f, indent=1)
+    os.replace(tmp, path)
+
+
+def state_path():
+    d = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return os.path.join(d, "trolli-tools", "handrec", "eyes.json")
+
+
+class EyeRun:
+    """One run: hello, start, the 12 steps with one segment per repeat and phase, stop, our manifest.
+    worn(): True/False/None (proximity); a False during the run discards it. sleep(s) can be shortened in tests."""
+
+    def __init__(self, client, say, voice_wait, worn, person, place, light, version, consent, wear,
+                 sleep=time.sleep, clock=time.monotonic_ns, steps=None, step_scale=1.0, log=print):
+        self.c, self.say, self.voice_wait, self.worn = client, say, voice_wait, worn
+        self.meta = dict(person=person, room=place, light=light, wear=wear, app_version=version, routine="eyes-v1")
+        self.consent, self.sleep, self.clock, self.log = consent, sleep, clock, log
+        self.steps, self.scale = steps or STEPS, step_scale
+        self.session = self.dir = None
+        self.segments = []
+
+    CONNECT_TRIES, BUSY_WAIT_S = 3, 1.0
+
+    def _hold(self, seconds):
+        """Wait, watching for the headset coming off and the connection; 0.1 s polls."""
+        end = time.monotonic() + seconds * self.scale
+        while True:
+            if self.worn() is False:
+                raise Refused("taken_off")
+            if self.c.closed:
+                raise Refused("lost")
+            for e in self.c.errors():
+                self.log(f"eyes: Babble: {e.get('code')} {e.get('message')}")
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            self.sleep(min(0.1, left))
+
+    def run(self):
+        out = dict(outcome=None, session=None, dir=None, frames=None, dropped=None, message=None)
+        try:
+            for k in range(self.CONNECT_TRIES):     # "busy" right after an earlier run: Babble drops it a moment later
+                try:
+                    self.c.connect()
+                    h = self.c.request(dict(op="hello", protocol=PROTOCOL))
+                except Refused as e:
+                    if e.code != "busy":
+                        raise
+                    h = dict(op="error", code="busy", message=e.message)
+                if h.get("op") != "error" or h.get("code") != "busy" or k == self.CONNECT_TRIES - 1:
+                    break
+                self.c.close()
+                self.c = type(self.c)(self.c.path, self.c.timeout)
+                self.sleep(self.BUSY_WAIT_S)
+            if h.get("op") == "error":
+                raise Refused(h.get("code", "protocol"), h.get("message", ""))
+            if not h.get("recording"):
+                raise Refused("unavailable")
+            eye = (h.get("sources") or {}).get("eye")
+            if not isinstance(eye, dict) or not eye.get("streaming"):
+                raise Refused("no_source", f"eye source {eye}")
+            self.say(LINES["intro"])
+            self.voice_wait()
+            r = self.c.request(dict(op="start", routine="eye", meta=self.meta))
+            if r.get("op") != "started":
+                raise Refused(r.get("code", "io"), r.get("message", ""))
+            self.session, self.dir = r.get("session"), r.get("dir")
+            out.update(session=self.session, dir=self.dir)
+            self.write_manifest("recording")
+            for k, (label, intro, segs) in enumerate(self.steps):
+                self.say(intro)
+                self.voice_wait()
+                for phase, seconds, cue in segs:
+                    if cue:
+                        self.say(cue)
+                    t0 = self.clock()
+                    self._hold(seconds)
+                    t1 = self.clock()
+                    self.c.send(dict(op="segment", label=label, start_ns=t0, end_ns=t1, step=k, phase=phase))
+                    self.segments.append(dict(label=label, step=k, phase=phase, cue=cue, start_ns=t0, end_ns=t1))
+            fin = self._stop()
+            out.update(frames=fin.get("frames"), dropped=fin.get("dropped"), outcome="finished")
+            self.say(LINES["done"])
+        except Refused as e:
+            out["outcome"] = e.code if e.code in MESSAGES else "io"
+            out["message"] = e.message
+            if e.code == "taken_off" and self.session:
+                self.say(LINES["taken_off"])
+                self._stop()
+                self.discard()
+        finally:
+            self.c.close()
+        out["message"] = MESSAGES.get(out["outcome"], "") + (f" ({out['message']})" if out.get("message") else "")
+        if out["outcome"] == "finished":
+            dr = sum((out.get("dropped") or {}).values()) if isinstance(out.get("dropped"), dict) else None
+            if dr:
+                out["message"] += f" {dr} frames were dropped."
+        if self.session and out["outcome"] != "taken_off":
+            self.write_manifest(out["outcome"], out)
+        return out
+
+    def _stop(self):
+        if self.c.closed:
+            return {}
+        try:
+            self.c.send(dict(op="stop", id=9000))
+        except Refused:
+            return {}
+        return self.c.wait_event("stopped", 60) or {}
+
+    def manifest_dir(self):
+        return os.path.join(eye_root(), str(self.session))
+
+    def write_manifest(self, outcome, result=None):
+        d = self.manifest_dir()
+        os.makedirs(d, exist_ok=True)
+        m = dict(kind="eyes", version=1, outcome=outcome, babble_session=self.session, babble_dir=self.dir,
+                 meta=self.meta, consent=self.consent, segments=self.segments,
+                 steps=[dict(label=l, intro=i, parts=[dict(phase=p, seconds=s, cue=c) for p, s, c in g])
+                        for l, i, g in self.steps])
+        if result:
+            m.update(frames=result.get("frames"), dropped=result.get("dropped"))
+        tmp = os.path.join(d, "manifest.json.part")
+        with open(tmp, "w") as f:
+            json.dump(m, f, indent=1)
+        os.replace(tmp, os.path.join(d, "manifest.json"))
+
+    def discard(self):
+        delete(self.session)
+
+
+def delete(session):
+    """Delete one eye run: Babble's session folder, but only the one our manifest names for this session id, and
+    only inside Babble's captures folder; then our manifest folder. Returns what was removed."""
+    mdir = os.path.join(eye_root(), str(session))
+    try:
+        m = json.load(open(os.path.join(mdir, "manifest.json")))
+    except (OSError, ValueError):
+        return []
+    gone = []
+    bdir = m.get("babble_dir")
+    if m.get("babble_session") == session and bdir:
+        root = os.path.realpath(captures_root())
+        real = os.path.realpath(bdir)
+        inside = real.startswith(root + os.sep) and os.path.dirname(real) == root
+        ok_id = True
+        sj = os.path.join(real, "session.json")
+        if os.path.isfile(sj):          # Babble's own record of the session must agree
+            try:
+                ok_id = json.load(open(sj)).get("id", session) == session
+            except (OSError, ValueError):
+                ok_id = False
+        if inside and ok_id and os.path.isdir(real):
+            shutil.rmtree(real)
+            gone.append(real)
+    shutil.rmtree(mdir, ignore_errors=True)
+    gone.append(mdir)
+    return gone
+
+
+def list_runs():
+    out = []
+    root = eye_root()
+    if os.path.isdir(root):
+        for n in sorted(os.listdir(root)):
+            try:
+                m = json.load(open(os.path.join(root, n, "manifest.json")))
+            except (OSError, ValueError):
+                continue
+            out.append(dict(session=n, outcome=m.get("outcome"), wear=m.get("meta", {}).get("wear"),
+                            person=m.get("meta", {}).get("person")))
+    return out
+
+
+def run_wears(make_client, say, voice_wait, worn, wait_worn, person, place, light, version, consent, wears=WEARS,
+              state=None, log=print, **kw):
+    """Runs until `wears` runs are kept for this person, with "headset off, on again" between them. A wear only
+    counts as new if the proximity sensor saw the headset come off (wait_worn(False) then wait_worn(True))."""
+    state = state or state_path()
+    st = load_state(state)
+    p = st.setdefault(person, dict(wear=0, off_seen=True, kept=0))
+    results = []
+    while p["kept"] < wears:
+        if p["off_seen"]:
+            p["wear"] += 1
+            p["off_seen"] = False
+        save_state(state, st)
+        r = EyeRun(make_client(), say, voice_wait, worn, person, place, light, version, consent, p["wear"],
+                   log=log, **kw).run()
+        results.append(r)
+        log(f"eyes: wear {p['wear']}: {r['outcome']}. {r['message']}")
+        if r["outcome"] == "finished":
+            p["kept"] += 1
+        elif r["outcome"] == "taken_off":
+            p["off_seen"] = True        # it came off: the next run is a new wear once it is back on
+        else:
+            break                        # Babble, cameras, disk...: the message says what to do
+        save_state(state, st)
+        if p["kept"] >= wears:
+            say(LINES["all_done"])
+            break
+        if not p["off_seen"]:
+            say(LINES["off_on"])
+            if not wait_worn(False):
+                break
+            p["off_seen"] = True
+            save_state(state, st)
+        if not wait_worn(True):
+            break
+    save_state(state, st)
+    log(f"eyes: {p['kept']} of {wears} runs kept for {person} (wears so far: {p['wear']})")
+    return results

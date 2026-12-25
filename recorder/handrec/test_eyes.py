@@ -1,0 +1,370 @@
+"""python3 -m unittest test_eyes: the eye test run against a fake Babble capture server (protocol 2 as in
+babble-frame-runtime runtime/src/capture/capture_protocol.cpp and main.cpp). Synthetic data only."""
+import json
+import os
+import shutil
+import socket
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import eyes  # noqa: E402
+
+SCALE = 0.002       # 242 s of steps -> about half a second
+
+
+class FakeBabble(threading.Thread):
+    """One client at a time (a second gets "busy" and is closed), like capture_server.cpp."""
+
+    def __init__(self, path, captures, recording=True, eye=None, start_error=None, drop_after_segments=None,
+                 dropped=0):
+        super().__init__(daemon=True)
+        self.path, self.captures = path, captures
+        self.recording, self.start_error, self.drop_after, self.dropped = recording, start_error, drop_after_segments, dropped
+        self.eye = eye if eye is not None else dict(state="streaming", streaming=True, camera_fps=90.0)
+        self.received, self.sessions, self.segments, self.busy = [], [], [], False
+        self.started_ns = self.stopped_ns = None
+        self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.srv.bind(path)
+        self.srv.listen(4)
+        self.stop_flag = False
+
+    def run(self):
+        while not self.stop_flag:
+            try:
+                c, _ = self.srv.accept()
+            except OSError:
+                return
+            if self.busy:
+                c.sendall(b'{"op":"error","code":"busy","message":"another app is connected"}\n')
+                c.close()
+                continue
+            self.busy = True
+            threading.Thread(target=self.serve, args=(c,), daemon=True).start()
+
+    def send(self, c, m):
+        c.sendall((json.dumps(m) + "\n").encode())
+
+    def serve(self, c):
+        buf, greeted, rec = b"", False, None
+        try:
+            while True:
+                b = c.recv(65536)
+                if not b:
+                    break
+                buf += b
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    req = json.loads(line)
+                    self.received.append(req)
+                    op, rid = req.get("op"), req.get("id")
+                    rep = (lambda m: self.send(c, dict(m, id=rid) if rid is not None else m))
+                    if op == "hello":
+                        if req.get("protocol") != 2:
+                            rep(dict(op="error", code="protocol", message="no"))
+                            raise ConnectionError
+                        greeted = True
+                        rep(dict(op="hello", protocol=2, recording=self.recording, upload=True,
+                                 sources=dict(eye=self.eye, mouth=None)))
+                    elif not greeted:
+                        rep(dict(op="error", code="protocol", message="send hello first"))
+                        raise ConnectionError
+                    elif op == "start":
+                        if self.start_error:
+                            rep(dict(op="error", code=self.start_error, message="fake"))
+                            continue
+                        sid = time.strftime("%Y%m%d-%H%M%S") + f"-{len(self.sessions)}"
+                        d = os.path.join(self.captures, sid)
+                        os.makedirs(d)
+                        json.dump(dict(id=sid, routine=req.get("routine")), open(os.path.join(d, "session.json"), "w"))
+                        open(os.path.join(d, "eye.mkv"), "wb").write(b"\0" * 64)
+                        rec = sid
+                        self.sessions.append(sid)
+                        self.started_ns = time.monotonic_ns()
+                        rep(dict(op="started", session=sid, dir=d))
+                    elif op == "segment":
+                        self.segments.append(req)
+                        if self.drop_after and len(self.segments) >= self.drop_after:
+                            raise ConnectionError          # Babble went away
+                    elif op == "stop":
+                        self.stopped_ns = time.monotonic_ns()
+                        ev = dict(op="stopped", session=rec, status="ok", reason="stopped by the app",
+                                  frames=dict(eye=1000), dropped=dict(eye=self.dropped))
+                        self.send(c, dict(ev, id=rid) if rid is not None else ev)
+                    elif op == "status":
+                        rep(dict(op="status", recording=rec is not None))
+                    else:
+                        rep(dict(op="error", code="bad_request", message="unknown op"))
+        except (ConnectionError, OSError):
+            pass
+        finally:
+            c.close()
+            self.busy = False
+
+    def close(self):
+        self.stop_flag = True
+        self.srv.close()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.mkdtemp()
+        self.env = dict(os.environ)
+        os.environ["XDG_DATA_HOME"] = os.path.join(self.td, "data")
+        os.environ["XDG_STATE_HOME"] = os.path.join(self.td, "state")
+        os.environ["HANDREC_EYE_ROOT"] = os.path.join(self.td, "eye-shots")
+        self.sock = os.path.join(self.td, "capture.sock")
+        os.environ["BABBLE_CAPTURE_SOCKET"] = self.sock
+        self.captures = eyes.captures_root()
+        os.makedirs(self.captures)
+        self.said, self.worn, self.babble = [], True, None
+        self.consent = dict(version=eyes.CONSENT_VERSION, text=eyes.CONSENT_TEXT, how="test")
+
+    def tearDown(self):
+        if self.babble:
+            self.babble.close()
+        os.environ.clear()
+        os.environ.update(self.env)
+        shutil.rmtree(self.td, ignore_errors=True)
+
+    def serve(self, **kw):
+        self.babble = FakeBabble(self.sock, self.captures, **kw)
+        self.babble.start()
+        return self.babble
+
+    def run_once(self, worn=None, **kw):
+        r = eyes.EyeRun(eyes.Client(), self.said.append, lambda: None, worn or (lambda: self.worn), "p1", "bedroom",
+                        "C", "test", self.consent, 1, step_scale=SCALE, log=lambda m: None, **kw)
+        return r, r.run()
+
+    def assert_private(self):
+        for m in (self.babble.received if self.babble else []):
+            self.assertNotEqual(m.get("op"), "upload")
+            self.assertNotIn("consent", m)
+
+
+class Run(Base):
+    def test_a_normal_run(self):
+        b = self.serve(dropped=3)
+        run, out = self.run_once()
+        self.assertEqual(out["outcome"], "finished", out)
+        self.assertIn("3 frames were dropped", out["message"])
+        start = next(m for m in b.received if m["op"] == "start")
+        self.assertEqual(start["routine"], "eye")
+        self.assertEqual(set(start["meta"]), {"person", "room", "light", "wear", "app_version", "routine"})
+        # one segment per part, every label, step and phase; times inside the session, in order
+        want = [(k, label, p) for k, (label, _, parts) in enumerate(eyes.STEPS) for p, _, _ in parts]
+        got = [(s["step"], s["label"], s["phase"]) for s in b.segments]
+        self.assertEqual(got, want)
+        last = b.started_ns
+        for s in b.segments:
+            self.assertGreaterEqual(s["start_ns"], last)
+            self.assertGreater(s["end_ns"], s["start_ns"])
+            last = s["end_ns"]
+        self.assertLessEqual(last, b.stopped_ns)
+        # our manifest: our consent, the cues, frames
+        m = json.load(open(os.path.join(eyes.eye_root(), out["session"], "manifest.json")))
+        self.assertEqual((m["outcome"], m["consent"]["version"], m["frames"]), ("finished", eyes.CONSENT_VERSION,
+                                                                                {"eye": 1000}))
+        self.assertEqual(len(m["segments"]), len(b.segments))
+        self.assertEqual(self.said[0], eyes.LINES["intro"])
+        self.assert_private()
+
+    def test_the_script_is_242_seconds(self):
+        self.assertEqual(sum(s for _, _, parts in eyes.STEPS for _, s, _ in parts), 242)
+        self.assertEqual([l for l, _, _ in eyes.STEPS],
+                         ["relaxed_dots", "talk", "slow_close", "look_down", "half_dots", "wide", "laugh",
+                          "evil_squint", "sun_squint", "sad", "shut_wink", "relaxed_end"])
+        for _, _, parts in eyes.STEPS:
+            self.assertTrue(all(p in ("ramp", "hold", "rest") for p, _, _ in parts))
+
+
+class Failures(Base):
+    def test_babble_not_running(self):
+        _, out = self.run_once()
+        self.assertEqual(out["outcome"], "no_babble")
+        self.assertIn("Babble is not running", out["message"])
+
+    def test_busy(self):
+        b = self.serve()
+        b.busy = True                                   # another app holds the socket the whole time
+        r, out = self.run_once()
+        self.assertEqual(out["outcome"], "busy")
+        self.assertIn("Another app", out["message"])
+
+    def test_no_recording_in_this_babble(self):
+        self.serve(recording=False)
+        self.assertEqual(self.run_once()[1]["outcome"], "unavailable")
+
+    def test_eye_cameras_not_streaming(self):
+        self.serve(eye=dict(state="paused", streaming=False))
+        self.assertEqual(self.run_once()[1]["outcome"], "no_source")
+        self.serve_close_and(eye=None)
+
+    def serve_close_and(self, **kw):
+        self.babble.close()
+        os.remove(self.sock)
+        self.babble = FakeBabble(self.sock, self.captures, **kw)
+        self.babble.eye = None
+        self.babble.start()
+        self.assertEqual(self.run_once()[1]["outcome"], "no_source")        # no eye source at all
+
+    def test_start_refused(self):
+        for code in ("busy", "disk", "io", "no_source"):
+            if self.babble:
+                self.babble.close()
+                os.remove(self.sock)
+            self.serve(start_error=code)
+            _, out = self.run_once()
+            self.assertEqual(out["outcome"], code)
+            self.assertEqual(out["message"].split(" (")[0], eyes.MESSAGES[code])
+            self.assertEqual(os.listdir(self.captures), [])
+        self.assert_private()
+
+    def test_taken_off_mid_run_discards_it(self):
+        b = self.serve()
+        n = {"k": 0}
+
+        def worn():
+            n["k"] += 1
+            return n["k"] < 40          # comes off a little into the run
+        _, out = self.run_once(worn=worn)
+        self.assertEqual(out["outcome"], "taken_off")
+        self.assertTrue(any(m["op"] == "stop" for m in b.received))
+        self.assertEqual(os.listdir(self.captures), [])                    # Babble's folder gone
+        self.assertFalse(os.path.exists(os.path.join(eyes.eye_root(), out["session"])))
+        self.assertIn(eyes.LINES["taken_off"], self.said)
+
+    def test_connection_lost(self):
+        self.serve(drop_after_segments=3)
+        _, out = self.run_once()
+        self.assertEqual(out["outcome"], "lost")
+        m = json.load(open(os.path.join(eyes.eye_root(), out["session"], "manifest.json")))
+        self.assertEqual(m["outcome"], "lost")          # kept and listed: it can be deleted
+
+    def test_wrong_protocol(self):
+        b = self.serve()
+        orig = eyes.PROTOCOL
+        eyes.PROTOCOL = 3
+        try:
+            self.assertEqual(self.run_once()[1]["outcome"], "protocol")
+        finally:
+            eyes.PROTOCOL = orig
+        self.assertEqual(b.sessions, [])
+
+
+class Privacy(Base):
+    def test_upload_and_consent_can_never_be_sent(self):
+        c = eyes.Client()
+        for msg in (dict(op="upload", session="x"), dict(op="start", routine="eye", consent={"ok": True}),
+                    dict(op="start", routine="eye", consent=None)):
+            with self.assertRaises(ValueError):
+                c.send(msg)
+        self.assertEqual(c.sent, [])
+
+    def test_the_code_has_no_other_way_to_send(self):
+        src = open(eyes.__file__).read()
+        self.assertEqual(src.count("sendall("), 1)       # only Client.send writes to the socket
+        code = [l for l in src.splitlines() if l.strip() and not l.strip().startswith("#")]
+        self.assertEqual([l for l in code if 'op="upload"' in l or "'upload'" in l], [])
+
+
+class Delete(Base):
+    def test_deletes_only_the_session_it_was_given(self):
+        self.serve()
+        _, a = self.run_once()
+        _, b = self.run_once()
+        self.assertEqual(sorted(os.listdir(self.captures)), sorted([a["session"], b["session"]]))
+        gone = eyes.delete(a["session"])
+        self.assertEqual(len(gone), 2)
+        self.assertEqual(os.listdir(self.captures), [b["session"]])
+        self.assertEqual([r["session"] for r in eyes.list_runs()], [b["session"]])
+        self.assertEqual(eyes.delete("no-such"), [])
+
+    def test_never_outside_babbles_folder_or_a_mismatched_id(self):
+        self.serve()
+        _, a = self.run_once()
+        mpath = os.path.join(eyes.eye_root(), a["session"], "manifest.json")
+        other = os.path.join(self.td, "elsewhere")
+        os.makedirs(other)
+        m = json.load(open(mpath))
+        m["babble_dir"] = other                       # a manifest pointing outside the captures folder
+        json.dump(m, open(mpath, "w"))
+        eyes.delete(a["session"])
+        self.assertTrue(os.path.isdir(other))
+        self.assertTrue(os.path.isdir(os.path.join(self.captures, a["session"])))
+        _, b = self.run_once()
+        json.dump(dict(id="someone-else"), open(os.path.join(self.captures, b["session"], "session.json"), "w"))
+        eyes.delete(b["session"])
+        self.assertTrue(os.path.isdir(os.path.join(self.captures, b["session"])))   # Babble's record disagrees
+
+
+class Wears(Base):
+    def test_three_wears_with_off_and_on_between(self):
+        self.serve()
+        seen = []
+
+        def wait_worn(want):
+            seen.append(want)
+            return True
+        rs = eyes.run_wears(eyes.Client, self.said.append, lambda: None, lambda: True, wait_worn, "p1", "bedroom",
+                            "C", "test", self.consent, step_scale=SCALE, log=lambda m: None)
+        self.assertEqual([r["outcome"] for r in rs], ["finished"] * 3)
+        self.assertEqual(seen, [False, True, False, True])
+        self.assertEqual(self.said.count(eyes.LINES["off_on"]), 2)
+        self.assertIn(eyes.LINES["all_done"], self.said)
+        self.assertEqual(sorted(r["wear"] for r in eyes.list_runs()), [1, 2, 3])
+        st = eyes.load_state(eyes.state_path())["p1"]
+        self.assertEqual((st["kept"], st["wear"]), (3, 3))
+        # another command later: all kept, nothing runs
+        self.assertEqual(eyes.run_wears(eyes.Client, self.said.append, lambda: None, lambda: True, wait_worn, "p1",
+                                        "bedroom", "C", "test", self.consent, log=lambda m: None), [])
+
+    def test_a_wear_only_counts_when_the_headset_came_off(self):
+        self.serve()
+        # the headset never comes off after run 1: the command ends, run 2 later is still wear 1... only once
+        rs = eyes.run_wears(eyes.Client, self.said.append, lambda: None, lambda: True, lambda want: False, "p1",
+                            "bedroom", "C", "test", self.consent, step_scale=SCALE, log=lambda m: None)
+        self.assertEqual(len(rs), 1)
+        rs = eyes.run_wears(eyes.Client, self.said.append, lambda: None, lambda: True, lambda want: False, "p1",
+                            "bedroom", "C", "test", self.consent, step_scale=SCALE, log=lambda m: None)
+        self.assertEqual(sorted(r["wear"] for r in eyes.list_runs()), [1, 1])
+
+    def test_stops_on_a_babble_problem(self):
+        rs = eyes.run_wears(eyes.Client, self.said.append, lambda: None, lambda: True, lambda want: True, "p1",
+                            "bedroom", "C", "test", self.consent, step_scale=SCALE, log=lambda m: None)
+        self.assertEqual([r["outcome"] for r in rs], ["no_babble"])
+
+
+class Lock(Base):
+    def test_eye_lock_blocks_hand_runs_only_while_its_process_lives(self):
+        os.environ["XDG_RUNTIME_DIR"] = self.td
+        self.assertFalse(eyes.eye_run_active())
+        open(eyes.lock_path(), "w").write(str(os.getpid()))
+        self.assertTrue(eyes.eye_run_active())
+        open(eyes.lock_path(), "w").write("999999999")
+        self.assertFalse(eyes.eye_run_active())       # a stale lock from a crashed run
+
+
+
+class Command(Base):
+    def test_off_by_default_consent_first_then_runs(self):
+        import handrec
+        os.environ["TT_HANDREC_CONFIG"] = os.path.join(self.td, "handrec.json")
+        os.environ["XDG_RUNTIME_DIR"] = self.td
+        self.assertEqual(handrec.main(["eyes", "--fake", "--no-voice", "--agree"]), 1)     # off: nothing runs
+        handrec.Settings().set("help", True)
+        self.assertEqual(handrec.main(["eyes", "--switch", "on"]), 0)
+        self.assertTrue(handrec.Settings()["eyes_test"])
+        self.assertEqual(handrec.main(["eyes", "--fake", "--no-voice"]), 1)                # no --agree: consent first
+        self.assertEqual(eyes.load_state(eyes.state_path()), {})
+        self.assertEqual(handrec.main(["eyes", "--fake", "--no-voice", "--agree"]), 1)     # no Babble: plain stop
+        self.assertFalse(os.path.exists(eyes.lock_path()))                                 # lock gone again
+        self.assertEqual(handrec.main(["eyes", "--switch", "off"]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -39,6 +39,7 @@ REC = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, REC)
 import compress  # noqa: E402
+import eyes  # noqa: E402
 import gamemodes  # noqa: E402
 import ghost  # noqa: E402
 import handcheck  # noqa: E402
@@ -82,7 +83,7 @@ class Settings:
     """The app's settings, in ~/.config/trolli-tools/handrec.json (TT_HANDREC_CONFIG; old HANDREC_CONFIG still read;
     the folder follows TT_CONFIG / TROLLI_CONFIG, docs/SETTINGS.md)."""
     DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, heights={}, consented={}, test_rooms=[], room_labels={}, bench_people={}, upper=True, intro=True,
-                    ghost=False, lang="en", game="off", sounds=True, check=False, practice=True, help=False, help_home=True, test_option=False)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # compress/delete_raw: gone Dec 22 (training takes are always thinned + HEVC, KEEP_EVERY)   # keepawake: user OK Dec 15 22:59 CET, runs only   # help: the opt-in "Help improve hand tracking" area (Dec 20): recording, game modes, storage and their options live behind it; per headset, off on a fresh one, on for a headset that already has consents
+                    ghost=False, lang="en", game="off", sounds=True, check=False, practice=True, help=False, help_home=True, test_option=False, eyes_test=False)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # compress/delete_raw: gone Dec 22 (training takes are always thinned + HEVC, KEEP_EVERY)   # keepawake: user OK Dec 15 22:59 CET, runs only   # help: the opt-in "Help improve hand tracking" area (Dec 20): recording, game modes, storage and their options live behind it; per headset, off on a fresh one, on for a headset that already has consents
 
     def __init__(self, path=None):
         self.path = path or trollimode.env("TT_HANDREC_CONFIG", "HANDREC_CONFIG") or os.path.join(
@@ -2663,6 +2664,10 @@ class App:
                 if self.stop_requested:
                     self.last_outcome = "stopped"
                     break
+                if eyes.eye_run_active():           # eye and hand recording never at once (eyes.py, Dec 25)
+                    log("hand run not started: an eye run is recording")
+                    self.last_outcome = "stopped"
+                    break
                 # No "turn your chair around" between groups any more (Trolli, Dec 17: seats are often fixed, and a
                 # turned view is another setting; rooms and directions are separate sessions).
                 ids = rs.group_ids(g, self.person, self.position)
@@ -3392,6 +3397,82 @@ def cmd_record(args):
     return 0 if app.last_outcome == "finished" else 1
 
 
+def cmd_eyes(args):
+    """The eye test run (eyes.py): consent first, three wears with "headset off, on again" between them. Off by
+    default: needs the opt-in area (help) and `eyes --switch on`. Never while a hand recording runs."""
+    settings = Settings()
+    if args.switch:
+        settings.set("eyes_test", args.switch == "on")
+        log(f"eyes: eye runs {args.switch}")
+        return 0
+    if args.list:
+        for r in eyes.list_runs():
+            print(f"{r['session']}  {r['outcome']}  wear {r['wear']}  {r['person']}")
+        return 0
+    if args.delete:
+        gone = eyes.delete(args.delete)
+        print("deleted: " + (", ".join(gone) if gone else "nothing (no such eye run)"))
+        return 0 if gone else 1
+    if not (settings["help"] and settings["eyes_test"]):
+        print("eye runs are off: turn on Help improve hand tracking, then `handrec.py eyes --switch on`", file=sys.stderr)
+        return 1
+    if not args.agree:
+        print("Read the eye consent text to the person first; run again with --agree once they agreed:\n\n  "
+              + eyes.CONSENT_TEXT + ("\n\n(draft wording, not approved yet)" if not eyes.CONSENT_APPROVED else ""),
+              file=sys.stderr)
+        return 1
+    if eyes.hand_run_active() or eyes.eye_run_active():
+        print(eyes.MESSAGES["hand_busy"], file=sys.stderr)
+        return 1
+    if args.fake:
+        panel = FakePanel()
+    else:
+        panel = Panel(panel_exe(), os.path.join(assets_dir(), "icon.png"), theme.MENU_W, theme.MENU_H)
+        first = panel.events.get(timeout=30)
+        if first[:1] != ["ready"]:
+            print("handrec-panel did not start: " + " ".join(first), file=sys.stderr)
+            panel.close()
+            return 1
+    app = App(Assets(assets_dir(), private_dir()), panel, default_root(), voice=not args.no_voice)
+    if args.no_voice:
+        app.settings.override("voice", False)
+    done = threading.Event()
+
+    def pump():
+        while not done.is_set():
+            try:
+                ev = panel.events.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            app.handle(ev)
+    threading.Thread(target=pump, daemon=True).start()
+
+    def wait_worn(want, limit=600):
+        t0 = time.time()
+        while time.time() - t0 < limit and not done.is_set():
+            if app.worn is want:
+                return True
+            time.sleep(0.2)
+        return False
+    consent = dict(version=eyes.CONSENT_VERSION, text=eyes.CONSENT_TEXT, approved_wording=eyes.CONSENT_APPROVED,
+                   how="command line, --agree", time=datetime.now().isoformat(timespec="seconds"), person=args.person)
+    open(eyes.lock_path(), "w").write(str(os.getpid()))
+    signal.signal(signal.SIGTERM, lambda *_: done.set())
+    try:
+        results = eyes.run_wears(eyes.Client, app.say, app.voice_wait, lambda: app.worn, wait_worn, args.person,
+                                 args.place, args.light, VERSION, consent, wears=args.wears,
+                                 log=log)
+        app.voice_wait()
+    finally:
+        done.set()
+        try:
+            os.remove(eyes.lock_path())
+        except OSError:
+            pass
+        panel.close()
+    return 0 if results and results[-1]["outcome"] == "finished" else 1
+
+
 def cmd_ghost_demo(args):
     """A first look at the pose guide on the headset (docs/GHOST-HAND.md): the panel plays a timed script of ghost lines
     (palms at the centre, the edges, the lap, fists, pinch, point) and hides the hands at the end."""
@@ -3697,6 +3778,17 @@ def main(argv=None):
     rc.add_argument("--game", choices=gamemodes.CHOICES, help="game mode, this run only (default: the setting)")
     rc.add_argument("--fake", action="store_true", help="no SteamVR panel (tests)")
     rc.add_argument("--minutes", type=float, default=0, help="stop after the current take once this long")
+    ey = sub.add_parser("eyes", help="eye expression test run through Babble's capture socket (draft, off by default)")
+    ey.add_argument("--switch", choices=("on", "off"), help="allow eye runs on this headset (needs the opt-in area)")
+    ey.add_argument("--person", default="p1")
+    ey.add_argument("--place", default="bedroom")
+    ey.add_argument("--light", default="C", choices=sorted(rs.LIGHTS))
+    ey.add_argument("--agree", action="store_true", help="the person heard the eye consent text and agreed")
+    ey.add_argument("--wears", type=int, default=eyes.WEARS)
+    ey.add_argument("--list", action="store_true", help="list the eye runs on this headset")
+    ey.add_argument("--delete", metavar="SESSION", help="delete one eye run (Babble's folder and ours)")
+    ey.add_argument("--no-voice", action="store_true")
+    ey.add_argument("--fake", action="store_true", help="no SteamVR panel (tests)")
     gd = sub.add_parser("ghost-demo", help="30 s look at the pose guide hands on the headset (no recording)")
     gd.add_argument("--seconds", type=float, default=30.0)
     gd.add_argument("--position", choices=POSITIONS, default="sitting")
@@ -3715,7 +3807,7 @@ def main(argv=None):
         p.add_argument("--root", default=default_root())
     a = ap.parse_args(argv)
     return {"run": cmd_run, "stop": cmd_stop, "render": cmd_render, "outbox": cmd_outbox, "move-to-sd": cmd_move, "mode": cmd_mode,
-            "selftest": cmd_selftest, "record": cmd_record, "ghost-demo": cmd_ghost_demo,
+            "selftest": cmd_selftest, "record": cmd_record, "eyes": cmd_eyes, "ghost-demo": cmd_ghost_demo,
             "keepawake": cmd_keepawake, "groups": cmd_groups}[a.what](a)
 
 

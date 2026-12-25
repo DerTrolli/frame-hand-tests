@@ -1,0 +1,47 @@
+# Eyes test run (draft, offline only)
+
+Spec: `/mnt/project-files/eye-tracking/EYES-RECORDING-SPEC.md` (Dec 25). Code: `recorder/handrec/eyes.py`, command
+`handrec.py eyes`. Tests: `recorder/handrec/test_eyes.py` (fake capture server). Nothing installed, nothing recorded.
+
+## What it is
+One spoken run of eye expressions (12 steps, 242 s: relaxed with five gaze points, talking, slow closing, looking down,
+half closed, wide, laugh, evil squint, sun squint, sad, shut and wink, relaxed) for three wears by Trolli, to learn
+whether the Frame's eye cameras tell a laugh squint from an evil squint. No camera code: Babble Frame Runtime records
+the eye cameras; the app is a client of its capture socket (`$XDG_RUNTIME_DIR/babble-frame-runtime/capture.sock`,
+protocol 2, read from the runtime's source `runtime/src/capture/capture_protocol.cpp` and `main.cpp`).
+One Babble session per run, one `segment` per part with `step` and `phase` (`ramp`, `hold`, `rest`; times are
+CLOCK_MONOTONIC ns). The instruction is spoken before each step, only short cues inside it.
+
+## Privacy
+- Never sent: the `upload` op, and `consent` in Babble's `start` (Babble refuses to upload without it). `Client.send`
+  refuses both; a test checks every message the fake server received.
+- Our own eye consent (version `eyes-draft-1`, wording NOT approved by Trolli yet, German in `lang_de.json`) goes in our
+  manifest `~/eye-shots/<session>/manifest.json`, with person number, room id, light, wear, app version, the segments
+  and their cues. No names.
+- "Delete": `handrec.py eyes --delete <session>` removes Babble's folder only if our manifest names it for that session
+  id, it lies directly in Babble's captures folder and Babble's `session.json` has the same id; then our folder.
+
+## How it runs (smallest version, differs from the spec)
+- Command line only (over SSH), no screens: `handrec.py eyes --switch on` (needs the Help area on), then
+  `handrec.py eyes --person p1 --place bedroom --light C --agree` after the consent text was read out (without `--agree`
+  it prints the text and stops). It runs until three wears are kept, saying "Take the headset off, then put it on
+  again" between them; a wear is new only if the proximity sensor saw it come off (state `~/.local/state/trolli-tools/handrec/eyes.json`).
+- Eye and hand recording never at once: the eye run holds `$XDG_RUNTIME_DIR/handrec-eyes.lock` (pid); a hand run does
+  not start a group while it is held; the eye run does not start while `record_shots.py` runs.
+- Failure paths, each with a plain message: no socket, busy (retried 3 times, 1 s apart), other protocol, no encoder,
+  eye cameras not streaming, start refused (busy, disk, io, no_source), headset off mid-run (run stopped and deleted),
+  connection lost (kept, marked lost), dropped frames (number in the message and the manifest).
+
+## Voice
+35 new lines (EN), German translations in `lang_de.json`; no voice files rendered yet (list from the eye thread or
+`python3 -c` over `eyes.LINES` and `eyes.STEPS`).
+
+## Only the headset can answer
+1. Does the installed Babble answer on the socket with `recording: true` (an encoder present)? Is its own capture app
+   installed and holding the socket (then we get "busy")?
+2. Are eye frames recorded while Valve's tracker and Babble's own model run, and how many are dropped?
+3. CPU load and head tracking while recording (Babble's encoder: 3 threads on cores 5-7). The eye cameras pause when
+   unworn, so an unworn load check is open.
+4. Real file size per run (camera rate not verified).
+5. Are the pictures sharp, both eye corners in view?
+6. Does the panel's proximity "worn" arrive reliably between wears (the wear counter depends on it)?
