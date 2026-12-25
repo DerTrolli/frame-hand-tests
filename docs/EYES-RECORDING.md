@@ -45,10 +45,10 @@ CLOCK_MONOTONIC ns). The instruction is spoken before each step, only short cues
 ## First check and probe
 - `handrec.py eyes --probe`: hello + status only, never `start`; no panel, headset need not be worn, works with eye
   runs off. Prints protocol, `recording`, the eye source and whether it streams, or Babble's refusal (busy...).
-- `handrec.py eyes --check [S]` (needs `--agree` like a run): one worn run of a 19 s script (relaxed, laugh, evil
-  squint, wide), stopped by itself once S s (30) of recording are reached, by a limit outside the step script. The
+- `handrec.py eyes --check [S]` (needs `--agree` like a run): one worn run of a 20.4 s script with settle (relaxed,
+  laugh, evil squint, wide), stopped by itself once S s (55) of recording are reached, by a limit outside the step script. The
   limit is checked between spoken lines, so a sentence being spoken can push it a few seconds over; with the spoken
-  instructions the script may reach 30 s, and then the last step (eyes wide) is cut. Outcome
+  instructions it records 32.15 s in English (measured on the PC), plus up to 19 s of live check, inside 55 s. Outcome
   `check`: never one of the three runs. Prints and saves in our manifest: eye frames, dropped, frames per second (over
   our start answer -> stopped event), folder size, CPU busy share 1 s before and while recording, head tracking drop
   (headwatch). Files are kept; it prints the `--delete` command.
@@ -157,6 +157,20 @@ tiny when they squint. This tests that first; the full 12-step run does not chan
 - Settle (eye thread review): a hold with no ramp before it (normal open, relaxed, each half-closed point, wide, both
   shut, the winks; in the check relaxed and wide) starts only after its cue was spoken, plus 0.7 s. That time is its
   own segment `settle` (manifest: `before` names the step), never the expression. The check shows the same card.
+
+## Before every run, card check, check limit (eye thread review of 780099e)
+- Before every run (the first too, and the check and screen test): the headset must be on 5 s without a break, then
+  Babble's `status` must say the eye cameras stream, 30 s at most (asked every 0.5 s; nothing is recorded). Coming
+  off in between starts the wait again; an off there does not end the run. Only after the 30 s: `no_source` as
+  before. Manifest `ready_wait` (waited_s, camera_wait_s, restarts). `eye_run_length.py` lists it apart (5-35 s
+  while worn).
+- `eyes --card-check`: no consent, no Babble, records nothing, about 15 s (needs GL): the card ahead, up and down,
+  then three dots, then both hidden. Prints every panel report and error and whether both were hidden; exit 1 if
+  anything is wrong. The unworn check before a person puts the headset on.
+- `--check` limit and cap 55 s (measured on the PC with the English voice: 32.15 s recorded, plus up to 19 s live
+  check). A run measured the same way: 410.83 s recorded in English (416.42 s in all), 388.42 s in German (392.6 s),
+  before the live check's waits (up to 181 s) and the wait before the run.
+- The breaks show the grey "Short break · blink" bar with a grey take bar (Babble still gets label `break`).
 
 ## Live check (EYE-RUN-V2-SPEC sections 2 and 6; Babble fork f001e5e)
 - On only if Babble's hello lists `features: ["live"]`; then `{"op":"live"}` is asked every 0.1 s from its own thread

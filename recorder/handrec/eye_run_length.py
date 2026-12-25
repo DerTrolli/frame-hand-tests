@@ -77,7 +77,9 @@ def length(kind="run", voice_dir=None, lang="en"):
     out = dict(kind=kind, lang=lang, holds_s=round(holds, 2), spoken_while_recording_s=round(sp(during), 2),
                recorded_s=round(holds + sp(during), 2), spoken_before_and_after_s=round(sp(before) + sp(after), 2),
                total_s=round(holds + sp(during) + sp(before) + sp(after), 2), not_measured=missing,
-               complete=not missing, max_live_wait_s=eyes.live_max_wait_s(steps))
+               complete=not missing, max_live_wait_s=eyes.live_max_wait_s(steps),
+               ready_wait_s=dict(min=eyes.READY_WORN_S, max=eyes.READY_WORN_S + eyes.READY_CAMERA_S,
+                                 note="before each run, while worn; longer while the headset is off"))
     return out
 
 
@@ -135,7 +137,8 @@ def main(argv=None):
         flag = "" if r["complete"] else f"  NOT COMPLETE: {len(r['not_measured'])} line(s) without a voice file"
         print(f"{r['kind']} ({r['lang']}): recorded {r['recorded_s']} s (holds {r['holds_s']} s + spoken while "
               f"recording {r['spoken_while_recording_s']} s), total {r['total_s']} s = {r['total_s'] / 60:.1f} min "
-              f"from the first spoken line to the last; the live check can add up to {r['max_live_wait_s']} s{flag}")
+              f"from the first spoken line to the last; the live check can add up to {r['max_live_wait_s']} s; the wait "
+              f"before each run {r['ready_wait_s']['min']:.0f}-{r['ready_wait_s']['max']:.0f} s while worn{flag}")
         for t in r["not_measured"]:
             print(f"   not measured: {t}")
     return 0

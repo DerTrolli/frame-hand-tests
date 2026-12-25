@@ -209,7 +209,7 @@ DRAW_DY_M = round((theme.CARD_H / 2 - (VIEW_Y + VIEW / 2)) * PX_M, 4)
 DIRECTIONS = {"ahead": (0.0, -5.0), "up": (0.0, 15.0), "down": (0.0, -25.0)}
 CARD_DIST_M = 1.3
 # Phases in which the wearer copies the drawing: no text to read then, only the title and the bar (eye thread, Dec 25).
-QUIET = ("ramp", "hold", "rest", "wait", "settle")
+QUIET = ("ramp", "hold", "rest", "wait", "settle", "break")
 
 
 def shape_name(label, strength=None):
@@ -235,6 +235,8 @@ def card_state(name, phase, t, seconds, motion=None):
         return shape(name, k), k
     if phase in ("ramp", "hold", "rest"):
         return shape_at(name, phase, t, seconds)
+    if phase == "break":
+        return shape("relaxed"), 0.0
     if phase in ("wait", "settle"):  # waiting for the fit, a hint up, settling: the target shape, held
         return shape(name, 1.0), 1.0
     return shape("relaxed"), 0.0          # intro, break words

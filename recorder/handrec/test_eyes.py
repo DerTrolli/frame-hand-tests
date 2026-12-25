@@ -112,7 +112,7 @@ class FakeBabble(threading.Thread):
                             self.send(c, dict(ev, id=rid) if rid is not None else ev)
                         rec = None
                     elif op == "status":
-                        rep(dict(op="status", recording=rec is not None))
+                        rep(dict(op="status", recording=rec is not None, sources=dict(eye=self.eye, mouth=None)))
                     elif op == "live" and self.live is not None:
                         self.live_asked += 1
                         if self.live == "unavailable":
@@ -656,7 +656,7 @@ class Check(Base):
         b = self.serve()
         r = make_run(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
                         self.consent, 0, steps=eyes.CHECK_STEPS, step_scale=1.0, log=lambda m: None, kind="check",
-                        max_record_s=0.5)
+                        max_record_s=0.5, ready_scale=0.01)
         t0 = time.monotonic()
         out = r.run()
         self.assertLess(time.monotonic() - t0, 2.5)
@@ -733,7 +733,7 @@ class HeadTracking(Base):
         b = self.serve()
         r = make_run(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
                         self.consent, 0, steps=eyes.CHECK_STEPS, step_scale=0.1, log=lambda m: None, kind="check",
-                        max_record_s=30, head=FakeHead(fault_after=0.8))
+                        max_record_s=30, head=FakeHead(fault_after=0.8), ready_scale=0.01)
         out = r.run()
         self.assertEqual(out["outcome"], "head_tracking", out)
         self.assertEqual(b.stops, 1)
@@ -1516,3 +1516,102 @@ class Walk(unittest.TestCase):
                 for _, _, cue, *_ in st[2]:
                     if cue:
                         self.assertIn(cue, said)
+
+
+class ReadyWait(Base):
+    """Before every run: on for 5 s without a break, then the eye cameras streaming (30 s at most)."""
+
+    def go(self, b, worn, **kw):
+        r = make_run(eyes.Client(), self.said.append, lambda: None, worn, "p1", "bedroom", "C", "test",
+                     self.consent, 1, steps=LIVE_STEPS, step_scale=0.01, log=lambda m: None, ready_scale=0.1, **kw)
+        return r, r.run()
+
+    def test_cameras_start_3_s_late(self):
+        b = self.serve(eye=dict(state="paused", streaming=False))
+        # connect (0.3 s) + on for 5 s x 0.1, then the cameras 3 s x 0.1 later
+        threading.Timer(0.3 + 0.5 + 0.3, lambda: b.eye.update(state="streaming", streaming=True)).start()
+        t0 = time.monotonic()
+        r, out = self.go(b, lambda: True)
+        self.assertEqual(out["outcome"], "finished", out)
+        self.assertGreaterEqual(time.monotonic() - t0, 0.75)
+        self.assertGreater(r.ready["camera_wait_s"], 0.2)
+        self.assertIn("status", [m["op"] for m in b.received])
+        self.assertLess([m["op"] for m in b.received].index("status"), [m["op"] for m in b.received].index("start"))
+
+    def test_off_briefly_while_adjusting_starts_the_wait_again(self):
+        b = self.serve(eye=dict(state="paused", streaming=False))
+        t0 = time.monotonic()
+        off = {}
+
+        def worn():
+            dt = time.monotonic() - t0
+            if 0.45 < dt < 0.5:
+                return False                                    # off during the 5 s on
+            if any(m["op"] == "status" for m in b.received) and "t" not in off:
+                off["t"] = time.monotonic()                     # and again once the camera wait has begun
+            if "t" in off and time.monotonic() - off["t"] < 0.06:
+                return False
+            if "t" in off and "cam" not in off:
+                off["cam"] = threading.Timer(0.8, lambda: b.eye.update(state="streaming", streaming=True))
+                off["cam"].start()
+            return True
+        r, out = self.go(b, worn)
+        self.assertEqual(out["outcome"], "finished", out)      # the brief offs before the run don't end it
+        self.assertGreaterEqual(r.ready["restarts"], 1)
+        self.assertGreaterEqual(r.ready["waited_s"], 0.75 + 0.5)
+        self.assertFalse(any(s["label"] == "taken_off" for s in r.segments))
+
+    def test_cameras_never_start(self):
+        b = self.serve(eye=dict(state="paused", streaming=False))
+        t0 = time.monotonic()
+        r, out = self.go(b, lambda: True)
+        self.assertEqual(out["outcome"], "no_source")
+        self.assertIn("eye cameras are not streaming", out["message"])
+        self.assertGreaterEqual(time.monotonic() - t0, 0.5 + 3.0)
+        self.assertNotIn("start", [m["op"] for m in b.received])
+
+
+class CardCheck(Base):
+    def test_card_check_records_nothing_and_clears_both(self):
+        b = self.serve()
+        self.assertFalse(eyes.enabled())
+        rc, text = self._cmd(["eyes", "--card-check", "--fake"])
+        self.assertEqual(rc, 0, text)
+        self.assertIn("hidden yes", text)
+        self.assertIn("OK", text)
+        self.assertEqual(text.count("panel: dot "), 3)
+        self.assertEqual((b.received, b.sessions), ([], []))
+
+    def test_card_check_without_gl_fails(self):
+        rc, text = self._cmd(["eyes", "--card-check", "--fake"], "0 eglInitialize failed 0x3001")
+        self.assertEqual(rc, 1)
+
+    def _cmd(self, argv, gl="1 fake"):
+        return Gl._cmd(self, argv, gl)
+
+
+class BreakCard(unittest.TestCase):
+    def test_a_break_is_grey_not_red(self):
+        import eyecard
+        import handrec
+        import theme
+        f = handrec.Assets(handrec.assets_dir())
+        st = eyecard.card_state("relaxed", "break", 5, 15)[0]
+        cv = eyecard.draw_card(f, dict(name="relaxed", phase="break", title="Short break", part_p=0.5, shape=st))
+        tail = bytes(cv.px[(theme.CARD_H - 130) * cv.w * 3:])
+        self.assertNotIn(bytes(theme.RED), tail)
+        p = CardPanel()
+        c = eyecard.EyeCard(p.send, f, tempfile.mkdtemp())
+        p.card = c
+        phases = []
+        orig = c.set
+        c.set = lambda **kw: (phases.append((kw.get("title"), kw.get("phase"))), orig(**kw))[1]
+        r = eyes.EyeRun(None, lambda t: None, lambda: None, lambda: True, "p1", "x", "C", "t", {}, 1, card=c)
+        r.c = type("C", (), {"send": lambda self, m: None, "closed": False, "wait_event": lambda self, *a: None,
+                             "errors": lambda self: []})()
+        r.steps = [st_ for st_ in eyes.STEPS if st_[0] == "break"][:1]
+        r.scale = 0.001
+        r._steps()
+        c.hide()
+        self.assertIn(("Short break", "break"), phases)
+        self.assertNotIn(("Short break", "hold"), phases)

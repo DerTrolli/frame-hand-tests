@@ -170,7 +170,7 @@ TITLES = {   # the card's title per step (16 characters at most, STYLE.md)
 
 # The short first check (Dec 25): stops by itself once CHECK_LIMIT_S of recording are reached (checked between spoken
 # lines, so a sentence being spoken can add a few seconds); never one of the runs.
-CHECK_LIMIT_S = 30
+CHECK_LIMIT_S = 55         # Dec 25: measured with the real English voice the check records 32.15 s, + up to 19 s live
 _CHK = dict(dir="ahead", part=None)
 CHECK_STEPS = [     # the same card as the runs (eye thread, Dec 25: it is the first thing Trolli sees)
     ("relaxed", "Relaxed again. Look straight ahead.", [("hold", 3, None)], dict(_CHK, motion="still", settle=True)),
@@ -360,6 +360,12 @@ def gaze_angle(eyes_now, yaw, pitch):
         return None
     gy, gp = sum(a for a, _ in g) / len(g), sum(b for _, b in g) / len(g)
     return ((gy - yaw) ** 2 + (gp - pitch) ** 2) ** 0.5
+
+
+# Before every run (eye thread, Dec 25): the eye cameras pause while the headset is off and need a moment, and the
+# headset is still being moved. Wait until it has been on READY_WORN_S without a break, then until Babble says the eye
+# cameras stream, READY_CAMERA_S at most (Babble's status request; nothing is recorded). Off in between: from the start.
+READY_WORN_S, READY_CAMERA_S, READY_POLL_S = 5.0, 30.0, 0.5
 
 
 class Live:
@@ -599,6 +605,37 @@ def screen_check(screen, sleep=time.sleep, log=print):
     cleared = screen.wait_off(SCREEN_OFF_S + 3.0)
     out = screen.summary()
     out["cleared"] = cleared
+    return out
+
+
+CARD_CHECK_DOTS = [(0, 0), (-12, 0), (12, 0)]
+
+
+def card_check(card, dots, sleep=time.sleep, log=print):
+    """`eyes --card-check`: records nothing, no Babble, no consent; about 15 s. The eye card ahead, up and down (3 s
+    each), then three gaze dots (1.5 s each), then both hidden. For the unworn check before a person puts it on."""
+    for d in ("ahead", "up", "down"):
+        card.place(d)
+        card.set(name="laugh", phase="hold", seconds=3.0, title=TITLES["laugh"], meta=f"Eyes · Card check · {d}")
+        sleep(3.0)
+        if card.errors:
+            break
+    card.hide()
+    if not card.errors and not dots.errors:
+        for yaw, pitch in CARD_CHECK_DOTS:
+            dots.show(yaw, pitch + DOT_LAYOUT_PITCH, DOT_DIST_M, DOT_GROW_S)
+            sleep(1.5)
+            if dots.errors:
+                break
+    dots.hide()
+    sleep(0.5)                  # the panel's answers to the hides
+    card_off = bool(card.offs) or not card.reports
+    dot_off = bool(dots.offs) or not dots.reports
+    out = dict(card_reports=list(card.reports), card_offs=list(card.offs), card_errors=list(card.errors),
+               dot_reports=list(dots.reports), dot_offs=list(dots.offs), dot_errors=list(dots.errors),
+               card_hidden=card_off, dot_hidden=dot_off)
+    out["ok"] = (len(card.reports) >= 3 and len(dots.reports) >= len(CARD_CHECK_DOTS) and card_off and dot_off
+                 and not card.errors and not dots.errors)
     return out
 
 
@@ -879,7 +916,7 @@ class EyeRun:
     def __init__(self, client, say, voice_wait, worn, person, place, light, version, consent, wear,
                  sleep=time.sleep, clock=time.monotonic_ns, steps=None, step_scale=1.0, log=print,
                  cancelled=lambda: False, kind="run", max_record_s=None, head=None, screen=None, dots=None, fit=None,
-                 face_spacer="not given", card=None, live_scale=None, live_poll_s=None):
+                 face_spacer="not given", card=None, live_scale=None, live_poll_s=None, ready_scale=None):
         self.c, self.say, self.voice_wait, self.worn = client, say, voice_wait, worn
         self.cancelled = cancelled
         self.kind, self.max_record_s = kind, max_record_s
@@ -902,6 +939,8 @@ class EyeRun:
         self.card = card            # eyecard.EyeCard (or None: no card, e.g. tests and the screen test)
         self.live, self.live_off, self.live_ref = None, None, None
         self.live_scale = step_scale if live_scale is None else live_scale
+        self.ready_scale = step_scale if ready_scale is None else ready_scale
+        self.ready = None
         self.live_poll_s, self._ref_samples, self._hinted, self._dir_was = live_poll_s, [], set(), None
         self.wear = wear
         self.steps, self.scale = steps or STEPS, step_scale
@@ -944,6 +983,46 @@ class EyeRun:
             raise Refused("lost")
         for e in self.c.errors():
             self.log(f"eyes: Babble: {e.get('code')} {e.get('message')}")
+
+    def _ready_wait(self, eye):
+        """READY_WORN_S on without a break, then the eye cameras streaming (READY_CAMERA_S at most, else no_source).
+        Coming off in between starts it again. Only hello / status are asked: nothing is recorded."""
+        sc = self.ready_scale
+        t_all, restarts = time.monotonic(), 0
+        while True:
+            t_on = None
+            while True:                     # 1. on, without a break
+                if self.cancelled():
+                    raise Refused("cancelled")
+                if self.c.closed:
+                    raise Refused("lost")
+                now = time.monotonic()
+                if self.worn() is not False:
+                    t_on = t_on or now
+                    if now - t_on >= READY_WORN_S * sc:
+                        break
+                else:
+                    t_on = None
+                self.sleep(min(0.05, READY_WORN_S * sc / 4 or 0.01))
+            t_cam, again = time.monotonic(), False
+            while True:                     # 2. the eye cameras
+                if isinstance(eye, dict) and eye.get("streaming"):
+                    self.ready = dict(waited_s=round(time.monotonic() - t_all, 2),
+                                      camera_wait_s=round(time.monotonic() - t_cam, 2), restarts=restarts)
+                    self.off_seen.clear()   # an off before the run is not an off in the run
+                    return
+                if self.cancelled():
+                    raise Refused("cancelled")
+                if self.worn() is False:
+                    again = True
+                    break
+                if time.monotonic() - t_cam >= READY_CAMERA_S * sc:
+                    raise Refused("no_source", f"eye source {eye} after {READY_CAMERA_S:.0f} s")
+                self.sleep(max(0.01, READY_POLL_S * sc))
+                r = self.c.request(dict(op="status"))
+                eye = (r.get("sources") or {}).get("eye") if r.get("op") == "status" else eye
+            if again:
+                restarts += 1
 
     def _speak(self, text):
         self.say(text)
@@ -1073,9 +1152,7 @@ class EyeRun:
                 raise Refused(h.get("code", "protocol"), h.get("message", ""))
             if not h.get("recording"):
                 raise Refused("unavailable")
-            eye = (h.get("sources") or {}).get("eye")
-            if not isinstance(eye, dict) or not eye.get("streaming"):
-                raise Refused("no_source", f"eye source {eye}")
+            self._ready_wait((h.get("sources") or {}).get("eye"))
             if any(len(st) > 3 and st[3] == "dots" for st in self.steps) and not (self.dots and self.dots.loaded):
                 raise Refused("dots", "the dot picture is not loaded in the panel" if self.dots else "no panel")
             if self.head is not None and self.head.fault():    # broken already: nothing is started
@@ -1237,8 +1314,9 @@ class EyeRun:
                 is_ref = (label == "normal_open" and info.get("dir") == "ahead" and phase == "hold"
                           and self.live_ref is None and self.live is not None)
                 t0 = self.clock()
-                if show:
-                    self._card(info, label, phase, seconds * self.scale, cue, strength, done / planned if planned else None)
+                if show:            # a break is a hold for Babble, but the card says "Short break", grey (not red)
+                    self._card(info, label, "break" if label == "break" else phase, seconds * self.scale, cue, strength,
+                               done / planned if planned else None)
                 cut = None
                 try:
                     self._hold(seconds, each=self._take_ref if is_ref else None)
@@ -1358,6 +1436,8 @@ class EyeRun:
             m["dots"] = dict(layout_pitch=DOT_LAYOUT_PITCH, dist_m=DOT_DIST_M, grow_s=DOT_GROW_S, settle_s=DOT_SETTLE_S,
                              hold_s=DOT_HOLD_S, ipd_m=self.dots.ipd if self.dots else None,
                              steamvr_started=steamvr_started(), wear=self.wear, shown=self.dot_log)
+        if self.ready is not None:
+            m["ready_wait"] = self.ready
         m["live_check"] = "on" if (self.live is not None and not self.live.off) else \
             f"off ({(self.live.off if self.live is not None else self.live_off) or 'not started'})"
         if self.live is not None:
