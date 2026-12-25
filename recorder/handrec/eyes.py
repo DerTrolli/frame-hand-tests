@@ -20,8 +20,8 @@ import threading
 import time
 
 PROTOCOL = 2
-CONSENT_VERSION = "eyes-draft-1"
-CONSENT_APPROVED = False        # Trolli has not approved the wording yet (Dec 25)
+CONSENT_VERSION = "eyes-1"
+CONSENT_APPROVED = True         # Trolli approved this wording on Dec 25 (English; German in lang_de.json)
 CONSENT_TEXT = ("This records close-up pictures of your eyes and the skin around them. Eye pictures can identify you. "
                 "They are used only to train and test eye tracking for this headset. They stay on this headset and "
                 "on Trolli's own computers. They are never uploaded or shared. You can delete them at any time.")

@@ -267,6 +267,15 @@ class Failures(Base):
 
 
 class Privacy(Base):
+    def test_consent_is_the_approved_wording(self):
+        """Trolli approved this text word for word on Dec 25; a change needs a new version and a new OK."""
+        self.assertEqual((eyes.CONSENT_VERSION, eyes.CONSENT_APPROVED), ("eyes-1", True))
+        self.assertEqual(eyes.CONSENT_TEXT, (
+            "This records close-up pictures of your eyes and the skin around them. Eye pictures can identify you. "
+            "They are used only to train and test eye tracking for this headset. They stay on this headset and on "
+            "Trolli's own computers. They are never uploaded or shared. You can delete them at any time."))
+
+
     def test_upload_and_consent_can_never_be_sent(self):
         c = eyes.Client()
         for msg in (dict(op="upload", session="x"), dict(op="start", routine="eye", consent={"ok": True}),

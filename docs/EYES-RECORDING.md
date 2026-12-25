@@ -1,7 +1,7 @@
-# Eyes test run (draft, offline only)
+# Eyes test run
 
 Spec: `/mnt/project-files/eye-tracking/EYES-RECORDING-SPEC.md` (Dec 25). Code: `recorder/handrec/eyes.py`, command
-`handrec.py eyes`. Tests: `recorder/handrec/test_eyes.py` (fake capture server). Nothing installed, nothing recorded.
+`handrec.py eyes`. Tests: `recorder/handrec/test_eyes.py` (fake capture server). Trolli OK'd building it on Dec 25; install and first check are coordinated by the eye-tracking thread.
 
 ## What it is
 One spoken run of eye expressions (12 steps, 242 s: relaxed with five gaze points, talking, slow closing, looking down,
@@ -15,7 +15,7 @@ CLOCK_MONOTONIC ns). The instruction is spoken before each step, only short cues
 ## Privacy
 - Never sent: the `upload` op, and `consent` in Babble's `start` (Babble refuses to upload without it). `Client.send`
   refuses both; a test checks every message the fake server received.
-- Our own eye consent (version `eyes-draft-1`, wording NOT approved by Trolli yet, German in `lang_de.json`) goes in our
+- Our own eye consent (version `eyes-1`, English wording approved by Trolli on Dec 25, German in `lang_de.json`) goes in our
   manifest `~/eye-shots/<session>/manifest.json`, with person number, room id, light, wear, app version, the segments
   and their cues. No names.
 - "Delete": `handrec.py eyes --delete <session>` removes Babble's folder only if our manifest names it for that session
