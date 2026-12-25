@@ -39,7 +39,7 @@ def script_seconds(steps):
     for st in steps:
         if len(st) > 3 and st[3] == "dots":
             rec += len(eyes.DOTS13) * 2 * (eyes.DOT_GROW_S + eyes.DOT_SETTLE_S + eyes.DOT_HOLD_S)
-        rec += sum(sec for _, sec, _ in st[2])
+        rec += sum(sec for _, sec, *_ in st[2])
     return rec
 
 

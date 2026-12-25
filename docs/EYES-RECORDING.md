@@ -108,6 +108,26 @@ tiny when they squint. This tests that first; the full 12-step run does not chan
 - Not measured: the screens' real brightness (nits), and whether the eye cameras see the screen light at all (they
   use infrared LEDs); the test shows it.
 
+## Eye video layout
+`eye.mkv` is 800x400: two raw 400x400 halves side by side, and the right half is upside down.
+- To look at it: turn the right half by 180 degrees.
+- To train or compare the way Babble does (`BabbleEye::canonical`): flip the right half vertically (the 180-degree
+  turn plus a mirror), so both eyes look like the same side of the face.
+- From a comment in Babble's `babble_eye.cpp`: the left half is the wearer's right eye, the right half the left eye.
+  Not verified on a recording yet (the winks will show it).
+- Every manifest has `eye_layout` with this. The video stays as Babble writes it; code that shows or exports eye
+  pictures turns the right half.
+
+## Graphics (GL), room and light
+- The screen, the dots (and the card drawing) need the panel's GL path. Over ssh there is no DISPLAY and
+  eglInitialize fails (0x3001, headset Dec 25); as a user unit (`systemd-run --user --wait --pipe --collect ...`)
+  it works. Every eye command prints `GL: works` or `GL: NOT available: <why>`; the runs, `--screen-test` and
+  `--screen-check` refuse without GL before anything is said or recorded. `--check` runs without it.
+- `--place` and `--light` are "not given" unless given.
+- Laugh and evil squint at two strengths (Dec 25): laugh 2x normal, 2x strong ("Laugh hard."); evil squint 2x light
+  ("Light evil squint."), 2x strong ("Strong evil squint."). Every part of those steps has `strength` in our manifest
+  (light | normal | strong). Same length as before.
+
 ## Voice
 47 lines (`eyes.spoken_lines()`), all in `make_voice.py all_texts()` and in German in `lang_de.json` (tested).
 

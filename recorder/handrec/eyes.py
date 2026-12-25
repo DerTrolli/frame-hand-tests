@@ -36,10 +36,12 @@ WEARS = 3                       # Trolli's three test runs, headset off and on b
 POINTS = ("Middle.", "Left.", "Right.", "Up.", "Down.")
 
 
-def _rep(n, ramp, hold, rest, cue):
+def _rep(n, ramp, hold, rest, cue, strength="normal", again=True):
+    """n repeats of ramp / hold / rest; each part carries the asked strength (light | normal | strong)."""
     out = []
     for k in range(n):
-        out += [("ramp", ramp, cue if k == 0 else "Again."), ("hold", hold, "Hold."), ("rest", rest, "Relax.")]
+        out += [("ramp", ramp, cue if k == 0 or not again else "Again.", strength), ("hold", hold, "Hold.", strength),
+                ("rest", rest, "Relax.", strength)]
     return out
 
 
@@ -98,8 +100,12 @@ STEPS = [
     ("half_dots", "Eyes half closed. Look where I say.", [("hold", 3, p) for p in POINTS]),
     ("wide", "Eyes wide open. Three times.", [x for k in range(3) for x in (("hold", 4, "Wide." if k == 0 else "Again."),
                                                                          ("rest", 1, "Relax."))]),
-    ("laugh", "Laugh, from a small smile to a big laugh. Four times.", _rep(4, 3, 4, 1, "Laugh.")),
-    ("evil_squint", "An evil squint, from light to strong. Four times.", _rep(4, 3, 4, 1, "Squint.")),
+    # Dec 25 (first check's pictures: laugh half open, evil squint a slit): each at two strengths, so the holds can be
+    # compared at the same openness. Same length: 4 x (ramp 3, hold 4, rest 1).
+    ("laugh", "Laugh. Twice normal, then twice hard, with your eyes almost shut.",
+     _rep(2, 3, 4, 1, "Laugh.", "normal") + _rep(2, 3, 4, 1, "Laugh hard.", "strong")),
+    ("evil_squint", "An evil squint. Twice light, with your eyes half open, then twice strong.",
+     _rep(2, 3, 4, 1, "Light evil squint.", "light") + _rep(2, 3, 4, 1, "Strong evil squint.", "strong")),
     ("sun_squint", "Squint as if the sun is in your eyes. Three times.", _rep(3, 3, 4, 1, "Sun.")),
     ("sad", "A sad or crying face. Three times.", _rep(3, 3, 4, 1, "Sad.")),
     ("shut_wink", "Squeeze both eyes shut, then wink left, then right.",
@@ -184,6 +190,15 @@ MESSAGES = {   # outcome -> a plain message (log / command line)
 }
 
 
+# Babble's eye.mkv (Dec 25, Trolli's pictures + babble_eye.cpp): 800x400, two raw 400x400 halves side by side, the right
+# half upside down. To look at it turn the right half by 180 degrees; to compare like Babble (BabbleEye::canonical) flip
+# it vertically (the turn plus a mirror). The video is left as Babble writes it.
+EYE_LAYOUT = dict(size="800x400", halves="400x400 side by side", right_half_rotated=180,
+                  canonical="flip the right half vertically (BabbleEye::canonical)",
+                  left_half_eye="right (from Babble's code, not verified)",
+                  right_half_eye="left (from Babble's code, not verified)")
+
+
 def spoken_lines():
     """Every line an eye run or check can say (make_voice.py renders these; lang_de.json has each in German)."""
     out = set(LINES.values()) | set(POINTS)
@@ -191,7 +206,7 @@ def spoken_lines():
         for st in steps:
             if st[1]:
                 out.add(st[1])
-            out |= {cue for _, _, cue in st[2] if cue}
+            out |= {cue for _, _, cue, *_ in st[2] if cue}
     return sorted(out)
 
 
@@ -829,7 +844,7 @@ class EyeRun:
                 self._speak(intro)
             if extra == "dots":
                 self._dots(k, label)
-            for phase, seconds, cue in segs:
+            for phase, seconds, cue, *rest in segs:
                 if cue:
                     self.say(cue)
                 t0 = self.clock()
@@ -843,6 +858,8 @@ class EyeRun:
                 t1 = self.clock()
                 self.c.send(dict(op="segment", label=label, start_ns=t0, end_ns=t1, step=k, phase=phase))
                 seg = dict(label=label, step=k, phase=phase, cue=cue, start_ns=t0, end_ns=t1)
+                if rest:
+                    seg["strength"] = rest[0]
                 if self.screen is not None:
                     seg["screen"] = dict(asked=extra[0] if isinstance(extra, tuple) else None,
                                          level_end=self.screen.level, alpha_end=self.screen.alpha)
@@ -900,9 +917,10 @@ class EyeRun:
     def write_manifest(self, outcome, result=None):
         d = self.manifest_dir()
         os.makedirs(d, exist_ok=True)
-        m = dict(kind="eyes", version=1, outcome=outcome, babble_session=self.session, babble_dir=self.dir,
+        m = dict(kind="eyes", version=1, outcome=outcome, eye_layout=EYE_LAYOUT, babble_session=self.session, babble_dir=self.dir,
                  meta=self.meta, consent=self.consent, segments=self.segments,
-                 steps=[dict(label=l, intro=i, parts=[dict(phase=p, seconds=s, cue=c) for p, s, c in g])
+                 steps=[dict(label=l, intro=i, parts=[dict(phase=p, seconds=s, cue=c, strength=(r or [None])[0])
+                                                           for p, s, c, *r in g])
                         for l, i, g, *_ in self.steps])
         if result:
             m.update(frames=result.get("frames"), dropped=result.get("dropped"))

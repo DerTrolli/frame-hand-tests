@@ -1492,9 +1492,7 @@
  "Eyes half closed. Look where I say.": "Augen halb geschlossen. Schau dorthin, wo ich sage.",
  "Eyes wide open. Three times.": "Augen weit auf. Dreimal.",
  "Wide.": "Weit auf.",
- "Laugh, from a small smile to a big laugh. Four times.": "Lachen, von einem kleinen Lächeln bis zu einem großen Lachen. Viermal.",
  "Laugh.": "Lachen.",
- "An evil squint, from light to strong. Four times.": "Ein böses Zusammenkneifen, von leicht bis stark. Viermal.",
  "Squint.": "Kneifen.",
  "Squint as if the sun is in your eyes. Three times.": "Kneif die Augen zusammen, als ob dir die Sonne in die Augen scheint. Dreimal.",
  "Sun.": "Sonne.",
@@ -1522,5 +1520,10 @@
  "Take the headset off. Put it back on a little higher than usual, but still comfortable and sharp.": "Nimm das Headset ab. Setz es etwas höher auf als sonst, aber immer noch bequem und scharf.",
  "Take the headset off. Put it back on a little lower than usual, but still comfortable and sharp.": "Nimm das Headset ab. Setz es etwas tiefer auf als sonst, aber immer noch bequem und scharf.",
  "Next, a short screen test of about one minute. Keep the headset on.": "Als Nächstes ein kurzer Bildschirm-Test, etwa eine Minute. Lass das Headset auf.",
- "Follow the dot with your eyes only. Keep your head still.": "Folge dem Punkt nur mit den Augen. Halte den Kopf still."
+ "Follow the dot with your eyes only. Keep your head still.": "Folge dem Punkt nur mit den Augen. Halte den Kopf still.",
+ "Laugh. Twice normal, then twice hard, with your eyes almost shut.": "Lachen. Zweimal normal, dann zweimal kräftig, die Augen fast geschlossen.",
+ "An evil squint. Twice light, with your eyes half open, then twice strong.": "Ein böses Zusammenkneifen. Zweimal leicht, die Augen halb offen, dann zweimal stark.",
+ "Laugh hard.": "Kräftig lachen.",
+ "Light evil squint.": "Leicht böse kneifen.",
+ "Strong evil squint.": "Stark böse kneifen."
 }

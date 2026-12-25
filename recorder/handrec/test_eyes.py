@@ -212,7 +212,7 @@ class Run(Base):
         # one segment per part, every label, step and phase; times inside the session, in order
         want = []
         for k, st in enumerate(eyes.STEPS):
-            want += [(k, "gaze_dot", "hold")] * 26 if st[0] == "gaze_dots" else [(k, st[0], p) for p, _, _ in st[2]]
+            want += [(k, "gaze_dot", "hold")] * 26 if st[0] == "gaze_dots" else [(k, st[0], p) for p, *_ in st[2]]
         got = [(s["step"], s["label"], s["phase"]) for s in b.segments]
         self.assertEqual(got, want)
         last = b.started_ns
@@ -230,13 +230,13 @@ class Run(Base):
         self.assert_private()
 
     def test_the_script_is_242_seconds_plus_the_dots(self):
-        self.assertEqual(sum(s for st in eyes.STEPS for _, s, _ in st[2]), 242)
+        self.assertEqual(sum(s for st in eyes.STEPS for _, s, *_ in st[2]), 242)
         self.assertAlmostEqual(len(eyes.DOTS13) * 2 * (eyes.DOT_GROW_S + eyes.DOT_SETTLE_S + eyes.DOT_HOLD_S), 48.1)
         self.assertEqual([st[0] for st in eyes.STEPS],
                          ["relaxed_dots", "gaze_dots", "talk", "slow_close", "look_down", "half_dots", "wide", "laugh",
                           "evil_squint", "sun_squint", "sad", "shut_wink", "relaxed_end"])
         for st in eyes.STEPS:
-            self.assertTrue(all(p in ("ramp", "hold", "rest") for p, _, _ in st[2]))
+            self.assertTrue(all(p in ("ramp", "hold", "rest") for p, *_ in st[2]))
 
 
 class Failures(Base):
@@ -582,7 +582,7 @@ class Check(Base):
         self.assertIn("busy", eyes.probe(eyes.Client())["error"])
 
     def test_the_check_script_fits_its_limit(self):
-        self.assertLessEqual(sum(sec for _, _, g in eyes.CHECK_STEPS for _, sec, _ in g), eyes.CHECK_LIMIT_S)
+        self.assertLessEqual(sum(sec for _, _, g in eyes.CHECK_STEPS for _, sec, *_ in g), eyes.CHECK_LIMIT_S)
 
     def test_a_check_never_counts_as_a_run(self):
         b = self.serve()
@@ -725,7 +725,7 @@ class ScreenTest(Base):
         return lp, r, r.run()
 
     def test_the_script(self):
-        total = sum(sec for st in eyes.SCREEN_STEPS for _, sec, _ in st[2])
+        total = sum(sec for st in eyes.SCREEN_STEPS for _, sec, *_ in st[2])
         self.assertEqual(total, 67)
         self.assertLess(total + 10, eyes.SCREEN_LIMIT_S)        # room for the short cues
         changes = [st[3] for st in eyes.SCREEN_STEPS if st[3]]
@@ -905,6 +905,7 @@ class GazeDots(Base):
         self.assertEqual(lp.sent[-1] if lp.sent[-1] != "alive" else "dot-hide", "dot-hide")
         self.assertFalse(lp.dots.shown)
         self.assertEqual(m["valve_eye_bytes"], 32)
+        self.assertEqual(m["eye_layout"]["right_half_rotated"], 180)
         self.assert_private()
 
     def _mid_dots(self, want, **kw):
@@ -983,6 +984,46 @@ class Fits(Base):
         self.assertEqual([(r["outcome"], r["fit"]) for r in rs],
                          [("finished", "usual"), ("taken_off", "higher"), ("finished", "higher"), ("finished", "lower")])
         self.assertEqual(self.said.count(eyes.LINES["fit_higher"]), 2)       # asked again for the repeat
+
+
+class Gl(Base):
+    def _cmd(self, argv, gl):
+        import io
+        import contextlib
+        import handrec
+        os.environ["TT_HANDREC_CONFIG"] = os.path.join(self.td, "handrec.json")
+        os.environ["XDG_RUNTIME_DIR"] = self.td
+        os.environ["FHT_NO_HEADWATCH"] = "1"
+        os.environ["HANDREC_EYE_SCALE"] = "0.01"
+        os.environ["HANDREC_FAKE_GL"] = gl
+        handrec.Settings().set("help", True)
+        eyes.set_enabled(True)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = handrec.main(argv)
+        return rc, out.getvalue() + err.getvalue()
+
+    def test_no_gl_refuses_before_anything_is_said_or_recorded(self):
+        b = self.serve()
+        for argv in (["eyes", "--fake", "--agree", "--no-voice"], ["eyes", "--screen-test", "--fake", "--agree", "--no-voice"],
+                     ["eyes", "--screen-check", "--fake"]):
+            rc, text = self._cmd(argv, "0 eglInitialize failed 0x3001")
+            self.assertEqual(rc, 1, text)
+            self.assertIn("eglInitialize failed 0x3001", text)
+            self.assertIn("user unit", text)
+        self.assertEqual((b.received, b.sessions), ([], []))
+        self.assertFalse(os.path.exists(eyes.lock_path()))
+
+    def test_the_check_runs_without_gl_and_says_so(self):
+        self.serve()
+        rc, text = self._cmd(["eyes", "--check", "--fake", "--agree", "--no-voice"], "0 eglInitialize failed 0x3001")
+        self.assertEqual(rc, 0, text)
+        self.assertIn("GL: NOT available", text)
+
+    def test_screen_check_prints_gl(self):
+        rc, text = self._cmd(["eyes", "--screen-check", "--fake"], "1 fake")
+        self.assertEqual(rc, 0, text)
+        self.assertIn("GL: works", text)
 
 
 class FaceSpacer(Base):
@@ -1113,7 +1154,7 @@ class Voice(unittest.TestCase):
         for steps in (eyes.STEPS, eyes.CHECK_STEPS, eyes.SCREEN_STEPS):
             for st in steps:
                 self.assertTrue(st[1] is None or st[1] in said)
-                self.assertTrue(all(c in said for _, _, c in st[2] if c))
+                self.assertTrue(all(c in said for _, _, c, *_ in st[2] if c))
 
 
 if __name__ == "__main__":

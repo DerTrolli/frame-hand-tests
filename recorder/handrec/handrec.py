@@ -3450,6 +3450,7 @@ def cmd_eyes(args):
         return 1
     if args.fake:
         panel = FakePanel()
+        gl = (os.environ.get("HANDREC_FAKE_GL") or "1 fake").split()     # tests: "0 eglInitialize failed 0x3001"
     else:
         panel = Panel(panel_exe(), os.path.join(assets_dir(), "icon.png"), theme.MENU_W, theme.MENU_H)
         first = panel.events.get(timeout=30)
@@ -3457,6 +3458,30 @@ def cmd_eyes(args):
             print("handrec-panel did not start: " + " ".join(first), file=sys.stderr)
             panel.close()
             return 1
+        gl, held = ["0", "no", "answer"], []
+        end = time.monotonic() + 5.0       # the panel says "gl 1" or "gl 0 <why>" right after "ready"
+        while time.monotonic() < end:
+            try:
+                ev = panel.events.get(timeout=max(0.05, end - time.monotonic()))
+            except queue.Empty:
+                break
+            if ev[:1] == ["gl"]:
+                gl = ev[1:] or gl
+                break
+            held.append(ev)
+        for ev in held:
+            panel.events.put(ev)
+    gl_ok = gl[:1] == ["1"]
+    print(f"GL: {'works' if gl_ok else 'NOT available: ' + ' '.join(gl[1:])}", file=sys.stderr if not args.screen_check else
+          sys.stdout)
+    needs_gl = args.screen_check or args.screen_test or args.check is None      # the dots and the screen need it
+    if needs_gl and not gl_ok:
+        # Dec 25 headset: over ssh there is no DISPLAY and eglInitialize fails (0x3001); as a user unit it works.
+        print("The headset's graphics (GL) are not available, so the screen and the gaze dots can't be shown: "
+              + " ".join(gl[1:]) + ". Nothing was recorded. Start it as a user unit, e.g. systemd-run --user --wait "
+              "--pipe --collect ... handrec.py eyes ...", file=sys.stderr)
+        panel.close()
+        return 1
     app = App(Assets(assets_dir(), private_dir()), panel, default_root(), voice=not args.no_voice)
     if args.no_voice:
         app.settings.override("voice", False)
@@ -3954,8 +3979,8 @@ def main(argv=None):
     ey = sub.add_parser("eyes", help="eye expression test run through Babble's capture socket (draft, off by default)")
     ey.add_argument("--switch", choices=("on", "off"), help="allow eye runs on this headset (needs the opt-in area)")
     ey.add_argument("--person", default="p1")
-    ey.add_argument("--place", default="bedroom")
-    ey.add_argument("--light", default="C", choices=sorted(rs.LIGHTS))
+    ey.add_argument("--place", default="not given", help="room id; not given if left out (Dec 25: no placeholder)")
+    ey.add_argument("--light", default="not given", choices=sorted(rs.LIGHTS) + ["not given"])
     ey.add_argument("--agree", action="store_true", help="the person heard the eye consent text and agreed")
     ey.add_argument("--wears", type=int, default=eyes.WEARS)
     ey.add_argument("--list", action="store_true", help="list the eye runs on this headset")
