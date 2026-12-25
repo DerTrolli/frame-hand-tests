@@ -6,11 +6,16 @@
 //           ghost-shapes <file> | ghost on|off | ghost-recenter | ghost <L|R> hide |
 //           ghost <L|R> <glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz> |
 //           screen <level 0..1> <seconds> | screen-off <seconds> | alive (or screen-alive) |
-//           dot-file <ring.rgba> | dot <yaw deg> <pitch deg> <metres> <grow s> | dot-hide | quit
+//           dot-file <ring.rgba> | dot <yaw deg> <pitch deg> <metres> <grow s> | dot-hide |
+//           eyecard <card.rgba> <yaw deg> <pitch deg> <metres> <dx m> <dy m> | eyecard-hide | quit
 //   stdout: ready | click <x> <y> (pixels, origin top left) | dashboard 1|0 | worn 1|0 | standby 1|0 |
 //           activity <0-4> | moving | keepawake <seconds before> <seconds now> | card <shown 0|1> <degrees from gaze, -1> |
 //           ghost <n> shapes | screen <level> <opacity> <CLOCK_MONOTONIC ns> | screen off <why> <ns> |
-//           dot <yaw> <pitch> <ns shown> | dot off <why> <ns> | ipd <metres> | error ... | bye
+//           dot <yaw> <pitch> <ns shown> | dot off <why> <ns> | ipd <metres> |
+//           eyecard <yaw> <pitch> <ns shown> | eyecard off <why> <ns> | error ... | bye
+// The eye card (eye run V2): the hand card's picture on its own head-fixed overlay (same width and opacity), placed
+// with handrec::eyecard_transform so the eye drawing's middle (dx, dy metres from the card's centre) is at the asked
+// angle. GL only; the same lifetime rules as the dot (alive, 8 minutes, quit/EOF/signal); no input on it.
 // The gaze dot (eye run, GAZE-DOTS-SPEC): a ring fixed to the head (handrec::dot_transform), its picture loaded once
 // ("dot-file", GL), then only moved. Same rules as the screen: hidden at once on quit, EOF, a signal, 2 s without a
 // line, 8 minutes; no input on it (no laser click can reach SteamVR's calibration from it).
@@ -633,6 +638,22 @@ int main(int argc, char** argv) {
             dot = vr::k_ulOverlayHandleInvalid;
         }
     }
+    vr::VROverlayHandle_t ecard = vr::k_ulOverlayHandleInvalid;
+    glt::GLuint ecard_tex = 0;
+    if (use_gl) {
+        char key[64];
+        std::snprintf(key, sizeof key, "trolli.tools.eyecard.%d", int(::getpid()));
+        if (ov->CreateOverlay(key, "Trolli Tools eye card", &ecard) == vr::VROverlayError_None) {
+            ov->SetOverlaySortOrder(ecard, 30);
+            ov->SetOverlayInputMethod(ecard, vr::VROverlayInputMethod_None);
+            ov->SetOverlayWidthInMeters(ecard, kCardWidthM);
+            ov->SetOverlayAlpha(ecard, kCardAlpha);
+            ecard_tex = gl.texture();
+        } else {
+            ecard = vr::k_ulOverlayHandleInvalid;
+        }
+    }
+    handrec::DotState es;       // the eye card's lifetime: the dot's rules, no growing
     handrec::DotState ds;
     constexpr float kDotWidthM = 0.05f;      // 0.05 m at 2 m: about 1.4 degrees
     handrec::ScreenGlide sg;
@@ -649,6 +670,10 @@ int main(int argc, char** argv) {
     auto dot_hide = [&](const char* why) {
         if (dot != vr::k_ulOverlayHandleInvalid) ov->HideOverlay(dot);
         say("dot off %s %lld", why, mono_ns());
+    };
+    auto ecard_hide = [&](const char* why) {
+        if (ecard != vr::k_ulOverlayHandleInvalid) ov->HideOverlay(ecard);
+        say("eyecard off %s %lld", why, mono_ns());
     };
     auto screen_hide = [&](const char* why) {
         if (screen != vr::k_ulOverlayHandleInvalid) {
@@ -831,6 +856,46 @@ int main(int argc, char** argv) {
             } else if (c.verb == "alive" || c.verb == "screen-alive") {
                 sg.ping(mono());
                 ds.ping(mono());
+                es.ping(mono());
+            } else if (c.verb == "eyecard" || c.verb == "eyecard-hide") {
+                if (ecard == vr::k_ulOverlayHandleInvalid) {
+                    say("error eyecard %s", use_gl ? "no overlay" : "needs GL");
+                } else if (c.verb == "eyecard-hide") {
+                    if (es.shown) {
+                        es.hide();
+                        ecard_hide("done");
+                    }
+                } else {
+                    char file[1024] = {0};
+                    float yaw = 0.f, pitch = 0.f, dist = 0.f, dx = 0.f, dy = 0.f;
+                    int w = 0, hh = 0;
+                    if (std::sscanf(c.arg.c_str(), "%1023s %f %f %f %f %f", file, &yaw, &pitch, &dist, &dx, &dy) != 6 ||
+                        !(dist > 0.3f && dist < 10.f) || std::fabs(yaw) > 60.f || std::fabs(pitch) > 60.f ||
+                        std::fabs(dx) > 1.f || std::fabs(dy) > 1.f) {
+                        say("error eyecard wants <picture> <yaw> <pitch> <metres> <dx> <dy>");
+                    } else if (!glt::read_rgba(file, w, hh, px)) {
+                        say("error eyecard picture %s", file);
+                    } else {
+                        if (flip) handrec::flip_rows(px.data(), w, hh);
+                        gl.upload(ecard_tex, w, hh, px.data());
+                        vr::Texture_t t{reinterpret_cast<void*>(uintptr_t(ecard_tex)), vr::TextureType_OpenGL, vr::ColorSpace_Auto};
+                        vr::HmdMatrix34_t at{};
+                        handrec::eyecard_transform(yaw, pitch, dist, dx, dy, at.m);
+                        const bool was = es.shown;
+                        es.show(kCardWidthM, 0.0, mono());
+                        vr::EVROverlayError e = ov->SetOverlayTexture(ecard, &t);
+                        if (e == vr::VROverlayError_None)
+                            e = ov->SetOverlayTransformTrackedDeviceRelative(ecard, vr::k_unTrackedDeviceIndex_Hmd, &at);
+                        if (e == vr::VROverlayError_None && !was) e = ov->ShowOverlay(ecard);
+                        if (e != vr::VROverlayError_None) {
+                            say("error eyecard %s", ov->GetOverlayErrorNameFromEnum(e));
+                            es.hide();
+                            ecard_hide("error");
+                        } else {
+                            say("eyecard %.2f %.2f %lld", yaw, pitch, mono_ns());
+                        }
+                    }
+                }
             } else if (c.verb == "dot-file" || c.verb == "dot" || c.verb == "dot-hide") {
                 if (dot == vr::k_ulOverlayHandleInvalid) {
                     say("error dot %s", use_gl ? "no overlay" : "needs GL");
@@ -910,6 +975,11 @@ int main(int argc, char** argv) {
             if (dst == handrec::DotState::Grow) ov->SetOverlayWidthInMeters(dot, ds.width);
             else if (dst == handrec::DotState::HideAlive) dot_hide("alive-timeout");
             else if (dst == handrec::DotState::HideLimit) dot_hide("limit");
+        }
+        if (ecard != vr::k_ulOverlayHandleInvalid) {
+            const handrec::DotState::Step est = es.step(mono());
+            if (est == handrec::DotState::HideAlive) ecard_hide("alive-timeout");
+            else if (est == handrec::DotState::HideLimit) ecard_hide("limit");
         }
         if (screen != vr::k_ulOverlayHandleInvalid) {
             const handrec::ScreenGlide::Step st = sg.step(mono());
@@ -1098,6 +1168,10 @@ int main(int argc, char** argv) {
         ds.hide();
         dot_hide(g_stop ? "signal" : "quit");
     }
+    if (es.shown) {
+        es.hide();
+        ecard_hide(g_stop ? "signal" : "quit");
+    }
     if (sg.shown) {
         sg.drop();
         screen_hide(g_stop ? "signal" : "quit");
@@ -1123,6 +1197,10 @@ int main(int argc, char** argv) {
     if (dot != vr::k_ulOverlayHandleInvalid) {
         ov->HideOverlay(dot);
         ov->DestroyOverlay(dot);
+    }
+    if (ecard != vr::k_ulOverlayHandleInvalid) {
+        ov->HideOverlay(ecard);
+        ov->DestroyOverlay(ecard);
     }
     if (cover != vr::k_ulOverlayHandleInvalid) {
         ov->HideOverlay(cover);

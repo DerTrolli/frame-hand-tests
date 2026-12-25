@@ -63,8 +63,8 @@ CLOCK_MONOTONIC ns). The instruction is spoken before each step, only short cues
   needs no panel.
 
 ## Gaze dots, positions, face spacer (Dec 25)
-- New step `gaze_dots` right after `relaxed_dots` (GAZE-DOTS-SPEC): "Follow the dot with your eyes only. Keep your
-  head still." 13 dots (kDots13 of the Babble fork, yaw + right, pitch + up) around a centre 5 degrees below straight
+- Step `gaze_dots` (GAZE-DOTS-SPEC; in version 2 after the normal open / relaxed steps): "Follow the dot with your
+  eyes, normally open. Keep your head still." 13 dots (kDots13 of the Babble fork, yaw + right, pitch + up) around a centre 5 degrees below straight
   ahead, 2 m away, shown twice in two orders fixed per wear number (`dot_orders`). Per dot 0.25 s grow, 0.6 s settle,
   1.0 s hold; the hold is one segment `gaze_dot` (phase `hold`). 26 x 1.85 s = 48.1 s. No click or pinch.
 - Panel: `dot-file <ring.rgba>` loads the ring once (GL), `dot <yaw> <pitch> <m> <grow s>` only moves it
@@ -80,9 +80,8 @@ CLOCK_MONOTONIC ns). The instruction is spoken before each step, only short cues
 - `--then-screen-test`: once all runs are kept, "Next, a short screen test..." and a 5 s pause, then the screen test
   with the headset still on. Not if the runs ended early or the headset came off in the pause; a failing screen test
   leaves the kept runs alone.
-- Length: `eye_run_length.py` adds the real voice files (WAV durations) to the script. Script holds: run 290.1 s,
-  check 19.0 s, screen test 67.0 s. Spoken time not measured in the cloud (no voice files here); the intro says "About
-  six minutes" until the tool confirms it on the PC.
+- Length: `eye_run_length.py` adds the real voice files (WAV durations) to the script. Script holds: run 317.1 s
+  (version 2), check 19.0 s, screen test 67.0 s. Spoken time not measured in the cloud (no voice files here).
 
 ## Screen brightness test (Dec 25)
 Trolli doubts the Frame's screens are bright or dark enough to change pupils or lids; their pupils also glitch to
@@ -124,12 +123,39 @@ tiny when they squint. This tests that first; the full 12-step run does not chan
   it works. Every eye command prints `GL: works` or `GL: NOT available: <why>`; the runs, `--screen-test` and
   `--screen-check` refuse without GL before anything is said or recorded. `--check` runs without it.
 - `--place` and `--light` are "not given" unless given.
-- Laugh and evil squint at two strengths (Dec 25): laugh 2x normal, 2x strong ("Laugh hard."); evil squint 2x light
-  ("Light evil squint."), 2x strong ("Strong evil squint."). Every part of those steps has `strength` in our manifest
-  (light | normal | strong). Same length as before.
+
+## Run version 2 and the eye card (Dec 25, EYE-RUN-V2-SPEC + EYE-CARD-SPEC)
+- Routine `eyes-v2`. Three parts with a 15 s break (`break`, "Short break. Blink and relax.") between them:
+  1. normal open 5 s ("Look at me, as if we're talking.") and relaxed 5 s ("Relax, as if you're watching TV.") ahead,
+     then 3 s each up and down; gaze dots (48.1 s, asked with normally open eyes); slow close 20 s; half closed 4 s
+     each up / middle / down / left / right; wide 3 x (4 + 1) s. `relaxed_dots` and `look_down` are gone.
+  2. one repeat = ramp 2 s, hold 3 s, rest 1 s. Ahead: laugh 2x normal + 2x strong ("Harder."), evil squint 2x light +
+     2x strong ("Stronger."), frown 2x (new label: brows pulled together, eyes open), sad 2x. Up, then down: laugh
+     (normal), evil squint (light), frown, sad, once each. 20 repeats, 120 s.
+  3. sun squint 2x, both shut 5 s, wink left 5 s, wink right 5 s, talk 10 s, relaxed 5 s.
+  Parts 269 s + dots 48.1 s = 317.1 s; 287.1 s without the breaks (tested). Spoken intros come on top
+  (`eye_run_length.py`, not measured in the cloud).
+- The rests after an expression or a wide hold are sent to Babble as label `rest` (manifest: `after` names the
+  expression), never as relaxed samples. Every segment has `part`, `direction` (ahead | up | down, none in looking
+  steps), `strength` and `repeat` where they apply, and `card` (shown, shape, motion, yaw, pitch, distance).
+- The eye card is the hand card (docs/STYLE.md section 16): the drawing of the eyes in the view box, the title, the
+  status bar ("Recording · Hold" red; "Relax" grey) and the take bar (red only while a hold counts). The instruction
+  text shows only before a step; during ramp, hold and rest there is nothing to read.
+- The card is fixed to the head, 1.3 m away (the hand card's near distance), and placed so that the **drawing's
+  middle**, not the card's centre, is at the look direction: ahead (0, -5), up (0, +15), down (0, -25) degrees. The
+  drawing's middle is 0.2902 m left and 0.0402 m above the card's centre (`DRAW_DX_M`, `DRAW_DY_M`; the panel's
+  `eyecard_transform` is tested by turning the matrix back into angles). It stays put within a block.
+- Hidden in the gaze dots, half closed and talk, and in the screen test and the check. Every end hides it, like the
+  dot and the screen. A card error stops the run (outcome `card`).
+- Drawing (eyecard.py, made in code): the base of every ramp and rest is relaxed; relaxed < normal open < wide in
+  openness, half closed lower than relaxed. Before each new expression the drawing plays it once while the line is
+  spoken (not a segment). Slow close: the drawing shuts and opens once per part.
+- Panel: `eyecard <card.rgba> <yaw> <pitch> <m> <dx> <dy>` (picture and place in one line), `eyecard-hide`; reports
+  `eyecard <yaw> <pitch> <ns>` and `eyecard off <why> <ns>`. Same clear-itself rules as the dot. The app redraws only
+  when something on it changed (about 20 pictures per part at most).
 
 ## Voice
-47 lines (`eyes.spoken_lines()`), all in `make_voice.py all_texts()` and in German in `lang_de.json` (tested).
+55 lines (`eyes.spoken_lines()`), all in `make_voice.py all_texts()` and in German in `lang_de.json` (tested).
 
 ## Only the headset can answer
 1. Does the installed Babble answer on the socket with `recording: true` (an encoder present)? Is its own capture app

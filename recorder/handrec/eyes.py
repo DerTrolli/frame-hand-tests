@@ -21,6 +21,8 @@ import subprocess
 import threading
 import time
 
+import eyecard
+
 PROTOCOL = 2
 try:
     from headwatch import MESSAGES as HEAD_MESSAGES
@@ -36,12 +38,13 @@ WEARS = 3                       # Trolli's three test runs, headset off and on b
 POINTS = ("Middle.", "Left.", "Right.", "Up.", "Down.")
 
 
-def _rep(n, ramp, hold, rest, cue, strength="normal", again=True):
-    """n repeats of ramp / hold / rest; each part carries the asked strength (light | normal | strong)."""
+def _rep(n, ramp, hold, rest, cue, strength="normal", again=True, first=1):
+    """n repeats of ramp / hold / rest; each part carries the asked strength (light | normal | strong) and its repeat
+    number (from `first`)."""
     out = []
     for k in range(n):
-        out += [("ramp", ramp, cue if k == 0 or not again else "Again.", strength), ("hold", hold, "Hold.", strength),
-                ("rest", rest, "Relax.", strength)]
+        out += [("ramp", ramp, cue if k == 0 or not again else "Again.", strength, first + k),
+                ("hold", hold, "Hold.", strength, first + k), ("rest", rest, "Relax.", strength, first + k)]
     return out
 
 
@@ -88,38 +91,85 @@ def write_dot_rgba(path, n=64):
     return path
 
 
-# (label, spoken before the step, [(phase, seconds, short cue inside the step or None)], optional extra: "dots" for
-# the gaze dots, (level, glide s) for a screen change); 242 s + the dots (26 x 1.85 s = 48.1 s) in all
+# (label, spoken before the step, [(phase, seconds, short cue or None, strength, repeat)], extra): extra is "dots" for
+# the gaze dots, (level, glide s) for a screen change, or a dict for the eye card: dir (ahead | up | down: where the
+# card and its drawing are), card False (hidden: every step about looking), motion ("cycle": the drawing shuts and
+# opens once per part; "still": relaxed), part (1..3) and preview (the drawing plays the movement once while the
+# step's line is spoken; not a segment).
+# Version 2 (Dec 25, EYE-RUN-V2-SPEC, after Trolli's first check): three parts with a short break between them;
+# expressions at three look directions; one repeat = ramp 2 s, hold 3 s, rest 1 s; short words (the drawing shows it).
+# 269 s of parts + the dots (26 x 1.85 s = 48.1 s) = 317.1 s; without the two 15 s breaks 287.1 s. The rests after an
+# expression or a wide hold are sent as label "rest" (with the drawing back at relaxed): never relaxed samples.
+HALF_POINTS = ("Up.", "Middle.", "Down.", "Left.", "Right.")
+R, H_, S_ = 2, 3, 1         # one repeat: ramp, hold, rest
+
+
+def _block(direction, part=2):
+    return lambda **kw: dict(dir=direction, part=part, **kw)
+
+
+_A, _UP, _DOWN = _block("ahead"), _block("up"), _block("down")
 STEPS = [
-    ("relaxed_dots", "Relaxed face. Look where I say, with your eyes only.", [("hold", 4, p) for p in POINTS]),
-    ("gaze_dots", "Follow the dot with your eyes only. Keep your head still.", [], "dots"),
-    ("talk", "Talk normally. Tell me about your day.", [("hold", 20, None)]),
+    # Part 1 of 3: looking. Normal open and relaxed are two labels (Trolli, Dec 25 22:35, V2 spec section 6).
+    ("normal_open", "Look at me, as if we're talking.", [("hold", 5, None)], dict(dir="ahead", part=1, motion="still")),
+    ("relaxed", "Relax, as if you're watching TV.", [("hold", 5, None)], dict(dir="ahead", part=1, motion="still")),
+    ("normal_open", "Now look up at the drawing.", [("hold", 3, "As if we're talking.")],
+     dict(dir="up", part=1, motion="still")),
+    ("relaxed", None, [("hold", 3, "As if you're watching TV.")], dict(dir="up", part=1, motion="still")),
+    ("normal_open", "Now look down at the drawing.", [("hold", 3, "As if we're talking.")],
+     dict(dir="down", part=1, motion="still")),
+    ("relaxed", None, [("hold", 3, "As if you're watching TV.")], dict(dir="down", part=1, motion="still")),
+    ("gaze_dots", "Follow the dot with your eyes, normally open. Keep your head still.", [], "dots"),
     ("slow_close", "Close your eyes slowly, then open them slowly. Three times.",
-     [("hold", 6, "Close slowly, then open."), ("hold", 7, "Again."), ("hold", 7, "Once more.")]),
-    ("look_down", "Relaxed. Look down.", [("hold", 10, None)]),
-    ("half_dots", "Eyes half closed. Look where I say.", [("hold", 3, p) for p in POINTS]),
-    ("wide", "Eyes wide open. Three times.", [x for k in range(3) for x in (("hold", 4, "Wide." if k == 0 else "Again."),
-                                                                         ("rest", 1, "Relax."))]),
-    # Dec 25 (first check's pictures: laugh half open, evil squint a slit): each at two strengths, so the holds can be
-    # compared at the same openness. Same length: 4 x (ramp 3, hold 4, rest 1).
-    ("laugh", "Laugh. Twice normal, then twice hard, with your eyes almost shut.",
-     _rep(2, 3, 4, 1, "Laugh.", "normal") + _rep(2, 3, 4, 1, "Laugh hard.", "strong")),
-    ("evil_squint", "An evil squint. Twice light, with your eyes half open, then twice strong.",
-     _rep(2, 3, 4, 1, "Light evil squint.", "light") + _rep(2, 3, 4, 1, "Strong evil squint.", "strong")),
-    ("sun_squint", "Squint as if the sun is in your eyes. Three times.", _rep(3, 3, 4, 1, "Sun.")),
-    ("sad", "A sad or crying face. Three times.", _rep(3, 3, 4, 1, "Sad.")),
-    ("shut_wink", "Squeeze both eyes shut, then wink left, then right.",
-     [("hold", 7, "Both shut."), ("hold", 6, "Wink left."), ("hold", 7, "Wink right.")]),
-    ("relaxed_end", "Relaxed again. Look straight ahead.", [("hold", 10, None)]),
+     [("hold", 6, "Close slowly, then open."), ("hold", 7, "Again."), ("hold", 7, "Once more.")],
+     dict(dir="ahead", part=1, motion="cycle", shape="shut")),
+    ("half_closed", "Close your eyes halfway. Look where I say.", [("hold", 4, p) for p in HALF_POINTS],
+     dict(part=1, card=False)),
+    ("wide", "Eyes wide open. Three times.", [x for k in range(3) for x in (("hold", 4, "Wide." if k == 0 else "Again.",
+                                                                          "normal", k + 1),
+                                                                         ("rest", 1, "Relax.", "normal", k + 1))],
+     dict(dir="ahead", part=1)),
+    ("break", "Short break. Blink and relax.", [("hold", 15, None)], dict(dir="ahead", part=1, motion="still")),
+    # Part 2 of 3: expressions, straight ahead (each twice), then up and down (each once)
+    ("laugh", "Laugh, like the drawing.", _rep(2, R, H_, S_, "Laugh.", "normal") +
+     _rep(2, R, H_, S_, "Harder.", "strong", first=3), _A(preview=True)),
+    ("evil_squint", "An evil squint, like the drawing.", _rep(2, R, H_, S_, "Evil squint.", "light") +
+     _rep(2, R, H_, S_, "Stronger.", "strong", first=3), _A(preview=True)),
+    ("frown", "Frown. Pull your brows together.", _rep(2, R, H_, S_, "Frown."), _A(preview=True)),
+    ("sad", "A sad face, like the drawing.", _rep(2, R, H_, S_, "Sad."), _A(preview=True)),
+    ("laugh", "Now look up at the drawing.", _rep(1, R, H_, S_, "Laugh."), _UP()),
+    ("evil_squint", None, _rep(1, R, H_, S_, "Evil squint.", "light"), _UP()),
+    ("frown", None, _rep(1, R, H_, S_, "Frown."), _UP()),
+    ("sad", None, _rep(1, R, H_, S_, "Sad."), _UP()),
+    ("laugh", "Now look down at the drawing.", _rep(1, R, H_, S_, "Laugh."), _DOWN()),
+    ("evil_squint", None, _rep(1, R, H_, S_, "Evil squint.", "light"), _DOWN()),
+    ("frown", None, _rep(1, R, H_, S_, "Frown."), _DOWN()),
+    ("sad", None, _rep(1, R, H_, S_, "Sad."), _DOWN()),
+    ("break", "Short break. Blink and relax.", [("hold", 15, None)], dict(dir="ahead", part=2, motion="still")),
+    # Part 3 of 3
+    ("sun_squint", "Squint as if the sun is in your eyes.", _rep(2, R, H_, S_, "Sun."), dict(dir="ahead", part=3,
+                                                                                           preview=True)),
+    ("shut", None, [("hold", 5, "Both eyes shut.")], dict(dir="ahead", part=3)),
+    ("wink_left", None, [("hold", 5, "Wink left.")], dict(dir="ahead", part=3)),
+    ("wink_right", None, [("hold", 5, "Wink right.")], dict(dir="ahead", part=3)),
+    ("talk", "Talk normally. Tell me about your day.", [("hold", 10, None)], dict(part=3, card=False)),
+    ("relaxed", "Relaxed again. Look at the drawing.", [("hold", 5, None)], dict(dir="ahead", part=3, motion="still")),
 ]
+PARTS = 3
+TITLES = {   # the card's title per step (16 characters at most, STYLE.md)
+    "relaxed": "Relaxed", "normal_open": "Normal open", "slow_close": "Slow close", "wide": "Wide open", "break": "Short break", "laugh": "Laugh",
+    "evil_squint": "Evil squint", "frown": "Frown", "sad": "Sad", "sun_squint": "Sun squint", "shut": "Both shut",
+    "wink_left": "Wink left", "wink_right": "Wink right", "talk": "Talk",
+}
+
 
 # The short first check (Dec 25): stops by itself once CHECK_LIMIT_S of recording are reached (checked between spoken
 # lines, so a sentence being spoken can add a few seconds); never one of the runs.
 CHECK_LIMIT_S = 30
 CHECK_STEPS = [
     ("relaxed", "Relaxed again. Look straight ahead.", [("hold", 3, None)]),
-    ("laugh", "Laugh, from a small smile to a big laugh.", [("ramp", 2, "Laugh."), ("hold", 3, "Hold."), ("rest", 1, "Relax.")]),
-    ("evil_squint", "An evil squint, from light to strong.", [("ramp", 2, "Squint."), ("hold", 3, "Hold."),
+    ("laugh", "Laugh, like the drawing.", [("ramp", 2, "Laugh."), ("hold", 3, "Hold."), ("rest", 1, "Relax.")]),
+    ("evil_squint", "An evil squint, like the drawing.", [("ramp", 2, "Squint."), ("hold", 3, "Hold."),
                                                                ("rest", 1, "Relax.")]),
     ("wide", "Eyes wide open.", [("hold", 3, "Wide."), ("rest", 1, "Relax.")]),
 ]
@@ -145,12 +195,12 @@ SCREEN_OFF_S = 3.0          # the scene comes back over 3 s at every end
 SCREEN_PAUSE_S = 5.0        # --then-screen-test: the short pause after the third run (headset off in it: no test)
 
 LINES = {   # every line a person hears (texts in English; German in lang_de.json; voice files from the PC)
-    "intro": "Eye test. About six minutes. I say what to do, then hold it until the next word.",
+    "intro": "Eye test. Do what the drawing does.",
     "done": "Eye run done. Thank you.",
     "off_on": "Take the headset off, then put it on again for the next run.",
     "all_done": "All three eye runs are done. Thank you.",
     "taken_off": "The headset came off. This run is not kept.",
-    "check_intro": "Eye check. About half a minute. I say what to do, then hold it until the next word.",
+    "check_intro": "Eye check. Do what the drawing does.",
     "check_done": "Eye check done. Thank you.",
     "screen_intro": "Screen test. About one minute. Sit down and look straight ahead with relaxed eyes. The screen goes "
                     "dark, then bright, then dark again. When I say squint, squint until I say relax. You will not see "
@@ -183,6 +233,7 @@ MESSAGES = {   # outcome -> a plain message (log / command line)
     "screen_test": "Screen test recorded. It is not one of the three runs.",
     "screen": "The screen overlay failed: the recording was stopped.",
     "dots": "The gaze dot could not be shown: the run was stopped and does not count.",
+    "card": "The eye card could not be shown: the run was stopped and does not count.",
     "head_tracking": "Head tracking failed during the eye run: the recording was stopped and does not count.",
     "hand_busy": "A hand recording is running. Eye and hand recording never run at the same time.",
     "stopped": "Stopped.",
@@ -201,7 +252,7 @@ EYE_LAYOUT = dict(size="800x400", halves="400x400 side by side", right_half_rota
 
 def spoken_lines():
     """Every line an eye run or check can say (make_voice.py renders these; lang_de.json has each in German)."""
-    out = set(LINES.values()) | set(POINTS)
+    out = set(LINES.values()) | set(HALF_POINTS)
     for steps in (STEPS, CHECK_STEPS, SCREEN_STEPS):
         for st in steps:
             if st[1]:
@@ -661,7 +712,7 @@ class EyeRun:
     def __init__(self, client, say, voice_wait, worn, person, place, light, version, consent, wear,
                  sleep=time.sleep, clock=time.monotonic_ns, steps=None, step_scale=1.0, log=print,
                  cancelled=lambda: False, kind="run", max_record_s=None, head=None, screen=None, dots=None, fit=None,
-                 face_spacer="not given"):
+                 face_spacer="not given", card=None):
         self.c, self.say, self.voice_wait, self.worn = client, say, voice_wait, worn
         self.cancelled = cancelled
         self.kind, self.max_record_s = kind, max_record_s
@@ -671,7 +722,7 @@ class EyeRun:
         self.limit_hit = False
         self.off_seen = threading.Event()   # set by the watcher: the headset was off at some moment, also mid-sentence
         self.fin = None                     # Babble's "stopped" event once it came
-        self.meta = dict(person=person, room=place, light=light, wear=wear, app_version=version, routine="eyes-v1")
+        self.meta = dict(person=person, room=place, light=light, wear=wear, app_version=version, routine="eyes-v2")
         self.consent, self.sleep, self.clock, self.log = consent, sleep, clock, log
         self.meta["face_spacer"] = face_spacer      # yes | no | not given (never guessed; cameras sit further away)
         if fit:
@@ -681,6 +732,7 @@ class EyeRun:
         elif kind == "screen_test":
             self.meta["routine"] = "eyes-screen-v1"
         self.screen, self.dots, self.dot_log = screen, dots, []
+        self.card = card            # eyecard.EyeCard (or None: no card, e.g. tests and the screen test)
         self.wear = wear
         self.steps, self.scale = steps or STEPS, step_scale
         self.session = self.dir = None
@@ -703,6 +755,8 @@ class EyeRun:
             raise Refused("screen", self.screen.errors[-1])
         if self.dots is not None and self.dots.errors:
             raise Refused("dots", self.dots.errors[-1])
+        if self.card is not None and self.card.errors:
+            raise Refused("card", self.card.errors[-1])
         if self.head is not None:       # SteamVR's head tracking (Dec 15/17: it died during hand recordings)
             self.head.tick()
             f = self.head.tripped_since(self.t_wall0)
@@ -818,8 +872,10 @@ class EyeRun:
             dr = sum((out.get("dropped") or {}).values()) if isinstance(out.get("dropped"), dict) else None
             if dr:
                 out["message"] += f" {dr} frames were dropped."
-        if self.dots is not None:           # every end: the dot goes
+        if self.dots is not None:           # every end: the dot and the card go
             self.dots.hide()
+        if self.card is not None:
+            self.card.hide()
         if out["outcome"] == "finished":    # SteamVR's own gaze, as Babble records it: there and not empty?
             vb = os.path.join(self.dir or "", "valve_eye.bin")
             out["valve_eye_bytes"] = os.path.getsize(vb) if os.path.isfile(vb) else None
@@ -834,20 +890,50 @@ class EyeRun:
             self.write_manifest(out["outcome"], out)
         return out
 
+    def _planned(self):
+        return sum(sec for st in self.steps for _, sec, *_ in st[2]) + sum(
+            2 * len(DOTS13) * (DOT_GROW_S + DOT_SETTLE_S + DOT_HOLD_S) for st in self.steps if len(st) > 3 and st[3] == "dots")
+
+    def _card(self, step_info, label, phase, seconds, text, strength=None, run_p=None):
+        if self.card is None:
+            return
+        info = step_info
+        name = info.get("shape") or eyecard.shape_name(label, strength)
+        motion = info.get("motion")
+        if phase in ("intro", "preview"):
+            motion = None if phase == "preview" else "still"
+        self.card.set(name=name, phase=phase, seconds=seconds, motion=motion, title=TITLES.get(label, ""),
+                      text=text or "", meta=f"Eyes · Part {info.get('part', 1)} of {PARTS}", run_p=run_p)
+
     def _steps(self):
+        planned, done = self._planned(), 0.0
         for k, step in enumerate(self.steps):
             label, intro, segs = step[:3]
             extra = step[3] if len(step) > 3 else None
+            info = extra if isinstance(extra, dict) else {}
+            show = self.card is not None and bool(info) and info.get("card", True)
+            if self.card is not None and not show:
+                self.card.hide()            # every step about looking, the dots and the screen test: no card
+            if show:
+                self.card.place(info.get("dir", "ahead"))
             if isinstance(extra, tuple) and self.screen is not None:
                 self.screen.set(*extra)
             if intro:
+                if show:
+                    first = next((r[0] for _, _, _, *r in segs if r), None)
+                    self._card(info, label, "preview" if info.get("preview") else "intro", 0, intro, first,
+                               done / planned if planned else None)
                 self._speak(intro)
             if extra == "dots":
                 self._dots(k, label)
+                done += 2 * len(DOTS13) * (DOT_GROW_S + DOT_SETTLE_S + DOT_HOLD_S)
             for phase, seconds, cue, *rest in segs:
+                strength = rest[0] if rest else None
                 if cue:
                     self.say(cue)
                 t0 = self.clock()
+                if show:
+                    self._card(info, label, phase, seconds * self.scale, cue, strength, done / planned if planned else None)
                 cut = None
                 try:
                     self._hold(seconds)
@@ -856,10 +942,27 @@ class EyeRun:
                         raise
                     cut = e                     # a part cut by the check's limit still gets its segment
                 t1 = self.clock()
-                self.c.send(dict(op="segment", label=label, start_ns=t0, end_ns=t1, step=k, phase=phase))
-                seg = dict(label=label, step=k, phase=phase, cue=cue, start_ns=t0, end_ns=t1)
+                done += seconds
+                sent = "rest" if phase == "rest" and self.kind == "run" else label
+                self.c.send(dict(op="segment", label=sent, start_ns=t0, end_ns=t1, step=k, phase=phase))
+                seg = dict(label=sent, step=k, phase=phase, cue=cue, start_ns=t0, end_ns=t1)
+                if sent != label:
+                    seg["after"] = label
                 if rest:
                     seg["strength"] = rest[0]
+                if len(rest) > 1:
+                    seg["repeat"] = rest[1]
+                if info:
+                    seg["part"] = info.get("part")
+                    seg["direction"] = info.get("dir") if info.get("card", True) else None
+                if show:
+                    yaw, pitch = eyecard.DIRECTIONS[info.get("dir", "ahead")]
+                    # what was asked (the drawing's curve is fixed by phase, seconds and motion), not what was done
+                    seg["card"] = dict(shown=True, shape=info.get("shape") or eyecard.shape_name(label, strength),
+                                       motion=info.get("motion") or "ease", yaw=yaw, pitch=pitch,
+                                       dist_m=eyecard.CARD_DIST_M, panel_reports=len(self.card.reports))
+                elif self.card is not None:
+                    seg["card"] = dict(shown=False)
                 if self.screen is not None:
                     seg["screen"] = dict(asked=extra[0] if isinstance(extra, tuple) else None,
                                          level_end=self.screen.level, alpha_end=self.screen.alpha)
@@ -881,7 +984,7 @@ class EyeRun:
                 t1 = self.clock()
                 self.c.send(dict(op="segment", label="gaze_dot", start_ns=t0, end_ns=t1, step=k, phase="hold"))
                 self.segments.append(dict(label="gaze_dot", step=k, phase="hold", cue=None, start_ns=t0, end_ns=t1,
-                                          dot=idx, round=rnd))
+                                          dot=idx, round=rnd, **({"card": dict(shown=False)} if self.card else {})))
                 self.dot_log.append(dict(index=idx, round=rnd, yaw=yaw, pitch=shown_pitch, layout_pitch=DOT_LAYOUT_PITCH,
                                          dist_m=DOT_DIST_M, asked_ns=asked_ns, shown_ns=self.dots.shown_ns(),
                                          start_ns=t0, end_ns=t1))
@@ -919,9 +1022,11 @@ class EyeRun:
         os.makedirs(d, exist_ok=True)
         m = dict(kind="eyes", version=1, outcome=outcome, eye_layout=EYE_LAYOUT, babble_session=self.session, babble_dir=self.dir,
                  meta=self.meta, consent=self.consent, segments=self.segments,
-                 steps=[dict(label=l, intro=i, parts=[dict(phase=p, seconds=s, cue=c, strength=(r or [None])[0])
-                                                           for p, s, c, *r in g])
-                        for l, i, g, *_ in self.steps])
+                 steps=[dict(label=l, intro=i, parts=[dict(phase=p, seconds=s, cue=c, strength=(r or [None])[0],
+                                                           repeat=(r[1] if len(r) > 1 else None))
+                                                      for p, s, c, *r in g],
+                             **({"block": x[0]} if x and isinstance(x[0], dict) else {}))
+                        for l, i, g, *x in self.steps])
         if result:
             m.update(frames=result.get("frames"), dropped=result.get("dropped"))
             if result.get("check"):
@@ -934,6 +1039,11 @@ class EyeRun:
             m["dots"] = dict(layout_pitch=DOT_LAYOUT_PITCH, dist_m=DOT_DIST_M, grow_s=DOT_GROW_S, settle_s=DOT_SETTLE_S,
                              hold_s=DOT_HOLD_S, ipd_m=self.dots.ipd if self.dots else None,
                              steamvr_started=steamvr_started(), wear=self.wear, shown=self.dot_log)
+        if self.card is not None:
+            m["card"] = dict(directions=eyecard.DIRECTIONS, dist_m=eyecard.CARD_DIST_M, drawing_dx_m=eyecard.DRAW_DX_M,
+                             drawing_dy_m=eyecard.DRAW_DY_M, pictures_sent=self.card.sent, errors=list(self.card.errors),
+                             offs=list(self.card.offs),
+                             note="yaw/pitch are of the drawing's middle; the card's centre is dx/dy away from it")
         tmp = os.path.join(d, "manifest.json.part")
         with open(tmp, "w") as f:
             json.dump(m, f, indent=1)

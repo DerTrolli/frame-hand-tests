@@ -39,6 +39,7 @@ REC = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, REC)
 import compress  # noqa: E402
+import eyecard  # noqa: E402
 import eyes  # noqa: E402
 import headwatch  # noqa: E402
 import gamemodes  # noqa: E402
@@ -520,6 +521,10 @@ class FakePanel:
             self.events.put(["dot", w[1], w[2], str(time.monotonic_ns())])
         elif w and w[0] == "dot-hide":
             self.events.put(["dot", "off", "done", str(time.monotonic_ns())])
+        elif w and w[0] == "eyecard" and len(w) == 7:
+            self.events.put(["eyecard", w[2], w[3], str(time.monotonic_ns())])
+        elif w and w[0] == "eyecard-hide":
+            self.events.put(["eyecard", "off", "done", str(time.monotonic_ns())])
 
     def close(self):
         self.sent.append("quit")
@@ -3486,6 +3491,7 @@ def cmd_eyes(args):
     if args.no_voice:
         app.settings.override("voice", False)
     screen, dots = eyes.Screen(panel.send), eyes.Dots(panel.send)
+    card = eyecard.EyeCard(panel.send, app.a, runtime_dir())      # the hand card's look, head-fixed (V2 spec 5)
     done = threading.Event()        # SIGTERM / `handrec.py stop`: the run stops Babble's session within ~0.1 s
     pump_end = threading.Event()    # the panel's events (worn) keep coming until the run has really ended
 
@@ -3495,7 +3501,7 @@ def cmd_eyes(args):
                 ev = panel.events.get(timeout=0.5)
             except queue.Empty:
                 continue
-            if not screen.on_event(ev) and not dots.on_event(ev):
+            if not screen.on_event(ev) and not dots.on_event(ev) and not card.on_event(ev):
                 app.handle(ev)
     threading.Thread(target=pump, daemon=True).start()
 
@@ -3526,7 +3532,7 @@ def cmd_eyes(args):
         results = eyes.run_wears(eyes.Client, app.say, app.voice_wait, lambda: app.worn, wait_worn, args.person,
                                  args.place, args.light, VERSION, consent, wears=args.wears,
                                  log=log, cancelled=done.is_set, step_scale=scale, head=head, dots=dots,
-                                 face_spacer=args.face_spacer or "not given")
+                                 face_spacer=args.face_spacer or "not given", card=card)
         kept_all = bool(results) and results[-1]["outcome"] == "finished" and \
             eyes.kept_runs(args.person) >= args.wears
         if args.then_screen_test and kept_all and not done.is_set():

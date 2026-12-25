@@ -191,6 +191,22 @@ int main() {
                 }
             assert(m[1][1] > 0.f);                                     // upright
         }
+        // the eye card: the drawing's point (dx, dy in the card plane) is at the asked angle and distance
+        const float ecases[][2] = {{0, -5}, {0, 15}, {0, -25}, {10, 3}};
+        for (const auto& c : ecases) {
+            float m[3][4];
+            const float dx = -0.29f, dy = 0.04f;
+            eyecard_transform(c[0], c[1], 1.3f, dx, dy, m);
+            const float px = m[0][3] + m[0][0] * dx + m[0][1] * dy, py = m[1][3] + m[1][0] * dx + m[1][1] * dy,
+                        pz = m[2][3] + m[2][0] * dx + m[2][1] * dy;
+            const float r = std::sqrt(px * px + py * py + pz * pz);
+            assert(std::fabs(r - 1.3f) < 1e-4f);
+            assert(std::fabs(std::atan2(px, -pz) * 180.f / 3.14159265f - c[0]) < 0.01f);
+            assert(std::fabs(std::asin(py / r) * 180.f / 3.14159265f - c[1]) < 0.01f);
+            // and the card's centre is to the right of that (the drawing sits on the card's left)
+            const float cyaw = std::atan2(m[0][3], -m[2][3]) * 180.f / 3.14159265f;
+            assert(cyaw > c[0] + 10.f);
+        }
         DotState d;
         d.show(0.05f, 0.25, 0.0);
         assert(d.step(0.125) == DotState::Grow && std::fabs(d.width - 0.025f) < 1e-4f);

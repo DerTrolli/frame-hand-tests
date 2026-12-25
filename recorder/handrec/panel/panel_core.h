@@ -247,6 +247,15 @@ inline void dot_transform(float yaw_deg, float pitch_deg, float dist, float out[
     }
 }
 
+// The eye card (eye run V2, Dec 25): the hand card fixed to the head, placed so that one point of it (the middle of
+// the eye drawing, dx metres right and dy metres up of the card's centre, in the card's plane) lies at (yaw, pitch)
+// degrees and dist metres, the card facing that point's direction back at the head. Then the eyes look at the
+// asked angle when they look at the drawing, not at the card's centre.
+inline void eyecard_transform(float yaw_deg, float pitch_deg, float dist, float dx, float dy, float out[3][4]) {
+    dot_transform(yaw_deg, pitch_deg, dist, out);
+    for (int r = 0; r < 3; ++r) out[r][3] -= out[r][0] * dx + out[r][1] * dy;
+}
+
 // The dot's lifetime rules, the same as the screen's: hidden at once after kAliveS without a line, or kMaxShownS in
 // one go; it grows from 0 to full width over grow_s when shown.
 struct DotState {

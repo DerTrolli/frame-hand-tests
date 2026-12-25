@@ -212,7 +212,8 @@ class Run(Base):
         # one segment per part, every label, step and phase; times inside the session, in order
         want = []
         for k, st in enumerate(eyes.STEPS):
-            want += [(k, "gaze_dot", "hold")] * 26 if st[0] == "gaze_dots" else [(k, st[0], p) for p, *_ in st[2]]
+            want += [(k, "gaze_dot", "hold")] * 26 if st[0] == "gaze_dots" else [
+                (k, "rest" if p == "rest" else st[0], p) for p, *_ in st[2]]
         got = [(s["step"], s["label"], s["phase"]) for s in b.segments]
         self.assertEqual(got, want)
         last = b.started_ns
@@ -229,14 +230,46 @@ class Run(Base):
         self.assertEqual(self.said[0], eyes.LINES["intro"])
         self.assert_private()
 
-    def test_the_script_is_242_seconds_plus_the_dots(self):
-        self.assertEqual(sum(s for st in eyes.STEPS for _, s, *_ in st[2]), 242)
+    def test_v2_script_parts_and_times(self):
+        # EYE-RUN-V2-SPEC sections 1 + 6: 269 s of parts + 48.1 s of dots = 317.1 s; 287.1 s without the breaks
+        holds = sum(s for st in eyes.STEPS for _, s, *_ in st[2])
+        self.assertEqual(holds, 269)
         self.assertAlmostEqual(len(eyes.DOTS13) * 2 * (eyes.DOT_GROW_S + eyes.DOT_SETTLE_S + eyes.DOT_HOLD_S), 48.1)
-        self.assertEqual([st[0] for st in eyes.STEPS],
-                         ["relaxed_dots", "gaze_dots", "talk", "slow_close", "look_down", "half_dots", "wide", "laugh",
-                          "evil_squint", "sun_squint", "sad", "shut_wink", "relaxed_end"])
+        breaks = sum(s for st in eyes.STEPS if st[0] == "break" for _, s, *_ in st[2])
+        self.assertEqual(breaks, 30)
+        labels = [st[0] for st in eyes.STEPS]
+        self.assertNotIn("relaxed_dots", labels)
+        self.assertEqual(labels[:11], ["normal_open", "relaxed"] * 3 + ["gaze_dots", "slow_close", "half_closed", "wide",
+                                                                        "break"])
+        self.assertEqual([st[3]["dir"] for st in eyes.STEPS[:6]], ["ahead", "ahead", "up", "up", "down", "down"])
+        self.assertEqual(sum(sec for st in eyes.STEPS[:6] for _, sec, *_ in st[2]), 22)
+        self.assertNotIn("look_down", labels)
+        self.assertEqual(labels[-7:], ["break", "sun_squint", "shut", "wink_left", "wink_right", "talk", "relaxed"])
         for st in eyes.STEPS:
             self.assertTrue(all(p in ("ramp", "hold", "rest") for p, *_ in st[2]))
+        # part 2: 20 repeats of 2 + 3 + 1 s; ahead each expression twice (laugh and evil squint at two strengths)
+        part2 = [st for st in eyes.STEPS if isinstance(st[3], dict) and st[3].get("part") == 2 and st[0] != "break"]
+        reps = [(st[0], st[3]["dir"], r[0], r[1]) for st in part2 for p, sec, _, *r in st[2] if p == "hold"]
+        self.assertEqual(len(reps), 20)
+        self.assertEqual(sum(sec for st in part2 for _, sec, *_ in st[2]), 120)
+        ahead = [(l, st) for l, d, st, _ in reps if d == "ahead"]
+        self.assertEqual(ahead.count(("laugh", "normal")), 2)
+        self.assertEqual(ahead.count(("laugh", "strong")), 2)
+        self.assertEqual(ahead.count(("evil_squint", "light")), 2)
+        self.assertEqual(ahead.count(("evil_squint", "strong")), 2)
+        self.assertEqual(ahead.count(("frown", "normal")), 2)
+        self.assertEqual(ahead.count(("sad", "normal")), 2)
+        for d in ("up", "down"):
+            self.assertEqual(sorted(l for l, dd, _, _ in reps if dd == d), ["evil_squint", "frown", "laugh", "sad"])
+        # the card is hidden in every step about looking
+        hidden = {st[0] for st in eyes.STEPS if not isinstance(st[3], dict) or st[3].get("card") is False}
+        self.assertEqual(hidden, {"gaze_dots", "half_closed", "talk"})
+        # one short line per new expression (about 3 s spoken at most: 8 words)
+        for st in part2:
+            if st[1]:
+                self.assertLessEqual(len(st[1].split()), 8, st[1])
+            for _, _, cue, *_ in st[2]:
+                self.assertLessEqual(len((cue or "").split()), 3, cue)
 
 
 class Failures(Base):
@@ -898,7 +931,8 @@ class GazeDots(Base):
         self.assertEqual((m["dots"]["ipd_m"], m["dots"]["layout_pitch"]), (0.0632, -5.0))
         segs = [s for s in b.segments if s["label"] == "gaze_dot"]
         self.assertEqual(len(segs), 26)
-        self.assertTrue(all(s["phase"] == "hold" and s["step"] == 1 for s in segs))
+        k = [st[0] for st in eyes.STEPS].index("gaze_dots")
+        self.assertTrue(all(s["phase"] == "hold" and s["step"] == k for s in segs))
         self.assertTrue(all(b.started_ns <= s["start_ns"] < s["end_ns"] <= b.stopped_ns for s in segs))
         self.assertEqual([x.split()[1:3] for x in lp.sent if x.startswith("dot ")][:1],
                          [[f"{eyes.DOTS13[a[0]][0]:.2f}", f"{eyes.DOTS13[a[0]][1] - 5:.2f}"]])
@@ -1072,7 +1106,7 @@ class Chain(Base):
         self.serve()
         rc, text = self._cmd(["--face-spacer", "yes"])
         self.assertEqual(rc, 0, text)
-        self.assertEqual(sorted(self.routines()), ["eyes-screen-v1", "eyes-v1"])
+        self.assertEqual(sorted(self.routines()), ["eyes-screen-v1", "eyes-v2"])
         for r in eyes.list_runs():
             m = json.load(open(os.path.join(eyes.eye_root(), r["session"], "manifest.json")))
             self.assertEqual(m["meta"]["face_spacer"], "yes")           # in the run and the screen test
@@ -1106,7 +1140,7 @@ class Chain(Base):
         rc, text = self._cmd(on_say=on_say)
         self.assertEqual(rc, 0, text)
         self.assertIn("screen test not started", text)
-        self.assertEqual(self.routines(), ["eyes-v1"])
+        self.assertEqual(self.routines(), ["eyes-v2"])
 
 
 class RunLength(unittest.TestCase):
@@ -1122,16 +1156,18 @@ class RunLength(unittest.TestCase):
                     w.setframerate(1000)
                     w.writeframes(b"\0\0" * int(seconds * 1000))
             r = erl.length("run", td)
-            self.assertEqual((r["holds_s"], r["recorded_s"], r["complete"]), (290.1, 290.1, False))
+            self.assertEqual((r["holds_s"], r["recorded_s"], r["complete"]), (317.1, 317.1, False))
             self.assertEqual(len(r["not_measured"]), 2 + len([st for st in eyes.STEPS if st[1]]))
             wav(eyes.LINES["intro"], 4.0)
             wav(eyes.LINES["done"], 2.0)
-            for st in eyes.STEPS:
-                wav(st[1], 3.0)
+            intros = [st[1] for st in eyes.STEPS if st[1]]
+            for t in intros:
+                wav(t, 3.0)
             r = erl.length("run", td)
             self.assertTrue(r["complete"])
-            self.assertEqual(r["spoken_while_recording_s"], 39.0)              # 13 step intros x 3 s
-            self.assertEqual((r["recorded_s"], r["total_s"]), (329.1, 335.1))
+            self.assertEqual(len(intros), 19)
+            self.assertEqual(r["spoken_while_recording_s"], 57.0)              # 19 step intros x 3 s
+            self.assertEqual((r["recorded_s"], r["total_s"]), (374.1, 380.1))
             self.assertEqual(erl.length("screen_test", td)["holds_s"], 67.0)
             self.assertEqual(erl.length("check", td)["holds_s"], 19.0)
         finally:
@@ -1159,3 +1195,155 @@ class Voice(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CardPanel:
+    """Answers eyecard lines like handrec-panel; keeps what was sent."""
+    def __init__(self):
+        self.sent = []
+        self.card = None
+
+    def send(self, line):
+        self.sent.append(line)
+        w = line.split()
+        if w[0] == "eyecard" and len(w) == 7:
+            self.card.on_event(["eyecard", w[2], w[3], str(time.monotonic_ns())])
+        elif w[0] == "eyecard-hide":
+            self.card.on_event(["eyecard", "off", "done", str(time.monotonic_ns())])
+
+
+def white_share(cv, x0, x1):
+    """Share of the drawing's columns x0..x1 (card pixels) whose middle rows hold eye white."""
+    import eyecard
+    n = hit = 0
+    for x in range(x0, x1):
+        n += 1
+        for y in range(eyecard.VIEW_Y + 150, eyecard.VIEW_Y + 300):
+            o = (y * cv.w + x) * 3
+            if tuple(cv.px[o:o + 3]) == eyecard.EYE_WHITE:
+                hit += 1
+                break
+    return hit / n
+
+
+class Card(Base):
+    """The eye card (EYE-CARD-SPEC, EYE-RUN-V2-SPEC 1, 5, 6)."""
+
+    def fonts(self):
+        import handrec
+        return handrec.Assets(handrec.assets_dir())
+
+    def card(self):
+        import eyecard
+        p = CardPanel()
+        c = eyecard.EyeCard(p.send, self.fonts(), self.td)
+        p.card = c
+        return p, c
+
+    def test_drawing_follows_the_step_clock(self):
+        import eyecard
+        st = lambda ph, t, sec=2: eyecard.card_state("laugh_strong", ph, t, sec)[1]
+        self.assertEqual(st("ramp", 0), 0.0)
+        self.assertAlmostEqual(st("ramp", 1), 0.5)
+        self.assertEqual(st("ramp", 2), 1.0)
+        self.assertEqual((st("hold", 0, 3), st("hold", 3, 3)), (1.0, 1.0))
+        self.assertEqual(st("rest", 0, 1), 1.0)
+        self.assertEqual(st("rest", 0.5, 1), 0.0)      # back at relaxed in the first half of the rest
+        self.assertEqual(eyecard.card_state("shut", "hold", 3, 6, "cycle")[1], 1.0)   # slow close: shut midway
+        self.assertAlmostEqual(eyecard.card_state("shut", "hold", 6, 6, "cycle")[1], 0.0)
+        # relaxed sits between half closed and normal open, wide above normal (Trolli, Dec 25 22:35)
+        up = {n: eyecard.shape(n)["up"] for n in ("half_closed", "relaxed", "normal_open", "wide")}
+        self.assertLess(up["half_closed"], up["relaxed"])
+        self.assertLess(up["relaxed"], up["normal_open"])
+        self.assertLess(up["normal_open"], up["wide"])
+
+    def test_wearers_left_eye_is_on_the_left(self):
+        import eyecard
+        f = self.fonts()
+        mid = eyecard.VIEW_X + eyecard.VIEW // 2
+        for name, left_open in (("wink_left", False), ("wink_right", True)):
+            cv = eyecard.draw_card(f, dict(name=name, strength=1.0, phase="hold"))
+            l, r = white_share(cv, eyecard.VIEW_X, mid), white_share(cv, mid, eyecard.VIEW_X + eyecard.VIEW)
+            self.assertEqual(l > r, left_open, (name, l, r))
+
+    def test_no_text_during_a_part_and_no_red_while_a_hint_shows(self):
+        import eyecard
+        import theme
+        f = self.fonts()
+        base = dict(name="laugh", title="Laugh", text="Laugh, like the drawing.", meta="Eyes · Part 2 of 3")
+        area = lambda cv: bytes(cv.px[(185 * cv.w + 500) * 3:(185 * cv.w + 1000) * 3])
+        intro = eyecard.draw_card(f, dict(base, phase="intro"))
+        for ph in ("ramp", "hold", "rest", "wait"):
+            cv = eyecard.draw_card(f, dict(base, phase=ph, part_p=0.5))
+            self.assertEqual(set(area(cv)), set(bytes(theme.BG)), ph)
+        self.assertNotEqual(set(area(intro)), set(bytes(theme.BG)))
+        cv = eyecard.draw_card(f, dict(base, phase="wait", part_p=0.5, hint="Close them a little more."))
+        red = bytes(theme.RED)
+        self.assertNotIn(red, bytes(cv.px[(theme.CARD_H - 130) * cv.w * 3:]))
+
+    def test_the_drawing_not_the_card_centre_sits_at_the_direction(self):
+        import eyecard
+        import theme
+        self.assertAlmostEqual(eyecard.DRAW_DX_M, (40 + 195 - 560) / 1120, places=4)
+        self.assertAlmostEqual(eyecard.DRAW_DY_M, (300 - (60 + 195)) / 1120, places=4)
+        self.assertEqual(eyecard.DIRECTIONS, {"ahead": (0.0, -5.0), "up": (0.0, 15.0), "down": (0.0, -25.0)})
+        p, c = self.card()
+        c.place("up")
+        c.set(name="laugh", phase="hold", seconds=3, title="Laugh")
+        c.hide()
+        w = next(l for l in p.sent if l.startswith("eyecard ")).split()
+        self.assertEqual(w[2:], ["0.00", "15.00", "1.30", f"{eyecard.DRAW_DX_M:.4f}", f"{eyecard.DRAW_DY_M:.4f}"])
+        size = os.path.getsize(w[1])
+        self.assertEqual(size, 8 + theme.CARD_W * theme.CARD_H * 4)
+        self.assertEqual(p.sent[-1], "eyecard-hide")
+
+    def test_a_run_shows_the_card_where_asked_and_hides_it_in_looking_steps(self):
+        b = self.serve()
+        p, c = self.card()
+        r, out = self.run_once(card=c)
+        self.assertEqual(out["outcome"], "finished", out)
+        self.assertEqual(p.sent[-1], "eyecard-hide")
+        for seg in r.segments:
+            want = seg["label"] not in ("gaze_dot", "half_closed", "talk")
+            self.assertEqual(seg["card"]["shown"], want, seg)
+            if want:
+                self.assertEqual((seg["card"]["yaw"], seg["card"]["pitch"]), eyecard_dir(seg["direction"]))
+        dirs = {(s["label"], s["direction"]) for s in r.segments if s.get("phase") == "hold" and s.get("part") == 2}
+        for d in ("ahead", "up", "down"):
+            for l in ("laugh", "evil_squint", "frown", "sad"):
+                self.assertIn((l, d), dirs)
+        rests = [s for s in r.segments if s["phase"] == "rest"]
+        self.assertTrue(rests and all(s["label"] == "rest" and s["after"] for s in rests))
+        sent_rest = [s for s in b.segments if s["phase"] == "rest"]
+        self.assertTrue(all(s["label"] == "rest" for s in sent_rest))
+        reps = [s["repeat"] for s in r.segments if s["label"] == "laugh" and s["phase"] == "hold"]
+        self.assertEqual(reps, [1, 2, 3, 4, 1, 1])
+        m = json.load(open(os.path.join(eyes.eye_root(), out["session"], "manifest.json")))
+        self.assertEqual(m["card"]["drawing_dx_m"], -0.2902)
+        self.assertGreater(m["card"]["pictures_sent"], 10)
+        self.assertEqual(m["meta"]["routine"], "eyes-v2")
+
+    def test_every_end_clears_the_card(self):
+        self.serve()
+        p, c = self.card()
+        n = {"k": 0}
+
+        def worn():
+            n["k"] += 1
+            return n["k"] < 40
+        _, out = self.run_once(worn=worn, card=c)
+        self.assertEqual(out["outcome"], "taken_off")
+        self.assertIn("eyecard-hide", p.sent)
+        self.assertIsNone(c.st)
+
+    def test_a_card_error_stops_the_run(self):
+        self.serve()
+        p, c = self.card()
+        c.errors.append("no overlay")
+        _, out = self.run_once(card=c)
+        self.assertEqual(out["outcome"], "card")
+
+
+def eyecard_dir(d):
+    import eyecard
+    return eyecard.DIRECTIONS[d]

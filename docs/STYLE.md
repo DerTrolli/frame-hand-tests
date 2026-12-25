@@ -260,3 +260,19 @@ The tab is 1280 x 800 (640 px per metre). It follows the same tokens and type sc
 - **Check before delivery.** `render_menu.py OUT` (every screen and click, overlaps, cut labels, German) and a
   first-time-user read-through: a reader with no context goes through the pictures and the spoken script and reports
   what they understand and where they stall (Dec 20 report: docs/MENU-REDESIGN.md).
+
+## 16. Eye card (Dec 25, eye run version 2)
+The eye run uses the hand recording's card, not a second look: same size (1120 x 600, 1.0 m), colours, fonts, 85%
+opacity, 1.3 m, top progress bar, meta row ("Eyes · Part 2 of 3"), title, status bar and take bar
+(`recorder/handrec/eyecard.py`). New pieces:
+- The **eye drawing** fills the view box (390 px at x 40, y 60): two eyes, front view, a mirror (the wearer's left eye
+  on the left). Eye white 226,228,234; iris 88,132,196; pupil INK; upper lid edge FRAME, lower lid edge DIM; brows TEXT;
+  the laugh's cheek line DIM. Drawn from a few numbers per shape, never from photos. Openness order: half closed <
+  relaxed < normal open < wide.
+- **No reading during a part:** the instruction text shows before a step only. During ramp, hold and rest the card
+  shows the drawing, the title and the bar.
+- Bars: ramp "Recording · <name>" and hold "Recording · Hold" (RED); rest "Relax", breaks "Short break · blink",
+  intro "Watch the drawing" (CARD). The take bar is RED only while a hold counts, DIM otherwise.
+- The live check's hint is the warn bar (CARD, 4 px ACCENT outline, ACCENT words), with no take bar under it.
+- Placement: the drawing's middle, not the card's centre, sits at the look direction.
+
