@@ -3473,39 +3473,56 @@ def cmd_eyes(args):
         signal.signal(sig, lambda *_: done.set())
     results = []
     scale = float(os.environ.get("HANDREC_EYE_SCALE") or 1.0)       # tests only: shorter holds
+    head = eye_headwatch()
     if args.check is not None:
-        return eye_check(args, app, done, pump_end, panel, consent, scale)
+        return eye_check(args, app, done, pump_end, panel, consent, scale, head)
     try:
         results = eyes.run_wears(eyes.Client, app.say, app.voice_wait, lambda: app.worn, wait_worn, args.person,
                                  args.place, args.light, VERSION, consent, wears=args.wears,
-                                 log=log, cancelled=done.is_set, step_scale=scale)
+                                 log=log, cancelled=done.is_set, step_scale=scale, head=head)
         if not done.is_set():
             app.voice_wait()
     finally:
         done.set()
         pump_end.set()
+        if head:
+            head.stop()
         try:
             os.remove(eyes.lock_path())
         except OSError:
             pass
         panel.close()
+    if results and results[-1]["outcome"] == "head_tracking":
+        print(f"eye run: {results[-1]['message']}", file=sys.stderr)
     return 0 if results and results[-1]["outcome"] == "finished" else 1
 
 
-def eye_check(args, app, done, pump_end, panel, consent, scale):
-    """`eyes --check [S]`: one worn run of at most S s (30) of recording, a short script, then it stops by itself.
+def eye_headwatch():
+    """SteamVR's head tracking for an eye run (as record_shots does for hand takes): a fault stops the run. If the
+    journal can't be read it says so and the run goes on unwatched. None when switched off (FHT_NO_HEADWATCH)."""
+    if os.environ.get("FHT_NO_HEADWATCH"):
+        return None
+    head = headwatch.HeadWatch(journalctl=os.environ.get("FHT_HEADWATCH_JOURNALCTL"),
+                               log=lambda m: print(m, file=sys.stderr, flush=True)).start()
+    head.ready.wait(rs.HEAD_READY_S)
+    if not head.available():
+        print("warning: head tracking is not being watched (the journal can't be read); the eye run goes on",
+              file=sys.stderr, flush=True)
+    return head
+
+
+def eye_check(args, app, done, pump_end, panel, consent, scale, head):
+    """`eyes --check [S]`: one worn run that stops by itself once S s (30) of recording are reached (checked between
+    spoken lines, so a sentence being spoken can add a few seconds; the last step, eyes wide, may be cut).
     Its own outcome "check": never one of the three runs. Prints and saves frames, dropped, frames per second, folder
     size, CPU busy share before and during, head tracking (headwatch). Files are kept; it says how to delete them."""
-    limit = min(float(args.check or eyes.CHECK_LIMIT_S), eyes.CHECK_LIMIT_S)
-    head = None
-    if not os.environ.get("FHT_NO_HEADWATCH"):
-        head = headwatch.HeadWatch(journalctl=os.environ.get("FHT_HEADWATCH_JOURNALCTL")).start()
+    limit = min(float(args.check or eyes.CHECK_LIMIT_S), eyes.CHECK_LIMIT_S)   # checked between spoken lines too
     t0 = time.time()
     cpu_before = eyes.cpu_share_now(1.0)
     try:
         run = eyes.EyeRun(eyes.Client(), app.say, app.voice_wait, lambda: app.worn, args.person, args.place, args.light,
                           VERSION, consent, 0, steps=eyes.CHECK_STEPS, step_scale=scale, log=log,
-                          cancelled=done.is_set, kind="check", max_record_s=limit)
+                          cancelled=done.is_set, kind="check", max_record_s=limit, head=head)
         out = run.run()
         if not done.is_set():
             app.voice_wait()
@@ -3537,7 +3554,8 @@ def eye_check(args, app, done, pump_end, panel, consent, scale):
         print(f"  CPU busy before {pct(rep.get('cpu_before'))}, while recording {pct(rep.get('cpu_during'))}")
         ht = rep["head_tracking"]
         print("  head tracking: " + ("not watched (journal not readable)" if not ht["watched"]
-                                     else f"dropped ({ht['fault']})" if ht["fault"] else "no drop seen"))
+                                     else f"dropped ({ht['fault']}: {headwatch.MESSAGES.get(ht['fault'], '')})"
+                                     if ht["fault"] else "no drop seen"))
         print(f"  saved in {os.path.join(run.manifest_dir(), 'manifest.json')}; files are kept.")
         print(f"  delete it with: handrec.py eyes --delete {run.session}")
     return 0 if out["outcome"] == "check" else 1
@@ -3866,7 +3884,8 @@ def main(argv=None):
     ey.add_argument("--fake", action="store_true", help="no SteamVR panel (tests)")
     ey.add_argument("--probe", action="store_true", help="Babble status only (hello + status, never start): records nothing")
     ey.add_argument("--check", nargs="?", type=float, const=eyes.CHECK_LIMIT_S, metavar="S",
-                    help="one short worn check, at most S s (30) of recording, then it stops; never one of the runs")
+                    help="one short worn check, stops by itself after S s (30) of recording; a sentence being spoken can add a few "
+                         "seconds; never one of the runs")
     gd = sub.add_parser("ghost-demo", help="30 s look at the pose guide hands on the headset (no recording)")
     gd.add_argument("--seconds", type=float, default=30.0)
     gd.add_argument("--position", choices=POSITIONS, default="sitting")

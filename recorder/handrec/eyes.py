@@ -20,6 +20,10 @@ import threading
 import time
 
 PROTOCOL = 2
+try:
+    from headwatch import MESSAGES as HEAD_MESSAGES
+except ImportError:         # tests that run eyes.py alone
+    HEAD_MESSAGES = {}
 CONSENT_VERSION = "eyes-1"
 CONSENT_APPROVED = True         # Trolli approved this wording on Dec 25 (English; German in lang_de.json)
 CONSENT_TEXT = ("This records close-up pictures of your eyes and the skin around them. Eye pictures can identify you. "
@@ -56,7 +60,8 @@ STEPS = [
     ("relaxed_end", "Relaxed again. Look straight ahead.", [("hold", 10, None)]),
 ]
 
-# The short first check (Dec 25): at most CHECK_LIMIT_S of recording, then it stops by itself; never one of the runs.
+# The short first check (Dec 25): stops by itself once CHECK_LIMIT_S of recording are reached (checked between spoken
+# lines, so a sentence being spoken can add a few seconds); never one of the runs.
 CHECK_LIMIT_S = 30
 CHECK_STEPS = [
     ("relaxed", "Relaxed again. Look straight ahead.", [("hold", 3, None)]),
@@ -90,6 +95,7 @@ MESSAGES = {   # outcome -> a plain message (log / command line)
     "babble_stopped": "Babble stopped the recording by itself. The run does not count.",
     "cancelled": "The eye run was stopped. The run does not count.",
     "check": "Eye check recorded. It is not one of the three runs.",
+    "head_tracking": "Head tracking failed during the eye run: the recording was stopped and does not count.",
     "hand_busy": "A hand recording is running. Eye and hand recording never run at the same time.",
     "stopped": "Stopped.",
     "finished": "Finished.",
@@ -379,10 +385,11 @@ class EyeRun:
 
     def __init__(self, client, say, voice_wait, worn, person, place, light, version, consent, wear,
                  sleep=time.sleep, clock=time.monotonic_ns, steps=None, step_scale=1.0, log=print,
-                 cancelled=lambda: False, kind="run", max_record_s=None):
+                 cancelled=lambda: False, kind="run", max_record_s=None, head=None):
         self.c, self.say, self.voice_wait, self.worn = client, say, voice_wait, worn
         self.cancelled = cancelled
         self.kind, self.max_record_s = kind, max_record_s
+        self.head, self.t_wall0 = head, None     # headwatch.HeadWatch (or None: not watched); faults from run start
         self.t_started = self.t_stopped = None      # monotonic: Babble's start answer, its stopped event
         self.cpu_start = self.cpu_stop = None
         self.limit_hit = False
@@ -409,6 +416,11 @@ class EyeRun:
     def _check(self):
         if self.cancelled():
             raise Refused("cancelled")
+        if self.head is not None:       # SteamVR's head tracking (Dec 15/17: it died during hand recordings)
+            self.head.tick()
+            f = self.head.tripped_since(self.t_wall0)
+            if f:
+                raise Refused("head_tracking", f"{f}: {HEAD_MESSAGES.get(f, f)}")
         if self.max_record_s and self.t_started and time.monotonic() - self.t_started >= self.max_record_s:
             raise Refused("time_limit")     # the hard limit, outside the step script
         if self.off_seen.is_set() or self.worn() is False:
@@ -447,6 +459,7 @@ class EyeRun:
 
     def _run(self):
         out = dict(outcome=None, session=None, dir=None, frames=None, dropped=None, message=None)
+        self.t_wall0 = time.time()
         try:
             for k in range(self.CONNECT_TRIES):     # "busy" right after an earlier run: Babble drops it a moment later
                 try:
@@ -468,6 +481,9 @@ class EyeRun:
             eye = (h.get("sources") or {}).get("eye")
             if not isinstance(eye, dict) or not eye.get("streaming"):
                 raise Refused("no_source", f"eye source {eye}")
+            if self.head is not None and self.head.fault():    # broken already: nothing is started
+                f = self.head.fault()
+                raise Refused("head_tracking", f"{f}: {HEAD_MESSAGES.get(f, f)}")
             self._speak(LINES["check_intro" if self.kind == "check" else "intro"])
             r = self.c.request(dict(op="start", routine="eye", meta=self.meta))
             if r.get("op") != "started":

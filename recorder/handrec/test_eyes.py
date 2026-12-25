@@ -11,6 +11,7 @@ import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # headwatch.py
 import eyes  # noqa: E402
 
 SCALE = 0.002       # 242 s of steps -> about half a second
@@ -584,6 +585,82 @@ class Check(Base):
         self.assertFalse(os.path.exists(eyes.lock_path()))
         self.assertTrue(os.path.isdir(os.path.join(self.captures, b.sessions[0])))      # files kept for a look
 
+
+
+class FakeHead:
+    """headwatch.HeadWatch's surface: a fault from a given moment on."""
+    def __init__(self, fault_after=None, at_start=None, readable=True):
+        self.t0, self.after, self.at_start, self.readable = time.time(), fault_after, at_start, readable
+
+    def available(self):
+        return self.readable
+
+    def tick(self):
+        pass
+
+    def fault(self):
+        if self.at_start:
+            return self.at_start
+        return "cvp" if self.after is not None and time.time() - self.t0 >= self.after else None
+
+    def tripped_since(self, t0):
+        return self.fault()
+
+    def stop(self):
+        pass
+
+
+class HeadTracking(Base):
+    def test_a_fault_during_a_full_run_stops_it_and_no_other_run_starts(self):
+        b = self.serve()
+        head = FakeHead(fault_after=1.0)
+        t = {}
+        rs = eyes.run_wears(eyes.Client, self.said.append, lambda: None, lambda: True, lambda w: True, "p1",
+                            "bedroom", "C", "test", self.consent, step_scale=0.02, log=lambda m: None, head=head)
+        self.assertEqual([r["outcome"] for r in rs], ["head_tracking"])
+        self.assertIn("vision chip", rs[0]["message"])                  # headwatch's own message
+        self.assertEqual((b.stops, len(b.sessions)), (1, 1))
+        self.assertLess((b.stopped_ns - b.started_ns) / 1e9, 2.2)       # fault at 1.0 s after start, stop within ~0.1 s
+        m = json.load(open(os.path.join(eyes.eye_root(), rs[0]["session"], "manifest.json")))
+        self.assertEqual(m["outcome"], "head_tracking")                 # kept, does not count
+        self.assertEqual(eyes.kept_runs("p1"), 0)
+
+    def test_a_fault_during_a_check_stops_it(self):
+        b = self.serve()
+        r = eyes.EyeRun(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+                        self.consent, 0, steps=eyes.CHECK_STEPS, step_scale=0.1, log=lambda m: None, kind="check",
+                        max_record_s=30, head=FakeHead(fault_after=0.8))
+        out = r.run()
+        self.assertEqual(out["outcome"], "head_tracking", out)
+        self.assertEqual(b.stops, 1)
+        self.assertIn("check", out)                                     # its numbers are still reported
+
+    def test_broken_before_the_start_starts_nothing(self):
+        b = self.serve()
+        _, out = self.run_once(head=FakeHead(at_start="lost"))
+        self.assertEqual((out["outcome"], b.sessions), ("head_tracking", []))
+
+    def test_an_unreadable_journal_says_so_and_runs_on(self):
+        import io
+        import contextlib
+        import handrec
+        os.environ["TT_HANDREC_CONFIG"] = os.path.join(self.td, "handrec.json")
+        os.environ["XDG_RUNTIME_DIR"] = self.td
+        os.environ["HANDREC_EYE_SCALE"] = "0.01"
+        bad = os.path.join(self.td, "journalctl")
+        open(bad, "w").write("#!/bin/sh\necho 'No journal files were found.' >&2\nexit 1\n")
+        os.chmod(bad, 0o755)
+        os.environ["FHT_HEADWATCH_JOURNALCTL"] = bad
+        handrec.Settings().set("help", True)
+        eyes.set_enabled(True)
+        b = self.serve()
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = handrec.main(["eyes", "--check", "--fake", "--no-voice", "--agree"])
+        self.assertEqual(rc, 0, out.getvalue() + err.getvalue())
+        self.assertIn("the journal can't be read", err.getvalue())      # headwatch says so as soon as it knows
+        self.assertIn("head tracking: not watched", out.getvalue())
+        self.assertEqual(len(b.sessions), 1)
 
 
 class Voice(unittest.TestCase):

@@ -46,10 +46,16 @@ CLOCK_MONOTONIC ns). The instruction is spoken before each step, only short cues
 - `handrec.py eyes --probe`: hello + status only, never `start`; no panel, headset need not be worn, works with eye
   runs off. Prints protocol, `recording`, the eye source and whether it streams, or Babble's refusal (busy...).
 - `handrec.py eyes --check [S]` (needs `--agree` like a run): one worn run of a 19 s script (relaxed, laugh, evil
-  squint, wide), stopped by itself at S s (30 at most) of recording by a limit outside the step script. Outcome
+  squint, wide), stopped by itself once S s (30) of recording are reached, by a limit outside the step script. The
+  limit is checked between spoken lines, so a sentence being spoken can push it a few seconds over; with the spoken
+  instructions the script may reach 30 s, and then the last step (eyes wide) is cut. Outcome
   `check`: never one of the three runs. Prints and saves in our manifest: eye frames, dropped, frames per second (over
   our start answer -> stopped event), folder size, CPU busy share 1 s before and while recording, head tracking drop
   (headwatch). Files are kept; it prints the `--delete` command.
+- Head tracking (headwatch.py, as for hand takes) is watched during runs and checks: a fault at the start means no
+  start; a fault during a run stops Babble's session within ~0.1 s, outcome `head_tracking` (kept, does not count, no
+  further run), with headwatch's own message. If the journal can't be read it says head tracking is not watched and
+  goes on.
 - The eye switch lives in `~/.local/state/trolli-tools/handrec/eyes.json` (`_enabled`), not in handrec.json: an
   installed app that doesn't know a settings key drops it at its next save.
 - Only one panel can run (fixed overlay key `trolli.tools`; handrec-panel refuses a second). A kit run from its own
