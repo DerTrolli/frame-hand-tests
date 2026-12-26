@@ -31,7 +31,7 @@ class Pause(Base):
         if self.pause_at and text == self.pause_at[0]:
             self.pause_at.pop(0)
             eyes.PAUSE.request("test")
-        if text == eyes.LINES["paused"]:
+        if text in (eyes.LINES["paused"], eyes.LINES["paused_quiet"]):
             if self.off_in_pause:
                 self.worn = False
             self.worn_after = True
@@ -78,7 +78,7 @@ class Pause(Base):
         self.assertEqual(f["sections"], refs + list(range(k, len(its))))
         self.assertFalse(f["meta"]["resume"]["off_in_pause"])
         self.assertEqual(eyes.kept_runs("p1", "levels-v3"), 1)          # the paused part never counts
-        self.assertEqual(self.said.count(eyes.LINES["paused"]), 1)
+        self.assertEqual(self.said.count(eyes.LINES["paused_quiet"]), 1)     # no listener in tests: "Pause." only
         self.assertEqual(self.said.count(eyes.LINES["resumed"]), 1)
         for m in ms:                                                     # every part's times are its own, in order
             ts = [(s["start_ns"], s["end_ns"]) for s in m["segments"]]
@@ -120,7 +120,7 @@ class Pause(Base):
         eyes.PAUSE.request("test")                  # asked in the closing words: this run is complete
         n = len(self.said)
         res, ms = self.go(serve=False)              # the next run waits for "weiter" before it starts
-        self.assertEqual(self.said[n:n + 2], [eyes.LINES["paused"], eyes.LINES["resumed"]])
+        self.assertEqual(self.said[n:n + 2], [eyes.LINES["paused_quiet"], eyes.LINES["resumed"]])
         self.assertEqual([m["outcome"] for m in ms], ["finished"])
         self.assertEqual(eyes.kept_runs("p1", "levels-v3"), 2)
 
@@ -190,6 +190,28 @@ class Ipd(Base):
         self.assertTrue(rec["changed"])
         self.assertEqual([c["m"] for c in rec["changes"]], [0.065012835, 0.065012835, 0.0667])
         eyes.IPD_LOG = lambda: []
+
+    def test_only_a_real_turn_pauses_and_only_with_the_listener(self):
+        class R:
+            ipd_start = 0.0650
+        self.assertFalse(eyes.ipd_should_pause(R(), 0.06501, True))         # a flicker: saved, no pause
+        self.assertFalse(eyes.ipd_should_pause(R(), 0.06529, True))
+        self.assertTrue(eyes.ipd_should_pause(R(), 0.0653, True))          # 0.3 mm from this part's start
+        self.assertTrue(eyes.ipd_should_pause(R(), 0.0646, True))
+        self.assertFalse(eyes.ipd_should_pause(R(), 0.0660, False))        # no "weiter" possible: never trapped
+        self.assertFalse(eyes.ipd_should_pause(None, 0.0660, True))        # no run going
+        R.ipd_start = None
+        self.assertFalse(eyes.ipd_should_pause(R(), 0.0660, True))
+
+    def test_german_has_no_spoken_pause(self):
+        import handrec
+        import lang
+        was = lang.current()
+        try:
+            lang.set_current("de")
+            self.assertIsNone(handrec.eye_listener(None, eyes.Pause(log=lambda m: None), None))
+        finally:
+            lang.set_current(was)
 
     def test_unknown_is_never_a_default(self):
         self.serve()

@@ -302,7 +302,10 @@ runs are done.").
   look down where the script had it, eyes shut), then the interrupted section from its start. The new part's
   manifest has `meta.resume` (continues, first_section, repeated_references, off_in_pause, sections). A pause in a
   break or after the last section waits before the next run. The pupils run starts again from its beginning.
-  Voice: the hand app's Vosk listener (offline), our own voice never counts.
+  Voice: the hand app's Vosk listener (offline), our own voice never counts, **English only**: the PC's check
+  (Dec 26) heard 18 of the 683 German app lines as a lone "pause" and 50 as "weiter", so German has no spoken
+  pause (the voice says only "Pause."; `eyes --continue` goes on). "stop" by voice does nothing in eye runs (a
+  false stop would cost the run); stopping is `handrec.py stop`.
 - **Eyes shut:** "Close both eyes now. Keep them closed until I say: open your eyes." No count, no ticks, no tones:
   1.5 s + 1.5 s silent ("count" segment, count "none"), the hold (never restarted), then "Open your eyes." and a
   silent rest. Same in the pupils run.
@@ -313,7 +316,8 @@ runs are done.").
   nothing starts after it.
 - **Lens distance (IPD):** every manifest has a top-level `ipd` (start_m, end_m, changes with CLOCK_MONOTONIC ns,
   full float from SteamVR; "unknown" when SteamVR gave none). The panel reports it at start and on every
-  VREvent_IpdChanged; a change during a V3 run pauses it (so the references repeat). Before the runs the line
+  VREvent_IpdChanged; every change is saved, and a V3 run pauses ("The lens distance changed.") only when it is
+  0.3 mm or more from that part's start and the spoken pause works (else nobody could say "weiter"). Before the runs the line
   "lens distance (IPD): ..." is printed and, 0.3 mm or more off the person's target (`eyes --ipd-target 65.0`)
   or else their last recording, "The lens distance is not at your usual setting." is said (never blocks). 0.3 mm
   is a choice, not measured.

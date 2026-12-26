@@ -24,8 +24,10 @@ FACES_NO_CUT = {1: "b08d13a67dfd8bb3", 2: "c70f511d19685265", 3: "551af6f956c1cd
 
 def fp(items):
     """Dec 26 eve: only the shut cue's words changed (no tone while shut); the guard keeps the rest pinned."""
-    items = [dict(i, cue="Close both eyes. Open them at the tone.") if i.get("cue") == eyes3.LINES3["shut"] else i
-             for i in items]
+    old = {eyes3.LINES3["shut"]: "Close both eyes. Open them at the tone.",
+           "Look at the dot, as if you're talking to someone.": "Look at me, as if we're talking.",
+           "First, look at the dot, as if you're talking to someone.": "First, look at me, as if we're talking."}
+    items = [dict(i, cue=old[i["cue"]]) if i.get("cue") in old else i for i in items]
     return hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -112,7 +114,7 @@ class Neutral(Base):
         self.assertEqual(segs[0]["start_neutral"], "no_data")         # before the reference exists
         self.assertTrue(segs[1:])                                         # (a broken hold's second count too)
         self.assertEqual({s["start_neutral"] for s in segs[1:]}, {"yes"})
-        self.assertEqual(self.said.count(eyes3.LINES3["neutral_intro"]), 1)
+        self.assertEqual(self.said.count(eyes3.neutral_intro(r.run_name)), 1)
         self.assertNotIn(eyes3.LINES3["neutral_again"], self.said)
 
     def test_not_neutral_is_recorded_only(self):

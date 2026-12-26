@@ -3577,6 +3577,7 @@ def cmd_eyes(args):
         signal.signal(signal.SIGUSR1, lambda *_: eyes.PAUSE.request("eyes --pause"))
         signal.signal(signal.SIGUSR2, lambda *_: eyes.PAUSE.resume("eyes --continue"))
         lis = eye_listener(app, eyes.PAUSE, done)
+        eyes.VOICE_PAUSE = lis is not None      # the pause line names "next" only when it can be heard
     results = []
     scale = float(os.environ.get("HANDREC_EYE_SCALE") or 1.0)       # tests only: shorter holds
     if args.screen_check or args.card_check:
@@ -3592,8 +3593,8 @@ def cmd_eyes(args):
 
     def ipd_changed(was, now):          # the wheel was turned: noted; in a V3 run a pause, so the references repeat
         log(f"eyes: lens distance changed {was * 1000:.2f} -> {now * 1000:.2f} mm")
-        if eyes.PAUSE is not None and eyes.RECORDING:
-            eyes.PAUSE.request("lens distance changed")
+        if eyes.PAUSE is not None and eyes.ipd_should_pause(eyes.RECORDING, now, lis is not None):
+            eyes.PAUSE.request("lens distance changed", why="ipd")
     dots.on_ipd_change = ipd_changed
     if not (args.screen_check or args.card_check):
         t_ipd = time.monotonic()
@@ -3672,17 +3673,24 @@ def eye_headwatch():
     return head
 
 
+VOICE_PAUSE_LANGS = ("en",)     # PC check Dec 26: English 9/9 heard, 1 of 683 lines a lone command; German too eager
+
+
 def eye_listener(app, pause, done):
     """"Pause" and "weiter" ("pause" / "next" in English) during V3 eye runs, with the hand app's own listener (Vosk,
     offline, no audio kept). Our own voice is not heard: words count only while it is silent (voicecmd's guard).
     None (and a log line) without Vosk, a model or a microphone; eyes --pause / --continue still work."""
+    if lang.current() not in VOICE_PAUSE_LANGS:
+        log(f"eyes: no spoken pause in {lang.current()} (PC check Dec 26: of the 683 German app lines 18 were heard "
+            "as a lone \"pause\" and 50 as \"weiter\"); eyes --pause / --continue work")
+        return None
     try:
         import voicecmd
     except ImportError as e:
         log(f"eyes: no spoken pause ({e}); eyes --pause / --continue work")
         return None
     lis = voicecmd.Listener()
-    lis.on_pause = lambda: pause.request("heard pause")
+    lis.on_pause = lambda: pause.request("heard pause")   # no on_stop: a false "stop" would cost the run (PC, Dec 26)
     lis.on_next = lambda: pause.resume("heard next")     # "weiter" in German
     why = lis.start()
     if why:

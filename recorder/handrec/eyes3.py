@@ -40,7 +40,9 @@ LITTLE = 0.4              # the drawing's strength for "just a little" (a pictur
 SLOW_S = 4                # the slow move and the way back, one soft tick a second
 CARD_DOT_M = eyecard.CARD_DIST_M              # the dot while the card shows: the card's own distance
 FREE_DOT_M = eyes.DOT_DIST_M                  # the gaze dots and the moving dot: 2 m, no card
-HOLD_VIEW = "none"        # during a hold: no drawing, the dot only (eye thread, Dec 26: a drawing above the dot can pull
+HOLD_VIEW = "small"       # Dec 26 eve (eye thread review): the red dot sits between the drawn eyes now, so the eyes
+                          # stay in the hold too ("small" draws the big eyes since then). Before:
+                          # during a hold: no drawing, the dot only (eye thread, Dec 26: a drawing above the dot can pull
                           # the eyes up; it was just shown before the count and in the ramp); "small" stays an option
 LINE_DOTS = [(0, 20), (0, 9), (0, 0), (0, -9), (0, -24)]     # the faces run's own reference: five of the 13, a line
 ROUTINES = {"eyes": "eyes-v3", "faces": "faces-v3", "pupils": "pupils-v3", "levels": "levels-v3",
@@ -65,11 +67,12 @@ LINES3 = {
     "break": "Short break. Blink and relax.",
     "intro_levels": "This one is about how much. Sometimes just a little, sometimes all the way.",
     "done_levels": "Levels run done. Thank you.",
-    "neutral_intro": "Keep your eyes normally open until the count ends.",
+    "neutral_intro": "Before each face you hear ticks. Keep your eyes normally open until they stop.",
+    "neutral_intro_eyes": "Before each step you hear ticks. Keep your eyes normally open until they stop.",
     "neutral_again": "Eyes open first.",
     "all_the_way": "Now all the way.",
     # Trolli, Dec 26: the ticks and tones while the eyes were shut read as "open now"; the only signal is the voice
-    "shut": "Close both eyes now. Keep them closed until I say: open your eyes.",
+    "shut": "Close both eyes now, and keep them closed until I tell you to open them.",
     "open_eyes": "Open your eyes.",
     "red_dot": "Look at the red dot.",              # Trolli, Dec 26: the dot between the drawn eyes, said once
 }
@@ -100,7 +103,7 @@ def move(label, d, cue, repeat=1, again=False, cut=None, brows="free", **kw):
 # ---- the eyes run (section 3). cut: the order in which repeats go if the run is too long (1 first)
 def eyes_script(winks=True):
     S = []
-    S += [item("normal_open", "hold", "ahead", "Look at me, as if we're talking.", 5, ref="ahead"),
+    S += [item("normal_open", "hold", "ahead", "Look at the dot, as if you're talking to someone.", 5, ref="ahead"),
           item("normal_open", "hold", "ahead", LINES3["again"], 5, repeat=2, again=True, cut=3),
           item("relaxed", "hold", "ahead", "Relax, as if you're watching TV.", 5),
           item("relaxed", "hold", "ahead", LINES3["again"], 5, repeat=2, again=True, cut=3)]
@@ -194,7 +197,7 @@ def face_order(wear, chunks=None):
 
 def faces_script(wear):
     # the live check's reference (lid against this wear's normal open): every run stands alone, so this one has its own
-    S = [item("normal_open", "hold", "ahead", "First, look at me, as if we're talking.", 3, ref="ahead")]
+    S = [item("normal_open", "hold", "ahead", "First, look at the dot, as if you're talking to someone.", 3, ref="ahead")]
     # the run's own reference points (eye thread, Dec 26: every run is scaled by its own open and shut eyes): five
     # gaze dots in a vertical line, once each, and both eyes shut; never cut
     S += [item("gaze_dots", "dots", None, "Follow the dot with your eyes.", 0, points=LINE_DOTS),
@@ -251,7 +254,7 @@ def face_part_order(part, wear):
 def face_part_script(part, wear):
     """Own reference (normal open, five dots in a line, both eyes shut), the chunks with one 15 s break in the middle,
     then the part's end steps. Repeat numbers go on from faces1 into faces2."""
-    S = [item("normal_open", "hold", "ahead", "First, look at me, as if we're talking.", 3, ref="ahead"),
+    S = [item("normal_open", "hold", "ahead", "First, look at the dot, as if you're talking to someone.", 3, ref="ahead"),
          item("gaze_dots", "dots", None, "Follow the dot with your eyes.", 0, points=LINE_DOTS),
          item("shut", "hold", "ahead", LINES3["shut"], 3, rest=REST_S)]
     before = {}
@@ -305,7 +308,7 @@ def levels_mix(wear):
 
 
 def levels_script(wear):
-    S = [item("normal_open", "hold", "ahead", "First, look at me, as if we're talking.", 3, ref="ahead"),
+    S = [item("normal_open", "hold", "ahead", "First, look at the dot, as if you're talking to someone.", 3, ref="ahead"),
          item("shut", "hold", "ahead", LINES3["shut"], 3, rest=REST_S)]
     S += [move("laugh", "ahead", LEVEL_BASE["laugh"] + " All the way.", strength="full", pace="normal"),
           move("evil_squint", "ahead", LEVEL_BASE["evil_squint"] + " All the way.", strength="full", pace="normal")]
@@ -317,7 +320,7 @@ def levels_script(wear):
             S.append(item(label, "two", "ahead", cue, 2, ramp=RAMP_S, rest=REST_S,
                           repeat=n, brows="free", loose=True, pace="normal", strength="little"))
         else:
-            cue = LEVEL_BASE[label] + " Slowly this time, until the last tick." if n == 1 else \
+            cue = LEVEL_BASE[label] + " Slowly get stronger with the ticks, then slowly back." if n == 1 else \
                 LEVEL_SHORT[label] + ", slowly."
             S.append(item(label, "slow", "ahead", cue, 2,
                           ramp=SLOW_S, rest=SLOW_S, repeat=n, brows="free", loose=True, pace="slow",
@@ -630,6 +633,9 @@ class EyeRunV3(eyes.EyeRun):
             self.dot_at = want
         return dict(yaw=yaw, pitch=pitch, dist_m=dist)
 
+    def _neutral_intro(self):
+        return neutral_intro(self.run_name)
+
     def _card3(self, it, phase, seconds=0, text=None, hint=None, count=None, half=None, motion=None, name=None):
         if self.card is None:
             return
@@ -719,7 +725,8 @@ class EyeRunV3(eyes.EyeRun):
                 self._hold(CUE_GAP_S)
             t0 = self.clock()
             n = 1 if short else 3
-            self._card3(it, "count", count=n, seconds=n * COUNT_S)
+            self._card3(it, "count", count=n, seconds=n * COUNT_S,      # the eyes asked for now: open (review Dec 26)
+                        name="relaxed" if it["label"] == "relaxed" else "normal_open")
             vals = []
             for i in range(n):
                 self._sound("tick")
@@ -986,7 +993,7 @@ class EyeRunV3(eyes.EyeRun):
         self._plan, self._done = self._planned(), 0.0
         hum_heard = False
         self._say(LINES3["red_dot"])
-        self._say(LINES3["neutral_intro"])           # once (EYE-RUN-V3-LEVELS section 2)
+        self._say(self._neutral_intro())             # once (EYE-RUN-V3-LEVELS section 2)
         for k, it in enumerate(self.items):
             self._k, self._k_t0 = k, self.clock()
             self._check()
@@ -1143,9 +1150,13 @@ class EyeRunV3(eyes.EyeRun):
 
 
 # ---- length with the real voices, and the cut that keeps a run inside its limit (section 1)
+def neutral_intro(run):
+    return LINES3["neutral_intro_eyes" if run == "eyes" else "neutral_intro"]
+
+
 def spoken_in(items, run):
     """The lines a run waits for, in order (cues, the hum's intro, the breaks' words, first and last line)."""
-    out = [LINES3["intro_" + run], LINES3["red_dot"], LINES3["neutral_intro"]]
+    out = [LINES3["intro_" + run], LINES3["red_dot"], neutral_intro(run)]
     heard = False
     for it in items:
         if it.get("cue"):
@@ -1254,7 +1265,7 @@ def walk(run, wear=1, tr=None, winks=True):
                                                                   where, note))
     add("intro", LINES3["intro_" + run], "", "waited for, before Babble starts")
     add("intro", LINES3["red_dot"], "", "once, at the start of the steps")
-    add("intro", LINES3["neutral_intro"], "", "once")
+    add("intro", neutral_intro(run), "", "once")
     heard = False
     for k, it in enumerate(items):
         kind = it["kind"]

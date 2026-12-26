@@ -286,7 +286,7 @@ class RunV3(Base):
         self.assertIn("follow", [s["label"] for s in m["segments"]])
         dots = [s for s in m["segments"] if s["label"] == "gaze_dot"]
         self.assertEqual([eyes.DOTS13[s["dot"]] for s in dots], eyes3.LINE_DOTS)
-        self.assertEqual(m["meta"]["hold_view"], "none")
+        self.assertEqual(m["meta"]["hold_view"], "small")      # Dec 26 eve: the eyes stay in the hold
         self.assert_private()
 
     def test_eyes_whole_run_fake(self):

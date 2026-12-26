@@ -212,8 +212,10 @@ LINES = {   # every line a person hears (texts in English; German in lang_de.jso
     "set_break": "Short break. Blink and relax.",
     "paused": "Pause. Say next when you want to go on.",     # Trolli, Dec 26: pause and go on later
     "resumed": "Okay, next.",
+    "paused_quiet": "Pause.",           # no spoken "weiter" (German): it goes on with eyes --continue
     "taken_off": "The headset came off. This run is not kept.",
     "ipd_changed": "The lens distance is not at your usual setting.",
+    "ipd_paused": "The lens distance changed.",
     "check_intro": "Eye check. Look at the red dot, and do what the drawing does.",
     "check_done": "Eye check done. Thank you.",
     "screen_intro": "Screen test. About one minute. Sit down and look straight ahead with relaxed eyes. The screen goes "
@@ -396,6 +398,14 @@ def ipd_record(start, end, since_ns=None):
     return dict(start_m=f(start), end_m=f(end), changes=changes,
                 changed=bool(changes) or (isinstance(start, (int, float)) and isinstance(end, (int, float)) and
                                           abs(end - start) > 1e-7), source=IPD_SOURCE)
+
+
+def ipd_should_pause(run, now, voice_pause):
+    """A lens distance change pauses a V3 run only when it is IPD_DIFF_M or more from that part's start and the
+    wearer can say "weiter" (the listener runs); every change is saved either way (eye thread review, Dec 26)."""
+    start = getattr(run, "ipd_start", None)
+    return (run is not None and voice_pause and isinstance(start, (int, float)) and isinstance(now, (int, float))
+            and abs(now - start) >= IPD_DIFF_M - 1e-9)
 
 
 def ipd_target(person):
@@ -1286,11 +1296,11 @@ class EyeRun:
         global RECORDING
         stop_watch = threading.Event()
         threading.Thread(target=self._watch, args=(stop_watch,), daemon=True).start()
-        RECORDING = self.pausable
+        RECORDING = self if self.pausable else None
         try:
             return self._run()
         finally:
-            RECORDING = False
+            RECORDING = None
             stop_watch.set()
 
     def _run(self):
@@ -1709,12 +1719,14 @@ class Pause:
 
     def __init__(self, log=print):
         self.log = log
+        self.why = None                     # "ipd": the lens distance changed (said before "Pause")
         self.want = threading.Event()       # a pause was asked for and has not been ended yet
         self.go = threading.Event()         # "weiter" after it
         self.asked = 0
 
-    def request(self, how="asked"):
+    def request(self, how="asked", why=None):
         if not self.want.is_set():
+            self.why = why
             self.go.clear()
             self.want.set()
             self.asked += 1
@@ -1732,7 +1744,8 @@ class Pause:
 
 PAUSE = None        # handrec.cmd_eyes sets a Pause for V3 runs; None = no pausing (V2, checks, tests)
 PAUSE_POLL_S = 0.1
-RECORDING = False   # a pausable (V3) run is going: a turned lens wheel pauses it (handrec.cmd_eyes)
+VOICE_PAUSE = False     # handrec.cmd_eyes: the listener runs, so "next" / "weiter" can end a pause
+RECORDING = None    # the pausable (V3) run that is going: a lens wheel turned 0.3 mm from its start pauses it
 
 
 def wait_go(worn, cancelled, sleep=time.sleep):
@@ -1751,7 +1764,9 @@ def run_parts(make, say, voice_wait, worn, wait_worn, cancelled=lambda: False, l
     parts, resume, offs = [], None, []
 
     def paused_here():
-        say(LINES["paused"])
+        if PAUSE is not None and PAUSE.why == "ipd":
+            say(LINES["ipd_paused"])
+        say(LINES["paused" if VOICE_PAUSE else "paused_quiet"])
         went, off = wait_go(worn, cancelled, sleep)
         offs.append(off)
         if not went:
