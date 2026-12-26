@@ -32,7 +32,7 @@ BROKEN_AFTER_S = 1.0      # not fitting this long in a row during a hold: the ho
 HALF_IN_S = 0.5           # the half-closed value inside the target this long: tone, the bar goes, the hold starts
 HALF_GIVE_UP_S = 8.0      # never inside: the hold starts anyway (target "no")
 EYES_LIMIT_S, FACES_LIMIT_S = 420, 480        # with the real voices, everything but the live wait
-LEVELS_LIMIT_S = 210      # the levels run (EYE-RUN-V3-LEVELS.md): at most 3.5 min with the real voices
+LEVELS_LIMIT_S = 240      # the levels run (EYE-RUN-V3-LEVELS.md): 4 min with the real voices (eye thread, Dec 26)
 NEUTRAL_MIN = 0.85        # neutral before the count: lid at least this share of the run's normal open (eye thread)
 NEUTRAL_SKIP = ("half_closed", "relaxed")   # no neutral check (relaxed: 0.82-0.97 of normal open, eye thread Dec 26)
 LITTLE = 0.4              # the drawing's strength for "just a little" (a picture, not a target)
@@ -42,7 +42,10 @@ FREE_DOT_M = eyes.DOT_DIST_M                  # the gaze dots and the moving dot
 HOLD_VIEW = "none"        # during a hold: no drawing, the dot only (eye thread, Dec 26: a drawing above the dot can pull
                           # the eyes up; it was just shown before the count and in the ramp); "small" stays an option
 LINE_DOTS = [(0, 20), (0, 9), (0, 0), (0, -9), (0, -24)]     # the faces run's own reference: five of the 13, a line
-ROUTINES = {"eyes": "eyes-v3", "faces": "faces-v3", "pupils": "pupils-v3", "levels": "levels-v3"}
+ROUTINES = {"eyes": "eyes-v3", "faces": "faces-v3", "pupils": "pupils-v3", "levels": "levels-v3",
+            "faces1": "faces1-v3", "faces2": "faces2-v3"}
+FACE_PARTS = ("faces1", "faces2")     # the faces run in two (eye thread, Dec 26: 9.4-9.8 min was too long for one)
+FACES_PART_LIMIT_S = 360              # each part, with the real voices; never cut automatically
 CUES_VERSION = "faces-cues-1"     # Trolli: "I think that's very personal to me": the cue wording's version, per run
 
 LINES3 = {
@@ -50,6 +53,10 @@ LINES3 = {
     "intro_faces": "Now use your whole face. It's a bit like acting. Overdo it.",
     "done_eyes": "Eye run done. Thank you.",
     "done_faces": "Face run done. Thank you.",
+    "intro_faces1": "Now use your whole face. It's a bit like acting. Overdo it.",
+    "intro_faces2": "Now use your whole face. It's a bit like acting. Overdo it.",
+    "done_faces1": "Face run one done. Thank you.",
+    "done_faces2": "Face run two done. Thank you.",
     "hum_intro": "Listen to the sound. Low means closed, high means open.",
     "again": "Again.",
     "relax": "Relax.",
@@ -208,9 +215,74 @@ def faces_script(wear):
     return S
 
 
+# ---- the faces run in two parts (eye thread, Dec 26): each useful alone, repeats numbered across both
+AHEAD_ONCE = [("laugh", "ahead", "free"), ("smile", "ahead", "free"), ("frown", "ahead", "free"),
+              ("evil_squint", "ahead", "free"), ("sad", "ahead", "free"), ("sun_squint", "ahead", "free"),
+              ("brows", "ahead", "up"), ("brows", "ahead", "neutral"), ("brows", "ahead", "down")]
+FACE_PART_TABLE = {       # (label, direction, brows, repeats in this part)
+    "faces1": [x + (1,) for x in AHEAD_ONCE] + [("puppy", "up", "free", 2), ("shock", "ahead", "free", 1)] +
+              [(lb, "down", "free", 1) for lb in ("laugh", "frown", "evil_squint", "sad")],
+    "faces2": [x + (1,) for x in AHEAD_ONCE] + [("puppy", "up", "free", 1), ("shock", "ahead", "free", 2)] +
+              [(lb, "up", "free", 1) for lb in ("laugh", "frown", "evil_squint")],
+}
+FACE_PART_END = {         # my reading (not in the eye thread's list): talk and the two moving dots split between them
+    "faces1": [("talk", None), ("follow", "smile")],
+    "faces2": [("follow", "frown")],
+}
+
+
+def face_part_order(part, wear):
+    """The part's chunks (a repeat pair stays together) mixed by part and wear; never one label twice in a row."""
+    chunks = [(lb, d, br, n) for lb, d, br, n in FACE_PART_TABLE[part]]
+    rng = random.Random(f"{part}-v3-{wear}")
+    for _ in range(5000):
+        rng.shuffle(chunks)
+        if all(chunks[i][0] != chunks[i + 1][0] for i in range(len(chunks) - 1)):
+            return list(chunks)
+    raise RuntimeError("no order without the same label twice in a row")
+
+
+def face_part_script(part, wear):
+    """Own reference (normal open, five dots in a line, both eyes shut), the chunks with one 15 s break in the middle,
+    then the part's end steps. Repeat numbers go on from faces1 into faces2."""
+    S = [item("normal_open", "hold", "ahead", "First, look at me, as if we're talking.", 3, ref="ahead"),
+         item("gaze_dots", "dots", None, "Follow the dot with your eyes.", 0, points=LINE_DOTS),
+         item("shut", "hold", "ahead", "Close both eyes. Open them at the tone.", 3, rest=REST_S)]
+    before = {}
+    if part == "faces2":
+        for lb, d, br, n in FACE_PART_TABLE["faces1"]:
+            before[(lb, d, br)] = before.get((lb, d, br), 0) + n
+    order = face_part_order(part, wear)
+    mid = len(order) // 2
+    previewed = False
+    seen = dict(before)
+    for i, (label, d, brows, n) in enumerate(order):
+        if i == mid:
+            S.append(item("break", "break", "ahead", LINES3["break"], 15))
+        key = (label, brows if label == "brows" else d)
+        for j in range(n):
+            pre = None
+            if label in ("frown", "evil_squint") and not previewed and j == 0:
+                pre, previewed = ["frown", "evil_squint_strong"], True
+            seen[(label, d, brows)] = r = seen.get((label, d, brows), 0) + 1
+            S.append(move(label, d, FACE_CUES[key] if j == 0 else LINES3["again"], r, j > 0, None,
+                          brows=brows if label == "brows" else "free", preview=pre))
+    for kind, face in FACE_PART_END[part]:
+        if kind == "talk":
+            S.append(item("talk", "hold", "ahead", "Talk normally. Tell me about your day.", 10, brows="free"))
+        elif face == "smile":
+            S.append(item("follow", "follow", None, "Now smile and follow the dot around.", 15, face="smile",
+                          brows="free"))
+        else:
+            S.append(item("follow", "follow", None, "Now look angry and follow the dot around.", 15, face="frown",
+                          brows="free"))
+    return S
+
+
 # ---- the levels run (EYE-RUN-V3-LEVELS.md section 1): how much, and the way there
-RUN_TITLES = {"eyes": "Eyes", "faces": "Faces", "levels": "Levels"}
+RUN_TITLES = {"eyes": "Eyes", "faces": "Faces", "levels": "Levels", "faces1": "Faces 1", "faces2": "Faces 2"}
 LEVEL_BASE = {"laugh": "Laugh with a wide grin.", "evil_squint": "Very angry. Narrow your eyes."}
+LEVEL_SHORT = {"laugh": "Laugh", "evil_squint": "Very angry"}    # later repeats: still names the expression
 
 
 def levels_mix(wear):
@@ -235,10 +307,13 @@ def levels_script(wear):
     for label, kind in levels_mix(wear):
         seen[(label, kind)] = n = seen.get((label, kind), 0) + 1
         if kind == "two":
-            S.append(item(label, "two", "ahead", LEVEL_BASE[label] + " Just a little.", 2, ramp=RAMP_S, rest=REST_S,
+            cue = LEVEL_BASE[label] + " Just a little." if n == 1 else LEVEL_SHORT[label] + ", just a little."
+            S.append(item(label, "two", "ahead", cue, 2, ramp=RAMP_S, rest=REST_S,
                           repeat=n, brows="free", loose=True, pace="normal", strength="little"))
         else:
-            S.append(item(label, "slow", "ahead", LEVEL_BASE[label] + " Slowly this time, until the last tick.", 2,
+            cue = LEVEL_BASE[label] + " Slowly this time, until the last tick." if n == 1 else \
+                LEVEL_SHORT[label] + ", slowly."
+            S.append(item(label, "slow", "ahead", cue, 2,
                           ramp=SLOW_S, rest=SLOW_S, repeat=n, brows="free", loose=True, pace="slow",
                           strength="full"))
     S.append(item("half_closed", "half", "ahead", "Close your eyes halfway, like when you're sleepy. Watch the bar.",
@@ -250,7 +325,8 @@ def script(run, wear, winks=True, cut=0):
     """The run's repeats, with every repeat whose cut rank is <= cut left out (and an "Again" after a left-out
     first repeat becomes that step's full cue)."""
     full = {"eyes": lambda: eyes_script(winks), "faces": lambda: faces_script(wear),
-            "levels": lambda: levels_script(wear)}[run]()
+            "levels": lambda: levels_script(wear), "faces1": lambda: face_part_script("faces1", wear),
+            "faces2": lambda: face_part_script("faces2", wear)}[run]()
     out, last_cue = [], {}
     for it in full:
         key = (it["label"], it["dir"], it.get("brows"), it.get("curve"))
@@ -269,7 +345,7 @@ def script(run, wear, winks=True, cut=0):
 
 def spoken_lines():
     out = set(LINES3.values()) | set(FACE_CUES.values())
-    for run in ("eyes", "faces", "levels"):
+    for run in ("eyes", "faces", "levels") + FACE_PARTS:
         for wear in (1, 2, 3):
             out |= {it["cue"] for it in script(run, wear) if it.get("cue")}
     out |= set(eyes.HINTS.values())
@@ -308,6 +384,11 @@ def fixed_seconds(items, short_repeats):
 
 def dot_count(it):
     return len(it["points"]) if it.get("points") else len(eyes.DOTS13) * 2
+
+
+def short(run):
+    """The faces runs: later repeats are "Again", one tick and a second."""
+    return run == "faces" or run in FACE_PARTS
 
 
 def count_seconds(it, short_repeats):
@@ -424,6 +505,8 @@ class EyeRunV3(eyes.EyeRun):
     hold_view: small | none (the drawing during a hold)."""
 
     def __init__(self, *a, run="eyes", winks=True, cut="auto", sounds=None, hold_view=None, speech=None, **kw):
+        if run == "faces":
+            raise ValueError("the faces run is in two parts now: --run faces1 or --run faces2")
         super().__init__(*a, **kw)
         self.run_name = run
         self.length = None
@@ -434,11 +517,12 @@ class EyeRunV3(eyes.EyeRun):
         self.steps = [(it["label"], it["cue"], [], {"v3": True}) for it in self.items]     # for EyeRun's checks only
         self.meta["routine"] = ROUTINES[run]
         self.meta.update(cut=cut, winks=winks if run == "eyes" else None, cues_version=CUES_VERSION,
-                         hold_view=hold_view or HOLD_VIEW, short_repeats=run == "faces")
-        if run == "faces":
-            self.meta["face_order"] = [f"{c[0]}:{c[1]}:{c[2]}" for c in face_order(self.wear)]
+                         hold_view=hold_view or HOLD_VIEW, short_repeats=short(run))
+        if run in FACE_PARTS:
+            self.meta["face_order"] = [f"{c[0]}:{c[1]}:{c[2]}:{c[3]}" for c in face_part_order(run, self.wear)]
+            self.meta["face_part"] = run
         self.sounds, self.hold_view = sounds, hold_view or HOLD_VIEW
-        self.short_repeats = run == "faces"
+        self.short_repeats = short(run)
         self.ref_down = None
         self._ref_down_samples = []
         self.dot_at = None
@@ -994,14 +1078,15 @@ def voice_seconds(text):
 
 def length(run, wear=1, winks=True, cut=0, speech=voice_seconds):
     items = script(run, wear, winks=winks, cut=cut)
-    fixed = fixed_seconds(items, run == "faces")
+    fixed = fixed_seconds(items, short(run))
     lines = spoken_in(items, run)
     secs = {t: speech(t) for t in set(lines)}
     missing = sorted(t for t, v in secs.items() if v is None)
     spoken = sum(secs[t] or 0.0 for t in lines)
     return dict(run=run, wear=wear, cut=cut, fixed_s=fixed, spoken_s=round(spoken, 2),
                 total_s=round(fixed + spoken, 2),
-                limit_s={"eyes": EYES_LIMIT_S, "faces": FACES_LIMIT_S, "levels": LEVELS_LIMIT_S}[run],
+                limit_s={"eyes": EYES_LIMIT_S, "faces": FACES_LIMIT_S, "levels": LEVELS_LIMIT_S,
+                         "faces1": FACES_PART_LIMIT_S, "faces2": FACES_PART_LIMIT_S}[run],
                 not_measured=missing, complete=not missing, items=len(items))
 
 
@@ -1028,7 +1113,7 @@ def main(argv=None):
     ap.add_argument("--no-winks", action="store_true")
     a = ap.parse_args(argv)
     lang.set_current(a.lang)
-    for run in ("eyes", "faces", "levels"):
+    for run in ("eyes",) + FACE_PARTS + ("levels",):
         for cut in range(4):
             r = length(run, a.wear, not a.no_winks, cut)
             print(f"{run} ({a.lang}) cut {cut}: fixed {r['fixed_s']} s + spoken {r['spoken_s']} s = {r['total_s']} s "
@@ -1063,7 +1148,7 @@ def walk(run, wear=1, tr=None, winks=True):
     and the dot are, the sounds, and the script time (speech not counted) at the start of each part."""
     tr = tr or (lambda t: "")
     items = script(run, wear, winks=winks)
-    short = run == "faces"
+    short_rep = short(run)
     rows, t = [], 0.0
     add = lambda what, text=None, where="", note="": rows.append((round(t, 1), what, text or "", tr(text) if text else "",
                                                                   where, note))
@@ -1104,11 +1189,11 @@ def walk(run, wear=1, tr=None, winks=True):
             add(label, LINES3["relax"], where, f"rest {REST_S} s")
             t += REST_S
             continue
-        cnt = "one tick, 1 s" if (it["again"] and short) else "1.5 s silence, 3-2-1 ticks"
+        cnt = "one tick, 1 s" if (it["again"] and short_rep) else "1.5 s silence, 3-2-1 ticks"
         if it["label"] not in NEUTRAL_SKIP:
             cnt += "; neutral check in the last second (once more after \"" + LINES3["neutral_again"] + "\")"
         add(label, None, where, cnt)
-        t += count_seconds(it, short)
+        t += count_seconds(it, short_rep)
         if kind == "two":
             add(label, None, where, f"a little: ramp {it['ramp']} s, start tone, hold {it['hold']} s")
             add(label, LINES3["all_the_way"], where, f"ramp {it['ramp']} s, start tone, hold {it['hold']} s, done tone")

@@ -1588,7 +1588,7 @@ def list_runs():
     return out
 
 
-V3_ROUTINES = ("eyes-v3", "faces-v3", "pupils-v3")
+V3_ROUTINES = ("eyes-v3", "faces-v3", "pupils-v3", "levels-v3", "faces1-v3", "faces2-v3")   # = eyes3.ROUTINES
 
 
 def kept_runs(person, routine=None):

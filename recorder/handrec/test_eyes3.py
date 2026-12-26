@@ -275,13 +275,14 @@ REF = eyes3.item("normal_open", "hold", "ahead", "Look at me, as if we're talkin
 
 class RunV3(Base):
     def test_faces_whole_run_fake(self):
-        b, r, out, m, card, snd, sent = run3(self, "faces", live=lambda b: eyes_at(1.0), scale=0.01, live_scale=0.05)
+        b, r, out, m, card, snd, sent = run3(self, "faces1", live=lambda b: eyes_at(1.0), scale=0.01,
+                                             live_scale=0.05)
         self.assertEqual(out["outcome"], "finished", out)
-        self.assertEqual(m["meta"]["routine"], "faces-v3")
+        self.assertEqual(m["meta"]["routine"], "faces1-v3")
         self.assertEqual(m["version"], 3)
         self.assertEqual(m["meta"]["cues_version"], eyes3.CUES_VERSION)
-        self.assertEqual(len(m["meta"]["face_order"]), len(eyes3.face_chunks()))
-        self.assertEqual(self.said[0], eyes3.LINES3["intro_faces"])
+        self.assertEqual(len(m["meta"]["face_order"]), len(eyes3.FACE_PART_TABLE["faces1"]))
+        self.assertEqual(self.said[0], eyes3.LINES3["intro_faces1"])
         self.assertIn("follow", [s["label"] for s in m["segments"]])
         dots = [s for s in m["segments"] if s["label"] == "gaze_dot"]
         self.assertEqual([eyes.DOTS13[s["dot"]] for s in dots], eyes3.LINE_DOTS)
@@ -314,7 +315,7 @@ class RunV3(Base):
 
     def test_count_ticks_and_tones(self):
         items = [REF, eyes3.move("laugh", "ahead", "Laugh."), eyes3.move("laugh", "ahead", "Again.", 2, True)]
-        b, r, out, m, card, snd, sent = run3(self, "faces", live=lambda b: eyes_at(1.0), items=items)
+        b, r, out, m, card, snd, sent = run3(self, "faces1", live=lambda b: eyes_at(1.0), items=items)
         names = [e["sound"] for e in snd.log]
         # REF: 3 ticks + start + done; laugh: 3 ticks, start, done; again (faces): one tick, start, done
         self.assertEqual(names, ["tick"] * 3 + ["start", "done"] + ["tick"] * 3 + ["start", "done"] +
@@ -537,12 +538,13 @@ class OldRuns(Base):
         try:
             rs = eyes.run_wears(eyes.Client, self.said.append, lambda: None, lambda: True, lambda w: True, "p1",
                                 "bedroom", "C", "test", self.consent, wears=1, step_scale=0.002, log=lambda m: None,
-                                dots=loop_dots(), run="faces", ready_scale=0.01, card=FakeCard(),
+                                dots=loop_dots(), run="faces2", ready_scale=0.01, card=FakeCard(),
                                 sounds=FakeSounds(), cut=0)
         finally:
             eyes3.script = orig
         self.assertEqual([r["outcome"] for r in rs], ["finished"])
-        self.assertEqual(eyes.kept_runs("p1", "faces-v3"), 1)
+        self.assertEqual(eyes.kept_runs("p1", "faces2-v3"), 1)
+        self.assertEqual(eyes.kept_runs("p1", "faces1-v3"), 0)
 
 
 class CardV3(unittest.TestCase):
@@ -597,12 +599,12 @@ class CommandV3(Base):
         from unittest import mock
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
                 mock.patch.object(eyes, "hand_run_active", lambda: False):     # other tests may run record_shots
-            rc = handrec.main(["eyes", "--run", "faces", "--fake", "--no-voice", "--agree", "--wears", "1",
+            rc = handrec.main(["eyes", "--run", "faces1", "--fake", "--no-voice", "--agree", "--wears", "1",
                                "--hold-view", "none"])
         self.assertEqual(rc, 0, out.getvalue()[-2000:])
-        self.assertEqual(eyes.kept_runs("p1", "faces-v3"), 1)
+        self.assertEqual(eyes.kept_runs("p1", "faces1-v3"), 1)
         self.assertEqual(eyes.kept_runs("p1"), 0)
-        run = next(r for r in eyes.list_runs() if r["routine"] == "faces-v3")
+        run = next(r for r in eyes.list_runs() if r["routine"] == "faces1-v3")
         m = json.load(open(os.path.join(eyes.eye_root(), run["session"], "manifest.json")))
         self.assertEqual(m["meta"]["hold_view"], "none")
         self.assertIn("sounds", m)
@@ -703,9 +705,9 @@ class VoiceSamples(unittest.TestCase):
 class WalkV3(unittest.TestCase):
     def test_walk_matches_the_plan_and_has_german(self):
         import lang
-        for run in ("eyes", "faces", "levels"):
+        for run in ("eyes", "faces1", "faces2", "levels"):
             rows, total = eyes3.walk(run, 1, tr=lambda t: lang.tr(t, "de"))
-            self.assertAlmostEqual(total, eyes3.fixed_seconds(eyes3.script(run, 1), run == "faces"), places=3)
+            self.assertAlmostEqual(total, eyes3.fixed_seconds(eyes3.script(run, 1), eyes3.short(run)), places=3)
             for t, part, en, de, where, note in rows:
                 if en:
                     self.assertTrue(de and de != en, (run, en))

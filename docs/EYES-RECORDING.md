@@ -272,6 +272,19 @@ Its own commit, so it can be dropped. Not for the headset before Trolli has seen
   The drawing follows (`range:a:b` motion, "a little" = strength 0.4 of the drawing). No hum.
 - Speech not counted: levels 164 s; eyes 302.1 s and faces 456.25 s as before.
 
+## Faces in two parts, shorter levels lines (Dec 26, eye thread, after the real voice lengths)
+With the voices faces took 9.80 / 9.36 min (EN / DE, 8.48 / 8.10 with every cut) and levels 3.93 / 3.63 min.
+- `--run faces1` and `--run faces2` ("Faces 1", "Faces 2", routines faces1-v3 / faces2-v3, each its own three runs);
+  `--run faces` is refused and names the two. Each part alone: its intro, normal open reference, five dots in a line,
+  both eyes shut, the neutral line, one 15 s break in the middle. Both: laugh, smile, frown, evil squint, sad, sun
+  squint and brows up / normal / down straight ahead, once each. faces1 adds puppy eyes x2, shocked x1 and laugh,
+  frown, evil squint, sad looking down; faces2 puppy x1, shocked x2 and laugh, frown, evil squint looking up. Third
+  repeats ahead are gone (levels covers them). My reading: talk and the smiling moving dot end faces1, the angry
+  moving dot ends faces2. Repeats are numbered across both parts; order mixed by part and wear, never one label twice
+  in a row except a repeat pair. Limit 6 min each, never cut automatically. The old faces script stays for old runs.
+- Levels: the full cue the first time per expression and kind, then "Laugh, just a little." / "Very angry, just a
+  little." / "Laugh, slowly." / "Very angry, slowly."; limit 4 min.
+
 ## Pictures and the script walk (before the kit)
 - `python3 eye_render.py OUT --pairs`: every step with a card at the start, middle and end of each part, its intro,
   settle and hint, English and German, plus the check; `pairs/` puts eye screens next to the matching hand cards.

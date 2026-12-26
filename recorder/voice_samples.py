@@ -57,8 +57,9 @@ def short_lines(max_words=2):
     """The eye lines with one or two words: V3's first, then V2's (to have enough samples)."""
     import eyes
     import eyes3
-    v3 = [t for t in eyes3.spoken_lines() if len(t.split()) <= max_words]
-    v2 = [t for t in eyes.spoken_lines() if len(t.split()) <= max_words and t not in v3]
+    one = lambda t: len(t.split()) <= max_words and "," not in t     # "Laugh, slowly." is a cue, not a word
+    v3 = [t for t in eyes3.spoken_lines() if one(t)]
+    v2 = [t for t in eyes.spoken_lines() if one(t) and t not in v3]
     return v3, v2
 
 

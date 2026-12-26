@@ -60,6 +60,24 @@ class Script(unittest.TestCase):
         self.assertEqual(len(orders), 3)
         self.assertEqual(eyes3.script("levels", 1), eyes3.script("levels", 1))
 
+    def test_levels_short_lines(self):
+        """Eye thread, Dec 26: the full cue the first time per expression and kind, then short, still naming it."""
+        short = {"Laugh, just a little.", "Very angry, just a little.", "Laugh, slowly.", "Very angry, slowly."}
+        for w in (1, 2, 3):
+            seen = set()
+            for i in eyes3.script("levels", w):
+                if i["kind"] not in ("two", "slow"):
+                    continue
+                key = (i["label"], i["kind"])
+                if key in seen:
+                    self.assertIn(i["cue"], short)
+                    self.assertTrue(i["cue"].startswith(eyes3.LEVEL_SHORT[i["label"]]))
+                else:
+                    self.assertTrue(i["cue"].startswith(eyes3.LEVEL_BASE[i["label"]]))
+                    seen.add(key)
+                self.assertNotEqual(i["cue"], eyes3.LINES3["again"])
+        self.assertEqual(eyes3.LEVELS_LIMIT_S, 240)
+
     def test_levels_length(self):
         st = eyes3.script("levels", 1)
         self.assertEqual(eyes3.fixed_seconds(st, False), 164.0)

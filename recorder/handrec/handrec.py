@@ -3430,6 +3430,9 @@ def cmd_eyes(args):
     """The eye test run (eyes.py): consent first, three wears with "headset off, on again" between them. Off by
     default: needs the opt-in area (help) and `eyes --switch on`. Never while a hand recording runs."""
     settings = Settings()
+    if getattr(args, "run", None) == "faces":       # eye thread, Dec 26: two parts, each at most 6 min
+        print("The faces run is in two parts now: eyes --run faces1, then (later, or another day) eyes --run faces2.")
+        return 2
     if args.switch:     # kept in eyes.json, not handrec.json: an installed app that doesn't know the key would drop it
         eyes.set_enabled(args.switch == "on")
         log(f"eyes: eye runs {args.switch}")
@@ -4070,9 +4073,10 @@ def main(argv=None):
                     help="the screen overlay alone, about 17 s, records nothing (unworn safety test)")
     ey.add_argument("--card-check", action="store_true",
                     help="the eye card ahead/up/down, then three dots, about 15 s, records nothing (unworn check)")
-    ey.add_argument("--run", choices=("eyes", "faces", "pupils", "levels"),
-                    help="version 3: the eyes run (lids, forehead at rest) or the faces run (whole face); each keeps "
-                         "its own three runs. Without it: version 2 as before")
+    ey.add_argument("--run", choices=("eyes", "faces", "faces1", "faces2", "pupils", "levels"),
+                    help="version 3: eyes (lids, forehead at rest), faces1 / faces2 (the whole face, two parts; "
+                         "faces alone is refused), pupils, levels; each keeps its own three runs. Without it: "
+                         "version 2 as before")
     ey.add_argument("--no-winks", action="store_true", help="version 3 eyes run: leave out the winks")
     ey.add_argument("--no-flash", action="store_true", help="pupils run: leave out the quick dark and bright changes")
     ey.add_argument("--hold-view", choices=("small", "none"), default=None,
