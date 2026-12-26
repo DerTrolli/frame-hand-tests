@@ -1,33 +1,37 @@
 # Trolli Tools: status
 
-Last updated 2026-12-21 (realignment pass, cloud, no device access). This page is the overview a newcomer reads first.
+Last updated 2026-12-26 (repository cleanup, cloud, no device access; headset rows are the coordinator's reports, not read from the Frame). This page is the overview a newcomer reads first.
 Each area has a state doc in [docs/state](state/README.md) with sources, open decisions and the next fixed tasks.
 How work is planned and checked: [GUIDEBOOK](GUIDEBOOK.md). Fork features and headset tests are listed here as
 [PROMOTION-RULES](PROMOTION-RULES.md) asks (same state as the fork pull requests).
 
-## On the headset (installed 2026-12-21 14:32 CET, none of it worn-tested yet)
+## On the headset (state as reported Dec 21 to Dec 26; nothing of it worn-tested yet unless a row says so)
 
 | Piece | Build | Source |
 |---|---|---|
-| Hand tracking | UmeFrame 1.2 port, fork PR 12 `dev-9fdda88` (fht-trackerd 687ef625e87c1d8c), NPU backbone `cdsp_hmx`, finder replace + always on | install report |
+| Hand tracking | Tracker replaced Dec 25 about 00:40 CET by fork PR 13 `dev-17234ee` (fht-trackerd 42e4c3c5251ba767, Release run 51643672064). Driver `dev-9fdda88` (PR 12), config and model unchanged; NPU backbone `cdsp_hmx`, finder replace + always on. Unworn checks passed (NPU 295 runs, 0 failed; fallback tests passed); **worn run still open**. | [state/driver-fork-npu](state/driver-fork-npu.md) |
 | Finder model | r4_third_s1 (sha256 ae8b1171..., threshold 0.40) | install report; bench in [state/hand-finder](state/hand-finder.md) |
-| Hand Recording | app kit b01a7df (kit sha256 93701d8a...), new "Still open" screen, consent still v4 | install report |
-| Frame Cord | frame.23 last confirmed; frame.24 released Dec 20 and installs on the next app start | [state/frame-cord](state/frame-cord.md) |
+| Hand Recording | App kit c74aa51 (Dec 23, new training takes thinned to every 3rd frame and compressed). Project notes also record later kits (be59881, 232d561) built Dec 23 and the app stopped that evening: which kit runs now is **not verified**. | coordinator Dec 26; [state/recording-app](state/recording-app.md) |
+| Eye recording test | Eye test version 5436284 runs unpackaged from `~/eyes-test` (PR 56, do not merge). Its screen check still fails; a fix is coming. | coordinator Dec 26 |
+| Babble fork | `fork-dev` dev 365f04d installed Dec 26 12:16 CET (gaze correction removed Dec 24, eyelids kept, pupil guard v2). Worn check open. | [state/babble](state/babble.md) |
+| Frame Cord | frame.23 last confirmed here; frame.24 released Dec 20. Newer state lives in the Frame Cord repository. | [state/frame-cord](state/frame-cord.md) |
 
-Rollback points on the Frame: `~/backup-before-umeframe12-20261221-1426` (driver, bin, viewer, `handtracking.conf` and
-`driver.txt`; the config tar in that step failed), `handrec.before-mon21` (app), `finder.onnx.shards2` (model).
-Sources: install report (coordinator, Dec 21) and runbooks `hand-tests/handrec/INSTALL-MON-DEC21.md` sections 0 and 8, `hand-tests/umeframe-port/INSTALL-UMEFRAME-1.2.md`.
+Rollback points on the Frame: `~/.local/share/frame-hand-tracking/bin/fht-trackerd.before-pr13` (tracker),
+`~/backup-before-umeframe12-20261221-1426` (driver, bin, viewer, conf; the config tar in that step failed),
+`handrec.before-mon21` and `*.before-dec23` (app), `finder.onnx.shards2` (model), `~/babble-fork/prev-12261215`
+(Babble, the build before 365f04d).
+Sources: coordinator reports, runbooks `hand-tests/umeframe-port/INSTALL-UMEFRAME-1.2.md` and `NPU-CD-RUNBOOK.md`.
 
 ## Versions
 
 | Piece | Version | Where it is |
 |---|---|---|
 | Trolli Tools installer menu | 0.2.0 (`trolli-tools/VERSION`) | `main` of this repository |
-| Hand Recording (Trolli Tools tab) | 0.4.1; the installed app 09f51c7 and newer work live on the app branch (PR 28, 48 commits ahead of `main`) | app branch |
+| Hand Recording (Trolli Tools tab) | 0.4.1; the installed app and all newer work live on the app branch (PR 28, with the eye test on top in PR 56); `main` holds the Dec 18 state | app branch |
 | Gaze tools | 0.6.0 (`gaze/VERSION`) | `main`; the headset uses the fork port instead |
-| Hand tracking (our UmeFrame fork) | UmeFrame 1.2 port, fork PR 12 dev-9fdda88 (on the headset since Dec 21) | [trolli-hand-tracking](https://github.com/DerTrolli/trolli-hand-tracking) |
+| Hand tracking (our UmeFrame fork) | UmeFrame 1.2 port, fork PR 12 (driver dev-9fdda88) plus PR 13 tracker dev-17234ee (on the headset since Dec 25). Upstream is at v1.3.1; the port to 1.3 has not started. | [trolli-hand-tracking](https://github.com/DerTrolli/trolli-hand-tracking) |
 | Frame Cord | frame.24 released Dec 20; frame.25 in PR 4 | [frame-cord](https://github.com/DerTrolli/frame-cord) |
-| Eye calibration (Babble fork) | pull requests 1 to 3, not merged | [Babble-Frame-Runtime](https://github.com/DerTrolli/Babble-Frame-Runtime) |
+| Eye and eyelid calibration (Babble fork) | pull requests 1 to 3, not merged; dev 365f04d installed Dec 26 | [Babble-Frame-Runtime](https://github.com/DerTrolli/Babble-Frame-Runtime) |
 
 ## What works today
 
@@ -73,21 +77,26 @@ Sources: install report (coordinator, Dec 21) and runbooks `hand-tests/handrec/I
 
 Fork = [DerTrolli/trolli-hand-tracking](https://github.com/DerTrolli/trolli-hand-tracking). Stages as in
 [PROMOTION-RULES](PROMOTION-RULES.md): 1 = draft PR, 2 = in `trolli/integrated`, 3 = merged to fork `main`.
-Nothing is at stage 3.
+Nothing is at stage 3. Since Dec 21 the headset runs the 1.2 port (PR 12, then PR 13) instead of `trolli/integrated`,
+which is still on UmeFrame 1.1.x and is not rebuilt. The per-feature PRs 1 to 4, 6, 7 and 10 were closed on Dec 26
+as carried by PR 12; their branches stay as the source for the port to 1.3 ([DECISIONS](DECISIONS.md)).
 
-| Feature | Fork PR | Stage | Switch (default) | Last headset test |
-|---|---|---|---|---|
-| 3D hands fix | [1](https://github.com/DerTrolli/trolli-hand-tracking/pull/1) | 2 | `hand_model_merge` (on, visual only) | Dec 18, integrated build |
-| Guide hands | [2](https://github.com/DerTrolli/trolli-hand-tracking/pull/2), stacked on 1 | 2 | set by Hand Recording per packet (off) | Dec 19, recordings |
-| Menu false-pinch guard | [3](https://github.com/DerTrolli/trolli-hand-tracking/pull/3) | 2 | `dashboard_arm_ms` (0 = upstream feel) | Not written down yet |
-| Hand finder | [4](https://github.com/DerTrolli/trolli-hand-tracking/pull/4) | 2 | `trolli_finder` (off) | Dec 19, replace mode |
-| Upstream sync workflow | [5](https://github.com/DerTrolli/trolli-hand-tracking/pull/5) | 1 | runs daily once merged | n/a |
-| Gaze select | [6](https://github.com/DerTrolli/trolli-hand-tracking/pull/6) | 2 | `gaze_aim` (off) | Not yet on the port |
-| Touch | [7](https://github.com/DerTrolli/trolli-hand-tracking/pull/7), stacked on 6 | 2 | `touch` (off) | Not yet on the port |
-| NPU backbone (trial of upstream PR 14) | [10](https://github.com/DerTrolli/trolli-hand-tracking/pull/10) | 2 | `umetrack_backbone` (`ncnn_int8` = CPU) | Dec 19, A/B; left on by Trolli's choice |
+| Feature | Fork PR (state) | Switch (default) | Last headset test |
+|---|---|---|---|
+| All seven features on UmeFrame 1.2 | [12](https://github.com/DerTrolli/trolli-hand-tracking/pull/12) open, draft | see rows below | installed Dec 21, not worn-tested |
+| NPU: upstream PR 14 slot mask and fallback | [13](https://github.com/DerTrolli/trolli-hand-tracking/pull/13) open, stacked on 12 | `umetrack_backbone` | installed Dec 25 (unworn checks); worn C D D C not done |
+| Build output removed from the PR 12 branch | [14](https://github.com/DerTrolli/trolli-hand-tracking/pull/14) open | n/a | n/a |
+| 3D hands fix | 1, closed (in 12) | `hand_model_merge` (on, visual only) | Dec 18, integrated build |
+| Guide hands | 2, closed (in 12) | set by Hand Recording per packet (off) | Dec 19, recordings |
+| Menu false-pinch guard | 3, closed (in 12) | `dashboard_arm_ms` (0 = upstream feel) | not written down |
+| Hand finder | 4, closed (in 12) | `trolli_finder` (off; the headset config has it on, replace + always) | Dec 19, replace mode |
+| Gaze select | 6, closed (in 12) | `gaze_aim` (off) | not on the port |
+| Touch | 7, closed (in 12) | `touch` (off) | not on the port |
+| NPU backbone, trial of upstream PR 14 | 10, closed (replaced by 13) | `umetrack_backbone` | Dec 19 A/B; Dec 23 ABCCBA |
+| Upstream sync workflow | [5](https://github.com/DerTrolli/trolli-hand-tracking/pull/5) open | runs daily once merged | n/a |
 
-Note: `hand_model_merge` defaults to on in fork PR 1. That is allowed: it is visual only (promotion rule 2, Trolli
-Dec 19); functional features default off.
+Note: `hand_model_merge` defaults to on in the 3D hands feature. That is allowed: it is visual only (promotion rule 2,
+Trolli Dec 19); functional features default off.
 
 ## Headset test log (fork features)
 
@@ -95,6 +104,10 @@ Every headset test of a fork feature is written here. Newest first.
 
 | Date | Build | What was tested | Result |
 |---|---|---|---|
+| 2026-12-26 12:16 CET | Babble `fork-dev` dev 365f04d | Install with unworn checks (device-test-7 part A) | Installed. Worn checks (part B) open. |
+| 2026-12-25 about 00:40 CET | Tracker dev-17234ee (fork PR 13) | Unworn: NPU load and run fallbacks, install | Passed (30 sets/s kept on `ncnn_fp16` in both fallbacks, no restart; NPU 295 runs, 0 failed). Worn C D D C not done. |
+| 2026-12-23 17:33-17:42 CET | UmeFrame 1.2 arms A (CPU), B (upstream PR 14), C (ours) | NPU A/B/C worn, ABCCBA | Tracker CPU 66 / 32 / 28 % of one core, p95 15.5 / 11.0 / 10.75 ms, 0 dropouts; power not settled. See [state/driver-fork-npu](state/driver-fork-npu.md). |
+| 2026-12-23 18:08 CET | App kit c74aa51 | First worn group with thinned recording | Thinning passed (about a third of frames kept); compression after set-down failed because the headset slept. Later kits were built; see [state/recording-app](state/recording-app.md). |
 | 2026-12-21 14:32 CET | UmeFrame 1.2 port dev-9fdda88 + app kit b01a7df + model r4_third_s1 | Install with unworn checks | Installed. No worn test yet (announced worn minute and the finder replace test are next). |
 | 2026-12-20 afternoon | Base `trolli/integrated` 3dc2f97 (NPU on, finder always on) + Hand Recording 4c389e1, later 09f51c7 | Install, then the day's recordings (test room and living room) | Installed; no separate feature test was written down. |
 | 2026-12-19 eve | NPU test layer (`trolli/integrated-npu` 9555db5) | NPU backbone A/B, worn | Trolli chose NPU on for daily use. New base 3dc2f97 (integrated + NPU + finder `--always`) built, waits for the headset. |
@@ -106,9 +119,12 @@ Every headset test of a fork feature is written here. Newest first.
 
 Not yet recorded: menu false-pinch (PR 3), gaze select (PR 6) and touch (PR 7) on the integrated build.
 
-## Open pull requests (2026-12-21)
+## Open pull requests (2026-12-26)
 
-This repository (all drafts unless noted): 28 (app branch), 51 (Monday update kit, installed Dec 21), 32 (training chain), 35 (docs), 37 (finder compare), 39 (hardware
-encoder), 41 (explainer), 42 and 43 (game scoring), 45 (finger teacher), 47 and 48 (live hardware encode, test
-branches), 49 (menu redesign). Fork: 1 to 7, 9, 10, 12 (UmeFrame 1.2 port, installed Dec 21). Frame Cord: 4. Babble fork: 1 to 3. Owner and next step of each:
-[docs/state](state/README.md).
+This repository, all drafts: 28 (app branch; 56 eye test is stacked on it, 48 live hardware encode app side as well),
+32 (training chain), 39 and 47 (hardware encoder, parked until the worn tests), 42 and 43 (game scoring 2, waits for
+Trolli's review), 55 (shrink recordings), 56 (eye test, in use, do not merge). Fork: 5 (sync workflow), 12 and 13 (the
+1.2 port, installed), 14 (removes committed build output). Babble fork: 1 (published and installed, in use), 2 and 3
+(docs waiting for PR 1). Frame Cord: see its own repository.
+Merged to `main` on Dec 26: 50, 41, 52, 54, 45, 53. Closed on Dec 26 as superseded: 35, 51, 37 (replaced by a copy
+without a LAN address). Owner and next step of each: [docs/state](state/README.md).
