@@ -933,3 +933,67 @@ if __name__ == "__main__":
     import sys
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     sys.exit(main())
+
+
+def walk(run, wear=1, tr=None, winks=True):
+    """The whole script as a person goes through it (DELIVERY-CHECKS section 1): every line in order, where the card
+    and the dot are, the sounds, and the script time (speech not counted) at the start of each part."""
+    tr = tr or (lambda t: "")
+    items = script(run, wear, winks=winks)
+    short = run == "faces"
+    rows, t = [], 0.0
+    add = lambda what, text=None, where="", note="": rows.append((round(t, 1), what, text or "", tr(text) if text else "",
+                                                                  where, note))
+    add("intro", LINES3["intro_" + run], "", "waited for, before Babble starts")
+    heard = False
+    for k, it in enumerate(items):
+        kind = it["kind"]
+        if kind in ("dots", "follow"):
+            where = "no card; dot at 2 m"
+        else:
+            yaw, pitch = eyecard.DIRECTIONS[it["dir"]]
+            where = f"card {it['dir']} ({yaw:g}, {pitch:g}); dot at {CARD_DOT_M} m"
+        if kind == "dots":
+            add(f"{k} gaze dots", it["cue"], where, f"{dot_count(it)} dots")
+            t += dot_count(it) * (eyes.DOT_GROW_S + eyes.DOT_SETTLE_S + eyes.DOT_HOLD_S)
+            continue
+        if kind == "follow":
+            add(f"{k} follow", it["cue"], where, f"face {it.get('face') or 'normal open'}, {it['hold']} s moving dot")
+            t += CUE_GAP_S + it["hold"]
+            continue
+        if kind == "break":
+            add(f"{k} break", it["cue"], where, f"{it['hold']} s")
+            t += it["hold"]
+            continue
+        label = f"{k} {it['label']}" + (f" ({it['brows']})" if it["label"] == "brows" else "") + f" #{it['repeat']}"
+        add(label, it["cue"], where, "drawing plays it" if not it["again"] else "")
+        if kind == "hum" and it.get("preview_hum") and not heard:
+            add(label, LINES3["hum_intro"], where, f"hum preview {eyesound.curve_seconds(it['curve'])} s")
+            t += eyesound.curve_seconds(it["curve"])
+            heard = True
+        if kind == "half":
+            t += CUE_GAP_S
+            add(label, None, where, "target bar until 0.5 s in 0.4-0.7, start tone")
+            t += HALF_IN_S
+            add(label, None, where, f"hold {it['hold']} s, done tone")
+            t += it["hold"]
+            add(label, LINES3["relax"], where, f"rest {REST_S} s")
+            t += REST_S
+            continue
+        cnt = "one tick, 1 s" if (it["again"] and short) else "1.5 s silence, 3-2-1 ticks"
+        add(label, None, where, cnt)
+        t += count_seconds(it, short)
+        if kind == "hum":
+            add(label, None, where, f"hum {it['curve']} {it['hold']} s")
+            t += it["hold"]
+            continue
+        if it["ramp"]:
+            add(label, None, where, f"ramp {it['ramp']} s")
+            t += it["ramp"]
+        add(label, None, where, f"start tone, hold {it['hold']} s, done tone")
+        t += it["hold"]
+        if it["rest"]:
+            add(label, LINES3["relax"], where, f"rest {it['rest']} s")
+            t += it["rest"]
+    add("end", LINES3["done_" + run], "", "after the stop")
+    return rows, round(t, 2)

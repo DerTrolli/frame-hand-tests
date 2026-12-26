@@ -641,3 +641,16 @@ class VoiceSamples(unittest.TestCase):
         for w in (v3 + v2)[:6]:
             self.assertIn(w, de)
             self.assertIn(vs.SENTENCE[w], de)
+
+
+class WalkV3(unittest.TestCase):
+    def test_walk_matches_the_plan_and_has_german(self):
+        import lang
+        for run in ("eyes", "faces"):
+            rows, total = eyes3.walk(run, 1, tr=lambda t: lang.tr(t, "de"))
+            self.assertAlmostEqual(total, eyes3.fixed_seconds(eyes3.script(run, 1), run == "faces"), places=3)
+            for t, part, en, de, where, note in rows:
+                if en:
+                    self.assertTrue(de and de != en, (run, en))
+            self.assertEqual(rows[0][2], eyes3.LINES3["intro_" + run])
+            self.assertEqual(rows[-1][2], eyes3.LINES3["done_" + run])
