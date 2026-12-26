@@ -6,6 +6,9 @@
 #include <string>
 #include <vector>
 
+#include <algorithm>
+#include <cmath>
+
 namespace handrec {
 
 // A card placed `dist` metres ahead of the head, turned to face it, level (yaw only), `up` metres above eye height.
@@ -175,5 +178,126 @@ inline std::string utf8_trim(std::string s) {
     if (need != k) s.resize(n - 1 - k + (lead >= 0xC0 ? 0 : 1));    // unfinished or stray: cut it
     return s;
 }
+
+// The screen overlay for the eye screen test (docs/EYES-RECORDING.md, Dec 25): a head-fixed plain overlay whose grey
+// level (0 black .. 1 white) and opacity only ever glide. The limits live here, in the panel, not only in Python:
+//   - any glide takes at least kFullS per full step (black -> white, or scene -> opaque), in proportion for less;
+//   - it hides at once (no glide) if no command or "screen-alive" came for kAliveS, or after kMaxShownS shown in one go.
+// step() returns what the panel must do now. Times are seconds on one monotonic clock.
+struct ScreenGlide {
+    static constexpr double kFullS = 3.0, kAliveS = 2.0, kMaxShownS = 480.0;
+    // Quick changes (eye run "pupils", Dec 26): only by their own command, 0.3 s each, at least 4 s after the last
+    // one and 6 at most while the screen is shown; every other glide keeps its 3 s per full step.
+    static constexpr double kQuickS = 0.3, kQuickGapS = 4.0;
+    static constexpr int kQuickMax = 6;
+    enum Step { Same = 0, Changed = 1, Hide = 2, HideAlive = 3, HideLimit = 4 };
+    enum Quick { QuickOk = 0, QuickGap = 1, QuickCount = 2, QuickNotShown = 3 };
+    bool shown = false, hide_at_end = false;
+    int quick_n = 0;
+    double quick_last = -1e9;
+    float level = 0.f, alpha = 0.f, l_from = 0.f, l_to = 0.f, a_from = 0.f, a_to = 0.f;
+    double t0 = 0.0, dur = 0.0, alive = 0.0, since = 0.0;
+
+    static float clamp01(float v) { return v != v ? 0.f : v < 0.f ? 0.f : v > 1.f ? 1.f : v; }   // NaN -> 0
+    void glide(float to_level, float to_alpha, double secs, double now) {
+        l_from = level, a_from = alpha, l_to = clamp01(to_level), a_to = clamp01(to_alpha), t0 = now;
+        const double need = std::max(std::fabs(l_to - l_from), std::fabs(a_to - a_from)) * kFullS;
+        dur = std::max(secs > 0.0 && secs < 3600.0 ? secs : 0.0, need);
+    }
+    // "screen <level> <seconds>": shown from the scene (opacity 0) at that level, or a level glide if already shown
+    void screen(float to_level, double secs, double now) {
+        if (!shown) {
+            shown = true, alpha = 0.f, level = clamp01(to_level), since = now;
+        }
+        alive = now, hide_at_end = false;
+        glide(to_level, 1.f, secs, now);
+    }
+    // "screen-off <seconds>": the opacity glides to 0 (the scene comes back slowly), then it hides
+    void off(double secs, double now) {
+        if (!shown) return;
+        alive = now, hide_at_end = true;
+        glide(level, 0.f, secs, now);
+    }
+    // "screen-quick <level>": to that level in kQuickS, if the limits allow it (refused: nothing changes)
+    Quick quick(float to_level, double now) {
+        if (!shown || hide_at_end) return QuickNotShown;
+        if (quick_n >= kQuickMax) return QuickCount;
+        if (now - quick_last < kQuickGapS) return QuickGap;
+        ++quick_n, quick_last = now, alive = now;
+        l_from = level, a_from = alpha, l_to = clamp01(to_level), a_to = 1.f, t0 = now, dur = kQuickS;
+        return QuickOk;
+    }
+    void ping(double now) { alive = now; }
+    void drop() { shown = false, hide_at_end = false, alpha = 0.f, dur = 0.0, quick_n = 0, quick_last = -1e9; }
+    Step step(double now) {
+        if (!shown) return Same;
+        if (now - alive > kAliveS) return drop(), HideAlive;
+        if (now - since > kMaxShownS) return drop(), HideLimit;
+        if (dur <= 0.0) return Same;
+        const double f = std::min(1.0, std::max(0.0, (now - t0) / dur));
+        level = l_from + float(f) * (l_to - l_from);
+        alpha = a_from + float(f) * (a_to - a_from);
+        if (f >= 1.0) {
+            dur = 0.0, level = l_to, alpha = a_to;
+            if (hide_at_end) return drop(), Hide;
+        }
+        return Changed;
+    }
+};
+
+// The gaze dot (eye run, Dec 25, GAZE-DOTS-SPEC): a small ring fixed to the head at (yaw, pitch) degrees and dist
+// metres, yaw + = right, pitch + = up, seen from the head centre. dot_transform gives the head-relative pose: the
+// point is dist along that direction and the overlay faces back at the head (its +Z points to the eye), kept level
+// (its +X has no up component).
+inline void dot_transform(float yaw_deg, float pitch_deg, float dist, float out[3][4]) {
+    const float d2r = 3.14159265f / 180.f, y = yaw_deg * d2r, p = pitch_deg * d2r;
+    const float dir[3] = {std::sin(y) * std::cos(p), std::sin(p), -std::cos(y) * std::cos(p)};   // -Z is forward
+    const float z[3] = {-dir[0], -dir[1], -dir[2]};                  // back at the head
+    float x[3] = {z[2], 0.f, -z[0]};                                 // up x z, level
+    const float xn = std::sqrt(x[0] * x[0] + x[2] * x[2]);
+    if (xn < 1e-6f) x[0] = 1.f, x[2] = 0.f;
+    else x[0] /= xn, x[2] /= xn;
+    const float yv[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};   // z x x
+    for (int r = 0; r < 3; ++r) {
+        out[r][0] = x[r], out[r][1] = yv[r], out[r][2] = z[r], out[r][3] = dir[r] * dist;
+    }
+}
+
+// The eye card (eye run V2, Dec 25): the hand card fixed to the head, placed so that one point of it (the middle of
+// the eye drawing, dx metres right and dy metres up of the card's centre, in the card's plane) lies at (yaw, pitch)
+// degrees and dist metres, the card facing that point's direction back at the head. Then the eyes look at the
+// asked angle when they look at the drawing, not at the card's centre.
+inline void eyecard_transform(float yaw_deg, float pitch_deg, float dist, float dx, float dy, float out[3][4]) {
+    dot_transform(yaw_deg, pitch_deg, dist, out);
+    for (int r = 0; r < 3; ++r) out[r][3] -= out[r][0] * dx + out[r][1] * dy;
+}
+
+// The dot's lifetime rules, the same as the screen's: hidden at once after kAliveS without a line, or kMaxShownS in
+// one go; it grows from 0 to full width over grow_s when shown.
+struct DotState {
+    static constexpr double kAliveS = 2.0, kMaxShownS = 480.0;
+    enum Step { Same = 0, Grow = 1, HideAlive = 3, HideLimit = 4 };
+    bool shown = false, growing = false;
+    double since = 0.0, alive = 0.0, t_show = 0.0, grow = 0.0;
+    float width = 0.f, full = 0.f;
+    void show(float full_width, double grow_s, double now) {
+        if (!shown) since = now;
+        shown = true, growing = true, full = full_width, t_show = now, alive = now;
+        grow = grow_s > 0.0 && grow_s < 10.0 ? grow_s : 0.0;
+        width = grow > 0.0 ? 0.001f : full;
+    }
+    void ping(double now) { alive = now; }
+    void hide() { shown = false, growing = false; }
+    Step step(double now) {
+        if (!shown) return Same;
+        if (now - alive > kAliveS) return hide(), HideAlive;
+        if (now - since > kMaxShownS) return hide(), HideLimit;
+        if (!growing) return Same;
+        const double f = grow > 0.0 ? std::min(1.0, (now - t_show) / grow) : 1.0;
+        width = std::max(0.001f, float(f) * full);
+        if (f >= 1.0) growing = false;
+        return Grow;
+    }
+};
 
 }  // namespace handrec

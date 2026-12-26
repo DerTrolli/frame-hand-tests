@@ -109,5 +109,141 @@ int main() {
         cp.recenter(h1);                                               // a new take past 30 degrees: glides back
         assert(cp.gliding);
     }
+    {   // the screen overlay only glides; it clears itself (eye screen test, Dec 25)
+        ScreenGlide g;
+        assert(g.step(0.0) == ScreenGlide::Same && !g.shown);
+        g.screen(1.f, 0.0, 0.0);                       // asked for an instant white from the scene: 3 s at least
+        float prev_a = 0.f, max_da = 0.f;
+        for (int k = 1; k <= 400; ++k) {
+            const double t = k * 0.01;
+            g.ping(t);
+            g.step(t);
+            max_da = std::max(max_da, g.alpha - prev_a);
+            prev_a = g.alpha;
+        }
+        assert(near(g.alpha, 1.f) && near(g.level, 1.f));
+        assert(max_da <= 0.01f / 3.f + 1e-4f);         // never faster than full in 3 s
+        g.screen(0.f, 1.0, 4.0);                        // white -> black asked in 1 s: still 3 s
+        g.ping(5.0);
+        g.step(5.0);
+        assert(g.level > 0.6f && g.level < 0.7f);       // 1 s of 3 s
+        g.ping(7.0);
+        g.step(7.0);
+        assert(near(g.level, 0.f));
+        g.screen(0.5f, 5.0, 7.0);                        // slower than the limit is kept
+        g.ping(9.5);
+        g.step(9.5);
+        assert(near(g.level, 0.25f));
+        g.screen(1.f, 0.0, 9.5);                         // a new glide starts where the old one is
+        g.ping(9.6);
+        g.step(9.6);
+        assert(g.level > 0.25f && g.level < 0.3f);
+        g.off(0.0, 10.0);                                // glide out: opacity to 0 in 3 s, then hide
+        g.ping(11.0);
+        assert(g.step(11.0) == ScreenGlide::Changed && g.alpha < 0.7f && g.alpha > 0.6f);
+        g.ping(13.1);
+        assert(g.step(13.1) == ScreenGlide::Hide && !g.shown);
+        // no alive line for 2 s: hidden at once
+        ScreenGlide a;
+        a.screen(0.f, 3.0, 0.0);
+        assert(a.step(1.9) == ScreenGlide::Changed);
+        assert(a.step(2.1) == ScreenGlide::HideAlive && !a.shown);
+        // 8 minutes shown in one go: hidden at once
+        ScreenGlide m;
+        m.screen(0.f, 3.0, 0.0);
+        for (double t = 1.0; t < 480.0; t += 1.0) {
+            m.ping(t);
+            assert(m.step(t) != ScreenGlide::HideLimit);
+        }
+        m.ping(480.5);
+        assert(m.step(480.5) == ScreenGlide::HideLimit && !m.shown);
+        // quick changes (pupils run): 0.3 s, at least 4 s apart, 6 per showing, never while hidden or going off
+        ScreenGlide q;
+        assert(q.quick(1.f, 0.0) == ScreenGlide::QuickNotShown);
+        q.screen(0.f, 3.0, 0.0);
+        q.ping(3.0), q.step(3.0);
+        assert(q.quick(1.f, 3.0) == ScreenGlide::QuickOk);
+        assert(q.step(3.15) == ScreenGlide::Changed && q.level > 0.4f && q.level < 0.6f);
+        assert(q.step(3.31) == ScreenGlide::Changed && near(q.level, 1.f));
+        assert(q.quick(0.f, 6.9) == ScreenGlide::QuickGap && near(q.l_to, 1.f));    // refused: nothing changes
+        double t = 7.0;
+        for (int k = 1; k < ScreenGlide::kQuickMax; ++k, t += 4.0) {
+            q.ping(t);
+            assert(q.quick(k % 2 ? 0.f : 1.f, t) == ScreenGlide::QuickOk);
+            q.step(t + 0.31);
+        }
+        q.ping(t);
+        assert(q.quick(1.f, t + 10.0) == ScreenGlide::QuickCount);               // the 7th
+        q.screen(0.5f, 3.0, t);                                                  // the slow glide keeps 3 s
+        assert(q.dur >= 1.5 - 1e-9);
+        q.off(3.0, t);
+        assert(q.quick(1.f, t + 20.0) == ScreenGlide::QuickNotShown);            // going off
+        q.ping(t + 3.0);
+        while (q.shown) q.step(t += 0.5);
+        q.screen(0.f, 3.0, t);                                                   // shown again: a new count
+        q.ping(t + 3.0), q.step(t + 3.0);
+        assert(q.quick(1.f, t + 3.0) == ScreenGlide::QuickOk && q.quick_n == 1);
+        // levels outside 0..1 and NaN are clamped
+        ScreenGlide c;
+        c.screen(7.f, 100.0, 0.0);
+        assert(near(c.l_to, 1.f));
+        c.screen(0.f / 0.f, 3.0, 0.0);
+        assert(near(c.l_to, 0.f));
+        c.off(0.0, 0.0);
+        ScreenGlide h;
+        h.off(1.0, 0.0);                                  // off while hidden: nothing
+        assert(!h.shown && h.step(1.0) == ScreenGlide::Same);
+    }
+    {   // gaze dot geometry, checked by turning the matrix back into angles (an independent route)
+        const float cases[][2] = {{0, 0}, {-12, 0}, {12, 0}, {0, 9}, {0, -9}, {-30, -5}, {30, -5}, {0, 15}, {0, -29},
+                                  {-24, 13}, {24, 13}, {-24, -23}, {24, -23}};
+        for (const auto& c : cases) {
+            float m[3][4];
+            dot_transform(c[0], c[1], 2.f, m);
+            const float px = m[0][3], py = m[1][3], pz = m[2][3];
+            const float r = std::sqrt(px * px + py * py + pz * pz);
+            assert(std::fabs(r - 2.f) < 1e-4f);
+            const float yaw = std::atan2(px, -pz) * 180.f / 3.14159265f;
+            const float pitch = std::asin(py / r) * 180.f / 3.14159265f;
+            assert(std::fabs(yaw - c[0]) < 0.01f && std::fabs(pitch - c[1]) < 0.01f);
+            // faces the head: +Z column points from the dot back to the origin; +X is level; columns orthonormal
+            assert(std::fabs(m[0][2] + px / r) < 1e-4f && std::fabs(m[1][2] + py / r) < 1e-4f && std::fabs(m[2][2] + pz / r) < 1e-4f);
+            assert(std::fabs(m[1][0]) < 1e-5f);
+            for (int a = 0; a < 3; ++a)
+                for (int b = 0; b < 3; ++b) {
+                    float d = 0.f;
+                    for (int k = 0; k < 3; ++k) d += m[k][a] * m[k][b];
+                    assert(std::fabs(d - (a == b ? 1.f : 0.f)) < 1e-4f);
+                }
+            assert(m[1][1] > 0.f);                                     // upright
+        }
+        // the eye card: the drawing's point (dx, dy in the card plane) is at the asked angle and distance
+        const float ecases[][2] = {{0, -5}, {0, 15}, {0, -25}, {10, 3}};
+        for (const auto& c : ecases) {
+            float m[3][4];
+            const float dx = -0.29f, dy = 0.04f;
+            eyecard_transform(c[0], c[1], 1.3f, dx, dy, m);
+            const float px = m[0][3] + m[0][0] * dx + m[0][1] * dy, py = m[1][3] + m[1][0] * dx + m[1][1] * dy,
+                        pz = m[2][3] + m[2][0] * dx + m[2][1] * dy;
+            const float r = std::sqrt(px * px + py * py + pz * pz);
+            assert(std::fabs(r - 1.3f) < 1e-4f);
+            assert(std::fabs(std::atan2(px, -pz) * 180.f / 3.14159265f - c[0]) < 0.01f);
+            assert(std::fabs(std::asin(py / r) * 180.f / 3.14159265f - c[1]) < 0.01f);
+            // and the card's centre is to the right of that (the drawing sits on the card's left)
+            const float cyaw = std::atan2(m[0][3], -m[2][3]) * 180.f / 3.14159265f;
+            assert(cyaw > c[0] + 10.f);
+        }
+        DotState d;
+        d.show(0.05f, 0.25, 0.0);
+        assert(d.step(0.125) == DotState::Grow && std::fabs(d.width - 0.025f) < 1e-4f);
+        assert(d.step(0.3) == DotState::Grow && std::fabs(d.width - 0.05f) < 1e-6f);
+        assert(d.step(0.4) == DotState::Same);
+        assert(d.step(2.1) == DotState::HideAlive && !d.shown);
+        DotState l;
+        l.show(0.05f, 0.0, 0.0);
+        for (double t = 1.0; t < 480.0; t += 1.0) l.ping(t), l.step(t);
+        l.ping(480.5);
+        assert(l.step(480.5) == DotState::HideLimit);
+    }
     return 0;
 }

@@ -553,6 +553,28 @@ class Flow(unittest.TestCase):
         rec = handrec.coverage.record_of(os.path.basename(dirs[0]), man)
         self.assertEqual(handrec.coverage.suggest([rec], "p2", "livingroom", "C", "sitting")[1], {})  # not training
 
+    def test_no_hand_run_while_an_eye_run_records(self):
+        """Eye and hand recording never run at once (eyes.py, Dec 25); without an eye run nothing changes."""
+        old_rt = os.environ.get("XDG_RUNTIME_DIR")
+        os.environ["XDG_RUNTIME_DIR"] = self.td
+        open(handrec.eyes.lock_path(), "w").write(str(os.getpid()))
+        try:
+            a = self.app
+            a.person, a.place, a.light = "p2", "livingroom", "C"
+            a.consent = dict(version=1, text=texts.CONSENT, person="p2", agreed_at="now", how="test")
+            a.selected = {"1"}
+            a.screen = "groups"
+            click_id(a, "go")
+            a.run_thread.join(timeout=60)
+            self.assertEqual((a.last_outcome, a.results), ("stopped", {}))
+            self.assertFalse(os.path.isdir(self.root) and [d for d in os.listdir(self.root) if "_g1" in d])
+        finally:
+            os.remove(handrec.eyes.lock_path())
+            if old_rt is None:
+                os.environ.pop("XDG_RUNTIME_DIR", None)
+            else:
+                os.environ["XDG_RUNTIME_DIR"] = old_rt
+
     def test_two_groups_hands_free(self):
         dirs = self.record(["6", "1"])
         a = self.app

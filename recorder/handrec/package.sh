@@ -18,7 +18,7 @@ cp "$here/panel/build/handrec-panel" "$OPENVR/bin/linuxarm64/libopenvr_api.so" "
 cp "$rec"/record_shots.py "$rec"/record_poses.py "$rec"/scoring.py "$rec"/fht_wire.py "$rec"/make_voice.py "$rec"/voicecmd.py "$rec"/encode_session.py \
    "$rec"/headwatch.py "$rec"/findcheck.py "$rec"/lang.py "$rec"/lang_*.json "$kit/"
 cp "$here"/trolli-tab "$here"/install.sh "$here"/uninstall.sh "$kit/"
-cp "$here"/start.sh "$here"/handrec.py "$here"/ghost.py "$here"/handcheck.py "$here"/canvas.py "$here"/theme.py "$here"/texts.py "$here"/trollimode.py "$here"/compress.py "$here"/gamemodes.py "$here"/review.py "$here"/timeline.py "$here"/coverage.py "$here"/anatomy.py "$here"/moves.py \
+cp "$here"/start.sh "$here"/handrec.py "$here"/ghost.py "$here"/handcheck.py "$here"/canvas.py "$here"/theme.py "$here"/texts.py "$here"/trollimode.py "$here"/compress.py "$here"/eyes.py "$here"/eyes3.py "$here"/eyes_pupils.py "$here"/eyesound.py "$here"/eyecard.py "$here"/eye_run_length.py "$here"/gamemodes.py "$here"/review.py "$here"/timeline.py "$here"/coverage.py "$here"/anatomy.py "$here"/moves.py \
    "$here"/make_assets.py "$here"/README.md "$here"/focus.json "$kit/handrec/"
 cp "$here"/fonts/* "$kit/handrec/fonts/"
 python3 "$here/make_assets.py" fonts "$kit/handrec/assets" >/dev/null

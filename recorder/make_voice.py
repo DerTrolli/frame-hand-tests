@@ -26,12 +26,17 @@ sys.path.insert(0, os.path.join(HERE, "handrec"))
 import record_poses as rp  # noqa: E402
 import record_shots as rs  # noqa: E402
 import texts as app_texts  # noqa: E402
+import eyes  # noqa: E402
+import eyes3  # noqa: E402
+import eyes_pupils  # noqa: E402
 import lang  # noqa: E402
 
 
 def all_texts():
     every = ({p["text"] for ps in rp.SETS.values() for p in ps} | set(rp.FIXED_PHRASES) | set(rs.all_phrases())
-             | set(app_texts.all_sentences()) | {app_texts.CONSENT_ASK + " " + app_texts.CONSENT})
+             | set(app_texts.all_sentences()) | {app_texts.CONSENT_ASK + " " + app_texts.CONSENT}
+             | set(eyes.spoken_lines()) | set(eyes3.spoken_lines())
+             | set(eyes_pupils.spoken_lines()))     # the eye runs (eyes.py; eyes3.py: V3; eyes_pupils.py)
     return sorted(t for t in every if t and t.strip())   # later pieces of a take say nothing before they start
 
 
@@ -110,6 +115,10 @@ def main():
     ap.add_argument("--cache", default=os.environ.get("HANDREC_VOICE_CACHE") or os.path.expanduser("~/.cache/handrec-voice"),
                     help="WAVs already made, keyed by voice + speed + text; only new lines go to the TTS server "
                          "('' = no cache)")
+    ap.add_argument("--overrides", default=os.environ.get("HANDREC_VOICE_OVERRIDES") or os.path.expanduser(
+        "~/.cache/handrec-voice/overrides"),
+                    help="chosen takes that win over a render: OVERRIDES/<lang>/<file>.wav (voice_samples.py "
+                         "--override puts them there; Dec 26: English single words cut from a phrase)")
     ap.add_argument("--prune", action="store_true", help="list cache entries no current line uses (deletes nothing)")
     ap.add_argument("--group", help="only this recorder group's sentences plus the fixed phrases (quick re-render)")
     a = ap.parse_args()
@@ -141,9 +150,14 @@ def main():
     index = load_index(a.cache) if a.cache else {}
     if a.cache:
         os.makedirs(a.cache, exist_ok=True)
-    reused = 0
+    reused = kept = 0
     for i, t in enumerate(texts, 1):
         path = os.path.join(a.out, os.path.basename(rp.voice_file(t)))
+        chosen = os.path.join(a.overrides, a.lang, os.path.basename(path)) if a.overrides else None
+        if chosen and os.path.exists(chosen):
+            shutil.copyfile(chosen, path)
+            kept += 1
+            continue
         cached = (os.path.join(a.cache, hashlib.sha256(f"{engine}|{said[t]}".encode()).hexdigest() + ".wav")
                   if a.cache else None)
         if cached and os.path.exists(cached):
@@ -163,7 +177,7 @@ def main():
                                                        made=time.strftime("%Y-%m-%d %H:%M:%S"))
                 save_index(a.cache, index)
             print(f"[{i}/{len(texts)}] {said[t][:70]}", flush=True)
-    print(f"{len(texts)} prompts in {a.out}, {reused} from the cache"
+    print(f"{len(texts)} prompts in {a.out}, {reused} from the cache, {kept} chosen takes (overrides)"
           + (f" (Piper, {os.path.basename(a.piper)}, {a.lang})" if a.piper else
              f" (Kokoro, voice {a.voice})" if a.kokoro else " (espeak-ng)"))
     return 0

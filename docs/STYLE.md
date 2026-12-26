@@ -260,3 +260,43 @@ The tab is 1280 x 800 (640 px per metre). It follows the same tokens and type sc
 - **Check before delivery.** `render_menu.py OUT` (every screen and click, overlaps, cut labels, German) and a
   first-time-user read-through: a reader with no context goes through the pictures and the spoken script and reports
   what they understand and where they stall (Dec 20 report: docs/MENU-REDESIGN.md).
+
+## 16. Eye card (Dec 25, eye run version 2)
+The eye run uses the hand recording's card, not a second look: same size (1120 x 600, 1.0 m), colours, fonts, 85%
+opacity, 1.3 m, top progress bar, meta row ("Eyes · Part 2 of 3"), title, status bar and take bar
+(`recorder/handrec/eyecard.py`). New pieces:
+- The **eye drawing** fills the view box (the hand card's picture box: 420 px at x 40, y 46; text column at x 500): two eyes, front view, a mirror (the wearer's left eye
+  on the left). Eye white 226,228,234; iris 88,132,196; pupil INK; upper lid edge FRAME, lower lid edge DIM; brows TEXT;
+  the laugh's cheek line DIM. Drawn from a few numbers per shape, never from photos. Openness order: half closed <
+  relaxed < normal open < wide.
+- **No reading during a part:** the instruction text shows before a step only. During ramp, hold and rest the card
+  shows the drawing, the title and the bar.
+- Bars: ramp "Recording · <name>" and hold "Recording · Hold" (RED); rest "Relax", breaks "Short break · blink",
+  intro "Watch the drawing" (CARD). The take bar is RED only while a hold counts, DIM otherwise.
+- The live check's hint is the warn bar (CARD, 4 px ACCENT outline, ACCENT words), with no take bar under it.
+- Placement: the drawing's middle, not the card's centre, sits at the look direction.
+
+### 16b. Eye card, version 3 (Dec 26, EYE-RUN-V3-SPEC section 2)
+Same card size, colours, fonts, opacity and distance. New layout (`eyecard.draw_card_v3`, `EyeCard(layout="v3")`):
+- The drawing in the **middle** of the card (a 520 x 230 strip at y 40), the title centred under it, one line (two
+  at most) of the cue under that, the status bar and take bar at the bottom as before. Trolli: "the eye was in the
+  center of vision but the text was right of it".
+- The drawing's middle (between the eyes, at eye height: x 560, y 196) sits at the look direction. The **dot** (the
+  panel's own overlay, 0.05 m, drawn over the card) is there in every step, at the card's distance.
+- From the count on (count, ramp, hold, rest, the half-closed target) the card is in **focus**: the drawing small
+  above the dot, gone during the hold (default since the eye thread review, Dec 26; `--hold-view small` keeps it), a count ring around the dot (ACCENT, emptying over each
+  second, the number beside it), a thin ring while recording (RED in the hold).
+- The half-closed **target bar** stands beside the dot: a GREEN band for the target (0.4-0.7 of the normal open lid), a
+  TEXT mark at its middle, and a pointer on both sides (GREEN inside the band, ACCENT outside). Never shown in a hold.
+- Bars: count "Get ready", restart "Once more", target "Into the green" (CARD); follow "Recording · Follow the dot" (RED).
+- Looking down (drawing middle at -25 degrees), the two-line text ends about 35 degrees and the bar about 39 degrees
+  below straight ahead (`eye_render3.py` draws it); whether that is inside the headset's view is not verified yet.
+- **Dec 26 evening (Trolli, after the first German try):** the drawing is a 600 x 265 strip at (260, 40) in **every**
+  phase (it was very small from the count on), with the dot between the eyes; the count number stands under the title
+  (no ring on the eyes); only a hold with `hold_view none` shows the dot alone with its RED ring. Since the eye
+  thread's review the default is `small`, which now draws the big eyes in the hold too; during the count the
+  drawing is normally open (relaxed for relaxed steps), the target face only in the preview and the ramp. The check uses this
+  layout too (it showed the old one, text beside the drawing). The half-closed bar moved right of the drawing.
+- **Exception: the dot is RED** (DOT_RED 230,40,40 with a thin dark edge, 0.05 m picture, solid 0.38 of it). Trolli
+  asked for "a single red dot ... look at the red dot"; it is the one red thing that is not "recording".
+

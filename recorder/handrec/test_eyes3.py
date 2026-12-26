@@ -1,0 +1,974 @@
+"""Eye runs version 3 (eyes3.py, eyesound.py, the V3 card; EYE-RUN-V3-SPEC section 10). Synthetic data only."""
+import json
+import math
+import os
+import sys
+import threading
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(HERE))
+import eyecard  # noqa: E402
+import eyes  # noqa: E402
+import eyes3  # noqa: E402
+import eyesound  # noqa: E402
+from test_eyes import Base, eyes_at, loop_dots  # noqa: E402
+
+
+class FakeCard:
+    """Takes the card's states like eyecard.EyeCard, draws nothing."""
+
+    def __init__(self):
+        self.states, self.placed, self.hidden = [], [], 0
+        self.errors, self.reports, self.offs = [], [], []
+        self.st, self.sent = None, 0
+
+    def set(self, **st):
+        self.st = st
+        self.states.append(st)
+
+    def place(self, d):
+        self.placed.append(d)
+
+    def hide(self):
+        self.st = None
+        self.hidden += 1
+
+
+class FakeSounds:
+    """eyesound.Sounds without a player: the log only."""
+
+    def __init__(self, quiet=False):
+        self.log, self.quiet = [], quiet
+        self.voice_wait = lambda: None
+
+    def play(self, name):
+        if self.quiet and not name.startswith("hum_"):
+            return None
+        e = dict(sound=name, asked_ns=time.monotonic_ns(), seconds=0.0)
+        self.log.append(e)
+        return e
+
+    def wait(self):
+        pass
+
+
+def speech_s(sec):
+    return lambda text: sec
+
+
+class Script(unittest.TestCase):
+    def test_eyes_run_order(self):
+        items = eyes3.script("eyes", 1)
+        labels = [it["label"] for it in items]
+        self.assertEqual(labels[:4], ["normal_open", "normal_open", "relaxed", "relaxed"])
+        self.assertEqual(items[0]["ref"], "ahead")
+        down = [it for it in items if it["dir"] == "down" and it["label"] == "normal_open"]
+        self.assertEqual(down[0]["ref"], "down")
+        half = [it for it in items if it["label"] == "half_closed"]
+        self.assertEqual([it["dir"] for it in half], ["ahead", "up", "down", "left", "right"])
+        self.assertLess(labels.index("normal_open"), labels.index("half_closed"))
+        self.assertNotIn(("relaxed", "up"), [(it["label"], it["dir"]) for it in items])   # Trolli: no relaxed up
+        self.assertEqual(sum(1 for it in items if it["label"] == "slow_close"), 3)
+        self.assertEqual(sum(1 for it in items if it["label"] == "blink"), 2)
+        self.assertEqual(sum(1 for it in items if it["label"] == "wide"), 3)
+        self.assertIn("wink_left", labels)
+        self.assertNotIn("wink_left", [it["label"] for it in eyes3.script("eyes", 1, winks=False)])
+        self.assertTrue(all(it["brows"] == "neutral" for it in items if it["kind"] != "follow"))
+
+    def test_cut_order_eyes(self):
+        lab = lambda c: [(it["label"], it["repeat"]) for it in eyes3.script("eyes", 1, cut=c)]
+        self.assertNotIn(("blink", 2), lab(1))
+        self.assertIn(("wink_left", 1), lab(1))
+        self.assertNotIn(("wink_left", 1), lab(2))
+        self.assertIn(("normal_open", 2), lab(2))
+        self.assertNotIn(("normal_open", 2), lab(3))
+
+    def test_faces_every_label_complete(self):
+        items = eyes3.script("faces", 2)
+        got = {}
+        for it in items:
+            if it["kind"] == "move":
+                key = (it["label"], it["dir"], it["brows"] if it["label"] == "brows" else "free")
+                got[key] = got.get(key, 0) + 1
+        for label, d, n, brows, _ in eyes3.FACE_TABLE:
+            self.assertEqual(got[(label, d, brows)], n, (label, d, brows))
+        self.assertEqual([it["label"] for it in items if it["kind"] == "break"], ["break", "break"])
+        self.assertEqual([it.get("face") for it in items if it["kind"] == "follow"], ["smile", "frown"])
+        self.assertIn("talk", [it["label"] for it in items])
+        # its own reference points right after normal open: five dots in a line, both eyes shut 3 s; never cut
+        for cut in (0, 3):
+            it = eyes3.script("faces", 2, cut=cut)
+            self.assertEqual([x["label"] for x in it[:3]], ["normal_open", "gaze_dots", "shut"])
+            self.assertEqual(it[1]["points"], [(0, 20), (0, 9), (0, 0), (0, -9), (0, -24)])
+            self.assertEqual(it[2]["hold"], 3)
+
+    def test_faces_order_seeded_never_three_in_a_row(self):
+        for wear in range(1, 30):
+            a, b = eyes3.script("faces", wear), eyes3.script("faces", wear)
+            self.assertEqual(a, b)
+            labels = [it["label"] for it in a if it["kind"] == "move"]
+            for i in range(len(labels) - 2):
+                self.assertFalse(labels[i] == labels[i + 1] == labels[i + 2], (wear, i, labels))
+        firsts = {eyes3.face_order(w)[0][0] for w in range(1, 30)}
+        self.assertGreater(len(firsts), 3)       # no label always at the same time of the run
+
+    def test_faces_repeats_say_again_and_frown_preview_both(self):
+        items = eyes3.script("faces", 1)
+        for prev, it in zip(items, items[1:]):
+            if it["again"]:
+                self.assertEqual(it["cue"], "Again.")
+                self.assertEqual((prev["label"], prev["dir"], prev["brows"]), (it["label"], it["dir"], it["brows"]))
+        pre = [it for it in items if it.get("preview")]
+        self.assertEqual(len(pre), 1)
+        self.assertEqual(pre[0]["preview"], ["frown", "evil_squint_strong"])
+        first = next(it for it in items if it["label"] in ("frown", "evil_squint"))
+        self.assertIs(first, pre[0])
+
+    def test_cut_faces(self):
+        # eye thread, Dec 26 (after the levels run): third repeats ahead first, then the second sun squint, then smile
+        full = eyes3.script("faces", 1, cut=0)
+        c1 = eyes3.script("faces", 1, cut=1)
+        for lb in ("laugh", "frown", "evil_squint"):
+            self.assertEqual(sum(1 for it in full if it["label"] == lb and it["dir"] == "ahead"), 3)
+            self.assertEqual(sum(1 for it in c1 if it["label"] == lb and it["dir"] == "ahead"), 2)
+        self.assertEqual(sum(1 for it in c1 if it["label"] == "sun_squint"), 2)
+        self.assertIn("smile", [it["label"] for it in c1])
+        c2 = eyes3.script("faces", 1, cut=2)
+        self.assertEqual(sum(1 for it in c2 if it["label"] == "sun_squint"), 1)
+        self.assertIn("smile", [it["label"] for it in c2])
+        c3 = eyes3.script("faces", 1, cut=3)
+        self.assertNotIn("smile", [it["label"] for it in c3])
+        for it in c3:                            # a cut first repeat: the next one says the full cue
+            if it["kind"] == "move" and not it["again"]:
+                self.assertNotEqual(it["cue"], "Again.")
+
+    def test_fixed_seconds_short_repeats(self):
+        it = eyes3.move("laugh", "ahead", "x")
+        again = eyes3.move("laugh", "ahead", "Again.", 2, True)
+        self.assertEqual(eyes3.fixed_seconds([it], True), 1.5 + 3 + 2 + 3 + 2)
+        self.assertEqual(eyes3.fixed_seconds([again], True), 1 + 2 + 3 + 2)
+        self.assertEqual(eyes3.fixed_seconds([again], False), 1.5 + 3 + 2 + 3 + 2)
+
+    def test_auto_cut(self):
+        r = eyes3.auto_cut("faces", 1, speech=speech_s(0.0))
+        self.assertEqual(r["cut"], 0)
+        r = eyes3.auto_cut("faces", 1, speech=speech_s(2.5))
+        self.assertGreater(r["cut"], 0)
+        self.assertTrue(r["total_s"] <= eyes3.FACES_LIMIT_S or r["why"].startswith("over"))
+        r = eyes3.auto_cut("eyes", 1, speech=lambda t: None)
+        self.assertEqual((r["cut"], r["complete"]), (0, False))
+
+    def test_lines_have_german(self):
+        import lang
+        de = lang.load("de") if hasattr(lang, "load") else json.load(open(os.path.join(HERE, "..", "lang_de.json")))
+        missing = [t for t in eyes3.spoken_lines() if t not in de]
+        self.assertEqual(missing, [])
+
+    def test_no_next_word(self):
+        for t in eyes3.spoken_lines():
+            self.assertFalse(t.startswith("Next"), t)      # "weiter" is a voice command (STYLE.md)
+
+
+class Hum(unittest.TestCase):
+    def test_one_phase_right_pitch_no_clip(self):
+        for kind in eyesound.CURVES:
+            xs = eyesound.hum_samples(kind)
+            self.assertEqual(len(xs), round(eyesound.curve_seconds(kind) * eyesound.RATE))
+            self.assertLess(max(abs(x) for x in xs), 32767)
+            self.assertEqual(xs[0], 0)
+            # no jump: the step between samples never larger than the steepest a 330 Hz sine with that peak allows
+            peak = max(abs(x) for x in xs)
+            limit = peak * 2 * math.pi * eyesound.HUM_OPEN_HZ * 2 / eyesound.RATE * 1.2
+            self.assertLessEqual(max(abs(b - a) for a, b in zip(xs, xs[1:])), limit)
+        self.assertAlmostEqual(eyesound.hum_hz("slow", 0.0), 330.0)
+        self.assertAlmostEqual(eyesound.hum_hz("slow", 3.0), 165.0)
+        self.assertAlmostEqual(eyesound.hum_hz("slow", 6.0), 330.0)
+        self.assertAlmostEqual(eyesound.hum_hz("slow", 1.25), (330 + 165) / 2)
+        self.assertAlmostEqual(eyesound.curve_seconds("slow"), 6.0)
+        self.assertAlmostEqual(eyesound.curve_seconds("blink3"), 3 * 1.75)
+
+    def test_measured_pitch(self):
+        xs = eyesound.hum_samples("slow")
+        def zc_hz(a, b):        # zero crossings upwards in a window -> Hz
+            seg = xs[int(a * eyesound.RATE):int(b * eyesound.RATE)]
+            n = sum(1 for p, q in zip(seg, seg[1:]) if p < 0 <= q)
+            return n / (b - a)
+        self.assertAlmostEqual(zc_hz(2.6, 3.4), 165, delta=4)
+        self.assertAlmostEqual(zc_hz(0.1, 0.3), 330, delta=8)
+
+    def test_drawing_follows_the_curve(self):
+        for t, k in ((0.0, 0.0), (3.0, 1.0), (6.0, 0.0)):
+            _, strength = eyecard.card_state("normal_open", "hold", t, 6.0, "hum:slow")
+            self.assertAlmostEqual(strength, k, places=6)
+
+    def test_files_and_loudness(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        paths = eyesound.make_all(d)
+        self.assertEqual(sorted(paths), sorted(eyesound.sound_names()))
+        for name, p in paths.items():
+            xs, rate = eyesound.read_wav(p)
+            self.assertEqual(rate, 48000)
+            r = eyesound.rms_dbfs(xs)
+            self.assertAlmostEqual(r, eyesound.SOUND_RMS_DBFS, delta=1.5 if name.startswith("hum") else 3.0)
+
+    def test_quiet_keeps_the_hum(self):
+        import tempfile
+        s = eyesound.Sounds(tempfile.mkdtemp(), quiet=True, player="")
+        self.assertIsNone(s.play("tick"))
+        self.assertIsNotNone(s.play("hum_slow"))
+
+    def test_never_on_top_of_each_other(self):
+        import tempfile
+        waits = []
+        s = eyesound.Sounds(tempfile.mkdtemp(), voice_wait=lambda: waits.append(1), player="")
+        t0 = time.monotonic()
+        s.play("start")
+        s.play("done")
+        self.assertGreaterEqual(time.monotonic() - t0, 0.2)     # the second waited for the first
+        self.assertEqual(len(waits), 2)                         # and both for the voice
+
+
+class Follow(unittest.TestCase):
+    def test_path(self):
+        for sec in (30, 15):
+            p = eyes3.FollowPath(sec)
+            self.assertGreaterEqual(p.loops, 1)
+            v = eyes3.path_speeds(p, 60)
+            self.assertLessEqual(max(v), eyes3.FOLLOW_VMAX + 0.1)
+            xs = p.samples(30)
+            self.assertEqual(xs[0][1:], (0.0, 0.0))
+            self.assertEqual(xs[-1][1:], (0.0, 0.0))
+            ys, ps = [x[1] for x in xs], [x[2] for x in xs]
+            self.assertAlmostEqual(min(ys), -20, delta=0.5)
+            self.assertAlmostEqual(max(ys), 20, delta=0.5)
+            self.assertAlmostEqual(max(ps), 15, delta=0.5)
+            self.assertAlmostEqual(min(ps), -20, delta=0.5)
+            still = [x for x in xs if x[0] <= 1.0]
+            self.assertTrue(all(x[1:] == (0.0, 0.0) for x in still))
+            acc = [abs(b - a) * 60 for a, b in zip(v, v[1:])]
+            self.assertLess(max(acc), 2 * eyes3.FOLLOW_ACCEL)        # no jump in speed
+
+
+def run3(test, run="eyes", live=None, items=None, scale=0.02, check=False, **kw):
+    """check: the section check (eyes.CHECK); off unless a test is about it (the fake eyes don't follow the script)."""
+    b = test.serve(live=live)
+    card, snd = FakeCard(), FakeSounds()
+    dots = loop_dots()
+    sent = []
+    orig = dots.send
+    dots.send = lambda line: (sent.append(line), orig(line))[1]
+    r = eyes3.EyeRunV3(eyes.Client(), test.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+                       test.consent, 1, step_scale=scale, log=lambda m: None, live_scale=kw.pop("live_scale", 0.3),
+                       live_poll_s=0.01, ready_scale=0.01, dots=dots, card=card, sounds=snd, run=run, cut=0, **kw)
+    r.section_check = check
+    if items is not None:
+        r.items = items
+    out = r.run()
+    m = json.load(open(os.path.join(eyes.eye_root(), out["session"], "manifest.json"))) if out.get("session") else None
+    return b, r, out, m, card, snd, sent
+
+
+REF = eyes3.item("normal_open", "hold", "ahead", "Look at me, as if we're talking.", 3, ref="ahead")
+
+
+class RunV3(Base):
+    def test_faces_whole_run_fake(self):
+        b, r, out, m, card, snd, sent = run3(self, "faces1", live=lambda b: eyes_at(1.0), scale=0.01,
+                                             live_scale=0.05)
+        self.assertEqual(out["outcome"], "finished", out)
+        self.assertEqual(m["meta"]["routine"], "faces1-v3")
+        self.assertEqual(m["version"], 3)
+        self.assertEqual(m["meta"]["cues_version"], eyes3.CUES_VERSION)
+        self.assertEqual(len(m["meta"]["face_order"]), len(eyes3.FACE_PART_TABLE["faces1"]))
+        self.assertEqual(self.said[0], eyes3.LINES3["intro_faces1"])
+        self.assertIn("follow", [s["label"] for s in m["segments"]])
+        dots = [s for s in m["segments"] if s["label"] == "gaze_dot"]
+        self.assertEqual([eyes.DOTS13[s["dot"]] for s in dots], eyes3.LINE_DOTS)
+        self.assertEqual(m["meta"]["hold_view"], "small")      # Dec 26 eve: the eyes stay in the hold
+        self.assert_private()
+
+    def test_eyes_whole_run_fake(self):
+        b, r, out, m, card, snd, sent = run3(self, "eyes", live=lambda b: eyes_at(1.0), scale=0.01, live_scale=0.05)
+        self.assertEqual(out["outcome"], "finished", out)
+        self.assertEqual(m["meta"]["routine"], "eyes-v3")
+        self.assertIn(eyes3.LINES3["hum_intro"], self.said)
+        hums = [e["sound"] for e in snd.log if e["sound"].startswith("hum_")]
+        self.assertEqual(hums, ["hum_slow"] * 4 + ["hum_blink3"] * 2)   # the preview, 3 slow closes, 2 blink rounds
+        moves = [s for s in m["segments"] if s["phase"] == "move"]
+        self.assertTrue(all(s["hum"]["asked_ns"] for s in moves))
+        self.assertEqual(m["segments"][0]["label"], "count")
+
+    def test_dot_distance_in_every_segment(self):
+        b, r, out, m, card, snd, sent = run3(self, "eyes", live=lambda b: eyes_at(1.0), scale=0.01, live_scale=0.05)
+        for s in m["segments"]:
+            if s["label"] == "gaze_dot":
+                continue
+            self.assertIn("dot", s, s)
+            if s["label"] == "follow":
+                self.assertEqual(s["dot"]["dist_m"], 2.0)
+            else:
+                self.assertEqual(s["dot"]["dist_m"], eyecard.CARD_DIST_M, s)
+        card_dots = [ln for ln in sent if ln.startswith("dot ")]
+        self.assertTrue(any(ln.split()[3] == "1.30" for ln in card_dots))
+
+    def test_count_ticks_and_tones(self):
+        items = [REF, eyes3.move("laugh", "ahead", "Laugh."), eyes3.move("laugh", "ahead", "Again.", 2, True)]
+        b, r, out, m, card, snd, sent = run3(self, "faces1", live=lambda b: eyes_at(1.0), items=items)
+        names = [e["sound"] for e in snd.log]
+        # REF: 3 ticks + start + done; laugh: 3 ticks, start, done; again (faces): one tick, start, done
+        self.assertEqual(names, ["tick"] * 3 + ["start", "done"] + ["tick"] * 3 + ["start", "done"] +
+                         ["tick", "start", "done"])
+        counts = [s for s in m["segments"] if s["phase"] == "count"]
+        self.assertEqual([c["count"] for c in counts], ["full", "full", "short"])
+        self.assertIn("Relax.", self.said)
+        phases = [s["phase"] for s in m["segments"] if s.get("of", s["label"]) == "laugh" or s.get("after") == "laugh"]
+        self.assertEqual(phases, ["count", "ramp", "hold", "rest", "count", "ramp", "hold", "rest"])
+
+    def test_cue_gap_before_the_count(self):
+        items = [REF]
+        t = {}
+        said = []
+
+        def say(text):
+            said.append(text)
+            t[text] = time.monotonic()
+        b = self.serve(live=None)
+        snd = FakeSounds()
+        r = eyes3.EyeRunV3(eyes.Client(), say, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+                           self.consent, 1, step_scale=0.1, log=lambda m: None, ready_scale=0.01, dots=loop_dots(),
+                           card=FakeCard(), sounds=snd, run="eyes", cut=0)
+        r.items = items
+        r.run()
+        first_tick = next(e for e in snd.log if e["sound"] == "tick")["asked_ns"] / 1e9
+        self.assertGreaterEqual(first_tick - t[REF["cue"]], eyes3.CUE_GAP_S * 0.1 * 0.9)
+
+    def test_fits_no_break(self):
+        items = [REF, eyes3.item("shut", "hold", "ahead", "Close both eyes.", 6)]
+        b, r, out, m, *_ = run3(self, live=lambda b: eyes_at(0.1 if sum(s.get("label") == "count" for s in
+                                                                         b.segments) >= 2 else 1.0), items=items,
+                                check=True)
+        holds = [s for s in m["segments"] if s["label"] == "shut"]
+        self.assertEqual([(s["phase"], s["check"]) for s in holds], [("hold", "shut")])
+        self.assertLess(holds[0]["more_open_p50"], 0.5)
+        self.assertEqual(m["flagged"], [])
+
+    def test_stops_fitting_in_the_middle(self):
+        st = {}
+
+        def live(b):
+            counts = [s for s in b.segments if s.get("label") == "count"]
+            if len(counts) < 2:
+                return eyes_at(1.0)              # the reference
+            st.setdefault("t", time.monotonic())
+            return eyes_at(1.3, widen=0.5) if time.monotonic() - st["t"] < 0.2 or "restarted" in st else eyes_at(1.0)
+        items = [REF, eyes3.item("wide", "hold", "ahead", "Eyes wide.", 20)]
+        orig = eyes3.EyeRunV3._count
+
+        def count(self_, it, k):
+            if len([s for s in self_.segments if s["phase"] == "broken"]):
+                st["restarted"] = True
+            return orig(self_, it, k)
+        eyes3.EyeRunV3._count = count
+        try:
+            b, r, out, m, card, snd, sent = run3(self, live=live, items=items, scale=0.05, live_scale=0.3)
+        finally:
+            eyes3.EyeRunV3._count = orig
+        segs = [s for s in m["segments"] if s.get("label") == "wide"]
+        self.assertEqual([s["phase"] for s in segs], ["broken", "hold"])
+        self.assertEqual(self.said.count("Open your eyes."), 1)         # the hint, once
+        self.assertEqual(segs[1]["attempt"], 2)
+        self.assertGreater(segs[1]["end_ns"] - segs[1]["start_ns"], 0.9 * 20 * 0.05 * 1e9)
+        self.assertIn("fit_share", segs[0])
+        # the hint was never said while the hold counted
+        hint_at = [s for s in card.states if s.get("hint")]
+        self.assertTrue(all(s["phase"] == "broken" for s in hint_at))
+
+    def test_never_fits_goes_on(self):
+        items = [REF, eyes3.item("wide", "hold", "ahead", "Eyes wide.", 10),
+                 eyes3.item("relaxed", "hold", "ahead", "Relax.", 2)]
+        b, r, out, m, *_ = run3(self, live=lambda b: eyes_at(1.0), items=items, scale=0.05, live_scale=0.3)
+        self.assertEqual(out["outcome"], "finished")
+        segs = [s["phase"] for s in m["segments"] if s.get("label") == "wide"]
+        self.assertEqual(segs, ["broken", "hold"])                 # one restart, then on
+        self.assertEqual(self.said.count("Open your eyes."), 1)
+        self.assertIn("relaxed", [s["label"] for s in m["segments"]])
+
+    def test_shut_eyes_hear_only_the_voice(self):
+        """Trolli, Dec 26: ticks and tones while the eyes were shut read as "open now"."""
+        items = [REF, eyes3.item("shut", "hold", "ahead", eyes3.LINES3["shut"], 3, rest=2),
+                 eyes3.item("laugh", "hold", "ahead", "Laugh.", 3)]
+        b, r, out, m, card, snd, sent = run3(self, live=lambda b: eyes_at(1.0), items=items, scale=0.05,
+                                             live_scale=0.3)
+        self.assertEqual(out["outcome"], "finished", out)
+        segs = [(s["label"], s["phase"]) for s in m["segments"] if s["step"] == 1]
+        self.assertEqual(segs, [("count", "count"), ("shut", "hold"), ("rest", "rest")])
+        self.assertEqual(m["segments"][[s["step"] for s in m["segments"]].index(1)]["count"], "none")
+        t0 = next(s["start_ns"] for s in m["segments"] if s["step"] == 1)
+        t1 = next(s["end_ns"] for s in m["segments"] if s["step"] == 1 and s["phase"] == "hold")
+        self.assertEqual([e for e in snd.log if t0 <= e["asked_ns"] <= t1], [])
+        i = self.said.index(eyes3.LINES3["shut"])
+        self.assertEqual(self.said[i + 1], eyes3.LINES3["open_eyes"])
+        self.assertNotIn("Close your eyes.", self.said)
+        # the laugh never breaks and nothing tells the eyes to open (eyes_at(1.0) is no squint)
+        self.assertEqual([s["phase"] for s in m["segments"] if s["label"] == "laugh"], ["hold"])
+        self.assertNotIn(eyes3.LINES3["neutral_again"], self.said)
+        self.assertEqual(self.said.count(eyes3.LINES3["red_dot"]), 1)
+
+    def test_loose_rules_never_restart(self):
+        items = [REF, eyes3.item("wink_left", "hold", "ahead", "Wink.", 6, loose=True),
+                 eyes3.item("relaxed", "hold", "ahead", "Relax.", 6)]
+        b, r, out, m, *_ = run3(self, live=lambda b: eyes_at(0.05 if len(b.segments) > 3 else 1.0), items=items,
+                                scale=0.05, live_scale=0.3)
+        self.assertEqual([s for s in m["segments"] if s["phase"] == "broken"], [])
+
+    def test_no_live_values(self):
+        items = [REF, eyes3.item("half_closed", "half", "ahead", "Close your eyes halfway.", 4),
+                 eyes3.item("shut", "hold", "ahead", "Close both eyes.", 4)]
+        b, r, out, m, card, *_ = run3(self, live=None, items=items)
+        self.assertEqual(out["outcome"], "finished")
+        self.assertIn(eyes3.LINES3["half_no_live"], self.said)
+        self.assertFalse(any(s.get("half") for s in card.states))          # no bar
+        self.assertFalse(any(s.get("hint") for s in card.states))          # no hints
+        self.assertEqual([s for s in m["segments"] if s["phase"] == "broken"], [])
+
+
+class HalfBar(Base):
+    def test_enters_and_leaves_never_in_a_hold(self):
+        st = {}
+
+        def live(b):
+            if not any(s.get("phase") == "hold" for s in b.segments):
+                return eyes_at(1.0)             # the reference hold
+            st.setdefault("t", time.monotonic())
+            dt = time.monotonic() - st["t"]
+            # in the target, out again, then in for good
+            return eyes_at(0.55 if dt < 0.05 else 0.95 if dt < 0.2 else 0.55)
+        items = [REF, eyes3.item("half_closed", "half", "ahead", "Close your eyes halfway.", 4)]
+        b, r, out, m, card, snd, sent = run3(self, live=live, items=items, scale=0.05, live_scale=0.5)
+        tgt = next(s for s in m["segments"] if s["phase"] == "target")
+        self.assertEqual(tgt["target"], "yes")
+        shown = [s["half"]["value"] for s in card.states if s.get("phase") == "half" and s.get("half")]
+        self.assertIn(0.96, [round(v, 2) for v in shown if v is not None])     # it left the target once
+        hold_states = [s for s in card.states if s["phase"] == "hold"]
+        self.assertTrue(hold_states)
+        self.assertFalse(any(s.get("half") for s in hold_states))           # never visible in a hold
+        names = [e["sound"] for e in snd.log]
+        self.assertEqual(names[-2:], ["start", "done"])                     # the tone, then the hold
+
+    def test_down_uses_the_down_reference(self):
+        items = [REF, eyes3.item("normal_open", "hold", "down", "Down.", 3, ref="down"),
+                 eyes3.item("half_closed", "half", "down", "Halfway, down.", 3)]
+
+        def live(b):
+            n = sum(1 for s in b.segments if s.get("phase") == "hold")
+            return eyes_at(1.0 if n < 1 else 0.5 if n < 2 else 0.3)     # 0.3 = 0.6 of the down reference 0.5
+        b, r, out, m, *_ = run3(self, live=live, items=items, scale=0.05, live_scale=0.5)
+        tgt = next(s for s in m["segments"] if s["phase"] == "target")
+        self.assertEqual(tgt["reference"], "normal_open_down")
+        self.assertEqual(tgt["target"], "yes")
+        self.assertEqual(m["live_ref_down"]["left"]["lid"], 0.5)
+
+
+class SectionCheck(Base):
+    """Dec 26 evening: Trolli kept the eyes open in "close both eyes" and the run went on (eyes.CHECK)."""
+    SHUT = eyes3.item("shut", "hold", "ahead", eyes3.LINES3["shut"], 3, rest=1)
+
+    def by_line(self, lids, default=1.0):
+        """Live values by the last line said: {line: lid or callable}."""
+        def live(b):
+            last = self.said[-1] if self.said else ""
+            v = lids.get(last, default)
+            return eyes_at(v() if callable(v) else v)
+        return live
+
+    def test_open_eyes_in_the_shut_hold_three_tries_then_flagged(self):
+        b, r, out, m, card, *_ = run3(self, live=lambda b: eyes_at(1.0), items=[REF, self.SHUT], scale=0.05,
+                                      check=True)
+        self.assertEqual(out["outcome"], "finished", out)
+        shut = [s for s in m["segments"] if s["label"] == "shut"]
+        self.assertEqual([(s["phase"], s["check"]) for s in shut],
+                         [("broken", "open"), ("broken", "open"), ("hold", "failed")])
+        self.assertEqual(self.said.count(eyes3.LINES3["shut_again"]), 2)
+        self.assertEqual(self.said.count(eyes3.LINES3["shut"]), 3)          # the whole cue again every time
+        self.assertEqual(m["flagged"][0]["label"], "shut")
+        self.assertEqual(m["flagged"][0]["section"], 1)
+        self.assertEqual(self.said[-2:], [eyes.LINES["flagged_end"], eyes3.LINES3["done_eyes"]])
+        self.assertIn("shut (section 1: eyes open in the shut hold)", out["message"])
+        self.assertEqual(m["section_check"]["limits"]["shut_open"], 0.5)
+        hints = [st for st in card.states if st.get("hint")]
+        self.assertTrue(hints and all(st["phase"] == "broken" for st in hints))  # never shown in a hold
+
+    def test_shut_eyes_pass_and_a_late_close_or_single_high_pictures_do_not_fail(self):
+        n = [0]
+
+        def flicker():          # every 8th picture reads 0.9 (night5: 10 of 152 shut pictures reached 0.5)
+            n[0] += 1
+            return 0.9 if n[0] % 8 == 0 else 0.15
+        shut = dict(self.SHUT, hold=10)     # about 10 pictures read in the hold (fewer would make the median chance)
+        b, r, out, m, *_ = run3(self, live=self.by_line({eyes3.LINES3["shut"]: flicker}), items=[REF, shut],
+                                scale=0.05, check=True)
+        shut = [s for s in m["segments"] if s["label"] == "shut"]
+        self.assertEqual([(s["phase"], s["check"]) for s in shut], [("hold", "shut")], shut)
+        self.assertFalse(shut[0]["broke_early"])
+        self.assertEqual(m["flagged"], [])
+        self.assertNotIn(eyes3.LINES3["shut_again"], self.said)
+
+    def test_eyes_shut_on_the_second_try(self):
+        tries = [0]
+        orig = eyes3.EyeRunV3.shut_watch
+
+        def watch(self_, seconds):
+            tries[0] += 1
+            return orig(self_, seconds)
+        eyes3.EyeRunV3.shut_watch = watch
+        try:
+            b, r, out, m, *_ = run3(self, live=lambda b: eyes_at(1.0 if tries[0] < 2 else 0.1),
+                                    items=[REF, self.SHUT], scale=0.05, check=True)
+        finally:
+            eyes3.EyeRunV3.shut_watch = orig
+        shut = [s for s in m["segments"] if s["label"] == "shut"]
+        self.assertEqual([(s["phase"], s["check"]) for s in shut], [("broken", "open"), ("hold", "shut")])
+        self.assertEqual(m["flagged"], [])
+
+    def test_no_live_values_never_fail(self):
+        b, r, out, m, *_ = run3(self, live=None, items=[REF, self.SHUT], scale=0.05, check=True)
+        shut = [s for s in m["segments"] if s["label"] == "shut"]
+        self.assertEqual([(s["phase"], s["check"]) for s in shut], [("hold", "no_data")])
+        self.assertEqual(m["flagged"], [])
+
+    def test_open_step_with_shut_eyes_once_more_then_flagged(self):
+        rel = eyes3.item("relaxed", "hold", "ahead", "Relax, as if you're watching TV.", 2)
+        b, r, out, m, *_ = run3(self, live=self.by_line({rel["cue"]: 0.1, eyes3.LINES3["open_again"]: 0.1,
+                                                          "Relax.": 0.1}), items=[REF, rel], scale=0.05, check=True)
+        segs = [s for s in m["segments"] if s["label"] == "relaxed" and s["phase"] == "hold"]
+        self.assertEqual([s["check"] for s in segs], ["repeat", "failed"])
+        self.assertEqual(self.said.count(eyes3.LINES3["open_again"]), 1)
+        self.assertEqual([f["why"] for f in m["flagged"]], ["eyes closed in an open step"])
+
+    def test_first_reference_with_shut_eyes_is_taken_again(self):
+        def live(b):
+            again = eyes3.LINES3["open_again"] in self.said
+            return eyes_at(1.0 if again and self.said[-1] != eyes3.LINES3["shut"] else 0.1)
+        b, r, out, m, *_ = run3(self, live=live, items=[REF, self.SHUT], scale=0.05, check=True)
+        refs = [s for s in m["segments"] if s["label"] == "normal_open" and s["phase"] == "hold"]
+        self.assertEqual([s["check"] for s in refs], ["repeat", "ok"])
+        self.assertEqual(m["live"]["reference"]["left"]["lid"], 1.0)      # from the second try only
+
+    def test_full_laugh_where_nothing_moved_once_more(self):
+        laugh = eyes3.move("laugh", "ahead", "Laugh with a wide grin. All the way.", strength="full")
+        b, r, out, m, card, *_ = run3(self, live=lambda b: eyes_at(1.0), items=[REF, laugh], scale=0.05, check=True)
+        segs = [s for s in m["segments"] if s["label"] == "laugh" and s["phase"] == "hold"]
+        self.assertEqual([s["check"] for s in segs], ["repeat", "failed"])
+        self.assertEqual(self.said.count(eyes3.LINES3["full_again"]), 1)
+        self.assertNotIn(eyes3.LINES3["open_again"], self.said)
+        self.assertNotIn(eyes3.LINES3["neutral_again"], self.said)            # never "open your eyes" in a laugh
+
+    def test_a_laugh_that_moved_and_a_little_one_pass(self):
+        laugh = eyes3.move("laugh", "ahead", "Laugh with a wide grin. All the way.", strength="full")
+        little = eyes3.move("laugh", "ahead", "Laugh, just a little.", strength="little")
+        b, r, out, m, *_ = run3(self, live=self.by_line({laugh["cue"]: 0.6, little["cue"]: 1.0}),
+                                items=[REF, laugh, little], scale=0.05, check=True)
+        segs = [s for s in m["segments"] if s["label"] == "laugh" and s["phase"] == "hold"]
+        self.assertEqual([s["check"] for s in segs], ["ok", "not_checked"])
+        self.assertEqual(m["flagged"], [])
+
+    def test_half_closed_outside_is_flagged_never_repeated(self):
+        half = eyes3.item("half_closed", "half", "ahead", "Close your eyes halfway.", 2)
+        b, r, out, m, *_ = run3(self, live=lambda b: eyes_at(1.0), items=[REF, half], scale=0.05, live_scale=0.05,
+                                check=True)
+        segs = [s for s in m["segments"] if s["label"] == "half_closed" and s["phase"] == "hold"]
+        self.assertEqual([s["check"] for s in segs], ["failed"])
+        self.assertEqual([f["why"] for f in m["flagged"]], ["not half closed"])
+
+
+class LiveSaving(Base):
+    def test_one_value_per_picture(self):
+        t0 = time.monotonic_ns()
+        pic_ns = 1e9 / 15
+
+        def live(b):
+            k = int((time.monotonic_ns() - t0) // pic_ns)
+            return dict(eyes_at(1.0), _pic_ns=t0 + k * pic_ns)
+        b = self.serve(live=live)
+        c = eyes.Client()
+        c.connect()
+        c.request(dict(op="hello", protocol=eyes.PROTOCOL))
+        path = os.path.join(self.td, "live.jsonl")
+        lv = eyes.Live(c, path)                      # the default poll: 0.04 s
+        self.assertEqual(lv.poll_s, 0.04)
+        lv.start()
+        time.sleep(1.5)
+        lv.stop()
+        rows = [json.loads(x) for x in open(path)]
+        pics = [r["babble_t_ns"] - r["age_ms"] * 1e6 for r in rows]
+        self.assertEqual(len(pics), len({round(p / 1e7) for p in pics}))          # never one picture twice
+        seen = int((time.monotonic_ns() - t0) // pic_ns)
+        self.assertGreaterEqual(len(rows), 0.8 * 1.5 * 15)                         # nearly every picture
+        self.assertGreater(lv.repeats, 0)
+        self.assertLessEqual(len(rows), seen + 1)
+        c.close()
+
+    def saved_only(self, kind, steps):
+        self.serve(live=lambda b: eyes_at(0.05))      # never fits anything: nothing may wait or hint
+        from test_eyes import LoopPanel
+        p = LoopPanel()
+        r = eyes.EyeRun(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "t",
+                        self.consent, 1, steps=steps, step_scale=0.01, log=lambda m: None, kind=kind,
+                        ready_scale=0.01, live_poll_s=0.01, screen=p.screen if kind == "screen_test" else None)
+        out = r.run()
+        self.assertEqual(out["outcome"], kind, out)
+        m = json.load(open(os.path.join(eyes.eye_root(), out["session"], "manifest.json")))
+        self.assertEqual(m["live_check"], "saved only, not judged")
+        self.assertFalse(m["live"]["judged"])
+        self.assertGreater(m["live"]["pictures"], 0)
+        self.assertFalse(any(t in self.said for t in eyes.HINTS.values()))
+        self.assertFalse(any(s.get("fit") is not None for s in r.segments))
+        self.assertFalse(any(s.get("gaze_wait") for s in r.segments))
+
+    def test_saved_in_the_check(self):
+        self.saved_only("check", eyes.CHECK_STEPS)
+
+    def test_saved_in_the_screen_test(self):
+        self.saved_only("screen_test", eyes.SCREEN_STEPS)
+
+    def test_no_live_screen_test_says_so(self):
+        b = self.serve(live=None)
+        from test_eyes import LoopPanel
+        p = LoopPanel()
+        r = eyes.EyeRun(eyes.Client(), self.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "t",
+                        self.consent, 1, steps=eyes.SCREEN_STEPS, step_scale=0.01, log=lambda m: None,
+                        kind="screen_test", ready_scale=0.01, screen=p.screen)
+        out = r.run()
+        m = json.load(open(os.path.join(eyes.eye_root(), out["session"], "manifest.json")))
+        self.assertEqual(m["live_check"], "off (this Babble has no live request)")
+
+
+class OldRuns(Base):
+    def test_v2_and_v3_kept_apart(self):
+        root = eyes.eye_root()
+        for n, (routine, outcome) in enumerate([("eyes-v2", "finished"), (None, "finished"), ("eyes-v3", "finished"),
+                                                 ("faces-v3", "finished"), ("faces-v3", "taken_off")]):
+            d = os.path.join(root, f"s{n}")
+            os.makedirs(d)
+            meta = dict(person="p1", wear=1, **({"routine": routine} if routine else {}))
+            json.dump(dict(kind="eyes", version=1 if routine != "eyes-v3" else 3, outcome=outcome, meta=meta),
+                      open(os.path.join(d, "manifest.json"), "w"))
+        self.assertEqual(len(eyes.list_runs()), 5)
+        self.assertEqual(eyes.kept_runs("p1"), 2)               # V2 and older, as before
+        self.assertEqual(eyes.kept_runs("p1", "eyes-v3"), 1)
+        self.assertEqual(eyes.kept_runs("p1", "faces-v3"), 1)
+
+    def test_run_wears_v3_counts_its_own(self):
+        root = eyes.eye_root()
+        for n in range(3):                                      # three kept V2 runs: they don't count for V3
+            d = os.path.join(root, f"v2-{n}")
+            os.makedirs(d)
+            json.dump(dict(outcome="finished", meta=dict(person="p1", routine="eyes-v2")),
+                      open(os.path.join(d, "manifest.json"), "w"))
+        self.serve(live=None)
+        orig = eyes3.script
+        eyes3.script = lambda run, wear, winks=True, cut=0: [REF]
+        try:
+            rs = eyes.run_wears(eyes.Client, self.said.append, lambda: None, lambda: True, lambda w: True, "p1",
+                                "bedroom", "C", "test", self.consent, wears=1, step_scale=0.002, log=lambda m: None,
+                                dots=loop_dots(), run="faces2", ready_scale=0.01, card=FakeCard(),
+                                sounds=FakeSounds(), cut=0)
+        finally:
+            eyes3.script = orig
+        self.assertEqual([r["outcome"] for r in rs], ["finished"])
+        self.assertEqual(eyes.kept_runs("p1", "faces2-v3"), 1)
+        self.assertEqual(eyes.kept_runs("p1", "faces1-v3"), 0)
+
+
+class CardV3(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import handrec
+        cls.fonts = handrec.Assets(handrec.assets_dir())
+
+    def test_every_cue_fits_two_lines(self):
+        for t in eyes3.spoken_lines():
+            self.assertLessEqual(eyecard.text_lines(self.fonts, t), 2, t)
+
+    def test_every_cue_ends_above_the_bar_in_both_languages(self):
+        """Eye thread, Dec 26: German two-line cues ran under the bottom bar."""
+        import lang
+        texts = list(eyes3.spoken_lines())
+        de = [lang.tr(t, "de") for t in texts]
+        self.assertNotEqual(de, texts)
+        texts += de
+        self.assertGreater(len(texts), 20)
+        for t in texts:
+            self.assertLessEqual(eyecard.text_lines(self.fonts, t), 2, t)
+            self.assertLess(eyecard.v3_text_bottom(self.fonts, t), eyecard.V3_BAR_Y, t)
+
+    def test_drawing_middle_is_the_dot(self):
+        self.assertEqual(eyecard.V3_DRAW_DX_M, 0.0)
+        self.assertAlmostEqual(eyecard.V3_DRAW_DY_M, (300 - eyecard.V3_MID[1]) / 1120, places=4)
+
+    def test_draws_every_phase(self):
+        for ph in ("intro", "preview", "count", "ramp", "hold", "rest", "broken", "half", "break", "wait"):
+            for view in eyecard.HOLD_VIEWS:
+                st = dict(name="laugh", phase=ph, title="Laugh", text="Laugh with a wide grin.", count=3,
+                          half=dict(value=0.5), hold_view=view, run_p=0.5, part_p=0.5)
+                cv = eyecard.draw_card_v3(self.fonts, st)
+                self.assertEqual((cv.w, cv.h), (1120, 600))
+
+    def test_hold_view_none_has_no_drawing(self):
+        st = dict(name="laugh", phase="hold", title="Laugh", hold_view="none")
+        a = eyecard.draw_card_v3(self.fonts, dict(st))
+        b = eyecard.draw_card_v3(self.fonts, dict(st, hold_view="small"))
+        top = lambda cv: bytes(cv.px[20 * 1120 * 3:120 * 1120 * 3])
+        self.assertNotEqual(top(a), top(b))
+        self.assertEqual(set(top(a)[400 * 3:700 * 3]), set(bytes(eyecard.theme.BG)))
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class CommandV3(Base):
+    def test_run_faces_from_the_command_line(self):
+        import io
+        import contextlib
+        import handrec
+        os.environ["TT_HANDREC_CONFIG"] = os.path.join(self.td, "handrec.json")
+        os.environ["XDG_RUNTIME_DIR"] = self.td
+        os.environ["FHT_NO_HEADWATCH"] = "1"
+        os.environ["FHT_NO_SYSTEMCTL"] = "1"
+        os.environ["HANDREC_EYE_SCALE"] = "0.003"
+        handrec.Settings().set("help", True)
+        eyes.set_enabled(True)
+        self.serve(live=lambda b: eyes_at(1.0))
+        out = io.StringIO()
+        from unittest import mock
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
+                mock.patch.object(eyes, "hand_run_active", lambda: False):     # other tests may run record_shots
+            rc = handrec.main(["eyes", "--run", "faces1", "--fake", "--no-voice", "--agree", "--wears", "1",
+                               "--hold-view", "none"])
+        self.assertEqual(rc, 0, out.getvalue()[-2000:])
+        self.assertEqual(eyes.kept_runs("p1", "faces1-v3"), 1)
+        self.assertEqual(eyes.kept_runs("p1"), 0)
+        run = next(r for r in eyes.list_runs() if r["routine"] == "faces1-v3")
+        m = json.load(open(os.path.join(eyes.eye_root(), run["session"], "manifest.json")))
+        self.assertEqual(m["meta"]["hold_view"], "none")
+        self.assertIn("sounds", m)
+        self.assertTrue(any(e["sound"] == "tick" for e in m["sounds"]["played"]))
+        self.assertIn("length", m)
+
+
+class VoiceSamples(unittest.TestCase):
+    """voice_samples.py's cutting and checks, on synthetic sound (no voice engine here)."""
+
+    def burst(self, sec, hz=200.0, amp=8000, rate=22050):
+        return [int(amp * math.sin(2 * math.pi * hz * i / rate) * min(1, i / 200, (int(sec * rate) - i) / 200))
+                for i in range(int(sec * rate))]
+
+    def test_cuts_the_middle_of_three(self):
+        import voice_samples as vs
+        rate = 22050
+        sil = lambda s: [0] * int(s * rate)
+        xs = sil(0.1) + self.burst(0.3) + sil(0.25) + self.burst(0.4, 300) + sil(0.2) + self.burst(0.3) + sil(0.1)
+        self.assertEqual(len(vs.silences(xs, rate)), 2)
+        mid, why = vs.cut_middle(xs, rate)
+        self.assertEqual(why, "cut")
+        self.assertTrue(vs.ends_quiet(mid, rate))
+        self.assertAlmostEqual(len(mid) / rate, 0.4 + 2 * vs.PAD_S, delta=0.27)
+        speech = [x for x in mid if abs(x) > 100]
+        self.assertGreater(len(speech), 0.35 * rate)
+
+    def test_not_cut_without_two_silences(self):
+        import voice_samples as vs
+        rate = 22050
+        xs = [0] * 2000 + self.burst(0.8) + [0] * 2000
+        mid, why = vs.cut_middle(xs, rate)
+        self.assertIsNone(mid)
+        self.assertIn("not cut", why)
+
+    def test_dips_when_no_pauses(self):
+        import voice_samples as vs
+        rate = 22050
+        noise = lambda sec: [int(60 * math.sin(i * 1.7)) for i in range(int(sec * rate))]
+        xs = [0] * 2000 + self.burst(0.3) + noise(0.05) + self.burst(0.4, 300) + noise(0.05) + self.burst(0.3) + \
+            [0] * 2000                                    # 50 ms dips: under the 120 ms a pause needs
+        self.assertLess(len(vs.silences(xs, rate)), 2)
+        a, b = vs.dips(xs, rate)
+        s1, s2 = 2000 + int(0.3 * rate), 2000 + int(0.35 * rate)
+        e1, e2 = s2 + int(0.4 * rate), s2 + int(0.45 * rate)
+        self.assertTrue(s1 - 0.01 * rate <= a <= s2 + 0.01 * rate, (a, s1, s2))
+        self.assertTrue(e1 - 0.01 * rate <= b <= e2 + 0.01 * rate, (b, e1, e2))
+        mid, why = vs.cut_at_dips(xs, rate)
+        self.assertIn("dips", why)
+        self.assertTrue(vs.ends_quiet(mid, rate))
+
+    def test_level_evens_loudness(self):
+        import voice_samples as vs
+        rate = 22050
+        xs = self.burst(0.5, amp=2000)
+        out, g = vs.level(xs, rate, vs.speech_db(self.burst(0.5, amp=8000), rate))
+        self.assertAlmostEqual(g, 12.04, delta=0.1)
+        self.assertAlmostEqual(vs.speech_db(out, rate), vs.speech_db(self.burst(0.5, amp=8000), rate), delta=0.1)
+        loud, g2 = vs.level(self.burst(0.5, amp=20000), rate, 0.0)       # never past PEAK_MAX
+        self.assertLessEqual(max(abs(v) for v in loud), vs.PEAK_MAX + 1)
+
+    def test_tries_the_phrases_in_turn(self):
+        import tempfile
+        import voice_samples as vs
+        import make_voice
+        rate = 22050
+
+        def fake(url, text, path, voice, speed, timeout=0):
+            if not text.startswith("Okay"):      # the word alone, the sentence
+                vs.write(path, [0] * 2000 + self.burst(0.4, 300) + [0] * 2000, rate)
+                return
+            gap = [0] * int((0.25 if "..." in text else 0.03) * rate)
+            vs.write(path, [0] * 2000 + self.burst(0.3) + gap + self.burst(0.4, 300) + gap + self.burst(0.3) +
+                     [0] * 2000, rate)
+        orig = make_voice.kokoro
+        make_voice.kokoro = fake
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                vs.main([d, "--kokoro", "http://x", "--words", "1"])
+                rep = json.load(open(os.path.join(d, "en", "report.json")))
+        finally:
+            make_voice.kokoro = orig
+        w = rep["words"][0]
+        self.assertEqual(w["b_cut"], "cut")
+        self.assertEqual(len(w["tries"]), 2)
+        self.assertIn("...", w["phrase"])
+        self.assertTrue(w["checks"]["b"]["made"])
+        self.assertEqual(set(w["level_gain_db"]), {"a", "b", "c"})
+
+    def test_cut_by_word_times(self):
+        import voice_samples as vs
+        rate = 22050
+        xs = [0] * 2000 + self.burst(0.3) + self.burst(0.4, 300) + self.burst(0.3) + [0] * 2000     # no gaps at all
+        t0 = 2000 / rate
+        words = [("okay", t0, t0 + 0.3), ("evil", t0 + 0.3, t0 + 0.5), ("squint", t0 + 0.5, t0 + 0.7),
+                 ("good", t0 + 0.7, t0 + 1.0)]
+        mid, why = vs.cut_by_words(xs, rate, words, "Okay.", "Evil squint.", "Good.")
+        self.assertIn("word times", why)
+        self.assertAlmostEqual(len(mid) / rate, 0.4 + 2 * vs.PAD_S, delta=2 * vs.ALIGN_EDGE_S + 0.01)
+        self.assertTrue(vs.ends_quiet(mid, rate))
+        wrong = [("okay", t0, t0 + 0.3), ("evil", t0 + 0.3, t0 + 0.7), ("good", t0 + 0.7, t0 + 1.0)]
+        mid, why = vs.cut_by_words(xs, rate, wrong, "Okay.", "Evil squint.", "Good.")
+        self.assertIsNone(mid)
+        self.assertIn("not cut", why)
+        self.assertEqual(vs.cut_by_words(xs, rate, None, "Okay.", "x", "Good.")[0], None)
+        extra = [("okay", t0, t0 + 0.25), ("so", t0 + 0.25, t0 + 0.3), ("evil", t0 + 0.3, t0 + 0.5),
+                 ("squint", t0 + 0.5, t0 + 0.7), ("good", t0 + 0.7, t0 + 1.0)]       # Vosk heard an extra "so"
+        mid, why = vs.cut_by_words(xs, rate, extra, "Okay.", "Evil squint.", "Good.")
+        self.assertIn("word times", why)
+        self.assertAlmostEqual(len(mid) / rate, 0.4 + 2 * vs.PAD_S, delta=2 * vs.ALIGN_EDGE_S + 0.01)
+        self.assertIsNone(vs.word_times("/nonexistent.wav", None))
+
+    def test_length_safeguard_drops_b(self):
+        import tempfile
+        import voice_samples as vs
+        import make_voice
+        rate = 22050
+
+        def fake(url, text, path, voice, speed, timeout=0):
+            if text.startswith("Okay"):          # no pauses; dips cut a middle 3 times too long
+                xs = [0] * 2000 + self.burst(0.3) + self.burst(1.2, 300) + self.burst(0.3) + [0] * 2000
+            else:
+                xs = [0] * 2000 + self.burst(0.3) + [0] * 2000
+            vs.write(path, xs, rate)
+        orig = make_voice.kokoro
+        make_voice.kokoro = fake
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                vs.main([d, "--kokoro", "http://x", "--words", "1"])
+                rep = json.load(open(os.path.join(d, "en", "report.json")))
+                made_b = any(f.endswith("_b.wav") for f in os.listdir(os.path.join(d, "en")))
+        finally:
+            make_voice.kokoro = orig
+        w = rep["words"][0]
+        self.assertFalse(made_b)
+        self.assertIn("use (a) or (c)", w["b_cut"])
+
+    def test_align_checks_the_cut_take(self):
+        import tempfile
+        import voice_samples as vs
+        import make_voice
+        rate = 22050
+        t0 = 2000 / rate
+
+        def fake(url, text, path, voice, speed, timeout=0):
+            if text.startswith("Okay"):          # no pauses at all
+                xs = [0] * 2000 + self.burst(0.3) + self.burst(0.3, 300) + self.burst(0.3) + [0] * 2000
+            else:                                # the word alone: longer, as Kokoro says it
+                xs = [0] * 2000 + self.burst(0.5, 300) + [0] * 2000
+            vs.write(path, xs, rate)
+        heard_alone = {"v": ["again"]}
+
+        def times(path, model):
+            if "_phrase" in path:
+                return [("okay", t0, t0 + 0.3), ("so", t0 + 0.3, t0 + 0.32), ("again", t0 + 0.32, t0 + 0.6),
+                        ("good", t0 + 0.6, t0 + 0.9)]
+            return [(x, 0.0, 0.1) for x in heard_alone["v"]]
+        orig, orig_t = make_voice.kokoro, vs.word_times
+        make_voice.kokoro, vs.word_times = fake, times
+        try:
+            for alone, made in ((["again"], True), (["a", "gain"], False)):
+                heard_alone["v"] = alone
+                with tempfile.TemporaryDirectory() as d:
+                    vs.main([d, "--kokoro", "http://x", "--words", "1", "--align", d])
+                    rep = json.load(open(os.path.join(d, "en", "report.json")))
+                    has_b = any(f.endswith("_b.wav") for f in os.listdir(os.path.join(d, "en")))
+                w = rep["words"][0]
+                self.assertEqual(has_b, made, w["b_cut"])
+                if made:          # 0.62 of (a): inside 0.5-1.5 with word times
+                    self.assertEqual(w["b_cut"], "cut at the word times Vosk heard")
+                else:
+                    self.assertIn("no (b)", w["b_cut"])
+                    self.assertNotIn("dips", json.dumps(w["tries"]))
+        finally:
+            make_voice.kokoro, vs.word_times = orig, orig_t
+
+    def test_override_takes(self):
+        import tempfile
+        import voice_samples as vs
+        import record_poses
+        with tempfile.TemporaryDirectory() as d:
+            w = os.path.join(d, "b.wav")
+            vs.write(w, self.burst(0.3), 22050)
+            vs.main(["--override", f"Again.={w}", "--overrides", os.path.join(d, "ov")])
+            dst = os.path.join(d, "ov", "en", os.path.basename(record_poses.voice_file("Again.")))
+            self.assertTrue(os.path.exists(dst))
+
+    def test_german_lines_say_whole_phrases(self):
+        """Trolli, Dec 26: German single words sound odd and "Böse kneifen" was not understood."""
+        import lang
+        import eyes_pupils
+        for t in set(eyes3.spoken_lines()) | set(eyes_pupils.spoken_lines()):
+            de = lang.tr(t, "de")
+            self.assertNotIn("kneif", de.lower(), t)
+            self.assertGreaterEqual(len(de.split()), 3, (t, de))
+
+    def test_samples_have_german(self):
+        import voice_samples as vs
+        import lang
+        de = lang.table("de")
+        v3, v2 = vs.short_lines()
+        self.assertEqual(v3, ["Again.", "Relax."])
+        for w in (v3 + v2)[:6]:
+            self.assertIn(w, de)
+            self.assertIn(vs.SENTENCE[w], de)
+
+
+class WalkV3(unittest.TestCase):
+    def test_walk_matches_the_plan_and_has_german(self):
+        import lang
+        for run in ("eyes", "faces1", "faces2", "levels"):
+            rows, total = eyes3.walk(run, 1, tr=lambda t: lang.tr(t, "de"))
+            self.assertAlmostEqual(total, eyes3.fixed_seconds(eyes3.script(run, 1), eyes3.short(run)), places=3)
+            for t, part, en, de, where, note in rows:
+                if en:
+                    self.assertTrue(de and de != en, (run, en))
+            self.assertEqual(rows[0][2], eyes3.LINES3["intro_" + run])
+            self.assertEqual(rows[-1][2], eyes3.LINES3["done_" + run])
