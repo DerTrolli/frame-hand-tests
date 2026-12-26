@@ -1,17 +1,17 @@
 #!/bin/bash
 # Finger labels on raw vs FFV1 vs AV1 crf25, plus finder "every 3rd picture" retrain. PC only, one GPU job at a time, nice 19.
-# Plan + decision rule: frame-hand-tests docs/FINGER-COMPRESSION-TEST.md (PR 53, branch claude/project-thread-ahmkdy). NOTHING is deleted or
+# Plan + decision rule: frame-hand-tests docs/FINGER-COMPRESSION-TEST.md (PR 53, merged to main). NOTHING is deleted or
 # modified outside ~/finger/codec-test (copies only). Usage:  bash RUN-PC.sh <step>      steps: 0 pull | 1 pick | 2 copy+encode | 3 label | 4 compare
 set -euo pipefail
 NAS=/mnt/nas/Trolli; [ -d "$NAS" ] || NAS=/var/mnt/nas/Trolli
 F="$NAS/Handtracking Data/finger-labels"; REC="$NAS/Handtracking Data/recordings"
-WT=/var/home/trolli/wt-ftest        # clone of branch claude/project-thread-ahmkdy (has finger_codec_compare.py, wilor_label.py)
+WT=/var/home/trolli/wt-ftest        # worktree of origin/main (has finger_codec_compare.py, wilor_label.py)
 PYBIN=${PYBIN:-$HOME/finger/w/bin/python}   # WiLoR interpreter; ~/finger/w/bin/python is a symlink into the handtrain distrobox: it only resolves INSIDE the box (run step 3 via `distrobox enter handtrain -- ...`). Override: PYBIN=/path/to/python bash RUN-PC.sh 3
 PY=${PY:-python3}   # needs numpy: use PY=$HOME/handtrain/venv/bin/python on the PC
 W=~/finger/codec-test; ONNX="$F/rtmpose-m-hand5.onnx"
 case "$1" in
-0) git -C /var/home/trolli/wt-finger fetch -q origin claude/project-thread-ahmkdy
-   [ -d $WT ] || git -C /var/home/trolli/wt-finger worktree add $WT origin/claude/project-thread-ahmkdy
+0) git -C /var/home/trolli/wt-finger fetch -q origin main
+   [ -d $WT ] || git -C /var/home/trolli/wt-finger worktree add $WT origin/main
    git -C $WT log --oneline | head -2; ls $WT/train/finger_codec_compare.py ;;
 1) # Which sessions still have RAW frames (cam*.raw or cam*.raw.z)? Only those can be the reference. Want: g5 turned (lap), g3 crossed, g17 fast, one dark, one sitting.
    for s in "$REC"/*/*g5*turned* "$REC"/*/*g3* "$REC"/*/*g17* "$REC"/*/*dark* "$REC"/*/*sitting*; do [ -d "$s" ] || continue

@@ -21,7 +21,7 @@ from them later.
 
 ## Code
 
-PR 45, branch `claude/project-thread-t9kvfm`, head aa3fb9d (draft, 25 commits ahead of `main`): `finger_probe.py`,
+PR 45 (merged to `main` Dec 26, with PR 53): `finger_probe.py`,
 `wilor_label.py`, picker and bulk tools.
 
 ## Open decisions (Trolli)
