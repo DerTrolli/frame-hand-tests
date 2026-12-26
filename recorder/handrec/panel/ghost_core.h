@@ -208,11 +208,19 @@ inline HeadPose head_from_angles(Vec3 pos, double yaw, double pitch) {
     return {pos, {-std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)}};
 }
 
-// Where the ghost's frame is: at the eyes, turned like the head by yaw (and pitch for the v frame), never rolled.
-// It follows the head lazily like the card, so a still head sees a world-steady ghost: it glides (time constant `tau`)
-// only after the head turned more than `turn_deg` away from it or moved more than `walk_m`, until it has caught up.
+// Where the ghost's frame is: at the eyes, turned like the head by yaw (and pitch for the v frame), never rolled. A still
+// head sees a world-steady ghost; it glides (time constant `tau`) only until it has caught up.
+// Where the guide hands hang in the world. Trolli's live check (Dec 18): following every 15 degrees of head motion made
+// the hands swing along when he looked down at them, and a tilted head looking down has an unstable yaw, so the hands
+// swung around his hips. Now the anchor stays at the pose it was placed at (ghost on; a new take, if far off): only a
+// turn of the head's YAW by more than `turn_deg`, or a walk of more than `walk_m`, moves it. While the head pitches
+// more than `steep_deg` up or down its yaw is ignored (kept). The anchor is LEVEL (pitch 0): Trolli, Dec 18 22:21 CET,
+// after the demo: "If I look up to start with, that doesn't mean that my eye line starts up there. It should find the
+// neutral spot when it is level." Looking up or down at placement no longer raises or lowers the hands; the clamp
+// range stays a parameter (0..0) should a little pitch ever be wanted again.
 struct Anchor {
-    double turn_deg = 15, walk_m = 0.2, tau = 0.15, recenter_deg = 5;
+    double turn_deg = 45, walk_m = 0.35, tau = 0.15, recenter_deg = 30, steep_deg = 45;
+    double pitch_min_deg = 0, pitch_max_deg = 0;
     bool placed = false, gliding = false;
     Vec3 pos;
     double yaw = 0, pitch = 0;
@@ -223,46 +231,50 @@ struct Anchor {
 
     static double yaw_of(Vec3 f) { return std::atan2(-f.x, -f.z); }
     static double pitch_of(Vec3 f) { return std::asin(std::max(-1.0, std::min(1.0, f.y))); }
-    // Degrees between where the head looks and where the anchor's -Z points.
-    double off_deg(const HeadPose& h) const {
+    // The horizontal part of the head's forward (1 level, 0 straight up/down); -1 for an unusable pose.
+    static double level(const HeadPose& h) {
         const double n = length(h.fwd);
-        if (!(n > 1e-9) || !finite(h.fwd)) return 0;
-        const double c = std::max(-1.0, std::min(1.0, dot(h.fwd, fwd()) / n));
-        return std::acos(c) / kDeg;
+        if (!(n > 1e-9) || !finite(h.fwd)) return -1;
+        return std::hypot(h.fwd.x, h.fwd.z) / n;
+    }
+    bool steep(const HeadPose& h) const { return level(h) < std::cos(steep_deg * kDeg); }
+    // Degrees the head's yaw is away from the anchor's; 0 while the head is steep (its yaw means nothing then).
+    double yaw_off_deg(const HeadPose& h) const {
+        if (steep(h)) return 0;
+        return std::fabs(wrap_pi(yaw_of(h.fwd) - yaw)) / kDeg;
     }
     void unplace() { placed = gliding = false; }
-    // A new take: glide back in front of the head if it is more than `recenter_deg` off.
+    // A new take: glide back in front of the head if its yaw is more than `recenter_deg` off.
     void recenter(const HeadPose& h) {
-        if (placed && off_deg(h) > recenter_deg) gliding = true;
+        if (placed && yaw_off_deg(h) > recenter_deg) gliding = true;
     }
-    // Looking nearly straight up or down leaves a noisy yaw (atan2 of a tiny horizontal part, jittery from ~3 to ~15
-    // degrees off vertical): keep the one we have while the horizontal part of the forward is under 0.3 (~72 degrees).
-    double target_yaw(const HeadPose& h) const {
-        const double n = length(h.fwd);
-        if (!(n > 1e-9) || !finite(h.fwd) || !(std::hypot(h.fwd.x, h.fwd.z) / n >= 0.3)) return yaw;
-        return yaw_of(h.fwd);
+    // The yaw to glide to: the head's, or the one we have while the head is steep.
+    double target_yaw(const HeadPose& h) const { return steep(h) ? yaw : yaw_of(h.fwd); }
+    double target_pitch(const HeadPose& h) const {
+        const double p = pitch_of(h.fwd * (1 / length(h.fwd)));
+        return std::max(pitch_min_deg * kDeg, std::min(pitch_max_deg * kDeg, p));
     }
     // `dt` seconds passed; the head is where `h` says. The speed depends on dt only (exp), not on how often we are called.
     void update(const HeadPose& h, double dt) {
-        const double n = length(h.fwd);
         if (!usable(h)) return;
-        const double ty = target_yaw(h), tp = pitch_of(h.fwd * (1 / n));
+        const double tp = target_pitch(h);
         if (!placed) {
             pos = h.pos;
-            yaw = ty;
+            yaw = level(h) >= 0.3 ? yaw_of(h.fwd) : 0.0;   // placed while looking nearly straight up/down: no yaw in that
             pitch = tp;
             placed = true;
             gliding = false;
             return;
         }
-        if (!gliding && (off_deg(h) > turn_deg || length(h.pos - pos) > walk_m)) gliding = true;
+        if (!gliding && (yaw_off_deg(h) > turn_deg || length(h.pos - pos) > walk_m)) gliding = true;
         if (!gliding) return;
+        const double ty = target_yaw(h);
         const double a = dt <= 0 ? 0 : 1 - std::exp(-dt / tau);
         yaw += wrap_pi(ty - yaw) * a;
         pitch += (tp - pitch) * a;
         pos = lerp(pos, h.pos, a);
         if (length(h.pos - pos) < 0.005 && std::fabs(wrap_pi(ty - yaw)) < 0.5 * kDeg && std::fabs(tp - pitch) < 0.5 * kDeg) {
-            pos = h.pos;   // there: settle, and stay still until the head moves a lot again
+            pos = h.pos;   // there: settle, and stay still until the head turns or walks a lot again
             yaw = ty;
             pitch = tp;
             gliding = false;
@@ -288,13 +300,25 @@ inline HandPose blend(const HandPose& a, const HandPose& b, double s) {
 // over its own duration with smoothstep, starting from wherever the hand is right now (also in mid-glide).
 struct Hand {
     bool visible = false, gliding = false;
+    bool has_via = false;   // the glide curves through `via` at its middle (anatomy pass, Dec 19: crossings sweep out)
+    HandPose via;
     bool ok = false;   // "in place": the user's hand is where this one is (the viewer tints it green)
     char frame = 'v';
     HandPose from, to, cur;
     double t = 0, dur = 0;
+    // A looping path (fast movements, Dec 19): keyframes visited at a steady speed (time per segment in proportion to
+    // its length), round and round with `period` seconds per loop, until the next set, path or hide. `pt` is the path
+    // clock (seconds into the loops); the first kPathEnterS glide in from wherever the hand was.
+    bool has_path = false;
+    std::vector<HandPose> keys;
+    std::vector<double> cum;   // cum[i]: the share of the loop at which keys[i] is reached (cum[0] = 0, cum[n] = 1)
+    double period = 1, pt = 0, enter = 0;
+    static constexpr double kPathEnterS = 0.4;
 
     // pitch: the anchor's, to carry a hand over when its frame changes (b = v turned down by the pitch).
-    void set(const HandPose& goal, char new_frame, double glide_s, double pitch) {
+    void set(const HandPose& goal, char new_frame, double glide_s, double pitch, const HandPose* through = nullptr) {
+        has_via = false;
+        has_path = false;
         if (!visible || !(glide_s > 0)) {
             cur = from = to = goal;
             gliding = false;
@@ -311,13 +335,66 @@ struct Hand {
         }
         from = cur;
         to = goal;
+        if (through) {
+            via = *through;
+            has_via = true;
+        }
         ok = false;   // a new goal: the app checks again and says ok again
         t = 0;
         dur = glide_s;
         gliding = true;
     }
-    void hide() { visible = gliding = ok = false; }
+    void hide() { visible = gliding = ok = has_path = false; }
+    // Start a loop. `clock`: the path clock to start from (the other hand's, so both hands keep step), or 0.
+    void set_path(const std::vector<HandPose>& k, char new_frame, double period_s, double pitch, double clock) {
+        if (visible && new_frame != frame) {
+            const Quat q = frame == 'v' ? q_pitch(pitch) : conj(q_pitch(pitch));
+            cur.pos = rotate(q, cur.pos);
+            cur.rot = q * cur.rot;
+        }
+        frame = new_frame;
+        keys = k;
+        const size_t n = keys.size();
+        cum.assign(n + 1, 0.0);
+        double total = 0;
+        for (size_t i = 0; i < n; ++i) {   // a closed loop: the last key leads back to the first
+            const HandPose& a = keys[i];
+            const HandPose& b = keys[(i + 1) % n];
+            const double d = std::fabs(qdot(a.rot, b.rot));
+            total += length(b.pos - a.pos) + 0.05 * 2.0 * std::acos(std::min(1.0, d));   // 0.05 m per radian turned
+            cum[i + 1] = total;
+        }
+        for (auto& c : cum) c = total > 1e-9 ? c / total : 0.0;
+        if (!(total > 1e-9))
+            for (size_t i = 0; i <= n; ++i) cum[i] = double(i) / double(n);
+        period = period_s;
+        pt = clock;
+        from = visible ? cur : path_pose(pt);
+        enter = visible ? 0.0 : kPathEnterS;
+        if (!visible) cur = from;
+        has_path = true;
+        has_via = false;
+        gliding = true;
+        visible = true;
+        ok = false;
+    }
+    HandPose path_pose(double clock) const {
+        const size_t n = keys.size();
+        double u = std::fmod(clock / period, 1.0);
+        if (u < 0) u += 1.0;
+        size_t i = 0;
+        while (i + 1 < n && cum[i + 1] <= u) ++i;
+        const double span = cum[i + 1] - cum[i];
+        return blend(keys[i], keys[(i + 1) % n], span > 1e-12 ? (u - cum[i]) / span : 0.0);
+    }
     void advance(double dt) {
+        if (visible && has_path) {
+            pt += dt;
+            enter += dt;
+            const HandPose p = path_pose(pt);
+            cur = enter >= kPathEnterS ? p : blend(from, p, smoothstep(enter / kPathEnterS));
+            return;
+        }
         if (!visible || !gliding) return;
         t += dt;
         if (t >= dur) {
@@ -325,7 +402,16 @@ struct Hand {
             gliding = false;
             return;
         }
-        cur = blend(from, to, smoothstep(t / dur));
+        const double s = smoothstep(t / dur);
+        if (!has_via) {
+            cur = blend(from, to, s);
+            return;
+        }
+        // position: the quadratic Bezier that passes through via at s = 0.5 (one sweep, no corner); rotation and shape:
+        // from -> via over the first half, via -> to over the second
+        const Vec3 c = via.pos * 2.0 - (from.pos + to.pos) * 0.5;
+        cur = s < 0.5 ? blend(from, via, 2 * s) : blend(via, to, 2 * s - 1);
+        cur.pos = from.pos * ((1 - s) * (1 - s)) + c * (2 * s * (1 - s)) + to.pos * (s * s);
     }
     // The 26 joints in the world: the anchor's frame is where the hand's frame is.
     void world(const Anchor& a, Vec3 out[kJoints]) const {
@@ -347,7 +433,8 @@ struct HandPacket {
     uint32_t version = kVersion;
     uint8_t side = 0;   // 0 left, 1 right
     uint8_t valid = 0;  // 0: hand not tracked (hide it)
-    uint8_t pad[2] = {0, 0};   // pad[0] bit 1: a guide hand, bit 2: in place (patch 0006)
+    uint8_t held = 0;   // upstream's byte 10 (a held object): never set for a guide hand
+    uint8_t flags = 0;  // byte 11, bit 1: a guide hand, bit 2: in place (trolli/integrated viewer; patch 0006 read byte 10)
     int64_t steady_ns = 0;
     float joints[kJoints][3] = {};
     float bones[kBones][3] = {};
@@ -364,7 +451,7 @@ inline HandPacket make_packet(int side, bool valid, const Vec3* joints, int64_t 
     HandPacket p;
     p.side = uint8_t(side);
     p.valid = valid ? 1 : 0;
-    p.pad[0] = uint8_t(valid && ok ? 3 : 1);
+    p.flags = uint8_t(valid && ok ? 3 : 1);
     p.steady_ns = steady_ns;
     p.device[3] = 1.f;   // an identity device rotation: nothing divides by a zero quaternion; bones stay zero
     if (valid && joints)
@@ -377,7 +464,8 @@ inline HandPacket make_packet(int side, bool valid, const Vec3* joints, int64_t 
 }
 
 // ---------------------------------------------------------------------------------------------------- commands
-enum class Verb { None, Shapes, On, Off, Recenter, Hide, Set, Ok, Error };
+enum class Verb { None, Shapes, On, Off, Recenter, Hide, Set, Ok, Path, Error };
+constexpr int kPathMaxKeys = 24;
 struct Cmd {
     Verb verb = Verb::None;   // None: not a ghost line at all (the panel handles it)
     std::string text;         // Shapes: the file; Error: why
@@ -388,7 +476,27 @@ struct Cmd {
     char frame = 'v';
     Vec3 pos;
     Quat rot;
+    bool has_via = false;     // Set: "... via <px> <py> <pz> <qw> <qx> <qy> <qz>"
+    Vec3 via_pos;
+    Quat via_rot;
+    double period_s = 0;      // Path: seconds per loop
+    std::vector<Vec3> path_pos;
+    std::vector<Quat> path_rot;
 };
+// 7 numbers of a pose (px py pz qw qx qy qz) from t[at..], checked like a goal's; "" when fine, else why not.
+inline std::string read_pose(const std::vector<std::string>& t, size_t at, Vec3& pos, Quat& rot) {
+    double v[7];
+    for (int i = 0; i < 7; ++i)
+        if (!to_number(t[at + size_t(i)], v[i])) return "'" + t[at + size_t(i)] + "' is not a finite number";
+    for (int i = 0; i < 3; ++i)
+        if (!(std::fabs(v[i]) <= 5.0)) return "positions must be within 5 m, got '" + t[at + size_t(i)] + "'";
+    for (int i = 3; i < 7; ++i)
+        if (!(std::fabs(v[i]) <= 2.0)) return "quaternion components must be within 2, got '" + t[at + size_t(i)] + "'";
+    if (!(std::sqrt(v[3] * v[3] + v[4] * v[4] + v[5] * v[5] + v[6] * v[6]) >= 0.5)) return "a quaternion is (nearly) zero";
+    pos = {v[0], v[1], v[2]};
+    rot = normalized({v[3], v[4], v[5], v[6]});
+    return "";
+}
 inline Cmd err(const std::string& why) {
     Cmd c;
     c.verb = Verb::Error;
@@ -431,7 +539,29 @@ inline Cmd parse_command(const std::string& line) {
         c.ok = t[3] == "1";
         return c;
     }
-    if (t.size() != 12) {
+    if (t.size() >= 3 && t[2] == "path") {   // ghost L|R path <period_s> <shape> <v|b> <n> n x (px py pz qw qx qy qz)
+        if (t.size() < 7) return err("ghost " + t[1] + " path needs <period_s> <shape> <v|b> <n> and n poses");
+        if (!to_number(t[3], c.period_s) || !(c.period_s >= 0.2) || c.period_s > 60) return err("path period must be 0.2..60 s, got '" + t[3] + "'");
+        if (!valid_name(t[4])) return err("bad shape name '" + t[4] + "'");
+        c.shape = t[4];
+        if (t[5] != "v" && t[5] != "b") return err("frame must be v or b, got '" + t[5] + "'");
+        c.frame = t[5][0];
+        double n = 0;
+        if (!to_number(t[6], n) || n != std::floor(n) || n < 2 || n > kPathMaxKeys)
+            return err("path needs 2.." + std::to_string(kPathMaxKeys) + " poses, got '" + t[6] + "'");
+        if (t.size() != 7 + size_t(n) * 7) return err("path of " + t[6] + " poses needs " + std::to_string(size_t(n) * 7) + " numbers");
+        for (size_t k = 0; k < size_t(n); ++k) {
+            Vec3 p;
+            Quat q;
+            const std::string why = read_pose(t, 7 + k * 7, p, q);
+            if (!why.empty()) return err("path pose " + std::to_string(k + 1) + ": " + why);
+            c.path_pos.push_back(p);
+            c.path_rot.push_back(q);
+        }
+        c.verb = Verb::Path;
+        return c;
+    }
+    if (t.size() != 12 && !(t.size() == 20 && t[12] == "via")) {
         return err("ghost " + t[1] + " needs 'hide', 'ok 1|0' or '<glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz>' (" +
                    std::to_string(t.size() - 2) + " arguments given)");
     }
@@ -450,6 +580,19 @@ inline Cmd parse_command(const std::string& line) {
     c.pos = {v[0], v[1], v[2]};
     if (!(std::sqrt(v[3] * v[3] + v[4] * v[4] + v[5] * v[5] + v[6] * v[6]) >= 0.5)) return err("the rotation quaternion is (nearly) zero");
     c.rot = normalized({v[3], v[4], v[5], v[6]});
+    if (t.size() == 20) {   // a via pose: the glide curves through it (same frame, same checks)
+        double w[7];
+        for (int i = 0; i < 7; ++i)
+            if (!to_number(t[13 + size_t(i)], w[i])) return err("via: '" + t[13 + size_t(i)] + "' is not a finite number");
+        for (int i = 0; i < 3; ++i)
+            if (!(std::fabs(w[i]) <= 5.0)) return err("via positions must be within 5 m, got '" + t[13 + size_t(i)] + "'");
+        for (int i = 3; i < 7; ++i)
+            if (!(std::fabs(w[i]) <= 2.0)) return err("via quaternion components must be within 2, got '" + t[13 + size_t(i)] + "'");
+        if (!(std::sqrt(w[3] * w[3] + w[4] * w[4] + w[5] * w[5] + w[6] * w[6]) >= 0.5)) return err("the via quaternion is (nearly) zero");
+        c.has_via = true;
+        c.via_pos = {w[0], w[1], w[2]};
+        c.via_rot = normalized({w[3], w[4], w[5], w[6]});
+    }
     c.verb = Verb::Set;
     return c;
 }
@@ -544,6 +687,17 @@ struct Ghost {
         for (const auto& e : errors) say.push_back("error ghost shapes " + path + " " + e);
         return say;
     }
+    // The head relative to the anchor's level (body) frame, for the app's camera window and hand check (Trolli, Dec 19:
+    // "if I move my head, the dots have to move too"): yaw and pitch in radians (no roll: HeadPose has none), position
+    // in the body frame. False while off, unplaced or without a head pose.
+    bool head_rel(double& yaw, double& pitch, Vec3& pos) const {
+        if (!on || !anchor.placed || !have_head || !usable(head)) return false;
+        const double n = length(head.fwd);
+        yaw = wrap_pi(Anchor::yaw_of(head.fwd) - anchor.yaw);
+        pitch = std::asin(std::max(-1.0, std::min(1.0, head.fwd.y / n)));
+        pos = rotate(conj(anchor.rot_b()), head.pos - anchor.pos);
+        return true;
+    }
     // The head from the main loop (the sender thread's way in). Not a pose (non-finite, no direction) is no pose; while
     // the ghost is off nothing is kept, so the anchor is only ever placed from a pose given after "ghost on".
     // True when the sender should wake now: the first usable pose since "ghost on" (it places the anchor). Later poses
@@ -606,8 +760,36 @@ struct Ghost {
                 goal.pos = c.pos;
                 goal.rot = c.rot;
                 goal.joints = c.side == 0 ? sh->left : sh->right;
-                hand[c.side].set(goal, c.frame, c.glide_s, anchor.placed ? anchor.pitch : 0.0);
+                HandPose through;
+                if (c.has_via) {   // halfway the shape is halfway too
+                    const Hand& h = hand[c.side];
+                    through.pos = c.via_pos;
+                    through.rot = c.via_rot;
+                    for (int i = 0; i < kJoints; ++i)
+                        through.joints[size_t(i)] = lerp(h.visible ? h.cur.joints[size_t(i)] : goal.joints[size_t(i)], goal.joints[size_t(i)], 0.5);
+                }
+                hand[c.side].set(goal, c.frame, c.glide_s, anchor.placed ? anchor.pitch : 0.0, c.has_via ? &through : nullptr);
                 zero[c.side] = false;   // it is back: the packet that follows says so
+                dirty = true;
+                break;
+            }
+            case Verb::Path: {
+                if (!on) break;
+                const Shape* sh = lib.find(c.shape);
+                if (!sh) {
+                    say.push_back("error ghost unknown shape '" + c.shape + "'");
+                    break;
+                }
+                std::vector<HandPose> keys(c.path_pos.size());
+                for (size_t k = 0; k < keys.size(); ++k) {
+                    keys[k].pos = c.path_pos[k];
+                    keys[k].rot = c.path_rot[k];
+                    keys[k].joints = c.side == 0 ? sh->left : sh->right;
+                }
+                const Hand& other = hand[1 - c.side];   // the same period as the other hand's loop: keep step with it
+                const double clock = other.visible && other.has_path && std::fabs(other.period - c.period_s) < 1e-9 ? other.pt : 0.0;
+                hand[c.side].set_path(keys, c.frame, c.period_s, anchor.placed ? anchor.pitch : 0.0, clock);
+                zero[c.side] = false;
                 dirty = true;
                 break;
             }
@@ -628,10 +810,10 @@ struct Ghost {
         have_now = true;
         if (h && on) set_head(*h);
         const bool was_placed = anchor.placed;
-        const bool was_active = anchor.gliding || hand[0].gliding || hand[1].gliding;
+        const bool was_active = glides();
         if (on && have_head) anchor.update(head, dt);
         for (auto& hd : hand) hd.advance(dt);
-        const bool active = anchor.gliding || hand[0].gliding || hand[1].gliding;
+        const bool active = glides();
         const int64_t ns = int64_t(t * 1e9);
         for (int s = 0; s < 2; ++s)
             if (zero[s]) {
@@ -664,7 +846,10 @@ struct Ghost {
         if (!on || !anchor.placed || !(hand[0].visible || hand[1].visible)) return std::numeric_limits<double>::infinity();
         return sched.wait(now, glides());
     }
-    bool glides() const { return anchor.gliding || hand[0].gliding || hand[1].gliding; }
+    bool glides() const {
+        return anchor.gliding || hand[0].gliding || hand[1].gliding || (hand[0].visible && hand[0].has_path) ||
+               (hand[1].visible && hand[1].has_path);
+    }
     // The world joints of a hand, false if it is not shown now.
     bool world(int side, Vec3 out[kJoints]) const {
         if (!on || !anchor.placed || !hand[side].visible) return false;

@@ -89,7 +89,7 @@ class Pictures(unittest.TestCase):
         w, h = 640, 480
         img = bytes((x // 10) % 60 for y in range(h) for x in range(w))      # dim, like an upper camera
         tw, th, data = fc.downscale(w, h, img)
-        self.assertEqual((tw, th, len(data)), (213, 160, 213 * 160))
+        self.assertEqual((tw, th, len(data)), (320, 240, 320 * 240))
         self.assertGreater(max(data), 200)
 
     def test_pgm_round_trip(self):
@@ -123,7 +123,7 @@ class WatcherRuns(unittest.TestCase):
         self.assertEqual(seen["cams"]["slam_right"]["node"], "3")
         self.assertEqual(w.found, 1)
         w.inset_once(["upper_left"])
-        self.assertEqual(fc.read_pgm(os.path.join(self.td, "inset_upper_left.pgm"))[:2], (213, 160))
+        self.assertEqual(fc.read_pgm(os.path.join(self.td, "inset_upper_left.pgm"))[:2], (320, 240))
         w.close()
         self.assertFalse(any(f == "seen.json" or f.startswith("inset_") for f in os.listdir(self.td)))   # live only
 
@@ -135,6 +135,9 @@ class WatcherRuns(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(self.td, "seen.json")))      # nothing asked: nothing looked at
             w.set(check=True, inset=["upper_left", "upper_right"])
             self.assertEqual(w.inset, ["upper_left"])                                 # only cameras it has
+            w.set(check=True, inset=["slam_left"])                                    # hands below the view
+            self.assertEqual(w.inset, ["slam_left"])
+            w.set(check=True, inset=["upper_left"])
             t0 = time.time()
             while w.rounds < 2 and time.time() - t0 < 5:
                 time.sleep(0.05)
@@ -152,21 +155,23 @@ class WatcherRuns(unittest.TestCase):
 
 
 class RecorderHook(unittest.TestCase):
-    """Session.live_update: the check runs while dots show; the inset while a dot is above the view."""
+    """Session.live_update: the check and every camera's small picture while dots show (Dec 19: the app picks the
+    cameras from where the head looks now)."""
 
     class FakeLive:
         upper = {"upper_left": "9", "upper_right": "13"}
+        lower = {"slam_left": "0", "slam_right": "3"}
 
         def set(self, check=False, inset=()):
             self.got = (check, list(inset))
 
-    def test_phases_and_above(self):
+    def test_phases(self):
         s = rs.Session.__new__(rs.Session)
         s.live = self.FakeLive()
-        s.live_update(dict(phase="recording", targets={"right": [0.5, 0.5]}))
-        self.assertEqual(s.live.got, (True, []))
-        s.live_update(dict(phase="recording", targets={"right": [0.5, -0.2]}))
-        self.assertEqual(s.live.got, (True, ["upper_left", "upper_right"]))
+        every = ["upper_left", "upper_right", "slam_left", "slam_right"]
+        for tg in ({"right": [0.5, 0.5]}, {"right": [0.5, -0.2]}, {"right": [0.5, 1.3]}):
+            s.live_update(dict(phase="recording", targets=tg))
+            self.assertEqual(s.live.got, (True, every))
         s.live_update(dict(phase="saving", targets={"right": [0.5, -0.2]}))
         self.assertEqual(s.live.got, (False, []))
         s.live_update(dict(phase="recording", targets=None))

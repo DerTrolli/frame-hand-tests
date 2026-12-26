@@ -4,7 +4,7 @@ your side too, not just code looks fine"). Clicks go through App.click at the bu
 headset's clicks take. Each "before" picture marks the button about to be clicked with a red frame. Also checks every
 screen for buttons that overlap or leave the tab, and labels that get cut. Needs Pillow for the contact sheet only.
 Usage: render_menu.py OUT"""
-import os, sys
+import json, os, sys
 HR = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HR, os.path.dirname(HR)]
 import handrec as H
@@ -14,7 +14,12 @@ import theme
 # (what the person does, button id); None = a panel event instead of a click
 WALK = [
     ("open the tab", None, None),
-    ("Record hand training data", "start", None),
+    ("Settings", "settings", None),
+    ("Help improve hand tracking", "help", None),
+    ("Turn on", "help_on", None),
+    ("Still open", "open", None),
+    ("Back", "back", None),
+    ("Record my hands", "start", None),
     ("Give a name", "name_person", None),
     ("tap Person 2", "person:p2", None),
     ("keyboard opens", None, "keyboard shown p2"),
@@ -60,6 +65,7 @@ def mark(cv, b):
 def make_app(out):
     os.makedirs(out, exist_ok=True)
     os.environ["HANDREC_RUNTIME"] = os.path.join(out, ".rt")
+    os.environ["HANDREC_PRIVATE"] = os.path.join(out, ".rt", "private")      # never the headset's real list
     os.makedirs(os.environ["HANDREC_RUNTIME"], exist_ok=True)
     app = H.App(H.Assets(H.assets_dir()), H.FakePanel(), os.path.join(out, ".root"), voice=False,
                 settings=H.Settings(os.path.join(out, ".rt", "s.json")), mode=H.FakeMode(), tracker_on=True,
@@ -105,14 +111,32 @@ def walk(app, out, steps=WALK, save=True):
 def every_screen(app, out, save=True):
     """Each screen once (also those the walk doesn't reach) and each of its buttons clicked from a fresh state."""
     frames, problems = [], []
-    screens = ("home", "tracker_off", "settings", "person", "place", "consent", "groups",
+    screens = ("home", "home+help", "tracker_off", "settings", "help+intro", "help", "options", "person", "height", "place", "consent", "groups",
                *(f"groups:{f}" for f, _ in H.rs.FAMILIES), "groups/standing", "groups:general/standing",
                "groups:focus/standing", "running", "done", "confirm_delete", "storage",
                "place+test", "about+test", "groups+test", "groups:general+test",
-               *(f"games/{c}" for c in H.gamemodes.CHOICES), "rate", "done:game")
+               *(f"games/{c}" for c in H.gamemodes.CHOICES), "rate", "done:game", "practice", "practice:done", "open", "open+data")
 
     def open_screen(s):     # "groups:focus/standing" = the Focus tick list, standing; "games/beat" = Beat chosen;
         s, test = s.replace("+test", ""), "+test" in s      # "+test" = a test-set room
+        s, data = s.replace("+data", ""), "+data" in s      # "open+data" = Still open with the PC's list (made-up runs)
+        app.settings.set("rooms", ["Bedroom", "Living room"])
+        cov = os.path.join(H.private_dir(), H.coverage.FILE)
+        os.makedirs(os.path.dirname(cov), exist_ok=True)
+        if data:
+            made = [dict(session=f"s{k}", person="p1", place=pl, light=li, position=po, group=g, takes=["x"],
+                         date="2026-12-20") for k, (pl, li, po, g) in enumerate(
+                [("bedroom", "D", "sitting", g) for g in "1 2 3 4 5 6 9 10".split()] +
+                [("bedroom", "C", "sitting", g) for g in "1 2 3 4 5 6 7 8 9 10 11 12 13 14".split()] +
+                [("livingroom", "C", "sitting", g) for g in "1 2 3 7 8 9 14".split()] +
+                [("livingroom", "C", "standing", g) for g in "2 4 17".split()] +
+                [("benchelternschlafzimmer", "C", "sitting", g) for g in "1 2 3".split()])]
+            json.dump(dict(version=1, records=made), open(cov, "w"))
+        elif os.path.exists(cov):
+            os.remove(cov)
+        s, intro = s.replace("+intro", ""), "+intro" in s   # "help+intro" = the Help area before it was turned on
+        s, short = s.replace("+help", ""), "+help" in s     # "home+help" = Home with the Record shortcut
+        app.settings.set("help", short or not intro)
         app.place = app.place or "livingroom"
         app.settings.set("test_rooms", [app.place] if test else [])
         name, _, pos = s.partition("/")
@@ -126,6 +150,9 @@ def every_screen(app, out, save=True):
         app.results = {"1": (3, 3, "finished")} if with_game else {}
         if with_game:
             name = name.partition(":")[0]
+        app.practiced = name == "practice:done"        # the practice choice, before and after a practice run
+        if name.startswith("practice"):
+            name = "practice"
         app.screen, _, fam = name.partition(":")
         app.family, app.position = fam or None, pos or "sitting"
         app.selected = {g for g in H.rs.SHORT_SET if H.rs.group_available(g, app.position)}

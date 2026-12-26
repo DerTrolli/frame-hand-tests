@@ -216,8 +216,15 @@ static void test_anchor() {
     // small motions are ignored: 10 degrees of turn, 5 cm, however long it lasts
     for (int i = 0; i < 200; ++i) a.update(head_from_angles(eyes + Vec3{0.05, 0, 0}, 10 * kDeg, 5 * kDeg), 0.02);
     CHECK(!a.gliding && near(a.yaw, 0) && near(a.pitch, 0) && near(a.pos, eyes));
-    for (int i = 0; i < 200; ++i) a.update(head_from_angles(eyes + Vec3{0, 0.15, 0}, 0, 0), 0.02);
-    CHECK(!a.gliding && near(a.pos, eyes));                // 0.15 m: under the 0.2 m
+    for (int i = 0; i < 200; ++i) a.update(head_from_angles(eyes + Vec3{0, 0.30, 0}, 0, 0), 0.02);
+    CHECK(!a.gliding && near(a.pos, eyes));                // 0.30 m: under the 0.35 m
+    // Trolli's live check (Dec 18): looking down at the hands, turning and tilting the head, moves nothing
+    for (int i = 0; i < 200; ++i) a.update(head_from_angles(eyes, 40 * kDeg, 0), 0.02);         // 40 degrees of yaw
+    CHECK(!a.gliding && near(a.yaw, 0));
+    for (int i = 0; i < 200; ++i) a.update(head_from_angles(eyes, ((i * 37) % 120 - 60) * kDeg, -60 * kDeg), 0.02);
+    CHECK(!a.gliding && near(a.yaw, 0) && near(a.pitch, 0));   // steep: its yaw swings 60 each way, ignored; no pitch
+    for (int i = 0; i < 200; ++i) a.update(head_from_angles(eyes, 0, 40 * kDeg), 0.02);        // looking up: nothing
+    CHECK(!a.gliding && near(a.pitch, 0));
     // a big turn is followed: starts at once, time constant 0.15 s, ends at the head
     a.update(head_from_angles(eyes, 60 * kDeg, 0), 0.0);
     CHECK(a.gliding);
@@ -225,24 +232,29 @@ static void test_anchor() {
     CHECK(near(a.yaw / kDeg, 60 * (1 - std::exp(-1.0)), 1e-6));      // 63 % after one time constant
     for (int i = 0; i < 200; ++i) a.update(head_from_angles(eyes, 60 * kDeg, 0), 0.02);
     CHECK(!a.gliding && near(a.yaw, 60 * kDeg) && near(a.pos, eyes));
-    // it stays still afterwards; 14 degrees away does nothing, 16 does
+    // it stays still afterwards; 44 degrees away does nothing, 46 does
     Anchor b = a;
-    for (int i = 0; i < 20; ++i) b.update(head_from_angles(eyes, 74 * kDeg, 0), 0.02);
+    for (int i = 0; i < 20; ++i) b.update(head_from_angles(eyes, 104 * kDeg, 0), 0.02);
     CHECK(!b.gliding && near(b.yaw, 60 * kDeg));
-    b.update(head_from_angles(eyes, 76.5 * kDeg, 0), 0.02);
+    b.update(head_from_angles(eyes, 106.5 * kDeg, 0), 0.02);
     CHECK(b.gliding);
-    // walking 0.25 m also starts it, and the position glides
+    // walking 0.4 m also starts it, and the position glides
     Anchor w;
     w.update(head_from_angles({}, 0, 0), 0.01);
-    w.update(head_from_angles({0.25, 0, 0}, 0, 0), 0.0);
+    w.update(head_from_angles({0.4, 0, 0}, 0, 0), 0.0);
     CHECK(w.gliding);
-    w.update(head_from_angles({0.25, 0, 0}, 0, 0), 0.15);
-    CHECK(near(w.pos.x, 0.25 * (1 - std::exp(-1.0)), 1e-6));
+    w.update(head_from_angles({0.4, 0, 0}, 0, 0), 0.15);
+    CHECK(near(w.pos.x, 0.4 * (1 - std::exp(-1.0)), 1e-6));
+    // a walk while looking down steeply glides the position, keeps the yaw, and clamps the pitch
+    Anchor wd;
+    wd.update(head_from_angles({}, 0, 0), 0.01);
+    for (int i = 0; i < 300; ++i) wd.update(head_from_angles({0.5, 0, 0}, 70 * kDeg, -70 * kDeg), 0.02);
+    CHECK(!wd.gliding && near(wd.pos, {0.5, 0, 0}) && near(wd.yaw, 0) && near(wd.pitch, 0, 1e-12));
     // tick rate does not change the speed: 0.5 s in 5 ms steps or in 100 ms steps
     Anchor f1, f2;
     f1.update(head_from_angles({}, 0, 0), 0);
     f2 = f1;
-    const HeadPose turned = head_from_angles({0, 0, 0}, 80 * kDeg, -20 * kDeg);
+    const HeadPose turned = head_from_angles({0, 0, 0}, 80 * kDeg, -20 * kDeg);   // within the pitch range
     f1.update(turned, 0);
     f2.update(turned, 0);
     for (int i = 0; i < 100; ++i) f1.update(turned, 0.005);
@@ -250,28 +262,40 @@ static void test_anchor() {
     CHECK(near(f1.yaw, f2.yaw, 1e-9) && near(f1.pitch, f2.pitch, 1e-9));
     // yaw takes the short way across +-180
     Anchor s;
-    s.update(head_from_angles({}, 170 * kDeg, 0), 0);
-    s.update(head_from_angles({}, -170 * kDeg, 0), 0);   // 20 degrees away through 180
+    s.update(head_from_angles({}, 160 * kDeg, 0), 0);
+    s.update(head_from_angles({}, -150 * kDeg, 0), 0);   // 50 degrees away through 180
     CHECK(s.gliding);
-    s.update(head_from_angles({}, -170 * kDeg, 0), 0.15);
-    CHECK(std::fabs(wrap_pi(s.yaw - 170 * kDeg)) < 20 * kDeg && std::fabs(wrap_pi(s.yaw - 170 * kDeg)) > 5 * kDeg);
-    // recenter: 4 degrees off does nothing, 6 starts a glide
+    s.update(head_from_angles({}, -150 * kDeg, 0), 0.15);
+    CHECK(std::fabs(wrap_pi(s.yaw - 160 * kDeg)) < 50 * kDeg && std::fabs(wrap_pi(s.yaw - 160 * kDeg)) > 20 * kDeg);
+    // recenter (a new take): 29 degrees of yaw off does nothing, 31 starts a glide; pitch alone never does
     Anchor r;
     r.update(head_from_angles({}, 0, 0), 0);
-    r.recenter(head_from_angles({}, 4 * kDeg, 0));
+    r.recenter(head_from_angles({}, 29 * kDeg, 0));
     CHECK(!r.gliding);
-    r.recenter(head_from_angles({}, 6 * kDeg, 0));
+    r.recenter(head_from_angles({}, 0, -40 * kDeg));
+    CHECK(!r.gliding);
+    r.recenter(head_from_angles({}, 31 * kDeg, 0));
     CHECK(r.gliding);
-    r.update(head_from_angles({}, 6 * kDeg, 0), 1.0);
-    CHECK(!r.gliding && near(r.yaw, 6 * kDeg));
+    r.update(head_from_angles({}, 31 * kDeg, 0), 1.0);
+    CHECK(!r.gliding && near(r.yaw, 31 * kDeg));
+    // placed while looking down at the lap or up: the anchor is level (Trolli, Dec 18), the yaw is the head's
+    Anchor pd, pu;
+    pd.update(head_from_angles({}, 30 * kDeg, -55 * kDeg), 0);
+    CHECK(near(pd.pitch, 0, 1e-12) && near(pd.yaw, 30 * kDeg, 1e-9));
+    pu.update(head_from_angles({}, -20 * kDeg, 25 * kDeg), 0);
+    CHECK(near(pu.pitch, 0, 1e-12) && near(pu.yaw, -20 * kDeg, 1e-9));
+    CHECK(near(rotate(pu.rot_v(), {0, 0, -1}).y, 0, 1e-12));             // the view frame's forward is level
     Anchor un;
     un.recenter(head_from_angles({}, 90 * kDeg, 0));       // not placed: nothing
     CHECK(!un.gliding);
     // frames: head turned 90 left and up 30. v = yaw+pitch, b = yaw only, no roll
     Anchor fr;
-    fr.update(head_from_angles({1, 1.5, 1}, 90 * kDeg, 30 * kDeg), 0);
+    fr.pitch_min_deg = -30;                                              // the general case: a v frame with pitch
+    fr.pitch_max_deg = 30;
+    fr.update(head_from_angles({1, 1.5, 1}, 90 * kDeg, 20 * kDeg), 0);
     const Vec3 ahead{0, 0, -1};
-    CHECK(near(rotate(fr.rot_v(), ahead), {-std::sqrt(0.75), 0.5, 0}));
+    const double c20 = std::cos(20 * kDeg), s20 = std::sin(20 * kDeg);
+    CHECK(near(rotate(fr.rot_v(), ahead), {-c20, s20, 0}));
     CHECK(near(rotate(fr.rot_b(), ahead), {-1, 0, 0}));
     CHECK(near(rotate(fr.rot_b(), {0, 1, 0}), {0, 1, 0}));               // level: up stays up
     CHECK(near(rotate(fr.rot_b(), {1, 0, 0}).y, 0) && near(rotate(fr.rot_v(), {1, 0, 0}).y, 0));   // no roll: x stays level
@@ -282,7 +306,7 @@ static void test_anchor() {
     Vec3 wv[kJoints], wb[kJoints];
     hv.world(fr, wv);
     hb.world(fr, wb);
-    CHECK(near(wv[0], Vec3{1, 1.5, 1} + Vec3{-std::sqrt(0.75), 0.5, 0} * 0.5));
+    CHECK(near(wv[0], Vec3{1, 1.5, 1} + Vec3{-c20, s20, 0} * 0.5));
     CHECK(near(wb[0], Vec3{1 - 0.5, 1.5, 1}));
     // a head from OpenVR's matrix: looking along world -X (yaw 90)
     const float m[3][4] = {{0, 0, 1, 0.5f}, {0, 1, 0, 1.5f}, {-1, 0, 0, 0.25f}};
@@ -294,8 +318,7 @@ static void test_anchor() {
     Anchor up;
     up.update(head_from_angles({}, 40 * kDeg, 0), 0);
     up.update(HeadPose{{}, {0, 1, 0}}, 0.1);
-    CHECK(up.gliding);                                                   // 90 degrees of pitch: yes it glides...
-    CHECK(near(up.yaw, 40 * kDeg));                                      // ...but never spins
+    CHECK(!up.gliding && near(up.yaw, 40 * kDeg) && near(up.pitch, 0));
     // a head with a bad pose does nothing
     Anchor bad;
     bad.update(HeadPose{{}, {0, 0, 0}}, 0.1);
@@ -305,7 +328,7 @@ static void test_anchor() {
 static void test_packet() {
     CHECK(sizeof(HandPacket) == 1912);
     CHECK(offsetof(HandPacket, magic) == 0 && offsetof(HandPacket, version) == 4 && offsetof(HandPacket, side) == 8);
-    CHECK(offsetof(HandPacket, valid) == 9 && offsetof(HandPacket, pad) == 10 && offsetof(HandPacket, steady_ns) == 12);
+    CHECK(offsetof(HandPacket, valid) == 9 && offsetof(HandPacket, held) == 10 && offsetof(HandPacket, flags) == 11 && offsetof(HandPacket, steady_ns) == 12);
     CHECK(offsetof(HandPacket, joints) == 20 && offsetof(HandPacket, bones) == 332 && offsetof(HandPacket, device) == 704);
     CHECK(offsetof(HandPacket, bone_up) == 732 && offsetof(HandPacket, joint_up) == 1104 && offsetof(HandPacket, bone_rot) == 1416);
     CHECK(kMagic == 0x44544846 && kVersion == 3 && kPort == 27873 && kJoints == 26 && kBones == 31);
@@ -314,7 +337,8 @@ static void test_packet() {
     CHECK(sizeof(HandPacket) == sizeof(P));
     CHECK(offsetof(HandPacket, magic) == offsetof(P, magic) && offsetof(HandPacket, version) == offsetof(P, version));
     CHECK(offsetof(HandPacket, side) == offsetof(P, side) && offsetof(HandPacket, valid) == offsetof(P, valid));
-    CHECK(offsetof(HandPacket, pad) == offsetof(P, pad) && offsetof(HandPacket, steady_ns) == offsetof(P, steady_ns));
+    CHECK(offsetof(HandPacket, held) == offsetof(P, held) && offsetof(HandPacket, flags) == offsetof(P, flags));   // integrated UmeFrame (Dec 18)
+    CHECK(offsetof(HandPacket, steady_ns) == offsetof(P, steady_ns));
     CHECK(offsetof(HandPacket, joints) == offsetof(P, joints) && offsetof(HandPacket, bones) == offsetof(P, bones));
     CHECK(offsetof(HandPacket, device) == offsetof(P, device) && offsetof(HandPacket, bone_up) == offsetof(P, bone_up));
     CHECK(offsetof(HandPacket, joint_up) == offsetof(P, joint_up) && offsetof(HandPacket, bone_rot) == offsetof(P, bone_rot));
@@ -327,18 +351,18 @@ static void test_packet() {
     Vec3 j[kJoints];
     for (int i = 0; i < kJoints; ++i) j[i] = {i + 0.5, -double(i), 2.0 * i};
     HandPacket p = make_packet(1, true, j, 123456789);
-    CHECK(p.magic == 0x44544846 && p.version == 3 && p.side == 1 && p.valid == 1 && p.pad[0] == 1 && p.pad[1] == 0);
+    CHECK(p.magic == 0x44544846 && p.version == 3 && p.side == 1 && p.valid == 1 && p.flags == 1 && p.held == 0);
     CHECK(p.steady_ns == 123456789 && p.joints[25][0] == 25.5f && p.joints[25][1] == -25.f && p.joints[25][2] == 50.f);
     bool zero = true;
     for (auto& b : p.bones) zero = zero && b[0] == 0 && b[1] == 0 && b[2] == 0;
     CHECK(zero);
     HandPacket q = make_packet(0, false, nullptr, 5);
-    CHECK(q.valid == 0 && q.side == 0 && q.pad[0] == 1 && q.joints[3][0] == 0.f);
+    CHECK(q.valid == 0 && q.side == 0 && q.flags == 1 && q.joints[3][0] == 0.f);
     unsigned char raw[sizeof p];
     std::memcpy(raw, &p, sizeof p);
     uint32_t magic;
     std::memcpy(&magic, raw, 4);
-    CHECK(magic == 0x44544846 && raw[8] == 1 && raw[9] == 1 && raw[10] == 1);
+    CHECK(magic == 0x44544846 && raw[8] == 1 && raw[9] == 1 && raw[10] == 0 && raw[11] == 1);
 }
 
 static void test_parse() {
@@ -380,6 +404,10 @@ static void test_parse() {
         "ghost L 1 open v 0 0 0 1 0 0 0x",              // trailing junk in a number
         "ghost L hide now",                             // hide with arguments
         "ghost X hide",                                 // not a side
+        "ghost L 1 open v 0 0 0 1 0 0 0 via 0 0 0 1 0 0",      // via one short
+        "ghost L 1 open v 0 0 0 1 0 0 0 via 0 0 9 1 0 0 0",    // via too far
+        "ghost L 1 open v 0 0 0 1 0 0 0 via 0 0 0 0 0 0 0",    // via zero quaternion
+        "ghost L 1 open v 0 0 0 1 0 0 0 vía 0 0 0 1 0 0 0",    // not "via"
         "ghost L ok",                                   // ok without 1|0
         "ghost L ok 2",                                 // ok not 1|0
         "ghost L ok yes",                               // ok not 1|0
@@ -446,7 +474,7 @@ static void test_ghost() {
         r.cmd("ghost L 1 open v -0.1 0 -0.4 1 0 0 0");
         r.run(0.1);
         CHECK(!r.sent.empty());                                  // the anchor is placed, the hand goes out
-        CHECK(r.sent[0].second.side == 0 && r.sent[0].second.valid == 1 && r.sent[0].second.pad[0] == 1);
+        CHECK(r.sent[0].second.side == 0 && r.sent[0].second.valid == 1 && r.sent[0].second.flags == 1);
         CHECK(near(r.sent[0].second.joints[0][0], -0.1, 1e-5) && near(r.sent[0].second.joints[1][0], -0.1 - 0.01, 1e-5));   // the palm at the hand's pos; joint 1 mirrored (x -> -x) for the left hand
     }
     {   // rates: 15 Hz when nothing glides, 60 Hz while a glide runs, one packet per visible hand each time
@@ -564,7 +592,7 @@ static void test_ghost() {
         r.cmd("ghost R 1 open v 0.1 0 -0.4 1 0 0 0");
         r.run(0.1);
         r.g.shutdown(out);
-        CHECK(out.size() == 1 && out[0].side == 1 && out[0].valid == 0 && out[0].pad[0] == 1);
+        CHECK(out.size() == 1 && out[0].side == 1 && out[0].valid == 0 && out[0].flags == 1);
         out.clear();
         r.run(0.3);
         r.g.shutdown(out);
@@ -594,22 +622,22 @@ static void test_ghost() {
         std::printf("  anchor glide: %d packets in 0.5 s\n", r.count(1, 1, t0, t0 + 0.5));
         CHECK(r.count(1, 1, t0, t0 + 0.5) >= 28);
     }
-    {   // ghost-recenter glides back only when more than 5 degrees off
+    {   // ghost-recenter glides back only when the yaw is more than 30 degrees off
         Rig r;
         r.cmd("ghost on");
         r.cmd("ghost R 1 open v 0 0 -0.5 1 0 0 0");
         r.run(0.1);
-        r.head = head_from_angles({0, 1.6, 0}, 4 * kDeg, 0);
+        r.head = head_from_angles({0, 1.6, 0}, 25 * kDeg, 0);
         r.run(0.1);
         r.cmd("ghost-recenter");
         CHECK(!r.g.anchor.gliding);
-        r.head = head_from_angles({0, 1.6, 0}, 10 * kDeg, 0);
+        r.head = head_from_angles({0, 1.6, 0}, 40 * kDeg, 0);
         r.run(0.1);
-        CHECK(!r.g.anchor.gliding);                              // the lazy follow ignores 10 degrees
+        CHECK(!r.g.anchor.gliding);                              // the lazy follow ignores 40 degrees
         r.cmd("ghost-recenter");
         CHECK(r.g.anchor.gliding);
         r.run(2.0);
-        CHECK(near(r.g.anchor.yaw, 10 * kDeg, 1e-3));
+        CHECK(near(r.g.anchor.yaw, 40 * kDeg, 1e-3));
     }
     {   // a long stall (the process was stopped) does not jump the glide: dt is capped
         Ghost g;
@@ -646,17 +674,42 @@ static void test_ghost() {
         CHECK(r.g.lib.find("a") && !r.g.lib.find("open"));
         std::remove(path);
     }
-    {   // frames through the whole path: head pitched up 30, hand at (0,0,-0.5) in v vs b
+    {   // Dec 19: the head relative to the anchor for the app's camera window ("head" line): yaw, pitch, body-frame pos
         Rig r;
-        r.head = head_from_angles({0, 1.6, 0}, 0, 30 * kDeg);
+        double y = 1, p = 1;
+        Vec3 pos;
+        CHECK(!r.g.head_rel(y, p, pos));                                   // off: nothing
+        r.cmd("ghost on");
+        r.cmd("ghost L 0 open v 0 -0.05 -0.38 1 0 0 0");
+        r.run(0.05);
+        CHECK(r.g.head_rel(y, p, pos) && near(y, 0, 1e-9) && near(p, 0, 1e-9) && near(pos, Vec3{0, 0, 0}, 1e-9));
+        r.head = head_from_angles({0.1, 1.5, 0}, 30 * kDeg, -20 * kDeg);   // small turn: the anchor stays
+        r.run(0.05);
+        CHECK(r.g.head_rel(y, p, pos) && near(y, 30 * kDeg, 1e-6) && near(p, -20 * kDeg, 1e-6));
+        CHECK(near(pos, Vec3{0.1, -0.1, 0}, 1e-6));
+    }
+    {   // Trolli (Dec 18 demo): looking up at "ghost on" must not raise the hands; the level eye line is the reference
+        Rig r;
+        r.head = head_from_angles({0, 1.6, 0}, 0, 25 * kDeg);
+        r.cmd("ghost on");
+        r.cmd("ghost L 0 open v 0 -0.05 -0.38 1 0 0 0");
+        r.run(0.05);
+        Vec3 l[kJoints];
+        CHECK(r.g.world(0, l) && near(l[0], Vec3{0, 1.6 - 0.05, -0.38}, 1e-9));
+    }
+    {   // frames through the whole path: head pitched down 30 (allowed down to 25 here), hand at (0,0,-0.5) in v vs b
+        Rig r;
+        r.g.anchor.pitch_min_deg = -25;
+        r.head = head_from_angles({0, 1.6, 0}, 0, -30 * kDeg);
         r.cmd("ghost on");
         r.cmd("ghost L 0 open v 0 0 -0.5 1 0 0 0");
         r.cmd("ghost R 0 open b 0 0 -0.5 1 0 0 0");
         r.run(0.05);
         Vec3 l[kJoints], rr[kJoints];
         CHECK(r.g.world(0, l) && r.g.world(1, rr));
-        CHECK(near(l[0], Vec3{0, 1.6 + 0.25, -0.5 * std::sqrt(0.75)}, 1e-9) && near(rr[0], Vec3{0, 1.6, -0.5}, 1e-9));
-        CHECK(near(l[0].y, 1.6 + 0.25, 1e-9) && near(rr[0].y, 1.6, 1e-9));   // wrist 0.5 m ahead: up 0.25 in v, level in b
+        const double c25 = std::cos(25 * kDeg), s25 = std::sin(25 * kDeg);
+        CHECK(near(l[0], Vec3{0, 1.6 - 0.5 * s25, -0.5 * c25}, 1e-9) && near(rr[0], Vec3{0, 1.6, -0.5}, 1e-9));
+        CHECK(near(l[0].y, 1.6 - 0.5 * s25, 1e-9) && near(rr[0].y, 1.6, 1e-9));   // 0.5 m ahead: down in v, level in b
     }
 }
 
@@ -798,13 +851,13 @@ static void test_review() {
         Anchor a;
         a.update(head_from_angles({0, 1.6, 0}, 40 * kDeg, 0), 0);
         const double y0 = a.yaw;
-        for (double pitch : {80.0, 85.0, 88.0, -80.0, -87.0}) {   // 0.3 horizontal = 72.5 degrees up
+        for (double pitch : {50.0, 80.0, 85.0, 88.0, -50.0, -80.0, -87.0}) {   // steep: past 45 degrees
             Anchor b = a;
             for (int i = 0; i < 100; ++i) b.update(head_from_angles({0, 1.6, 0}, (i * 37 % 360) * kDeg, pitch * kDeg), 0.02);
             CHECK(near(b.yaw, y0));
             CHECK(near(b.target_yaw(head_from_angles({0, 1.6, 0}, 123 * kDeg, pitch * kDeg)), y0));
         }
-        CHECK(near(a.target_yaw(head_from_angles({}, 123 * kDeg, 60 * kDeg)), 123 * kDeg, 1e-9));   // still follows below 72 deg
+        CHECK(near(a.target_yaw(head_from_angles({}, 123 * kDeg, 40 * kDeg)), 123 * kDeg, 1e-9));   // still follows below 45 deg
         Anchor c;   // placed while looking straight up: yaw 0, not noise
         c.update(head_from_angles({0, 1.6, 0}, 100 * kDeg, 85 * kDeg), 0);
         CHECK(c.placed && near(c.yaw, 0));
@@ -822,7 +875,7 @@ static void test_review() {
     }
 }
 
-// "ghost L ok 1|0" (in place): pad[0] bit 2 on that hand's packets, sent at once; cleared by a new goal, hide, off.
+// "ghost L ok 1|0" (in place): flags bit 2 on that hand's packets, sent at once; cleared by a new goal, hide, off.
 static void test_ok() {
     Rig r;
     CHECK(r.g.command("ghost L ok 1").empty());              // off: ignored, no error
@@ -832,7 +885,7 @@ static void test_ok() {
     r.cmd("ghost L 0 open v -0.1 0 -0.4 1 0 0 0");
     r.cmd("ghost R 0 open v 0.1 0 -0.4 1 0 0 0");
     r.run(0.3);
-    for (auto& s : r.sent) CHECK(s.second.pad[0] == 1);
+    for (auto& s : r.sent) CHECK(s.second.flags == 1);
     const size_t n0 = r.sent.size();
     r.cmd("ghost L ok 1");
     CHECK(r.g.wait() == 0.0);                                  // a change goes out at once
@@ -840,14 +893,14 @@ static void test_ok() {
     CHECK(r.sent.size() > n0);
     bool l3 = false, r1 = true;
     for (size_t i = n0; i < r.sent.size(); ++i) {
-        if (r.sent[i].second.side == 0) l3 = r.sent[i].second.pad[0] == 3;
-        else r1 = r1 && r.sent[i].second.pad[0] == 1;          // only the hand named
+        if (r.sent[i].second.side == 0) l3 = r.sent[i].second.flags == 3;
+        else r1 = r1 && r.sent[i].second.flags == 1;          // only the hand named
     }
     CHECK(l3 && r1);
     r.run(0.5);
-    CHECK(r.sent.back().second.pad[0] == 3 || r.sent.back().second.side == 1);
+    CHECK(r.sent.back().second.flags == 3 || r.sent.back().second.side == 1);
     int l_ok = 0;
-    for (auto& s : r.sent) if (s.first > 0.4 && s.second.side == 0) { CHECK(s.second.pad[0] == 3); ++l_ok; }
+    for (auto& s : r.sent) if (s.first > 0.4 && s.second.side == 0) { CHECK(s.second.flags == 3); ++l_ok; }
     CHECK(l_ok >= 5);                                          // keep-alives carry it too
     r.run(0.1);
     r.cmd("ghost L ok 1");                                    // a repeat: nothing to wake for
@@ -864,9 +917,101 @@ static void test_ok() {
     r.cmd("ghost off");                                       // off clears it; the off packet is plain (valid 0, pad 1)
     CHECK(!r.g.hand[1].ok);
     r.run(0.05);
-    CHECK(r.sent.back().second.valid == 0 && r.sent.back().second.pad[0] == 1);
+    CHECK(r.sent.back().second.valid == 0 && r.sent.back().second.flags == 1);
     HandPacket p = make_packet(0, false, nullptr, 0, true);   // never "ok" on a hide packet
-    CHECK(p.pad[0] == 1);
+    CHECK(p.flags == 1);
+}
+
+// "... via <pose>": the glide passes through the via pose at its middle, on one curve, and ends at the goal.
+static void test_via() {
+    Cmd c = parse_command("ghost R 1 open v 0.1 0 -0.4 1 0 0 0 via 0.0 0.05 -0.55 0.7071 0 0.7071 0");
+    CHECK(c.verb == Verb::Set && c.has_via && near(c.via_pos, {0.0, 0.05, -0.55}) && near(c.via_rot.y, std::sqrt(0.5), 1e-4));
+    CHECK(!parse_command("ghost R 1 open v 0.1 0 -0.4 1 0 0 0").has_via);
+    Rig r;
+    r.cmd("ghost on");
+    r.cmd("ghost R 0 open v -0.1 0 -0.4 1 0 0 0");
+    r.run(0.1);
+    r.cmd("ghost R 1 open v 0.1 0 -0.4 1 0 0 0 via 0 0.05 -0.55 0.7071068 0 0.7071068 0");
+    const Hand& h = r.g.hand[1];
+    CHECK(h.has_via);
+    r.run(0.5, 0.001);                                           // halfway (smoothstep(0.5) = 0.5)
+    CHECK(near(h.cur.pos, {0, 0.05, -0.55}, 1e-6));
+    CHECK(std::fabs(std::fabs(qdot(h.cur.rot, normalized({0.7071068, 0, 0.7071068, 0}))) - 1) < 1e-6);
+    double far = 0;                                               // the path bows out towards the via (depth), smoothly
+    Hand probe = h;
+    for (int i = 0; i < 10; ++i) {
+        probe.advance(0.02);
+        far = std::min(far, probe.cur.pos.z);
+    }
+    CHECK(far < -0.5 && far > -0.56);
+    r.run(1.0);
+    CHECK(!h.gliding && near(h.cur.pos, {0.1, 0, -0.4}, 1e-9) && near(h.cur.rot.w, 1, 1e-9));
+    r.cmd("ghost R 0.5 open v 0.2 0 -0.4 1 0 0 0");               // the next plain line is a straight glide again
+    CHECK(!h.has_via);
+}
+
+static std::string path_line(const char* side, double period, const std::vector<Vec3>& pts) {
+    std::string l = std::string("ghost ") + side + " path " + std::to_string(period) + " open v " + std::to_string(pts.size());
+    for (auto& p : pts) l += " " + std::to_string(p.x) + " " + std::to_string(p.y) + " " + std::to_string(p.z) + " 1 0 0 0";
+    return l;
+}
+
+static void test_path() {
+    // parsing
+    Cmd c = parse_command(path_line("R", 1.0, {{0, 0, -0.4}, {0.2, 0, -0.4}}));
+    CHECK(c.verb == Verb::Path && c.side == 1 && c.path_pos.size() == 2 && near(c.period_s, 1.0, 1e-9));
+    CHECK(parse_command("ghost R path 1 open v 1 0 0 -0.4 1 0 0 0").verb == Verb::Error);          // one pose: no loop
+    CHECK(parse_command("ghost R path 0.1 open v 2 0 0 -0.4 1 0 0 0 0.1 0 -0.4 1 0 0 0").verb == Verb::Error);   // too fast
+    CHECK(parse_command("ghost R path 1 open v 2 0 0 -0.4 1 0 0 0 0.1 0 -0.4 1 0 0").verb == Verb::Error);       // short
+    CHECK(parse_command("ghost R path 1 open v 2 0 0 -0.4 1 0 0 0 0.1 0 -0.4 0 0 0 0").verb == Verb::Error);     // zero quat
+    CHECK(parse_command("ghost R path 1 open v 2.5 0 0 -0.4 1 0 0 0 0.1 0 -0.4 1 0 0 0").verb == Verb::Error);   // n not whole
+    CHECK(parse_command("ghost R path 1 open x 2 0 0 -0.4 1 0 0 0 0.1 0 -0.4 1 0 0 0").verb == Verb::Error);
+    // a square, 0.2 m a side, 2 s a loop: steady speed (0.4 m/s), back where it started after each loop, keeps going
+    Rig r;
+    r.cmd("ghost on");
+    r.run(0.05);
+    r.cmd(path_line("R", 2.0, {{0, 0, -0.4}, {0.2, 0, -0.4}, {0.2, 0.2, -0.4}, {0, 0.2, -0.4}}));
+    const Hand& h = r.g.hand[1];
+    CHECK(h.visible && h.has_path);
+    CHECK(near(h.cur.pos, {0, 0, -0.4}, 1e-9));                     // appears at the start (nothing to glide from)
+    r.run(0.25, 0.001);
+    CHECK(near(h.cur.pos, {0.1, 0, -0.4}, 1e-6));                   // 0.25 s at 0.4 m/s along the first side
+    r.run(0.5, 0.001);
+    CHECK(near(h.cur.pos, {0.2, 0.1, -0.4}, 1e-6));                // round the corner at the same speed
+    r.run(1.25, 0.001);
+    CHECK(near(h.cur.pos, {0, 0, -0.4}, 1e-6));                     // one loop: back at the start
+    const size_t before = r.sent.size();
+    r.run(1.0, 0.001);
+    CHECK(r.sent.size() - before > 55);                             // sent at 60 Hz while it loops
+    // the other hand joins with the same period: in step with the first
+    r.cmd(path_line("L", 2.0, {{0, 0, -0.4}, {-0.2, 0, -0.4}, {-0.2, 0.2, -0.4}, {0, 0.2, -0.4}}));
+    const Hand& l = r.g.hand[0];
+    CHECK(std::fabs(l.pt - h.pt) < 1e-9);
+    r.run(0.6);
+    CHECK(near(l.cur.pos, {-h.cur.pos.x, h.cur.pos.y, h.cur.pos.z}, 1e-6));   // mirror images all along
+    // a plain goal ends the loop and glides from where the hand is
+    const Vec3 at = h.cur.pos;
+    r.cmd("ghost R 0.5 open v 0.1 0.1 -0.3 1 0 0 0");
+    CHECK(!h.has_path && h.gliding && near(h.from.pos, at, 1e-9));
+    r.run(1.0);
+    CHECK(!h.gliding && near(h.cur.pos, {0.1, 0.1, -0.3}, 1e-9));
+    // a path started on a shown hand glides in (no jump), then follows the loop
+    r.cmd(path_line("R", 1.0, {{0.3, 0, -0.4}, {0.4, 0, -0.4}}));
+    CHECK(near(h.cur.pos, {0.1, 0.1, -0.3}, 1e-9));
+    r.run(0.02, 0.001);
+    CHECK(length(h.cur.pos - Vec3{0.1, 0.1, -0.3}) < 0.02);
+    r.run(0.5);
+    CHECK(h.cur.pos.x > 0.29 && h.cur.pos.x < 0.41);
+    // hide and off end it
+    r.cmd("ghost R hide");
+    CHECK(!h.has_path && !h.visible);
+    r.cmd(path_line("R", 1.0, {{0.3, 0, -0.4}, {0.4, 0, -0.4}}));
+    r.cmd("ghost off");
+    CHECK(!h.has_path);
+    r.run(0.1);
+    CHECK(r.g.wait() == std::numeric_limits<double>::infinity());
+    r.cmd(path_line("R", 1.0, {{0.3, 0, -0.4}, {0.4, 0, -0.4}}));   // ignored while off
+    CHECK(!h.visible);
 }
 
 int main() {
@@ -878,6 +1023,8 @@ int main() {
     test_parse();
     test_ghost();
     test_ok();
+    test_via();
+    test_path();
     test_review();
     if (g_fail) {
         std::printf("ghost_core: %d of %d checks FAILED\n", g_fail, g_checks);
