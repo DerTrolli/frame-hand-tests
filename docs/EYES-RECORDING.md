@@ -327,6 +327,39 @@ runs are done.").
   or else their last recording, "The lens distance is not at your usual setting." is said (never blocks). 0.3 mm
   is a choice, not measured.
 
+## Section check (Dec 26 evening, after 4d685a8's worn try)
+
+Trolli kept the eyes open during "close both eyes" on purpose, and the run went on (manifest `fit_share 0.0`,
+nothing acted on it). Now every V3 run (and the pupils run's shut hold) checks the sections it can check honestly,
+with limits agreed with the eye thread (`eyes.CHECK`) and measured on the PC with `eye_holdstats.py`.
+
+Measure: Babble's raw lid (`lid_raw`; the calibrated lid stops near 1) divided by the run's own normal-open
+reference, per eye. "More open eye" = the higher of the two, "less open eye" = the lower.
+
+| Section | Fails when | What happens |
+| --- | --- | --- |
+| Shut (all runs, pupils too) | more open eye >= 0.5 for 1 s in a row, or as the hold's median | "Your eyes are still open. Once more." and the cue again; 3 tries, then flagged |
+| Normal open, relaxed | more open eye's median < 0.5 (first reference: raw lid < 0.5) | after the hold: "Keep your eyes open. Once more." and the cue; one repeat, then flagged. A failed first reference is taken again. |
+| Laugh, evil squint (normal / full strength, not "just a little", not slow) | less open eye's median > 0.93 (nothing moved) | after the hold: "Once more, all the way."; one repeat (the two-step's full part: flagged only) |
+| Half closed | more open eye's median < 0.25 or > 0.95 | flagged only (recorded as before) |
+| Gaze dots | more open eye's median < 0.5 | flagged only |
+
+Nothing is said during a laugh or squint hold, and no hint ever shows in a hold. No live values or no reference:
+`no_data`, never a fail. Every checked segment has `check` (ok | no_data | not_checked | repeat | failed, shut also
+open) and `check_value`; failed sections go to the manifest's `flagged` [{run, step, section, label, why}], the
+run says "Some parts did not work and will not be used." before its last line, and the result message names them.
+**Training must skip every segment named in `flagged`** (the run still counts as finished). A run whose shut hold
+failed can borrow the shut reference of another run of the same person and `meta.wear` (same headset-on).
+
+Measured (PC, 8985a15, three full recordings + the open-eyes try 20261226-220453): good shut holds 0 of 3 flagged at
+any limit 0.3 to 0.9 (more open eye p50 0.12, p99 0.219 over 147 pictures); the try flagged at every limit (p50
+1.058). **Only three good shut holds (one person, one evening), so the false alarm rate is not proven.** Night5: 10
+of 152 pictures marked shut reached 0.5 on their own, so the shut check never acts on a single picture (1 s in a
+row, or the median). **Known limit:** a squint or a half closed eye can pass as shut (evil squint medians 0.30 to
+0.63, half closed down to 0.33); the check catches open eyes, not every wrong face. Good recordings, hold medians of
+the more open eye: normal open 0.98 to 1.08, relaxed 0.90 to 1.01, laugh 0.38 to 0.88, half closed 0.33 to 1.02
+(so the half-closed limits will flag some good holds; they only flag).
+
 ## Pictures and the script walk (before the kit)
 - `python3 eye_render.py OUT --pairs`: every step with a card at the start, middle and end of each part, its intro,
   settle and hint, English and German, plus the check; `pairs/` puts eye screens next to the matching hand cards.

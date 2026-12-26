@@ -339,7 +339,7 @@ def main(argv=None):
     ap.add_argument("--lang", default=None, help="en or de (default: the app's language)")
     ap.add_argument("--eyes", action="store_true", help="listen: as in an eye run (pause and next/weiter at any "
                     "time, no stop)")
-    a = ap.parse_args(argv)
+    a = ap.parse_intermixed_args(argv)      # options before or after the files (the PC, Dec 26)
     if a.lang:
         lang.set_current(a.lang)
     a.model = a.model or default_model()

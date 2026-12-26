@@ -11,6 +11,7 @@ Privacy, fixed: we never send the "upload" op and never put "consent" in Babble'
 session without it). Our own eye consent (its own text and version, not the hand consent) goes in our manifest,
 ~/eye-shots/<session>/manifest.json, next to Babble's session folder. Hand and eye recording never run at once.
 """
+import collections
 import json
 import os
 import random
@@ -205,6 +206,7 @@ SCREEN_PAUSE_S = 5.0        # --then-screen-test: the short pause after the thir
 
 LINES = {   # every line a person hears (texts in English; German in lang_de.json; voice files from the PC)
     "intro": "Eye test. Do what the drawing does.",
+    "flagged_end": "Some parts did not work and will not be used.",
     "done": "Eye run done. Thank you.",
     "off_on": "Take the headset off, then put it on again for the next run.",
     "all_done": "All three eye runs are done. Thank you.",
@@ -357,6 +359,60 @@ def live_fits(rule, eyes_now, ref, down=False, half_upper=True):
     return None
 
 
+# The section check (Dec 26 evening): Trolli kept the eyes open in "close both eyes" and the run went on. Agreed with
+# the eye thread on the three full recordings (Babble's raw lid / the run's own normal open, "more open eye" = the
+# higher of the two eyes): shut 0.11-0.17 (highest picture 0.23), normal open 0.98-1.08, relaxed 0.91-1.01, half
+# closed 0.33-1.02, full laugh 0.38-0.88, evil squint 0.30-0.65. Only clearly wrong states are caught; a low lid is
+# never demanded (Babble read only 53% of shut pictures as shut in night5, so real shut eyes can look partly open).
+CHECK = dict(
+    shut_open=0.5,          # shut fails: the more open eye at this or above, 1 s in a row, or as the hold's median
+    shut_break_s=1.0,
+    shut_tries=3,           # then the section is flagged failed
+    open_shut=0.5,          # normal open / relaxed / dots fail: the more open eye's median below this
+    first_open_raw=0.5,     # the first normal open hold has nothing to compare with: raw lid (was 1.07-1.13)
+    unmoved=0.93,           # full laugh / evil squint: the less open eye's median above this = nothing moved
+    half_low=0.25, half_high=0.95,      # half closed: recorded only, flagged outside
+)
+
+
+def _lid_rel(v, r, e):
+    """lid / the reference lid of eye e: Babble's raw lid where both have it (the calibrated lid stops near 1:
+    eye thread, Dec 26), else the calibrated one."""
+    v, r = (v or {}).get(e) or {}, (r or {}).get(e) or {}
+    for key in ("lid_raw", "lid"):
+        a, b = v.get(key), r.get(key)
+        if isinstance(a, (int, float)) and isinstance(b, (int, float)) and b > 0:
+            return a / b
+    return None
+
+
+def more_open(eyes_now, ref):
+    """The more open eye's lid / its reference (None without values)."""
+    xs = [x for x in (_lid_rel(eyes_now, ref, e) for e in ("left", "right")) if x is not None]
+    return max(xs) if xs else None
+
+
+def less_open(eyes_now, ref):
+    xs = [x for x in (_lid_rel(eyes_now, ref, e) for e in ("left", "right")) if x is not None]
+    return min(xs) if xs else None
+
+
+def raw_open(eyes_now):
+    """The more open eye's own lid (raw where there is one), for the first hold without a reference."""
+    xs = []
+    for e in ("left", "right"):
+        v = (eyes_now or {}).get(e) or {}
+        x = v.get("lid_raw") if isinstance(v.get("lid_raw"), (int, float)) else v.get("lid")
+        if isinstance(x, (int, float)):
+            xs.append(x)
+    return max(xs) if xs else None
+
+
+def median(xs):
+    xs = sorted(xs)
+    return xs[len(xs) // 2] if xs else None
+
+
 def live_hint(rule, eyes_now, ref):
     if rule == "half":
         rel = [v.get("lid") / r.get("lid") for e in ("left", "right")
@@ -468,6 +524,7 @@ class Live:
         self.last, self.last_t, self.off, self.samples = None, None, None, 0
         self.pictures, self.repeats, self.asked = 0, 0, 0     # saved (one per picture), dropped as seen, requests
         self._pic_ns = None
+        self.hist = collections.deque(maxlen=30000)    # (monotonic_ns, values): the section check after a hold
         self._stop = threading.Event()
         self._thread = None
         self.lock = threading.Lock()
@@ -515,6 +572,7 @@ class Live:
                     with self.lock:
                         if fresh:
                             self.last, self.last_t = eyes_now, now
+                            self.hist.append((time.monotonic_ns(), eyes_now))
                         self.samples += 1
                         self.pictures += 1
                     if f:
@@ -525,6 +583,11 @@ class Live:
         finally:
             if f:
                 f.close()
+
+    def between(self, t0_ns, t1_ns):
+        """The values seen from t0_ns to t1_ns (time.monotonic_ns, the segments' clock)."""
+        with self.lock:
+            return [v for t, v in self.hist if t0_ns <= t <= t1_ns]
 
     def now(self):
         """The newest values if they are fresh (LIVE fresh_s), else None."""
@@ -1088,6 +1151,8 @@ class EyeRun:
         self.session = self.dir = None
         self.segments = []
         self.pausable = False               # V3 runs only (eyes3.EyeRunV3)
+        self.flags = []                     # sections that failed the check (V3): never for training
+        self.section_check = True           # V3's check after / during holds (tests of other things turn it off)
         self.ipd_start = None
         self.resume_item = 0                # where a paused run goes on (V3: the interrupted section)
 
@@ -1221,7 +1286,7 @@ class EyeRun:
         ref = {}
         for e in ("left", "right"):
             vals = {}
-            for k in ("lid", "widen", "squint"):
+            for k in ("lid", "lid_raw", "widen", "squint"):
                 xs = sorted(x[e][k] for x in self._ref_samples
                             if isinstance(x.get(e), dict) and isinstance(x[e].get(k), (int, float)))
                 vals[k] = xs[len(xs) // 2] if xs else None
@@ -1363,6 +1428,8 @@ class EyeRun:
             out["outcome"] = self.kind if self.kind in ("check", "screen_test") else "finished"
             if self.screen is not None:     # the scene comes back before the last words
                 self.screen.off(SCREEN_OFF_S)
+            if self.flags:                  # said clearly at the end (coordinator, Dec 26); names in the message
+                self.say(LINES["flagged_end"])
             self.say(self._done_line())
         except Refused as e:
             out["outcome"] = e.code if e.code in MESSAGES else "io"
@@ -1383,6 +1450,10 @@ class EyeRun:
                 self.live.stop()
             self.c.close()
         out["message"] = MESSAGES.get(out["outcome"], "") + (f" ({out['message']})" if out.get("message") else "")
+        if self.flags:
+            out["flagged"] = list(self.flags)
+            out["message"] += " Not used for training: " + "; ".join(
+                f"{f['label']} (section {f.get('section', f.get('step'))}: {f['why']})" for f in self.flags) + "."
         if out["outcome"] == "finished":
             dr = sum((out.get("dropped") or {}).values()) if isinstance(out.get("dropped"), dict) else None
             if dr:
@@ -1620,6 +1691,12 @@ class EyeRun:
                              steamvr_started=steamvr_started(), wear=self.wear, shown=self.dot_log)
         if self.ready is not None:
             m["ready_wait"] = self.ready
+        if self.pausable:                   # V3: the section check (CHECK); flagged sections never go to training
+            m["flagged"] = list(self.flags)
+            m["section_check"] = dict(limits=CHECK, measure="Babble's raw lid / the run's normal open; more open "
+                                      "eye for shut and open, less open eye for laugh and evil squint",
+                                      note="segments carry check: ok | no_data | failed | repeat; "
+                                           "training must skip every segment named in flagged")
         m["live_check"] = ("on" if self.kind == "run" else "saved only, not judged") \
             if (self.live is not None and not self.live.off) else \
             f"off ({(self.live.off if self.live is not None else self.live_off) or 'not started'})"

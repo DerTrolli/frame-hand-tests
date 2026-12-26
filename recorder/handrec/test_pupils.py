@@ -10,6 +10,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))         # recorder/lang.py, before anything imports canvas
 import eyes  # noqa: E402
+import eyes3  # noqa: E402
 import eyes_pupils as P  # noqa: E402
 from test_eyes import Base, LoopPanel, eyes_at, loop_dots  # noqa: E402
 from test_eyes3 import FakeSounds  # noqa: E402
@@ -136,7 +137,7 @@ class QuickLimitApp(unittest.TestCase):
         self.assertIsNone(q.ask(200.0))
 
 
-def run_p(test, live=None, scale=0.02, panel_scale=0.02, stop_after=None, stop_by="cancel", **kw):
+def run_p(test, live=None, scale=0.02, panel_scale=0.02, stop_after=None, stop_by="cancel", check=False, **kw):
     test.serve(live=live)
     panel = LoopPanel()
     panel.quick = eyes.QuickLimit(panel_scale)
@@ -161,6 +162,7 @@ def run_p(test, live=None, scale=0.02, panel_scale=0.02, stop_after=None, stop_b
                        test.consent, kw.pop("wear", 1), cancelled=(lambda: not keep[0]) if stop_by == "cancel" else
                        (lambda: False), step_scale=scale, log=lambda m: None, live_poll_s=0.01,
                        ready_scale=0.01, dots=loop_dots(), screen=panel.screen, sounds=snd, cut=kw.pop("cut", 0), **kw)
+    r.section_check = check
     out = r.run()
     mp = os.path.join(eyes.eye_root(), out["session"], "manifest.json") if out.get("session") else None
     m = json.load(open(mp)) if mp and os.path.exists(mp) else None        # taken off: the run is discarded
@@ -168,12 +170,35 @@ def run_p(test, live=None, scale=0.02, panel_scale=0.02, stop_after=None, stop_b
 
 
 class RunPupils(Base):
+    def test_shut_eyes_open_are_caught_three_times_then_flagged(self):
+        """Dec 26 evening: Trolli kept the eyes open in "close both eyes" and the run went on."""
+        r, out, m, panel, snd, said = run_p(self, live=lambda b: eyes_at(1.0), check=True)
+        self.assertEqual(out["outcome"], "finished", out)
+        shut = [s for s in m["segments"] if s["label"] == "shut"]
+        self.assertEqual([(s["phase"], s["check"]) for s in shut],
+                         [("broken", "open"), ("broken", "open"), ("hold", "failed")])
+        self.assertEqual(self.said.count(eyes3.LINES3["shut_again"]), 2)
+        self.assertEqual([f["why"] for f in m["flagged"]], ["eyes open in the shut hold"])
+        self.assertIn(eyes.LINES["flagged_end"], self.said)
+        self.assertIn("Not used for training", out["message"])
+
+    def test_shut_eyes_shut_pass_once(self):
+        def live(b):
+            last = self.said[-1] if self.said else ""
+            return eyes_at(0.12 if last == P.LINES["shut"] else 1.0)
+        r, out, m, panel, snd, said = run_p(self, live=live, check=True)
+        shut = [s for s in m["segments"] if s["label"] == "shut"]
+        self.assertEqual([(s["phase"], s["check"]) for s in shut], [("hold", "shut")])
+        self.assertLess(shut[0]["more_open_p50"], 0.5)
+        self.assertEqual(m["flagged"], [])
+        self.assertNotIn(eyes.LINES["flagged_end"], self.said)
+
     def test_whole_run_fake(self):
         r, out, m, panel, snd, said = run_p(self, live=lambda b: eyes_at(1.0))
         self.assertEqual(out["outcome"], "finished", out)
         self.assertEqual(m["meta"]["routine"], "pupils-v3")
-        self.assertEqual(m["live_check"], "saved only, not judged")
-        self.assertIs(m["live"]["judged"], False)
+        self.assertEqual(m["live_check"], "saved; only the shut hold is judged (eyes.CHECK)")
+        self.assertEqual(m["live"]["judged"], "shut holds only")
         self.assertNotIn("card", m)
         self.assertEqual(said[0][1], P.LINES["intro"])
         # no card command at all, no hint: every line said is one of the run's own

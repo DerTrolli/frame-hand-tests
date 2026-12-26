@@ -253,7 +253,8 @@ class Follow(unittest.TestCase):
             self.assertLess(max(acc), 2 * eyes3.FOLLOW_ACCEL)        # no jump in speed
 
 
-def run3(test, run="eyes", live=None, items=None, scale=0.02, **kw):
+def run3(test, run="eyes", live=None, items=None, scale=0.02, check=False, **kw):
+    """check: the section check (eyes.CHECK); off unless a test is about it (the fake eyes don't follow the script)."""
     b = test.serve(live=live)
     card, snd = FakeCard(), FakeSounds()
     dots = loop_dots()
@@ -263,6 +264,7 @@ def run3(test, run="eyes", live=None, items=None, scale=0.02, **kw):
     r = eyes3.EyeRunV3(eyes.Client(), test.said.append, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
                        test.consent, 1, step_scale=scale, log=lambda m: None, live_scale=kw.pop("live_scale", 0.3),
                        live_poll_s=0.01, ready_scale=0.01, dots=dots, card=card, sounds=snd, run=run, cut=0, **kw)
+    r.section_check = check
     if items is not None:
         r.items = items
     out = r.run()
@@ -347,10 +349,12 @@ class RunV3(Base):
     def test_fits_no_break(self):
         items = [REF, eyes3.item("shut", "hold", "ahead", "Close both eyes.", 6)]
         b, r, out, m, *_ = run3(self, live=lambda b: eyes_at(0.1 if sum(s.get("label") == "count" for s in
-                                                                         b.segments) >= 2 else 1.0), items=items)
+                                                                         b.segments) >= 2 else 1.0), items=items,
+                                check=True)
         holds = [s for s in m["segments"] if s["label"] == "shut"]
-        self.assertEqual([s["phase"] for s in holds], ["hold"])
-        self.assertGreater(holds[0]["fit_share"], 0.5)
+        self.assertEqual([(s["phase"], s["check"]) for s in holds], [("hold", "shut")])
+        self.assertLess(holds[0]["more_open_p50"], 0.5)
+        self.assertEqual(m["flagged"], [])
 
     def test_stops_fitting_in_the_middle(self):
         st = {}
@@ -467,6 +471,118 @@ class HalfBar(Base):
         self.assertEqual(tgt["reference"], "normal_open_down")
         self.assertEqual(tgt["target"], "yes")
         self.assertEqual(m["live_ref_down"]["left"]["lid"], 0.5)
+
+
+class SectionCheck(Base):
+    """Dec 26 evening: Trolli kept the eyes open in "close both eyes" and the run went on (eyes.CHECK)."""
+    SHUT = eyes3.item("shut", "hold", "ahead", eyes3.LINES3["shut"], 3, rest=1)
+
+    def by_line(self, lids, default=1.0):
+        """Live values by the last line said: {line: lid or callable}."""
+        def live(b):
+            last = self.said[-1] if self.said else ""
+            v = lids.get(last, default)
+            return eyes_at(v() if callable(v) else v)
+        return live
+
+    def test_open_eyes_in_the_shut_hold_three_tries_then_flagged(self):
+        b, r, out, m, card, *_ = run3(self, live=lambda b: eyes_at(1.0), items=[REF, self.SHUT], scale=0.05,
+                                      check=True)
+        self.assertEqual(out["outcome"], "finished", out)
+        shut = [s for s in m["segments"] if s["label"] == "shut"]
+        self.assertEqual([(s["phase"], s["check"]) for s in shut],
+                         [("broken", "open"), ("broken", "open"), ("hold", "failed")])
+        self.assertEqual(self.said.count(eyes3.LINES3["shut_again"]), 2)
+        self.assertEqual(self.said.count(eyes3.LINES3["shut"]), 3)          # the whole cue again every time
+        self.assertEqual(m["flagged"][0]["label"], "shut")
+        self.assertEqual(m["flagged"][0]["section"], 1)
+        self.assertEqual(self.said[-2:], [eyes.LINES["flagged_end"], eyes3.LINES3["done_eyes"]])
+        self.assertIn("shut (section 1: eyes open in the shut hold)", out["message"])
+        self.assertEqual(m["section_check"]["limits"]["shut_open"], 0.5)
+        hints = [st for st in card.states if st.get("hint")]
+        self.assertTrue(hints and all(st["phase"] == "broken" for st in hints))  # never shown in a hold
+
+    def test_shut_eyes_pass_and_a_late_close_or_single_high_pictures_do_not_fail(self):
+        n = [0]
+
+        def flicker():          # every 8th picture reads 0.9 (night5: 10 of 152 shut pictures reached 0.5)
+            n[0] += 1
+            return 0.9 if n[0] % 8 == 0 else 0.15
+        shut = dict(self.SHUT, hold=10)     # about 10 pictures read in the hold (fewer would make the median chance)
+        b, r, out, m, *_ = run3(self, live=self.by_line({eyes3.LINES3["shut"]: flicker}), items=[REF, shut],
+                                scale=0.05, check=True)
+        shut = [s for s in m["segments"] if s["label"] == "shut"]
+        self.assertEqual([(s["phase"], s["check"]) for s in shut], [("hold", "shut")], shut)
+        self.assertFalse(shut[0]["broke_early"])
+        self.assertEqual(m["flagged"], [])
+        self.assertNotIn(eyes3.LINES3["shut_again"], self.said)
+
+    def test_eyes_shut_on_the_second_try(self):
+        tries = [0]
+        orig = eyes3.EyeRunV3.shut_watch
+
+        def watch(self_, seconds):
+            tries[0] += 1
+            return orig(self_, seconds)
+        eyes3.EyeRunV3.shut_watch = watch
+        try:
+            b, r, out, m, *_ = run3(self, live=lambda b: eyes_at(1.0 if tries[0] < 2 else 0.1),
+                                    items=[REF, self.SHUT], scale=0.05, check=True)
+        finally:
+            eyes3.EyeRunV3.shut_watch = orig
+        shut = [s for s in m["segments"] if s["label"] == "shut"]
+        self.assertEqual([(s["phase"], s["check"]) for s in shut], [("broken", "open"), ("hold", "shut")])
+        self.assertEqual(m["flagged"], [])
+
+    def test_no_live_values_never_fail(self):
+        b, r, out, m, *_ = run3(self, live=None, items=[REF, self.SHUT], scale=0.05, check=True)
+        shut = [s for s in m["segments"] if s["label"] == "shut"]
+        self.assertEqual([(s["phase"], s["check"]) for s in shut], [("hold", "no_data")])
+        self.assertEqual(m["flagged"], [])
+
+    def test_open_step_with_shut_eyes_once_more_then_flagged(self):
+        rel = eyes3.item("relaxed", "hold", "ahead", "Relax, as if you're watching TV.", 2)
+        b, r, out, m, *_ = run3(self, live=self.by_line({rel["cue"]: 0.1, eyes3.LINES3["open_again"]: 0.1,
+                                                          "Relax.": 0.1}), items=[REF, rel], scale=0.05, check=True)
+        segs = [s for s in m["segments"] if s["label"] == "relaxed" and s["phase"] == "hold"]
+        self.assertEqual([s["check"] for s in segs], ["repeat", "failed"])
+        self.assertEqual(self.said.count(eyes3.LINES3["open_again"]), 1)
+        self.assertEqual([f["why"] for f in m["flagged"]], ["eyes closed in an open step"])
+
+    def test_first_reference_with_shut_eyes_is_taken_again(self):
+        def live(b):
+            again = eyes3.LINES3["open_again"] in self.said
+            return eyes_at(1.0 if again and self.said[-1] != eyes3.LINES3["shut"] else 0.1)
+        b, r, out, m, *_ = run3(self, live=live, items=[REF, self.SHUT], scale=0.05, check=True)
+        refs = [s for s in m["segments"] if s["label"] == "normal_open" and s["phase"] == "hold"]
+        self.assertEqual([s["check"] for s in refs], ["repeat", "ok"])
+        self.assertEqual(m["live"]["reference"]["left"]["lid"], 1.0)      # from the second try only
+
+    def test_full_laugh_where_nothing_moved_once_more(self):
+        laugh = eyes3.move("laugh", "ahead", "Laugh with a wide grin. All the way.", strength="full")
+        b, r, out, m, card, *_ = run3(self, live=lambda b: eyes_at(1.0), items=[REF, laugh], scale=0.05, check=True)
+        segs = [s for s in m["segments"] if s["label"] == "laugh" and s["phase"] == "hold"]
+        self.assertEqual([s["check"] for s in segs], ["repeat", "failed"])
+        self.assertEqual(self.said.count(eyes3.LINES3["full_again"]), 1)
+        self.assertNotIn(eyes3.LINES3["open_again"], self.said)
+        self.assertNotIn(eyes3.LINES3["neutral_again"], self.said)            # never "open your eyes" in a laugh
+
+    def test_a_laugh_that_moved_and_a_little_one_pass(self):
+        laugh = eyes3.move("laugh", "ahead", "Laugh with a wide grin. All the way.", strength="full")
+        little = eyes3.move("laugh", "ahead", "Laugh, just a little.", strength="little")
+        b, r, out, m, *_ = run3(self, live=self.by_line({laugh["cue"]: 0.6, little["cue"]: 1.0}),
+                                items=[REF, laugh, little], scale=0.05, check=True)
+        segs = [s for s in m["segments"] if s["label"] == "laugh" and s["phase"] == "hold"]
+        self.assertEqual([s["check"] for s in segs], ["ok", "not_checked"])
+        self.assertEqual(m["flagged"], [])
+
+    def test_half_closed_outside_is_flagged_never_repeated(self):
+        half = eyes3.item("half_closed", "half", "ahead", "Close your eyes halfway.", 2)
+        b, r, out, m, *_ = run3(self, live=lambda b: eyes_at(1.0), items=[REF, half], scale=0.05, live_scale=0.05,
+                                check=True)
+        segs = [s for s in m["segments"] if s["label"] == "half_closed" and s["phase"] == "hold"]
+        self.assertEqual([s["check"] for s in segs], ["failed"])
+        self.assertEqual([f["why"] for f in m["flagged"]], ["not half closed"])
 
 
 class LiveSaving(Base):

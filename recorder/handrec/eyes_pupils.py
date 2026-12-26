@@ -320,12 +320,29 @@ class EyeRunPupils(eyes3.EyeRunV3):
                 self._open(dict(s, label="gaze_dot"), k)       # segment "dot": shown degrees, no layout offset added
                 continue
             if kind == "hold" and s["label"] == "shut":     # silent: closed until the voice says to open
-                t0 = self.clock()
-                self._hold(s.get("settle_s") or 0.0)
-                self._seg3(dict(s, label="normal_open"), k, "settle", t0, self.clock())
-                t0 = self.clock()
-                self._hold(s["seconds"])
-                self._seg3(s, k, "hold", t0, self.clock(), signal="voice")
+                tries = eyes.CHECK["shut_tries"]            # the check as in the other runs (Dec 26 evening)
+                for attempt in range(1, tries + 1):
+                    if attempt > 1:
+                        self.say(eyes3.LINES3["shut_again"])
+                        self.say(LINES["shut"])
+                        self.voice_wait()
+                    t0 = self.clock()
+                    self._hold(s.get("settle_s") or 0.0)
+                    self._seg3(dict(s, label="normal_open"), k, "settle", t0, self.clock(), check_try=attempt)
+                    t0 = self.clock()
+                    res = self.shut_watch(s["seconds"])
+                    t1 = self.clock()
+                    if res["check"] == "open" and attempt < tries:
+                        self._seg3(s, k, "broken", t0, t1, rule="shut", attempt=attempt, check="open",
+                                   **self._shut_stats(res))
+                        continue
+                    check = "failed" if res["check"] == "open" else res["check"]
+                    self._seg3(s, k, "hold", t0, t1, signal="voice", rule="shut", attempt=attempt, check=check,
+                               **self._shut_stats(res))
+                    if check == "failed":
+                        self._flag(s, k, "eyes open in the shut hold", tries=tries,
+                                   more_open_p50=res["more_open_p50"])
+                    break
                 if s.get("after_say"):
                     self.say(s["after_say"])
                     self.voice_wait()
@@ -360,8 +377,8 @@ class EyeRunPupils(eyes3.EyeRunV3):
         m["timing"] = dict(glide_s=GLIDE_S, adapt_s=ADAPT_S, before_squint_s=BEFORE_SQUINT_S, dot_m=DOT_M,
                            quick=eyes.QUICK)
         if self.live is not None:
-            m["live"]["judged"] = False
-            m["live_check"] = "saved only, not judged"
+            m["live"]["judged"] = "shut holds only"
+            m["live_check"] = "saved; only the shut hold is judged (eyes.CHECK)"
         m.pop("card", None)
         tmp = p + ".tmp"
         with open(tmp, "w") as f:

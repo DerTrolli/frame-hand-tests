@@ -75,7 +75,13 @@ LINES3 = {
     "shut": "Close both eyes now, and keep them closed until I tell you to open them.",
     "open_eyes": "Open your eyes.",
     "red_dot": "Look at the red dot.",              # Trolli, Dec 26: the dot between the drawn eyes, said once
+    # the section check (eyes.CHECK, Dec 26 evening): said only when a section is done once more
+    "shut_again": "Your eyes are still open. Once more.",
+    "open_again": "Keep your eyes open. Once more.",
+    "full_again": "Once more, all the way.",
 }
+CHECK_OPEN = ("normal_open", "relaxed")         # flagged if the eyes were shut; one repeat
+CHECK_FULL = ("laugh", "evil_squint")           # full / normal strength only: flagged if nothing moved; one repeat
 SHUT_SETTLE_S = 1.5       # after the shut cue: time to close, silent (no count, no tone), sent as a "count" segment
 TITLES3 = dict(eyes.TITLES, smile="Smile", puppy="Puppy eyes", shock="Shocked", brows="Eyebrows", blink="Blink",
                half_closed="Half closed", follow="Follow the dot", gaze_dots="Follow the dot")
@@ -691,7 +697,7 @@ class EyeRunV3(eyes.EyeRun):
         ref = {}
         for e in ("left", "right"):
             vals = {}
-            for key in ("lid", "widen", "squint"):
+            for key in ("lid", "lid_raw", "widen", "squint"):
                 xs = sorted(x[e][key] for x in samples
                             if isinstance(x.get(e), dict) and isinstance(x[e].get(key), (int, float)))
                 vals[key] = xs[len(xs) // 2] if xs else None
@@ -837,28 +843,160 @@ class EyeRunV3(eyes.EyeRun):
 
     def _shut(self, it, k):
         """Both eyes shut: the cue says the only signal ("until I say: open your eyes"); a silent settle (segment
-        "count", count "none"), the hold without tones or live restarts, then the voice says "Open your eyes." and
-        the rest is silent."""
-        self.voice_wait()
-        if self.sounds is not None:
-            self.sounds.wait()
-        t0 = self.clock()
-        self._card3(it, "count", seconds=(CUE_GAP_S + SHUT_SETTLE_S) * self.scale)
-        self._hold(CUE_GAP_S + SHUT_SETTLE_S)
-        self._seg(it, k, "count", "count", t0, self.clock(), count="none")
-        self._card3(it, "hold", seconds=it["hold"] * self.scale)
-        t0 = self.clock()
-        is_ref = self.live is not None and it.get("ref") == "ahead" and self.live_ref is None
-        share, _ = self._hold_live(dict(it, loose=True), it["hold"], self._rule(it),
-                                   self._take_ref if is_ref else None, can_break=False)
-        t1 = self.clock()
-        self._seg(it, k, it["label"], "hold", t0, t1, fit_share=share, rule=self._rule(it), attempt=1,
-                  strength=it.get("strength"), signal="voice")
+        "count", count "none"), the hold without tones, then the voice says "Open your eyes." and the rest is
+        silent. The check (Dec 26 evening, eyes.CHECK): the more open eye at shut_open or above for shut_break_s
+        (or as the hold's median) ends the try: "Your eyes are still open. Once more.", the cue again; after
+        shut_tries the section is flagged. No live values: no_data, never a fail."""
+        tries = eyes.CHECK["shut_tries"]
+        for attempt in range(1, tries + 1):
+            if attempt > 1:
+                self._card3(it, "broken", hint=LINES3["shut_again"])
+                self._say(LINES3["shut_again"])
+                self._card3(it, "preview")
+                self._say(it["cue"] or LINES3["shut"])
+            self.voice_wait()
+            if self.sounds is not None:
+                self.sounds.wait()
+            t0 = self.clock()
+            self._card3(it, "count", seconds=(CUE_GAP_S + SHUT_SETTLE_S) * self.scale)
+            self._hold(CUE_GAP_S + SHUT_SETTLE_S)
+            self._seg(it, k, "count", "count", t0, self.clock(), count="none", check_try=attempt)
+            self._card3(it, "hold", seconds=it["hold"] * self.scale)
+            t0 = self.clock()
+            res = self.shut_watch(it["hold"])
+            t1 = self.clock()
+            if res["check"] == "open" and attempt < tries:
+                self._seg(it, k, it["label"], "broken", t0, t1, rule="shut", attempt=attempt, check="open",
+                          **self._shut_stats(res))
+                continue
+            check = "failed" if res["check"] == "open" else res["check"]
+            self._seg(it, k, it["label"], "hold", t0, t1, rule="shut", attempt=attempt, check=check,
+                      strength=it.get("strength"), signal="voice", **self._shut_stats(res))
+            if check == "failed":
+                self._flag(it, k, "eyes open in the shut hold", tries=tries, more_open_p50=res["more_open_p50"])
+            break
         self._say(LINES3["open_eyes"])
         t0 = self.clock()
         self._card3(it, "rest", seconds=it["rest"] * self.scale)
         self._hold(it["rest"])
         self._seg(it, k, "rest", "rest", t0, self.clock(), after=it["label"])
+
+    @staticmethod
+    def _shut_stats(res):
+        return dict(more_open_p50=res["more_open_p50"], pictures=res["pictures"], broke_early=res["broke_early"])
+
+    def shut_watch(self, seconds):
+        """A shut hold watched live: check shut | open | no_data, the more open eye's median, pictures, and whether
+        it ended early (open for shut_break_s in a row)."""
+        C = eyes.CHECK
+        ref = self.live_ref
+        live_ok = self.live is not None and not self.live.off and ref is not None and self.section_check
+        t_start = time.monotonic()
+        end = t_start + seconds * self.scale
+        vals, open_since, seen, broke = [], None, None, False
+        while True:
+            self._check()
+            now = time.monotonic()
+            if live_ok:
+                v, lt = self._live_now(), self.live.last_t
+                if v is not None and lt is not None and lt >= t_start and lt != seen:
+                    seen = lt
+                    x = eyes.more_open(v, ref)
+                    if x is not None:
+                        vals.append(x)
+                        if x >= C["shut_open"]:
+                            open_since = open_since or now
+                            if now - open_since >= C["shut_break_s"] * self.live_scale:
+                                broke = True
+                                break
+                        else:
+                            open_since = None
+            left = end - now
+            if left <= 0:
+                break
+            self.sleep(min(0.05, left))
+        med = eyes.median(vals)
+        check = "no_data" if not vals else "open" if broke or med >= C["shut_open"] else "shut"
+        return dict(check=check, more_open_p50=round(med, 3) if med is not None else None, pictures=len(vals),
+                    broke_early=broke)
+
+    # ---- the section check after a hold (eyes.CHECK)
+    def _flag(self, it, k, why, **extra):
+        sec = self.item_map[k] if k < len(self.item_map) else k
+        f = dict(run=self.run_name, step=k, section=sec, label=it["label"], why=why, **extra)
+        self.flags.append(f)
+        self.log(f"eyes: section {sec} ({it['label']}) flagged: {why}")
+        return f
+
+    def _judge(self, it, seg, first_ref=False):
+        """After a hold: (check, value). check: ok | no_data | not_checked | closed | unmoved | out_of_range."""
+        C = eyes.CHECK
+        label = it["label"]
+        if not self.section_check:
+            return "not_checked", None
+        vals = self.live.between(seg["start_ns"], seg["end_ns"]) if (self.live is not None and not self.live.off) \
+            else []
+        if label in CHECK_OPEN:
+            if first_ref:
+                xs = [x for x in (eyes.raw_open(v) for v in vals) if x is not None]
+                med = eyes.median(xs)
+                return ("no_data", None) if med is None else \
+                    ("ok" if med >= C["first_open_raw"] else "closed", round(med, 3))
+            if it.get("ref") == "down":
+                return "not_checked", None          # its own reference: nothing to compare with
+            ref = self._ref_for(it)
+            if it.get("dir") == "down" and self.ref_down is None:
+                return "not_checked", None
+            xs = [x for x in (eyes.more_open(v, ref) for v in vals) if x is not None] if ref else []
+            med = eyes.median(xs)
+            return ("no_data", None) if med is None else ("ok" if med >= C["open_shut"] else "closed", round(med, 3))
+        if label in CHECK_FULL and it.get("strength") in ("normal", "full") and it["kind"] in ("move", "hold", "two"):
+            ref = self._ref_for(it)
+            xs = [x for x in (eyes.less_open(v, ref) for v in vals) if x is not None] if ref else []
+            med = eyes.median(xs)
+            return ("no_data", None) if med is None else ("ok" if med <= C["unmoved"] else "unmoved", round(med, 3))
+        if label == "half_closed":
+            ref = self._ref_for(it)
+            xs = [x for x in (eyes.more_open(v, ref) for v in vals) if x is not None] if ref else []
+            med = eyes.median(xs)
+            if med is None:
+                return "no_data", None
+            return ("ok" if C["half_low"] <= med <= C["half_high"] else "out_of_range"), round(med, 3)
+        return "not_checked", None
+
+    WHY = dict(closed="eyes closed in an open step", unmoved="nothing moved", out_of_range="not half closed")
+
+    def _checked(self, it, k, seg, first_ref=False, can_repeat=False):
+        """Judge a hold and write it on its segment; True if it should be done once more (one repeat at most)."""
+        check, val = self._judge(it, seg, first_ref)
+        seg["check"] = check if check in ("ok", "no_data", "not_checked") else "repeat" if can_repeat else "failed"
+        seg["check_value"] = val
+        if seg["check"] == "failed":
+            self._flag(it, k, self.WHY[check], value=val)
+        return seg["check"] == "repeat"
+
+    def _full_cue(self, k):
+        """The step's whole cue ("Again." means nothing on its own after a repeat line)."""
+        it = self.items[k]
+        if not it["again"]:
+            return it["cue"]
+        key = (it["label"], it["dir"], it.get("brows"))
+        prev = [x["cue"] for x in self.items[:k] if not x["again"] and (x["label"], x["dir"], x.get("brows")) == key]
+        return prev[-1] if prev else it["cue"]
+
+    def _check_dots(self, it, k):
+        """The gaze dots: flagged (never repeated) where the eyes were shut."""
+        ref = self.live_ref if self.section_check else None
+        for seg in [x for x in self.segments if x.get("step") == k and x.get("label") == "gaze_dot"]:
+            vals = self.live.between(seg["start_ns"], seg["end_ns"]) if (self.live is not None and not self.live.off
+                                                                         and ref) else []
+            xs = [x for x in (eyes.more_open(v, ref) for v in vals) if x is not None]
+            med = eyes.median(xs)
+            seg["check"] = "no_data" if med is None else "ok" if med >= eyes.CHECK["open_shut"] else "failed"
+            seg["check_value"] = round(med, 3) if med is not None else None
+            if seg["check"] == "failed":
+                self._flag(dict(it, label="gaze_dot"), k, "eyes closed at a gaze dot", dot=seg.get("dot"),
+                           value=seg["check_value"])
 
     def _rest(self, it, k):
         if self.sounds is not None:
@@ -1011,6 +1149,7 @@ class EyeRunV3(eyes.EyeRun):
                     self._line_dots(k, it["points"])
                 else:
                     self._dots(k, "gaze_dots")
+                self._check_dots(it, k)
                 self.dot_at = None
                 self._done += dot_count(it) * (eyes.DOT_GROW_S + eyes.DOT_SETTLE_S + eyes.DOT_HOLD_S)
                 continue
@@ -1053,7 +1192,7 @@ class EyeRunV3(eyes.EyeRun):
                 self._say(LINES3["all_the_way"])
                 full = dict(it, strength="full")
                 self._ramp(full, k, motion=f"range:{LITTLE}:1")
-                self._do_hold(full, k, it["hold"])
+                self._checked(full, k, self._do_hold(full, k, it["hold"]))      # flagged only: no repeat
                 self._rest(it, k)
                 self._done += count_seconds(it, self.short_repeats) + 2 * (it["ramp"] + it["hold"]) + it["rest"]
                 continue
@@ -1071,7 +1210,7 @@ class EyeRunV3(eyes.EyeRun):
                 if rec["target"] == "no_live":       # no live values: the drawing and the words, then the count
                     self._say(LINES3["half_no_live"])
                     self._count(it, k)
-                self._do_hold(it, k, it["hold"], extra=dict(target=rec))
+                self._checked(it, k, self._do_hold(it, k, it["hold"], extra=dict(target=rec)))   # recorded only
                 self._rest(it, k)
                 self._done += CUE_GAP_S + HALF_IN_S + it["hold"] + REST_S
                 continue
@@ -1079,15 +1218,28 @@ class EyeRunV3(eyes.EyeRun):
                 self._shut(it, k)
                 self._done += CUE_GAP_S + SHUT_SETTLE_S + it["hold"] + it["rest"]
                 continue
-            self._count(it, k)
             if kind == "hum":
+                self._count(it, k)
                 self._hum(it, k)
                 self._done += count_seconds(it, self.short_repeats) + it["hold"]
                 continue
-            if it["ramp"]:
-                self._ramp(it, k)
-            fit = self._fit_before(it, k)
-            self._do_hold(it, k, it["hold"], extra=dict(fit=fit) if fit is not None else None)
+            for attempt in (1, 2):      # the section check: one repeat of an open step with shut eyes, or a full
+                if attempt == 2:        # laugh / evil squint where nothing moved (said after the hold, never in it)
+                    line = LINES3["full_again"] if it["label"] in CHECK_FULL else LINES3["open_again"]
+                    self._card3(it, "broken", hint=line)
+                    self._say(line)
+                    self._say(self._full_cue(k))
+                first_ref = it.get("ref") == "ahead" and self.live_ref is None
+                self._count(it, k)
+                if it["ramp"]:
+                    self._ramp(it, k)
+                fit = self._fit_before(it, k)
+                seg = self._do_hold(it, k, it["hold"], extra=dict(fit=fit) if fit is not None else None)
+                seg["check_try"] = attempt
+                if not self._checked(it, k, seg, first_ref, can_repeat=attempt == 1):
+                    break
+                if first_ref:           # a reference with shut eyes would make every later check wrong
+                    self.live_ref, self._ref_samples = None, []
             if it["rest"]:
                 self._rest(it, k)
             self._done += count_seconds(it, self.short_repeats) + it["ramp"] + it["hold"] + it["rest"]
