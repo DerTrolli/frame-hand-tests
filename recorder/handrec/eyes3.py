@@ -34,7 +34,9 @@ HALF_GIVE_UP_S = 8.0      # never inside: the hold starts anyway (target "no")
 EYES_LIMIT_S, FACES_LIMIT_S = 420, 480        # with the real voices, everything but the live wait
 CARD_DOT_M = eyecard.CARD_DIST_M              # the dot while the card shows: the card's own distance
 FREE_DOT_M = eyes.DOT_DIST_M                  # the gaze dots and the moving dot: 2 m, no card
-HOLD_VIEW = "small"       # during a hold: the drawing small above the dot (small) or gone (none); the eye thread picks
+HOLD_VIEW = "none"        # during a hold: no drawing, the dot only (eye thread, Dec 26: a drawing above the dot can pull
+                          # the eyes up; it was just shown before the count and in the ramp); "small" stays an option
+LINE_DOTS = [(0, 20), (0, 9), (0, 0), (0, -9), (0, -24)]     # the faces run's own reference: five of the 13, a line
 ROUTINES = {"eyes": "eyes-v3", "faces": "faces-v3"}
 CUES_VERSION = "faces-cues-1"     # Trolli: "I think that's very personal to me": the cue wording's version, per run
 
@@ -170,6 +172,10 @@ def face_order(wear, chunks=None):
 def faces_script(wear):
     # the live check's reference (lid against this wear's normal open): every run stands alone, so this one has its own
     S = [item("normal_open", "hold", "ahead", "First, look at me, as if we're talking.", 3, ref="ahead")]
+    # the run's own reference points (eye thread, Dec 26: every run is scaled by its own open and shut eyes): five
+    # gaze dots in a vertical line, once each, and both eyes shut; never cut
+    S += [item("gaze_dots", "dots", None, "Follow the dot with your eyes.", 0, points=LINE_DOTS),
+          item("shut", "hold", "ahead", "Close both eyes. Open them at the tone.", 3, rest=REST_S)]
     previewed = False
     order = face_order(wear)
     breaks = {len(order) // 3, 2 * len(order) // 3}
@@ -230,7 +236,7 @@ def fixed_seconds(items, short_repeats):
     for it in items:
         k = it["kind"]
         if k == "dots":
-            t += len(eyes.DOTS13) * 2 * (eyes.DOT_GROW_S + eyes.DOT_SETTLE_S + eyes.DOT_HOLD_S)
+            t += dot_count(it) * (eyes.DOT_GROW_S + eyes.DOT_SETTLE_S + eyes.DOT_HOLD_S)
             continue
         if k == "break":
             t += it["hold"]
@@ -246,6 +252,10 @@ def fixed_seconds(items, short_repeats):
             continue
         t += count_seconds(it, short_repeats) + it["ramp"] + it["hold"] + it["rest"]
     return round(t, 3)
+
+
+def dot_count(it):
+    return len(it["points"]) if it.get("points") else len(eyes.DOTS13) * 2
 
 
 def count_seconds(it, short_repeats):
@@ -727,9 +737,12 @@ class EyeRunV3(eyes.EyeRun):
             if kind == "dots":
                 self.dot_at = None
                 self._say(it["cue"])
-                self._dots(k, "gaze_dots")
+                if it.get("points"):
+                    self._line_dots(k, it["points"])
+                else:
+                    self._dots(k, "gaze_dots")
                 self.dot_at = None
-                self._done += len(eyes.DOTS13) * 2 * (eyes.DOT_GROW_S + eyes.DOT_SETTLE_S + eyes.DOT_HOLD_S)
+                self._done += dot_count(it) * (eyes.DOT_GROW_S + eyes.DOT_SETTLE_S + eyes.DOT_HOLD_S)
                 continue
             if kind == "follow":
                 self.dot_at = None
@@ -785,6 +798,26 @@ class EyeRunV3(eyes.EyeRun):
             if it["rest"]:
                 self._rest(it, k)
             self._done += count_seconds(it, self.short_repeats) + it["ramp"] + it["hold"] + it["rest"]
+
+    def _line_dots(self, k, points):
+        """Some of the 13 gaze dots, once each in this order, with the 13 dots' timing; segments "gaze_dot"."""
+        for yaw, pitch in points:
+            idx = eyes.DOTS13.index((yaw, pitch))
+            shown_pitch = pitch + eyes.DOT_LAYOUT_PITCH
+            asked_ns = self.clock()
+            self.dots.show(yaw, shown_pitch, FREE_DOT_M, eyes.DOT_GROW_S)
+            self._hold(eyes.DOT_GROW_S + eyes.DOT_SETTLE_S)
+            t0 = self.clock()
+            self._hold(eyes.DOT_HOLD_S)
+            t1 = self.clock()
+            self.c.send(dict(op="segment", label="gaze_dot", start_ns=t0, end_ns=t1, step=k, phase="hold"))
+            self.segments.append(dict(label="gaze_dot", step=k, phase="hold", cue=None, start_ns=t0, end_ns=t1,
+                                      dot=idx, round=1, run=self.run_name,
+                                      dot_at=dict(yaw=yaw, pitch=shown_pitch, dist_m=FREE_DOT_M)))
+            self.dot_log.append(dict(index=idx, round=1, yaw=yaw, pitch=shown_pitch, layout_pitch=eyes.DOT_LAYOUT_PITCH,
+                                     dist_m=FREE_DOT_M, asked_ns=asked_ns, shown_ns=self.dots.shown_ns(),
+                                     start_ns=t0, end_ns=t1))
+        self.dots.hide()
 
     def _dot_free_middle(self):
         if self.dots is not None:

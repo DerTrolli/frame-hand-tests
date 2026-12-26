@@ -98,6 +98,12 @@ class Script(unittest.TestCase):
         self.assertEqual([it["label"] for it in items if it["kind"] == "break"], ["break", "break"])
         self.assertEqual([it.get("face") for it in items if it["kind"] == "follow"], ["smile", "frown"])
         self.assertIn("talk", [it["label"] for it in items])
+        # its own reference points right after normal open: five dots in a line, both eyes shut 3 s; never cut
+        for cut in (0, 3):
+            it = eyes3.script("faces", 2, cut=cut)
+            self.assertEqual([x["label"] for x in it[:3]], ["normal_open", "gaze_dots", "shut"])
+            self.assertEqual(it[1]["points"], [(0, 20), (0, 9), (0, 0), (0, -9), (0, -24)])
+            self.assertEqual(it[2]["hold"], 3)
 
     def test_faces_order_seeded_never_three_in_a_row(self):
         for wear in range(1, 30):
@@ -271,6 +277,9 @@ class RunV3(Base):
         self.assertEqual(len(m["meta"]["face_order"]), len(eyes3.face_chunks()))
         self.assertEqual(self.said[0], eyes3.LINES3["intro_faces"])
         self.assertIn("follow", [s["label"] for s in m["segments"]])
+        dots = [s for s in m["segments"] if s["label"] == "gaze_dot"]
+        self.assertEqual([eyes.DOTS13[s["dot"]] for s in dots], eyes3.LINE_DOTS)
+        self.assertEqual(m["meta"]["hold_view"], "none")
         self.assert_private()
 
     def test_eyes_whole_run_fake(self):

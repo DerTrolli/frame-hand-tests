@@ -390,7 +390,7 @@ def draw_card_v3(fonts, st):
         cv.rect(V3_BOX[0] - 12, V3_BOX[1] - 8, strip.w + 24, strip.h + 16, theme.PANEL, radius=12)
         cv.image(_Img(strip), V3_BOX[0], V3_BOX[1])
     else:
-        if st.get("hold_view", "small") == "small" or phase not in ("hold", "follow"):
+        if st.get("hold_view", "none") == "small" or phase not in ("hold", "follow"):
             sm = eyes_strip(s, V3_SMALL, V3_SMALL_CROP)
             sx, sy = mx - sm.w // 2, my - V3_RING_R - 14 - sm.h
             cv.rect(sx - 8, sy - 6, sm.w + 16, sm.h + 12, theme.PANEL, radius=10)

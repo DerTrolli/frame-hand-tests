@@ -284,7 +284,7 @@ Same card size, colours, fonts, opacity and distance. New layout (`eyecard.draw_
 - The drawing's middle (between the eyes, at eye height: x 560, y 196) sits at the look direction. The **dot** (the
   panel's own overlay, 0.05 m, drawn over the card) is there in every step, at the card's distance.
 - From the count on (count, ramp, hold, rest, the half-closed target) the card is in **focus**: the drawing small
-  above the dot (or gone during the hold, `--hold-view none`), a count ring around the dot (ACCENT, emptying over each
+  above the dot, gone during the hold (default since the eye thread review, Dec 26; `--hold-view small` keeps it), a count ring around the dot (ACCENT, emptying over each
   second, the number beside it), a thin ring while recording (RED in the hold).
 - The half-closed **target bar** stands beside the dot: a GREEN band for the target (0.4-0.7 of the normal open lid), a
   TEXT mark at its middle, and a pointer on both sides (GREEN inside the band, ACCENT outside). Never shown in a hold.

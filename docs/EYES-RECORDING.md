@@ -211,7 +211,11 @@ tiny when they squint. This tests that first; the full 12-step run does not chan
   moving dot. Its yaw, pitch and distance are in every segment.
 - Live check during the hold: not fitting for 1 s in a row ends the part as phase `broken` (kept), the hint is said
   once and the hold starts again once; a second miss goes on. `fit_share` per hold. Rules without a hint (relaxed,
-  normal open, winks) never restart. The faces run starts with its own 3 s normal open hold as the reference.
+  normal open, winks) never restart. The faces run starts with its own reference points (eye thread, Dec 26: every
+  run is scaled by its own open and shut eyes): normal open 3 s, five gaze dots in a vertical line ((0,20), (0,9),
+  (0,0), (0,-9), (0,-24), once each, the 13 dots' timing) and both eyes shut 3 s; never cut.
+- During the hold only the dot and the red bar (hold view "none", eye thread Dec 26); `--hold-view small` keeps the
+  drawing small above the dot.
 - Half closed: a target bar (0.4-0.7 of this wear's normal open lid; looking down: of normal open looking down) until
   it held 0.5 s, then the start tone and the hold. No live values: "Halfway, like when you're sleepy." and the count.
 - Sounds (`eyesound.py`, all generated, 48 kHz): the hum (330 Hz open, 165 Hz shut, one phase, S-shaped glide) for
