@@ -504,16 +504,23 @@ class EyeRunV3(eyes.EyeRun):
     """eyes.EyeRun with the V3 script. run: "eyes" | "faces". sounds: eyesound.Sounds (or None: no sounds, tests).
     hold_view: small | none (the drawing during a hold)."""
 
-    def __init__(self, *a, run="eyes", winks=True, cut="auto", sounds=None, hold_view=None, speech=None, **kw):
+    def __init__(self, *a, run="eyes", winks=True, cut="auto", sounds=None, hold_view=None, speech=None, resume=None,
+                 **kw):
         if run == "faces":
             raise ValueError("the faces run is in two parts now: --run faces1 or --run faces2")
         super().__init__(*a, **kw)
+        self.pausable = True
         self.run_name = run
         self.length = None
         if cut == "auto":               # the cut order of section 3 / 4, from the real voice files' lengths
             self.length = auto_cut(run, self.wear, winks, speech or voice_seconds)
             cut = self.length["cut"]
         self.items = script(run, self.wear, winks=winks, cut=cut)
+        self.item_map = list(range(len(self.items)))   # this part's sections -> the whole script's (a resumed part)
+        self.resume = resume
+        if resume:
+            self._resume_items(resume)
+            self.resume_item = self.meta["resume"]["first_section"]     # paused again before it: the same place
         self.steps = [(it["label"], it["cue"], [], {"v3": True}) for it in self.items]     # for EyeRun's checks only
         self.meta["routine"] = ROUTINES[run]
         self.meta.update(cut=cut, winks=winks if run == "eyes" else None, cues_version=CUES_VERSION,
@@ -528,6 +535,55 @@ class EyeRunV3(eyes.EyeRun):
         self.dot_at = None
         self.follow_log = []
         self.v3_dots = any(it["kind"] == "dots" for it in self.items)
+
+    def _resume_items(self, resume):
+        """A part after a pause (Trolli, Dec 26): the reference holds of the script before the interrupted section
+        (look ahead / down normally open, eyes shut), then the interrupted section from its start and the rest.
+        A part is its own Babble session, so it needs its own references, also when the headset stayed on."""
+        full, k = self.items, max(0, min(int(resume.get("item") or 0), len(self.items) - 1))
+        refs = [i for i in range(k) if full[i].get("ref") or (full[i]["label"] == "shut" and full[i]["kind"] == "hold")]
+        self.item_map = refs + list(range(k, len(full)))
+        items = [dict(full[i]) for i in self.item_map]
+        for n, it in enumerate(items):          # "Again." means nothing without the step before it: its full cue
+            key = (it["label"], it["dir"], it.get("brows"))
+            if not it["again"] or (n and (items[n - 1]["label"], items[n - 1]["dir"], items[n - 1].get("brows")) == key):
+                continue
+            prev = [full[i]["cue"] for i in range(self.item_map[n])
+                    if not full[i]["again"] and (full[i]["label"], full[i]["dir"], full[i].get("brows")) == key]
+            if prev:
+                it.update(cue=prev[-1], again=False)
+        self.items = items
+        self.meta["resume"] = dict(part=resume.get("part"), continues=resume.get("from"), first_section=k,
+                                   repeated_references=refs, off_in_pause=bool(resume.get("off_in_pause")),
+                                   sections=self.item_map)
+
+    def _steps(self):
+        """Pause (eyes.Pause): the interrupted section's segments are marked, and Babble gets an "interrupted"
+        segment from its start to the pause, so no part of it reads as a good hold."""
+        self._k, self._k_t0 = 0, None
+        try:
+            self._steps_v3()
+        except Refused as e:
+            if e.code == "paused":
+                self._mark_interrupted()
+            raise
+
+    def _mark_interrupted(self):
+        k = getattr(self, "_k", 0)
+        sec = self.item_map[k] if k < len(self.item_map) else self.item_map[-1]
+        self.resume_item = max(sec, (self.meta.get("resume") or {}).get("first_section", 0))   # a reference again
+        for sg in self.segments:
+            if sg.get("step") == k:
+                sg["interrupted"] = True
+        if self.session and self._k_t0 is not None:
+            t1 = self.clock()
+            try:
+                self.c.send(dict(op="segment", label="interrupted", start_ns=self._k_t0, end_ns=t1, step=k,
+                                 phase="interrupted"))
+            except Refused:
+                pass
+            self.segments.append(dict(label="interrupted", step=k, phase="interrupted", start_ns=self._k_t0,
+                                      end_ns=t1, run=self.run_name, section=self.resume_item, interrupted=True))
 
     # EyeRun._run checks the dots like this; V3 always needs the dot
     def _planned(self):
@@ -896,11 +952,13 @@ class EyeRunV3(eyes.EyeRun):
                   fit_share_first_s=round(ok / n, 3) if n else None,
                   note="never for judging SteamVR's gaze: the eye lags behind a moving dot")
 
-    def _steps(self):
+    def _steps_v3(self):
         self._plan, self._done = self._planned(), 0.0
         hum_heard = False
         self._say(LINES3["neutral_intro"])           # once (EYE-RUN-V3-LEVELS section 2)
         for k, it in enumerate(self.items):
+            self._k, self._k_t0 = k, self.clock()
+            self._check()
             kind = it["kind"]
             card = kind not in ("dots", "follow")
             if card and self.card is not None:
@@ -1038,6 +1096,11 @@ class EyeRunV3(eyes.EyeRun):
             m["live_ref_down"] = self.ref_down
         if self.length is not None:
             m["length"] = {k: v for k, v in self.length.items()}
+        m["sections"] = self.item_map           # this part's sections in the whole script (a resumed part: fewer)
+        if outcome == "paused":
+            m["paused"] = dict(interrupted_section=self.resume_item, part_step=getattr(self, "_k", None),
+                               note="sections before it are complete; its segments are marked interrupted; "
+                                    "this part never counts as a run, the part that continues it names it")
         tmp = p + ".tmp"
         with open(tmp, "w") as f:
             json.dump(m, f, indent=1)

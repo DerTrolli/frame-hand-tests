@@ -1654,5 +1654,8 @@
  "Laugh, slowly.": "Jetzt langsam lachen.",
  "Very angry, just a little.": "Jetzt nur ein bisschen wütend schauen.",
  "Very angry, slowly.": "Jetzt langsam richtig wütend schauen.",
- "All done. Thank you.": "Alles fertig. Danke."
+ "All done. Thank you.": "Alles fertig. Danke.",
+ "Pause. Say next when you want to go on.": "Pause. Sag weiter, wenn es weitergehen soll.",
+ "Okay, next.": "Okay, weiter.",
+ "Paused: this part is kept but does not count; the run goes on from the interrupted section.": "Pausiert: dieser Teil wird behalten, zählt aber nicht; der Durchgang geht beim unterbrochenen Abschnitt weiter."
 }

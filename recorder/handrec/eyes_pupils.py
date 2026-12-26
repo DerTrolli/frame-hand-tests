@@ -185,7 +185,14 @@ class EyeRunPupils(eyes3.EyeRunV3):
         kw.pop("hold_view", None)
         kw.pop("run", None)
         sounds = kw.pop("sounds", None)
+        resume = kw.pop("resume", None)
         eyes.EyeRun.__init__(self, *a, **kw)
+        self.pausable = True            # a pause starts the pupils run again from its beginning (its light levels
+        self.item_map, self.resume = [], resume     # and the screen belong together)
+        if resume:
+            self.meta["resume"] = dict(part=resume.get("part"), continues=resume.get("from"), first_section=0,
+                                       repeated_references=[], off_in_pause=bool(resume.get("off_in_pause")),
+                                       note="the pupils run starts again from its beginning after a pause")
         self.run_name = "pupils"
         self.length = None
         if cut == "auto":

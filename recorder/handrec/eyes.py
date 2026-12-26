@@ -208,6 +208,8 @@ LINES = {   # every line a person hears (texts in English; German in lang_de.jso
     "all_done": "All three eye runs are done. Thank you.",
     "set_done": "All done. Thank you.",
     "set_break": "Short break. Blink and relax.",
+    "paused": "Pause. Say next when you want to go on.",     # Trolli, Dec 26: pause and go on later
+    "resumed": "Okay, next.",
     "taken_off": "The headset came off. This run is not kept.",
     "check_intro": "Eye check. Do what the drawing does.",
     "check_done": "Eye check done. Thank you.",
@@ -248,6 +250,7 @@ MESSAGES = {   # outcome -> a plain message (log / command line)
                   "recording was stopped and does not count. Start the eye command again.",
     "hand_busy": "A hand recording is running. Eye and hand recording never run at the same time.",
     "stopped": "Stopped.",
+    "paused": "Paused: this part is kept but does not count; the run goes on from the interrupted section.",
     "finished": "Finished.",
 }
 
@@ -1008,6 +1011,8 @@ class EyeRun:
         self.steps, self.scale = steps or STEPS, step_scale
         self.session = self.dir = None
         self.segments = []
+        self.pausable = False               # V3 runs only (eyes3.EyeRunV3)
+        self.resume_item = 0                # where a paused run goes on (V3: the interrupted section)
 
     CONNECT_TRIES, BUSY_WAIT_S, STOPPED_WAIT_S = 3, 1.0, 60
 
@@ -1024,6 +1029,8 @@ class EyeRun:
             raise Refused("panel_gone")
         if self.cancelled():
             raise Refused("cancelled")
+        if self.pausable and PAUSE is not None and PAUSE.wanted():
+            raise Refused("paused")
         if self.screen is not None and self.screen.errors:
             raise Refused("screen", self.screen.errors[-1])
         if self.dots is not None and self.dots.errors:
@@ -1279,6 +1286,8 @@ class EyeRun:
         except Refused as e:
             out["outcome"] = e.code if e.code in MESSAGES else "io"
             out["message"] = e.message
+            if e.code == "paused":
+                out["resume_item"] = self.resume_item
             if self.fin:
                 out.update(frames=self.fin.get("frames"), dropped=self.fin.get("dropped"))
             if e.code == "taken_off" and self.session:
@@ -1614,6 +1623,83 @@ def v3_class(run):
     return lambda *a, **k: eyes3.EyeRunV3(*a, run=run, **k)
 
 
+class Pause:
+    """Pause and go on (Trolli, Dec 26): "Pause" / "weiter" (voice, voicecmd.Listener), or `handrec.py eyes --pause` /
+    `--continue` (SIGUSR1 / SIGUSR2). A V3 run that is paused stops Babble's session (kept, outcome "paused", never
+    counted); on "weiter" the run goes on in a new session: the reference holds again, then the interrupted section
+    from its start (run_parts)."""
+
+    def __init__(self, log=print):
+        self.log = log
+        self.want = threading.Event()       # a pause was asked for and has not been ended yet
+        self.go = threading.Event()         # "weiter" after it
+        self.asked = 0
+
+    def request(self, how="asked"):
+        if not self.want.is_set():
+            self.go.clear()
+            self.want.set()
+            self.asked += 1
+            self.log(f"eyes: pause ({how})")
+
+    def resume(self, how="asked"):
+        if self.want.is_set():
+            self.want.clear()
+            self.go.set()
+            self.log(f"eyes: go on ({how})")
+
+    def wanted(self):
+        return self.want.is_set()
+
+
+PAUSE = None        # handrec.cmd_eyes sets a Pause for V3 runs; None = no pausing (V2, checks, tests)
+PAUSE_POLL_S = 0.1
+
+
+def wait_go(worn, cancelled, sleep=time.sleep):
+    """While paused: (went_on, came_off). Ends on "weiter" or when the command is stopped."""
+    off = False
+    while PAUSE is not None and PAUSE.wanted() and not cancelled():
+        off = off or worn() is False
+        sleep(PAUSE_POLL_S)
+    off = off or worn() is False
+    return not cancelled(), off
+
+
+def run_parts(make, say, voice_wait, worn, wait_worn, cancelled=lambda: False, log=print, sleep=time.sleep):
+    """One run, in parts when paused. make(resume) -> a run object; resume None (from the start) or dict(item, from,
+    part, off_in_pause). The result is the last part's; "parts" lists every part's Babble session."""
+    parts, resume, offs = [], None, []
+
+    def paused_here():
+        say(LINES["paused"])
+        went, off = wait_go(worn, cancelled, sleep)
+        offs.append(off)
+        if not went:
+            return False
+        say(LINES["resumed"])
+        voice_wait()
+        if worn() is False and not wait_worn(True):
+            return False
+        return True
+    if PAUSE is not None and PAUSE.wanted():     # asked in a break or right after the last run: before this one
+        if not paused_here():
+            return dict(outcome="cancelled", message=MESSAGES["cancelled"], session=None, parts=parts)
+    while True:
+        res = make(resume).run()
+        parts.append(res.get("session"))
+        res["parts"] = [x for x in parts if x]
+        if res.get("outcome") != "paused":
+            if offs:
+                res["off_in_pause"] = any(offs)
+            return res
+        log(f"eyes: paused at section {res.get('resume_item')} (session {res.get('session')})")
+        if not paused_here():
+            return res
+        resume = dict(item=res.get("resume_item") or 0, part=len(parts) + 1, off_in_pause=offs[-1],
+                      **{"from": res.get("session") or (resume or {}).get("from")})
+
+
 SET_BREAK_S = 10        # between two runs on one head: a short pause, then the next run's own ready wait
 
 
@@ -1666,10 +1752,13 @@ def run_set(make_client, say, voice_wait, worn, wait_worn, person, place, light,
                     results.append(dict(outcome="taken_off", run=r, fit=fit, message="taken off in the break"))
                     break
             k = dict(kw, **run_kw.get(r, {}))
-            ob = v3_class(r)(make_client(), say, voice_wait, worn, person, place, light, version, consent, p["wear"],
-                             log=log, fit=fit, **k)
-            ob.meta.update(run_set=list(runs), set_index=runs.index(r), set_position=pos + 1)
-            res = ob.run()
+
+            def make(resume, r=r, k=k):
+                ob = v3_class(r)(make_client(), say, voice_wait, worn, person, place, light, version, consent,
+                                 p["wear"], log=log, fit=fit, resume=resume, **k)
+                ob.meta.update(run_set=list(runs), set_index=runs.index(r), set_position=pos + 1)
+                return ob
+            res = run_parts(make, say, voice_wait, worn, wait_worn, kw.get("cancelled", lambda: False), log)
             res.update(fit=fit, run=r, wear=p["wear"])
             results.append(res)
             log(f"eyes: {r}, wear {p['wear']} ({fit}): {res['outcome']}. {res['message']}")
@@ -1740,8 +1829,10 @@ def run_wears(make_client, say, voice_wait, worn, wait_worn, person, place, ligh
             p["wear"] += 1
             p["off_seen"] = False
         save_state(state, st)
-        r = cls(make_client(), say, voice_wait, worn, person, place, light, version, consent, p["wear"],
-                log=log, fit=fit, **kw).run()
+        r = run_parts(lambda resume: cls(make_client(), say, voice_wait, worn, person, place, light, version, consent,
+                                         p["wear"], log=log, fit=fit, **dict(kw, **({"resume": resume} if resume
+                                                                                     else {}))),
+                      say, voice_wait, worn, wait_worn, kw.get("cancelled", lambda: False), log)
         r["fit"] = fit
         results.append(r)
         log(f"eyes: wear {p['wear']} ({fit}): {r['outcome']}. {r['message']}")

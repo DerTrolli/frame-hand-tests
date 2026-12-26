@@ -3440,6 +3440,15 @@ def cmd_eyes(args):
         print("eyes --run: unknown or repeated run(s): " + ", ".join(sorted(set(bad))) + " (eyes, faces1, faces2, "
               "pupils, levels)")
         return 2
+    if getattr(args, "pause", False) or getattr(args, "go_on", False):     # Trolli, Dec 26: over ssh too
+        if not eyes.eye_run_active():
+            print("no eye run is active", file=sys.stderr)
+            return 1
+        pid = int(open(eyes.lock_path()).read().strip())
+        os.kill(pid, signal.SIGUSR1 if args.pause else signal.SIGUSR2)
+        print("asked the eye run to pause (Babble's part is kept, the interrupted section is done again)"
+              if args.pause else "asked the eye run to go on")
+        return 0
     if args.switch:     # kept in eyes.json, not handrec.json: an installed app that doesn't know the key would drop it
         eyes.set_enabled(args.switch == "on")
         log(f"eyes: eye runs {args.switch}")
@@ -3556,6 +3565,12 @@ def cmd_eyes(args):
     open(eyes.lock_path(), "w").write(str(os.getpid()))
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: done.set())
+    lis = None
+    if args.run and not (args.screen_check or args.card_check or args.screen_test or args.check is not None):
+        eyes.PAUSE = eyes.Pause(log=log)     # V3 runs: "Pause" / "weiter", or eyes --pause / --continue
+        signal.signal(signal.SIGUSR1, lambda *_: eyes.PAUSE.request("eyes --pause"))
+        signal.signal(signal.SIGUSR2, lambda *_: eyes.PAUSE.resume("eyes --continue"))
+        lis = eye_listener(app, eyes.PAUSE, done)
     results = []
     scale = float(os.environ.get("HANDREC_EYE_SCALE") or 1.0)       # tests only: shorter holds
     if args.screen_check or args.card_check:
@@ -3601,6 +3616,9 @@ def cmd_eyes(args):
         dots.hide()
         done.set()
         pump_end.set()
+        if lis is not None:
+            lis.stop()
+        eyes.PAUSE = None
         if head:
             head.stop()
         try:
@@ -3625,6 +3643,36 @@ def eye_headwatch():
         print("warning: head tracking is not being watched (the journal can't be read); the eye run goes on",
               file=sys.stderr, flush=True)
     return head
+
+
+def eye_listener(app, pause, done):
+    """"Pause" and "weiter" ("pause" / "next" in English) during V3 eye runs, with the hand app's own listener (Vosk,
+    offline, no audio kept). Our own voice is not heard: words count only while it is silent (voicecmd's guard).
+    None (and a log line) without Vosk, a model or a microphone; eyes --pause / --continue still work."""
+    try:
+        import voicecmd
+    except ImportError as e:
+        log(f"eyes: no spoken pause ({e}); eyes --pause / --continue work")
+        return None
+    lis = voicecmd.Listener()
+    lis.on_pause = lambda: pause.request("heard pause")
+    lis.on_next = lambda: pause.resume("heard next")     # "weiter" in German
+    why = lis.start()
+    if why:
+        log(f"eyes: no spoken pause ({why}); eyes --pause / --continue work")
+        return None
+
+    def guard():                    # the app's voice plays: its words ("Pause. Say next ...") never count
+        was = None
+        while not done.is_set() and not lis.stop_ev.is_set():
+            on = bool(getattr(app, "speaking", False)) or not app.voice_q.empty()
+            if on != was:
+                lis.speaking(on, guard=True)
+                was = on
+            time.sleep(0.05)
+    threading.Thread(target=guard, daemon=True).start()
+    log("eyes: listening for pause / next")
+    return lis
 
 
 def eye_screen_check(done, pump_end, panel, screen, scale):
@@ -4062,6 +4110,9 @@ def main(argv=None):
     rc.add_argument("--fake", action="store_true", help="no SteamVR panel (tests)")
     rc.add_argument("--minutes", type=float, default=0, help="stop after the current take once this long")
     ey = sub.add_parser("eyes", help="eye expression test run through Babble's capture socket (draft, off by default)")
+    ey.add_argument("--pause", action="store_true", help="pause the running eye run (as saying \"Pause\")")
+    ey.add_argument("--continue", dest="go_on", action="store_true",
+                    help="go on after a pause (as saying \"weiter\" / \"next\"): the interrupted section again")
     ey.add_argument("--switch", choices=("on", "off"), help="allow eye runs on this headset (needs the opt-in area)")
     ey.add_argument("--person", default="p1")
     ey.add_argument("--place", default="not given", help="room id; not given if left out (Dec 25: no placeholder)")
