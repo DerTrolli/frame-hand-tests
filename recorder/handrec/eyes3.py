@@ -870,3 +870,33 @@ def auto_cut(run, wear=1, winks=True, speech=voice_seconds):
         if r["total_s"] <= r["limit_s"]:
             return dict(r, why="inside the limit")
     return dict(r, why="over the limit even with every cut")
+
+
+def main(argv=None):
+    """python3 eyes3.py [--lang en|de] [--wear N] [--no-winks]: each run's length with the voice files there
+    ($FHT_VOICE_DIR or ../voice), and the cut it would take. Lines without a file are listed, never guessed."""
+    import argparse
+    import lang
+    ap = argparse.ArgumentParser(description=main.__doc__.split("\n")[0])
+    ap.add_argument("--lang", default="en")
+    ap.add_argument("--wear", type=int, default=1)
+    ap.add_argument("--no-winks", action="store_true")
+    a = ap.parse_args(argv)
+    lang.set_current(a.lang)
+    for run in ("eyes", "faces"):
+        for cut in range(4):
+            r = length(run, a.wear, not a.no_winks, cut)
+            print(f"{run} ({a.lang}) cut {cut}: fixed {r['fixed_s']} s + spoken {r['spoken_s']} s = {r['total_s']} s "
+                  f"({r['total_s'] / 60:.2f} min), limit {r['limit_s']} s" +
+                  ("" if r["complete"] else f", NOT COMPLETE: {len(r['not_measured'])} line(s) without a voice file"))
+        ac = auto_cut(run, a.wear, not a.no_winks)
+        print(f"{run}: the run would take cut {ac['cut']} ({ac['why']})")
+        for t in length(run, a.wear, not a.no_winks)["not_measured"]:
+            print("   not measured:", t)
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    sys.exit(main())

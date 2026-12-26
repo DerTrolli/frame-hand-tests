@@ -593,3 +593,42 @@ class CommandV3(Base):
         self.assertIn("sounds", m)
         self.assertTrue(any(e["sound"] == "tick" for e in m["sounds"]["played"]))
         self.assertIn("length", m)
+
+
+class VoiceSamples(unittest.TestCase):
+    """voice_samples.py's cutting and checks, on synthetic sound (no voice engine here)."""
+
+    def burst(self, sec, hz=200.0, amp=8000, rate=22050):
+        return [int(amp * math.sin(2 * math.pi * hz * i / rate) * min(1, i / 200, (int(sec * rate) - i) / 200))
+                for i in range(int(sec * rate))]
+
+    def test_cuts_the_middle_of_three(self):
+        import voice_samples as vs
+        rate = 22050
+        sil = lambda s: [0] * int(s * rate)
+        xs = sil(0.1) + self.burst(0.3) + sil(0.25) + self.burst(0.4, 300) + sil(0.2) + self.burst(0.3) + sil(0.1)
+        self.assertEqual(len(vs.silences(xs, rate)), 2)
+        mid, why = vs.cut_middle(xs, rate)
+        self.assertEqual(why, "cut")
+        self.assertTrue(vs.ends_quiet(mid, rate))
+        self.assertAlmostEqual(len(mid) / rate, 0.4 + 2 * vs.PAD_S, delta=0.27)
+        speech = [x for x in mid if abs(x) > 100]
+        self.assertGreater(len(speech), 0.35 * rate)
+
+    def test_not_cut_without_two_silences(self):
+        import voice_samples as vs
+        rate = 22050
+        xs = [0] * 2000 + self.burst(0.8) + [0] * 2000
+        mid, why = vs.cut_middle(xs, rate)
+        self.assertIsNone(mid)
+        self.assertIn("not cut", why)
+
+    def test_samples_have_german(self):
+        import voice_samples as vs
+        import lang
+        de = lang.table("de")
+        v3, v2 = vs.short_lines()
+        self.assertEqual(v3, ["Again.", "Relax."])
+        for w in (v3 + v2)[:6]:
+            self.assertIn(w, de)
+            self.assertIn(vs.SENTENCE[w], de)
