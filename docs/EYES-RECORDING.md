@@ -306,6 +306,11 @@ runs are done.").
   (Dec 26) heard 18 of the 683 German app lines as a lone "pause" and 50 as "weiter", so German has no spoken
   pause (the voice says only "Pause."; `eyes --continue` goes on). "stop" by voice does nothing in eye runs (a
   false stop would cost the run); stopping is `handrec.py stop`.
+  That PC check used `voicecmd.py check` (a command word anywhere in a phrase) on our own lines, which an eye run
+  ignores while they play (eye thread, Dec 26). `voicecmd.py replay --lang de FILE.wav ...` runs 16 kHz WAVs
+  through the listener's real rule (the word alone, 0.5 s in the partials or a whole phrase; pause and weiter at
+  any time, no stop); `voicecmd.py listen 300 --eyes --lang de` does the same live on the headset. German voice
+  pause comes back only after those numbers (tools: eye-tracking/tools/voice-pause-de-check.sh).
 - **Eyes shut:** "Close both eyes now. Keep them closed until I say: open your eyes." No count, no ticks, no tones:
   1.5 s + 1.5 s silent ("count" segment, count "none"), the hold (never restarted), then "Open your eyes." and a
   silent rest. Same in the pupils run.

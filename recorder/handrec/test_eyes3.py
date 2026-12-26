@@ -578,6 +578,18 @@ class CardV3(unittest.TestCase):
         for t in eyes3.spoken_lines():
             self.assertLessEqual(eyecard.text_lines(self.fonts, t), 2, t)
 
+    def test_every_cue_ends_above_the_bar_in_both_languages(self):
+        """Eye thread, Dec 26: German two-line cues ran under the bottom bar."""
+        import lang
+        texts = list(eyes3.spoken_lines())
+        de = [lang.tr(t, "de") for t in texts]
+        self.assertNotEqual(de, texts)
+        texts += de
+        self.assertGreater(len(texts), 20)
+        for t in texts:
+            self.assertLessEqual(eyecard.text_lines(self.fonts, t), 2, t)
+            self.assertLess(eyecard.v3_text_bottom(self.fonts, t), eyecard.V3_BAR_Y, t)
+
     def test_drawing_middle_is_the_dot(self):
         self.assertEqual(eyecard.V3_DRAW_DX_M, 0.0)
         self.assertAlmostEqual(eyecard.V3_DRAW_DY_M, (300 - eyecard.V3_MID[1]) / 1120, places=4)

@@ -267,16 +267,84 @@ def _vosk(model_dir, rate, words=WORDS):
     return vosk.KaldiRecognizer(vosk.Model(model_dir), rate, json.dumps(list(spoken_words(words)) + ["[unk]"]))
 
 
+def replay_file(rec, data, reset=None, eyes=True):
+    """Feed 16 kHz 16-bit mono audio through the Listener's own loop (0.125 s chunks, the same clear-word rule:
+    the word alone in a finished phrase, or alone in the partials for PARTIAL_RUN chunks), as in an eye run:
+    pause and next at any time, no stop, no app voice playing. Returns [(seconds, word)] for every callback."""
+    import io
+    hits = []
+    pos = [0]
+
+    class Audio(io.BytesIO):
+        def read(self, n=-1):
+            out = super().read(n)
+            pos[0] += len(out)
+            return out
+    lis = Listener(recognizer=rec, audio=Audio(data))
+    lis.reset = reset
+    lis.on_pause = lambda: hits.append((round(pos[0] / (2 * RATE), 2), "pause"))
+    if eyes:
+        lis.on_next = lambda: hits.append((round(pos[0] / (2 * RATE), 2), "next"))
+    else:
+        lis.on_stop = lambda: hits.append((round(pos[0] / (2 * RATE), 2), "stop"))
+    lis.quiet_until = 0.0
+    lis._run()
+    return hits
+
+
+def replay(model_dir, paths):
+    """Print what an eye run would have done for each WAV (16 kHz 16-bit mono), and a total. For measuring false
+    pauses on speech that is NOT the app's own voice (that is guarded while it plays), and hits on real commands."""
+    import wave
+    _use_pylib()
+    import vosk
+    vosk.SetLogLevel(-1)
+    model = vosk.Model(model_dir)
+    total = {"files": 0, "seconds": 0.0, "pause": 0, "next": 0}
+    for path in paths:
+        w = wave.open(path)
+        if w.getnchannels() != 1 or w.getsampwidth() != 2 or w.getframerate() != RATE:
+            print(f"{path}: needs 16 kHz 16-bit mono (ffmpeg -i IN -ar 16000 -ac 1 -sample_fmt s16 OUT.wav)")
+            continue
+        data = w.readframes(w.getnframes())
+        kr = vosk.KaldiRecognizer(model, RATE, json.dumps(list(spoken_words(WORDS)) + ["[unk]"]))
+
+        def accept(chunk):
+            if kr.AcceptWaveform(chunk):
+                return json.loads(kr.Result()).get("text", ""), ""
+            return None, json.loads(kr.PartialResult()).get("partial", "")
+        hits = replay_file(accept, data, kr.Reset)
+        secs = len(data) / (2 * RATE)
+        total["files"] += 1
+        total["seconds"] += secs
+        for _, h in hits:
+            total[h] += 1
+        print(f"{os.path.basename(path)}\t{secs:.1f} s\t" + (", ".join(f"{h} at {t} s" for t, h in hits) or "-"),
+              flush=True)
+    print(f"TOTAL\t{total['files']} files, {total['seconds']:.1f} s, lang {lang.current()}: "
+          f"pause {total['pause']}, next {total['next']}")
+    return 0
+
+
 def main(argv=None):
     """check FILE.wav ...   : the command word heard in each WAV (16-bit mono, any rate), for the PC test
+       replay FILE.wav ...  : what an eye run would do with each WAV (16 kHz mono): the listener's real rule
        listen [SECONDS]      : print words heard from the microphone (headset check, default 30 s)"""
     import argparse
     import wave
     ap = argparse.ArgumentParser(description=main.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=("check", "listen"))
+    ap.add_argument("what", choices=("check", "listen", "replay"))
     ap.add_argument("args", nargs="*")
-    ap.add_argument("--model", default=default_model())
+    ap.add_argument("--model", default=None)
+    ap.add_argument("--lang", default=None, help="en or de (default: the app's language)")
+    ap.add_argument("--eyes", action="store_true", help="listen: as in an eye run (pause and next/weiter at any "
+                    "time, no stop)")
     a = ap.parse_args(argv)
+    if a.lang:
+        lang.set_current(a.lang)
+    a.model = a.model or default_model()
+    if a.what == "replay":
+        return replay(a.model, a.args)
     if a.what == "check":
         for path in a.args:
             w = wave.open(path)
@@ -298,8 +366,11 @@ def main(argv=None):
         return 1
     # "stop" and "pause" are any-time words: the listener calls these instead of queueing them (Dec 20 desk check:
     # without them `listen` could never show stop or pause, though the recorder hears them).
-    lis.on_stop = lambda: print(time.strftime("%H:%M:%S"), "stop", flush=True)
+    if not a.eyes:
+        lis.on_stop = lambda: print(time.strftime("%H:%M:%S"), "stop", flush=True)
     lis.on_pause = lambda: print(time.strftime("%H:%M:%S"), "pause", flush=True)
+    if a.eyes:
+        lis.on_next = lambda: print(time.strftime("%H:%M:%S"), "next (any time, as in an eye run)", flush=True)
     lis.ask()
     end = time.time() + float(a.args[0] if a.args else 30)
     print("say: " + ", ".join(spoken_words()), flush=True)

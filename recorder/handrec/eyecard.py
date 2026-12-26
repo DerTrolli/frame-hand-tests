@@ -403,17 +403,17 @@ def draw_card_v3(fonts, st):
             hv = st["half"]
             draw_half_bar(cv, hv.get("value"), (hv.get("low", HALF_TARGET[0]), hv.get("high", HALF_TARGET[1])))
     # text below the drawing: the title, and one line (two at most) while nothing is copied
-    ty = V3_BOX[1] + (V3_CROP[1] - V3_CROP[0]) + 18
+    ty, rows = v3_rows(fonts)
     hf = fonts.font("card_head")
     cv.text(hf, W // 2, ty, st.get("title") or "", anchor="c", max_w=W - 80)
     if focus and phase == "count" and st.get("count"):      # the count under the title, big (no ring on the eyes)
         cf = fonts.font("card_head")
-        cv.text(cf, W // 2, ty + hf.h + 14, str(st["count"]), anchor="c")
+        cv.text(cf, W // 2, rows[0], str(st["count"]), anchor="c")
     if phase not in QUIET and phase not in FOCUS:
         font = fonts.font("card_text")
         for k, ln in enumerate(font.wrap(st.get("text") or "", W - 120)[:2]):
-            cv.text(font, W // 2, ty + hf.h + 14 + int(k * font.h * 1.2), ln, anchor="c", max_w=W - 120)
-    bx, by, bw, bh = 40, H - 120, W - 80, 80
+            cv.text(font, W // 2, rows[k], ln, anchor="c", max_w=W - 120)
+    bx, by, bw, bh = 40, V3_BAR_Y, W - 80, 80
     bar = BAR.get(phase, BAR["intro"])
     words = bar[2].format(name=st.get("title") or "")
     if st.get("hint"):
@@ -430,6 +430,26 @@ def draw_card_v3(fonts, st):
         cv.rect(bx, by + bh + 12, max(10, int(bw * min(1.0, pp))), 10,
                 theme.RED if phase in ("hold", "follow") else theme.DIM, radius=5)
     return cv
+
+
+V3_BAR_Y = theme.CARD_H - 110    # the bottom bar's top (its progress line ends 8 px above the card's edge)
+
+
+def v3_rows(fonts):
+    """y of the title and of the two text lines under it. Eye thread, Dec 26: German two-line cues ran under the
+    bottom bar (the second line was cut), so the gaps are tighter and the bar 10 px lower; a test checks every
+    line, English and German, ends above the bar."""
+    hf, tf = fonts.font("card_head"), fonts.font("card_text")
+    ty = V3_BOX[1] + (V3_CROP[1] - V3_CROP[0]) + 12
+    first = ty + hf.h + 8
+    return ty, (first, first + int(round(tf.h * 1.15)))
+
+
+def v3_text_bottom(fonts, text):
+    """Where the last line of this text ends on the V3 card (two lines at most are drawn)."""
+    tf = fonts.font("card_text")
+    n = min(2, max(1, text_lines(fonts, text)))
+    return v3_rows(fonts)[1][n - 1] + tf.h
 
 
 def text_lines(fonts, text):
