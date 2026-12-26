@@ -887,7 +887,9 @@ class LiveReceiver(threading.Thread):
                     self.bad += 1
                     continue
                 self.first.set()
-                if pk["flags"] & self.wire.FLAG_AHEAD:     # look-ahead prediction of the next frame, not a measurement
+                # v3 (UmeFrame up to 1.1): packet flag bit 2 = look-ahead prediction of the next frame, not a measurement.
+                # v5 (1.2) has no look-ahead; that bit is reserved there.
+                if pk.get("version", 3) < 5 and pk["flags"] & self.wire.FLAG_AHEAD:
                     self.ahead += 1
                     continue
                 rec = self.rec

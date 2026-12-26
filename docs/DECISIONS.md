@@ -7,6 +7,12 @@ Package-level decisions. Each piece keeps its own detailed list: [gaze and touch
 
 | Date | Decision | Why |
 |---|---|---|
+| 2026-12-21 | Reports carry only verified numbers and states; anything not read from its source is "not verified yet", with no guess. Work is delegated and checked by [GUIDEBOOK](GUIDEBOOK.md). | Trolli, after repeated corrections of reported numbers (Dec 20). |
+| 2026-12-21 | Only better versions ship. No switch brings back an older version (3D hands, finder, models); the old one is removed instead of installed. | Trolli: no install bloat for worse versions. |
+| 2026-12-20 | Recording, game modes and storage sit behind the opt-in "Help improve hand tracking" in the tab; Home is for everyday users. | Trolli, menu redesign (PR 49). |
+| 2026-12-20 | No headset delivery of the recording app before the [DELIVERY-CHECKS](https://github.com/DerTrolli/frame-hand-tests/blob/claude/project-thread-lpgvfl/docs/DELIVERY-CHECKS.md) workflow walk passes; a new group, take, move or window rule adds its line to that test. | Trolli, after misses found only in the headset on Dec 20. |
+| 2026-12-20 | Live hardware-encode recording is built as a test branch (PR 47, 48), off by default; recordings stay raw and the PC encodes AV1. | Trolli; measurements in [state/hw-encoder](state/hw-encoder.md). |
+| 2026-12-20 | Finger teacher: WiLoR, with RTMPose and MediaPipe as second opinions; raw crops, not straightened ones. | Trolli's ratings (147 items) and the Dec 20 straightening test ([state/finger-teacher](state/finger-teacher.md)). |
 | 2026-12-19 | NPU backbone and the hand finder (model r3_full_shards2, replace mode) are the new everyday base on Trolli's headset, set by config lines; code defaults stay off. | Trolli's choice after the Dec 19 A/B and replace test ([STATUS](STATUS.md#headset-test-log-fork-features)). |
 | 2026-12-19 | Promotion rules: tools stay here; tracker code lives as fork branches; `trolli/integrated` is the test build; fork `main` only with Trolli's go. | [PROMOTION-RULES](PROMOTION-RULES.md). Trolli kept the current branch layout. |
 | 2026-12-19 | The old `umeframe/` patch copies and their two CI workflows are deleted from this repository; the fork branches are the only source. Git history keeps them. | Two drifting copies were found in the Dec 19 consistency review; Trolli: delete. |
@@ -39,7 +45,11 @@ Package-level decisions. Each piece keeps its own detailed list: [gaze and touch
 4. **One program.** Hand tracking as our own fork inside Trolli Tools, one menu: see
    [ONE-PROGRAM-PLAN](ONE-PROGRAM-PLAN.md) (the fork exists since Dec 18). Correction of an earlier note here: UmeFrame can
    build its models on the headset itself, no PC needed; we still never ship the models (CC BY-NC).
-5. **Old branches.** The squash merge happened (Dec 18). Still to do: delete the old branches so the guest's first name and the 47 MB folder
+5. **Old branches.** The squash merge happened (Dec 18); 8 merged branches were deleted on Dec 20 (restore list in the project files). Still to check: delete the old branches so the guest's first name and the 47 MB folder
    leave the public repository.
 6. **Babble fork extras.** The licence of the four models and of the VRCFaceTracking module zip in the Babble fork
    is not stated anywhere upstream. Fine for personal use; ask Project Babble before advertising the fork widely.
+7. **Fork `main` and its two docs commits** (Dec 20): upstream sync cannot fast-forward while fork `main` carries the
+   promotion-rules docs. Move them to a branch (recommended) or allow merge commits. See
+   [state/driver-fork-npu](state/driver-fork-npu.md).
+8. **Consent v5 wording** for the recording app (Dec 20): everyone agrees once more after it ships.
