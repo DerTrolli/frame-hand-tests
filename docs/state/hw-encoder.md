@@ -13,7 +13,7 @@ Written 2026-12-21 (cloud). Sources: project memory `hw-encoder.md`, the encoder
 
 ## Decision so far
 
-Recordings stay raw on the headset; the PC encodes AV1 (default). Hardware encode is opt-in only. Trolli said yes
+Recordings stay raw on the headset; the PC encodes AV1 (default). Hardware encode is opt-in only. Since Dec 22 new training takes are thinned and hardware-H.265 compressed on the headset ([HEADSET-TRAINING-FORMAT](https://github.com/DerTrolli/frame-hand-tests/blob/claude/project-thread-lpgvfl/docs/HEADSET-TRAINING-FORMAT.md), app branch). PR 54 (HEVC research and test scripts) merged to `main` Dec 26. Trolli said yes
 (Dec 20 evening) to a **live** hardware-encode recording path as a test branch, off by default.
 
 ## Code
@@ -22,7 +22,7 @@ Recordings stay raw on the headset; the PC encodes AV1 (default). Hardware encod
 |---|---|---|---|
 | 39 | `claude/project-thread-heoee0`, 2c6d1fa | research, test kit, opt-in H.264 in `encode_session` | draft |
 | 47 | `claude/live-hw-encode`, 1aab622 | live encode in the recorder (`record_shots --live-hw`), self-test | draft, test branch, CI green on 1aab622 |
-| 48 | `claude/live-hw-app`, d2e8384 | app side (`record_mode raw|live`) | draft to the app branch, **do not merge** |
+| 48 | `claude/live-hw-app`, d2e8384 | app side (`record_mode raw|live`) | draft to the app branch, **do not merge**, conflicts with its base since Dec 20; project notes call it superseded by the headset H.265 format (Dec 22) |
 
 Unworn tests U0-U5 on the Frame (Dec 20, build 229d971): passed. U2: 2 minutes at 45 fps on 4 cameras, 0 drops,
 44 % of one core, 2.8 ms per frame; hottest zone about 70 °C. Worn tests W1-W3 wait for Trolli's go.

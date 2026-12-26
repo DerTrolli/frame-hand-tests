@@ -1,6 +1,6 @@
 # State: Hand Recording app
 
-Written 2026-12-21 (cloud, no device access). Sources: project memory entries written right after each install,
+Written 2026-12-21, updated 2026-12-26 (cloud, no device access). Sources: project memory entries written right after each install,
 the app thread's messages, GitHub.
 
 ## What it is
@@ -17,6 +17,15 @@ named rooms and light levels. Docs: [recorder/handrec/README](../../recorder/han
 | App | kit b01a7df (frame-hand-tests PR 51), kit sha256 starts 93701d8a, installed Dec 21 14:32 CET: new "Still open" screen; consent still v4. Not worn-tested yet. Previous app kept as `handrec.before-mon21` | install report (coordinator, Dec 21), `hand-tests/handrec/INSTALL-MON-DEC21.md` |
 | Start and stop | `~/.local/share/trolli-tools/handrec/trolli-tab run|stop|status` (no systemd unit; never `systemctl`, never `pkill -f` with a pattern that matches the ssh command) | same |
 | Test rooms | one test room only (the frozen benchmark room) | `hand-recording-rooms.md`, Dec 20 15:23 CET |
+
+## Update Dec 26
+
+Kit c74aa51 (Dec 23) puts new training takes on every third frame, compressed with the hardware H.265 encoder after
+set-down. First worn group passed; compression after set-down failed because the headset slept. Fixes (be59881, 232d561:
+sleep inhibitor while encoding, screens off) were built Dec 23; the app was stopped that evening. Which kit runs now:
+**not verified**. The eye test (PR 56, stacked on the app branch, do not merge) runs unpackaged from `~/eyes-test`,
+version 5436284; its screen check still fails, a fix is coming. PR 51 was closed Dec 26: its commits are in PR 28.
+Merging PR 28 to `main` waits for the app thread to finish the fix that is coming.
 
 ## Built, not installed
 
