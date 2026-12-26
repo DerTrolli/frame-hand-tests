@@ -3681,8 +3681,8 @@ def eye_listener(app, pause, done):
     offline, no audio kept). Our own voice is not heard: words count only while it is silent (voicecmd's guard).
     None (and a log line) without Vosk, a model or a microphone; eyes --pause / --continue still work."""
     if lang.current() not in VOICE_PAUSE_LANGS:
-        log(f"eyes: no spoken pause in {lang.current()} (PC check Dec 26: of the 683 German app lines 18 were heard "
-            "as a lone \"pause\" and 50 as \"weiter\"); eyes --pause / --continue work")
+        log(f"eyes: no spoken pause in {lang.current()} (PC replay with the listener's rule, Dec 26: 25 of the 137 "
+            "German eye-run lines were heard as pause or weiter); eyes --pause / --continue work")
         return None
     try:
         import voicecmd

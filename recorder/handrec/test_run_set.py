@@ -158,8 +158,8 @@ class RunSet(unittest.TestCase):
                             "bedroom", "C", "test", {}, wears=2, run="levels", log=lambda m: None,
                             run_kw={"levels": dict(extra=1), "pupils": dict(flash=True)})
         self.assertEqual([r["outcome"] for r in rs], ["finished", "finished"])
-        self.assertIn(eyes.LINES["all_done"], self.said)
-        self.assertNotIn(eyes.LINES["set_done"], self.said)
+        self.assertEqual(self.said[-1], eyes.LINES["set_done"])          # two asked: not "All three..."
+        self.assertNotIn(eyes.LINES["all_done"], self.said)
 
     def test_lines_have_german(self):
         de = json.load(open(os.path.join(os.path.dirname(HERE), "lang_de.json")))

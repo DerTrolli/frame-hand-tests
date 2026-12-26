@@ -2022,8 +2022,8 @@ def run_wears(make_client, say, voice_wait, worn, wait_worn, person, place, ligh
         else:
             break                        # Babble, cameras, disk...: the message says what to do
         save_state(state, st)
-        if kept(person) >= wears:
-            say(LINES["all_done"])
+        if kept(person) >= wears:       # "All three..." only when three were asked (coordinator, Dec 26: --wears 1)
+            say(LINES["all_done"] if wears == 3 else LINES["set_done"])
             break
         nxt = FITS[min(kept(person), len(FITS) - 1)]
         say(LINES["fit_" + nxt] if nxt != "usual" else LINES["off_on"] if not p["off_seen"] else LINES["fit_usual"])
