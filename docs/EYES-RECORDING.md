@@ -244,6 +244,7 @@ tiny when they squint. This tests that first; the full 12-step run does not chan
 - The voice speaks only in open parts: a part that has a line before a squint grows so that its last 2 s are quiet,
   then one tick 1 s before the squint. Live values saved, never judged (no hints, no restarts, no fit waits).
 - Every segment: level, level_name, since_change_s, part, repeat, dot (shown degrees, no layout offset added).
+  Laugh and squint holds also get `onset_s: 1.0` (they start at the tone; the first second still moves).
 - Quick changes: panel command `screen-quick <level>` (0.3 s). The panel refuses one within 4 s of the last and more
   than 6 per showing (`error screen-quick refused gap|count|not-shown`); the app checks the same before it asks
   (`eyes.QuickLimit`) and ends the run on a refusal. The slow glide keeps its 3 s minimum. Everything that cleared the

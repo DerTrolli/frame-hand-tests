@@ -188,6 +188,9 @@ class RunPupils(Base):
         for s in segs:
             for key in ("level", "level_name", "since_change_s", "part", "repeat", "dot"):
                 self.assertIn(key, s, s)
+        for s in segs:                         # eye thread, Dec 26: nobody counts the first second as a full squint
+            want = P.ONSET_S if s["label"] in P.SQUINT_LABELS and s["phase"] == "hold" else None
+            self.assertEqual(s.get("onset_s"), want, s)
         labels = {s["label"] for s in segs}
         self.assertTrue({"normal_open", "shut", "laugh", "evil_squint", "slow_close", "gaze_dot"} <= labels)
         self.assert_private()

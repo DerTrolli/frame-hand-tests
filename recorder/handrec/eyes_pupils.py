@@ -29,6 +29,8 @@ GLIDE_S = 3.0             # between levels (the panel's slow glide: 3 s per full
 FADE_IN_S = 3.0
 ADAPT_S = 8.0             # getting used to a new level before its first open part
 BEFORE_SQUINT_S = 2.0     # no voice this long before a squint
+ONSET_S = 1.0             # squint and laugh holds start at the tone: their first second still shows the face moving
+SQUINT_LABELS = ("laugh", "evil_squint")
 LIMIT_S = 360             # at most 6 minutes with the real voices, waits not counted
 AHEAD = (0.0, eyes.DOT_LAYOUT_PITCH)       # the dot straight ahead for parts 0-3: the layout centre
 DOT_M = eyes.DOT_DIST_M
@@ -314,7 +316,8 @@ class EyeRunPupils(eyes3.EyeRunV3):
                 t1 = self.clock()
                 done = self._sound("done")
                 self._seg3(s, k, "hold", t0, t1, strength=s.get("strength"),
-                           sounds=[x for x in (snd, done) if x])
+                           sounds=[x for x in (snd, done) if x],
+                           **({"onset_s": ONSET_S} if s["label"] in SQUINT_LABELS else {}))
                 if s.get("at"):
                     self._put_dot((0.0, 0.0))
                 continue
