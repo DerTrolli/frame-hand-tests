@@ -4,7 +4,10 @@ word voice lines ... just sound a little bit weird"; Trolli's idea: make the wor
 
   (a) alone, as today;
   (b) as the middle of three ("Okay. Relax. Good."), cut out in the two longest silences, at the quietest point,
-      20 ms fades, 60 ms of silence before and after;
+      20 ms fades, 60 ms of silence before and after. The phrase is tried in PHRASES' ways in turn (other
+      punctuation, then slower) until one has two pauses; if none has, it is cut at the two quietest dips between
+      the words (Kokoro speaks "Okay. Relax. Good." without a 120 ms pause, Dec 26; its installed model gives no word
+      times);
   (c) a full short sentence instead ("Now relax.").
 
     python3 voice_samples.py OUT --kokoro http://HOST:8880 [--voice bm_fable]           English
@@ -35,6 +38,12 @@ FADE_S, PAD_S = 0.02, 0.06
 END_S, END_DB = 0.005, -50.0
 WINDOW_S = 0.01
 FRAME = {"en": ("Okay.", "Good."), "de": ("Okay.", "Gut.")}
+# ways to say the phrase, tried in turn until one has two pauses: (before, after, how much slower)
+PHRASES = {"en": [("Okay.", "Good.", 1.0), ("Okay...", "... Good.", 1.0), ("Okay...", "... Good.", 1.25)],
+           "de": [("Okay.", "Gut.", 1.0), ("Okay...", "... Gut.", 1.0), ("Okay...", "... Gut.", 1.25)]}
+DIP_EDGE_S = 0.1          # a dip cut keeps at least this much of the outer words, and the middle at least DIP_MID_S
+DIP_MID_S = 0.15
+PEAK_MAX = 30000          # levelling never pushes a peak past this
 SENTENCE = {   # (c): a full short sentence for the word (English key; German in lang_de.json)
     "Again.": "And once again.", "Relax.": "Now relax.", "Hold.": "Now hold it.", "Wide.": "Now wide open.",
     "Squint.": "Now squint.", "Laugh.": "Now laugh.", "Frown.": "Now frown.", "Sad.": "Now look sad.",
@@ -136,6 +145,57 @@ def cut_middle(xs, rate):
     return pad + fade(xs[a:b], rate) + pad, why
 
 
+def dips(xs, rate):
+    """The two quietest dips between the words when there are no pauses: local minima of the 10 ms loudness inside the
+    speech, at least DIP_EDGE_S from its ends and DIP_MID_S apart; the pair whose louder one is quietest.
+    Returns (a, b) sample positions or None."""
+    w, n = windows(xs, rate)
+    if len(w) < 5:
+        return None
+    top = max(w)
+    loud = [i for i, v in enumerate(w) if v > top + SIL_DB]
+    if not loud:
+        return None
+    first, last = loud[0], loud[-1]
+    edge, mid = int(DIP_EDGE_S / WINDOW_S), int(DIP_MID_S / WINDOW_S)
+    sm = [sum(w[max(0, i - 1):i + 2]) / len(w[max(0, i - 1):i + 2]) for i in range(len(w))]
+    cand = [i for i in range(first + edge, last - edge + 1) if 0 < i < len(sm) - 1 and sm[i] <= sm[i - 1]
+            and sm[i] <= sm[i + 1]]
+    best = None
+    for x in range(len(cand)):
+        for y in range(x + 1, len(cand)):
+            i, j = cand[x], cand[y]
+            if j - i < mid:
+                continue
+            score = max(sm[i], sm[j])
+            if best is None or score < best[0]:
+                best = (score, i, j)
+    if best is None:
+        return None
+    _, i, j = best
+    return quietest(xs, i * n, (i + 1) * n, rate), quietest(xs, j * n, (j + 1) * n, rate)
+
+
+def cut_at_dips(xs, rate):
+    """(b) without pauses: cut at dips(), 20 ms fades, the same padding."""
+    d = dips(xs, rate)
+    if d is None:
+        return None, "no two dips between the words: not cut"
+    pad = [0] * int(PAD_S * rate)
+    return pad + fade(xs[d[0]:d[1]], rate) + pad, "cut at the two quietest dips (no pauses)"
+
+
+def level(xs, rate, target_db):
+    """The speech loudness set to target_db (speech_db), peaks kept under PEAK_MAX. Returns (samples, gain dB)."""
+    have = speech_db(xs, rate)
+    if have is None or target_db is None:
+        return xs, 0.0
+    g = 10 ** ((target_db - have) / 20)
+    peak = max(abs(v) for v in xs) or 1
+    g = min(g, PEAK_MAX / peak)
+    return [v * g for v in xs], round(20 * math.log10(g), 2)
+
+
 def speech_db(xs, rate):
     """Loudness of the speech: RMS over windows within 40 dB of the loudest."""
     w, n = windows(xs, rate)
@@ -220,7 +280,6 @@ def main(argv=None):
             sys.exit("needs --kokoro URL (English) or --piper MODEL")
     d = os.path.join(a.out, a.lang)
     os.makedirs(d, exist_ok=True)
-    pre, post = FRAME.get(a.lang, FRAME["en"])
     ref = os.path.join(d, "_sentence.wav")      # the loudness the sentences have
     render("Look at me, as if we're talking.", ref)
     sxs, srate = read(ref)
@@ -231,21 +290,40 @@ def main(argv=None):
         paths = {t: f"{stem}_{t}.wav" for t in "abc"}
         render(w, paths["a"])
         xa, rate = read(paths["a"])
-        tmp = stem + "_phrase.wav"
-        # the phrase is rendered from its parts' own language words (b): "Okay. <word> Good." / "Okay. <Wort> Gut."
-        phrase = f"{pre} {tr(w)} {post}" if a.lang != "en" else f"{pre} {w} {post}"
-        if a.piper:
-            make_voice.piper(a.piper, phrase, tmp, a.length_scale)
-        else:
-            make_voice.kokoro(a.kokoro, phrase, tmp, a.voice, a.speed)
-        xp, prate = read(tmp)
-        xb, why = cut_middle(xp, prate)
-        if xb is not None:
-            write(paths["b"], xb, prate)
+        # the phrase is rendered from its parts' own language words (b): "Okay. <word> Good." / "Okay. <Wort> Gut.";
+        # PHRASES' ways in turn until one has two pauses, else the first way, cut at its dips
+        tries, xb, why, phrase, first = [], None, None, None, None
+        for k, (p0, p1, slower) in enumerate(PHRASES.get(a.lang, PHRASES["en"])):
+            ph = f"{p0} {tr(w) if a.lang != 'en' else w} {p1}"
+            f = f"{stem}_phrase{k}.wav"
+            if a.piper:
+                make_voice.piper(a.piper, ph, f, a.length_scale * slower)
+            else:
+                make_voice.kokoro(a.kokoro, ph, f, a.voice, a.speed / slower)
+            xp, prate = read(f)
+            first = first or (ph, xp, prate)
+            got, why = cut_middle(xp, prate)
+            tries.append(dict(phrase=ph, slower=slower, pauses=len(silences(xp, prate)), result=why))
+            if got is not None:
+                xb, phrase = got, ph
+                break
+        if xb is None:
+            phrase, xp, prate = first
+            xb, why = cut_at_dips(xp, prate)
+            tries.append(dict(phrase=phrase, how="dips", result=why))
         sentence = SENTENCE.get(w, "Now " + w[0].lower() + w[1:])
         render(sentence, paths["c"])
         xc, _ = read(paths["c"])
+        gains = {}                      # all three levelled to the sentences (eye thread, Dec 26: 9 takes were off)
+        xa, gains["a"] = level(xa, rate, sentence_db)
+        write(paths["a"], xa, rate)
+        if xb is not None:
+            xb, gains["b"] = level(xb, prate, sentence_db)
+            write(paths["b"], xb, prate)
+        xc, gains["c"] = level(xc, rate, sentence_db)
+        write(paths["c"], xc, rate)
         report["words"].append(dict(word=w, said=tr(w), phrase=phrase, sentence=tr(sentence), b_cut=why,
+                                    tries=tries, level_gain_db=gains,
                                     checks=checks(w, xa, xb, xc, rate, sentence_db, a.lang, paths),
                                     v3=w in v3))
     json.dump(report, open(os.path.join(d, "report.json"), "w"), indent=1, ensure_ascii=False)

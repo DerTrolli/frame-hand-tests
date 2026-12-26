@@ -638,6 +638,57 @@ class VoiceSamples(unittest.TestCase):
         self.assertIsNone(mid)
         self.assertIn("not cut", why)
 
+    def test_dips_when_no_pauses(self):
+        import voice_samples as vs
+        rate = 22050
+        noise = lambda sec: [int(60 * math.sin(i * 1.7)) for i in range(int(sec * rate))]
+        xs = [0] * 2000 + self.burst(0.3) + noise(0.05) + self.burst(0.4, 300) + noise(0.05) + self.burst(0.3) + \
+            [0] * 2000                                    # 50 ms dips: under the 120 ms a pause needs
+        self.assertLess(len(vs.silences(xs, rate)), 2)
+        a, b = vs.dips(xs, rate)
+        s1, s2 = 2000 + int(0.3 * rate), 2000 + int(0.35 * rate)
+        e1, e2 = s2 + int(0.4 * rate), s2 + int(0.45 * rate)
+        self.assertTrue(s1 - 0.01 * rate <= a <= s2 + 0.01 * rate, (a, s1, s2))
+        self.assertTrue(e1 - 0.01 * rate <= b <= e2 + 0.01 * rate, (b, e1, e2))
+        mid, why = vs.cut_at_dips(xs, rate)
+        self.assertIn("dips", why)
+        self.assertTrue(vs.ends_quiet(mid, rate))
+
+    def test_level_evens_loudness(self):
+        import voice_samples as vs
+        rate = 22050
+        xs = self.burst(0.5, amp=2000)
+        out, g = vs.level(xs, rate, vs.speech_db(self.burst(0.5, amp=8000), rate))
+        self.assertAlmostEqual(g, 12.04, delta=0.1)
+        self.assertAlmostEqual(vs.speech_db(out, rate), vs.speech_db(self.burst(0.5, amp=8000), rate), delta=0.1)
+        loud, g2 = vs.level(self.burst(0.5, amp=20000), rate, 0.0)       # never past PEAK_MAX
+        self.assertLessEqual(max(abs(v) for v in loud), vs.PEAK_MAX + 1)
+
+    def test_tries_the_phrases_in_turn(self):
+        import tempfile
+        import voice_samples as vs
+        import make_voice
+        rate = 22050
+
+        def fake(url, text, path, voice, speed, timeout=0):
+            gap = [0] * int((0.25 if "..." in text else 0.03) * rate)
+            vs.write(path, [0] * 2000 + self.burst(0.3) + gap + self.burst(0.4, 300) + gap + self.burst(0.3) +
+                     [0] * 2000, rate)
+        orig = make_voice.kokoro
+        make_voice.kokoro = fake
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                vs.main([d, "--kokoro", "http://x", "--words", "1"])
+                rep = json.load(open(os.path.join(d, "en", "report.json")))
+        finally:
+            make_voice.kokoro = orig
+        w = rep["words"][0]
+        self.assertEqual(w["b_cut"], "cut")
+        self.assertEqual(len(w["tries"]), 2)
+        self.assertIn("...", w["phrase"])
+        self.assertTrue(w["checks"]["b"]["made"])
+        self.assertEqual(set(w["level_gain_db"]), {"a", "b", "c"})
+
     def test_samples_have_german(self):
         import voice_samples as vs
         import lang
