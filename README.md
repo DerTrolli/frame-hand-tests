@@ -47,7 +47,7 @@ Details, undo steps and troubleshooting: [trolli-tools/README.md](trolli-tools/R
 | [`touch/`](touch/README.md) | Finger touch for SteamVR panels. |
 | [`recorder/`](recorder/handrec/README.md) | The in-headset Hand Recording app and the recorders behind it. |
 | `train/`, `bench/` | Training of our hand finder, and the replay bench that scores tracking ([test kit](docs/TEST-KIT.md)). |
-| [`docs/`](docs) | [STATUS](docs/STATUS.md) (what works today), [DECISIONS](docs/DECISIONS.md), the [style sheet](docs/STYLE.md), the [package plan](docs/PACKAGE-PLAN.md), the [one-program plan](docs/ONE-PROGRAM-PLAN.md). |
+| [`docs/`](docs) | [STATUS](docs/STATUS.md) (what works today), [state per area](docs/state/README.md), [DECISIONS](docs/DECISIONS.md), the [guidebook](docs/GUIDEBOOK.md) for how work is planned and checked, the [style sheet](docs/STYLE.md), the [package plan](docs/PACKAGE-PLAN.md), the [one-program plan](docs/ONE-PROGRAM-PLAN.md). |
 
 ## Privacy
 
