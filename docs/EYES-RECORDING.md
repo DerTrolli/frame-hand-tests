@@ -253,6 +253,23 @@ tiny when they squint. This tests that first; the full 12-step run does not chan
   287 s (253 s with `--no-flash`). Limit 6 min with the real voices; cut order part 5, then the second laugh/squint
   pair of every level in part 2.
 
+## Version 3: levels run and the neutral check (Dec 26, EYE-RUN-V3-LEVELS, the eye thread's proposal)
+Its own commit, so it can be dropped. Not for the headset before Trolli has seen it.
+- Neutral before the count (eyes, faces, levels): "Keep your eyes normally open until the count ends." once at the
+  start of the steps. In the count's last second the lid (mean of both eyes / this run's normal open) is taken from
+  the live values; median under `NEUTRAL_MIN` 0.85: "Eyes open first." and the count once more, then it goes on. The
+  count segment gets `start_neutral` yes | no | no_data, `count_attempt`, `neutral_lid`. Half closed is not checked.
+  The eyes and faces step lists are unchanged (pinned by test); only the line, and a repeat count when not neutral, add
+  time.
+- `handrec.py eyes --run levels`, routine `levels-v3`, at most 3.5 min with the real voices. Straight ahead, card and
+  dot at 1.3 m: normal open 3 s (reference), both eyes shut 3 s, full laugh and full evil squint (V3 move, "All the
+  way"), then laugh and evil squint twice each as two steps ("Just a little." 2 s move, 2 s hold, "Now all the way."
+  2 s move, 2 s hold, rest 2 s) and twice each slow (4 s there with a soft tick a second, hold 2 s, 4 s back with
+  ticks, phase `back`), mixed per wear (seeded, never one label three times in a row), half closed at the end.
+  Segments carry `strength` little | full and `pace` normal | slow. No live restarts in two-step and slow holds.
+  The drawing follows (`range:a:b` motion, "a little" = strength 0.4 of the drawing). No hum.
+- Speech not counted: levels 164 s; eyes 302.1 s and faces 456.25 s as before.
+
 ## Pictures and the script walk (before the kit)
 - `python3 eye_render.py OUT --pairs`: every step with a card at the start, middle and end of each part, its intro,
   settle and hint, English and German, plus the check; `pairs/` puts eye screens next to the matching hand cards.

@@ -233,7 +233,13 @@ def shape_name(label, strength=None):
 def card_state(name, phase, t, seconds, motion=None):
     """(shape numbers, strength 0..1) at t seconds into a part. motion "cycle": shut and open once over the part
     (slow close); "still": the step's own drawing the whole part; "hum:<curve>": the eyes follow the hum's curve
-    (eyesound.openness; V3). Before a step (intro): relaxed."""
+    (eyesound.openness; V3); "range:a:b": strength a to b, eased over the part (levels run). Before a step (intro):
+    relaxed."""
+    if motion and motion.startswith("range:"):            # levels run: from one strength to another over the part
+        a, b = (float(x) for x in motion[6:].split(":"))
+        f = t / seconds if seconds > 0 else 1.0
+        k = a + (b - a) * ease(f)
+        return shape(name, k), k
     if motion and motion.startswith("hum:"):
         k = 1.0 - eyesound.openness(motion[4:], t)        # 0 normal open .. 1 shut
         a, b = shape("normal_open"), shape("shut")

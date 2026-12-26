@@ -1,0 +1,151 @@
+"""The levels run and the neutral check before the count (EYE-RUN-V3-LEVELS.md). Synthetic data only."""
+import hashlib
+import json
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(HERE))         # recorder/lang.py, before anything imports canvas
+import eyecard  # noqa: E402
+import eyes3  # noqa: E402
+from test_eyes import Base, eyes_at  # noqa: E402
+from test_eyes3 import REF, run3  # noqa: E402
+
+# the eyes and faces step lists as they were at d4928ad (section 2 must not change them)
+OLD = {("eyes", 1): "382a9610f5be0e61", ("eyes", 2): "382a9610f5be0e61", ("eyes", 3): "382a9610f5be0e61",
+       ("faces", 1): "8897dae1e8df3aab", ("faces", 2): "daf0e6f3979d307d", ("faces", 3): "d692e70c3a21022f"}
+
+
+def fp(items):
+    return hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()[:16]
+
+
+class Script(unittest.TestCase):
+    def test_old_runs_unchanged(self):
+        for (run, w), want in OLD.items():
+            self.assertEqual(fp(eyes3.script(run, w)), want, (run, w))
+        self.assertEqual(eyes3.fixed_seconds(eyes3.script("eyes", 1), False), 302.1)
+        self.assertEqual(eyes3.fixed_seconds(eyes3.script("faces", 1), True), 456.25)
+
+    def test_levels_steps(self):
+        for w in (1, 2, 3):
+            st = eyes3.script("levels", w)
+            self.assertEqual([(i["label"], i["kind"]) for i in st[:4]],
+                             [("normal_open", "hold"), ("shut", "hold"), ("laugh", "move"), ("evil_squint", "move")])
+            self.assertEqual(st[0].get("ref"), "ahead")
+            self.assertEqual([i["strength"] for i in st[2:4]], ["full", "full"])
+            mix = st[4:-1]
+            self.assertEqual(sorted((i["label"], i["kind"]) for i in mix),
+                             sorted([(lb, kd) for lb in ("laugh", "evil_squint") for kd in ("two", "slow")] * 2))
+            labels = [i["label"] for i in st[2:-1]]
+            self.assertFalse([k for k in range(len(labels) - 2) if labels[k] == labels[k + 1] == labels[k + 2]])
+            self.assertEqual((st[-1]["label"], st[-1]["kind"]), ("half_closed", "half"))
+            for i in mix:
+                self.assertEqual(i["pace"], "slow" if i["kind"] == "slow" else "normal")
+                self.assertTrue(i["loose"])
+            slow = [i for i in mix if i["kind"] == "slow"]
+            self.assertTrue(all((i["ramp"], i["hold"], i["rest"]) == (4, 2, 4) for i in slow))
+            two = [i for i in mix if i["kind"] == "two"]
+            self.assertTrue(all((i["ramp"], i["hold"], i["rest"]) == (2, 2, 2) for i in two))
+        orders = {tuple((i["label"], i["kind"]) for i in eyes3.script("levels", w)) for w in (1, 2, 3)}
+        self.assertEqual(len(orders), 3)
+        self.assertEqual(eyes3.script("levels", 1), eyes3.script("levels", 1))
+
+    def test_levels_length(self):
+        st = eyes3.script("levels", 1)
+        self.assertEqual(eyes3.fixed_seconds(st, False), 164.0)
+        r = eyes3.length("levels", 1, speech=lambda t: None)
+        self.assertFalse(r["complete"])
+        self.assertEqual(r["limit_s"], eyes3.LEVELS_LIMIT_S)
+        lines = eyes3.spoken_in(st, "levels")
+        self.assertEqual(lines[:2], [eyes3.LINES3["intro_levels"], eyes3.LINES3["neutral_intro"]])
+        self.assertEqual(lines.count(eyes3.LINES3["all_the_way"]), 4)
+
+    def test_range_drawing(self):
+        _, k0 = eyecard.card_state("laugh", "ramp", 0.0, 2.0, "range:0:0.4")
+        _, k1 = eyecard.card_state("laugh", "ramp", 2.0, 2.0, "range:0:0.4")
+        _, kb = eyecard.card_state("laugh", "rest", 4.0, 4.0, "range:1:0")
+        self.assertEqual((k0, round(k1, 3), kb), (0.0, 0.4, 0.0))
+
+
+def neutral_segs(m):
+    return [s for s in m["segments"] if s["phase"] == "count" and "start_neutral" in s]
+
+
+class Neutral(Base):
+    def test_neutral_yes(self):
+        items = [REF, eyes3.move("laugh", "ahead", "Laugh.")]
+        b, r, out, m, *_ = run3(self, live=lambda b: eyes_at(1.0), items=items, scale=0.05, live_scale=0.05)
+        self.assertEqual(out["outcome"], "finished", out)
+        segs = neutral_segs(m)
+        self.assertEqual(segs[0]["start_neutral"], "no_data")         # before the reference exists
+        self.assertTrue(segs[1:])                                         # (a broken hold's second count too)
+        self.assertEqual({s["start_neutral"] for s in segs[1:]}, {"yes"})
+        self.assertEqual(self.said.count(eyes3.LINES3["neutral_intro"]), 1)
+        self.assertNotIn(eyes3.LINES3["neutral_again"], self.said)
+
+    def test_not_neutral_counts_again_once_then_goes_on(self):
+        holder = {}
+        live = lambda b: eyes_at(0.5 if holder["r"].live_ref is not None else 1.0)
+        items = [REF, eyes3.move("laugh", "ahead", "Laugh.")]
+        import eyes
+        orig = eyes3.EyeRunV3.__init__
+
+        def init(self_, *a, **kw):
+            orig(self_, *a, **kw)
+            holder["r"] = self_
+        eyes3.EyeRunV3.__init__ = init
+        try:
+            b, r, out, m, *_ = run3(self, live=live, items=items, scale=0.05, live_scale=0.05)
+        finally:
+            eyes3.EyeRunV3.__init__ = orig
+        self.assertEqual(out["outcome"], "finished", out)
+        segs = [s for s in neutral_segs(m) if s["step"] == 1]
+        self.assertEqual([(s["start_neutral"], s["count_attempt"]) for s in segs], [("no", 1), ("no", 2)])
+        self.assertEqual(self.said.count(eyes3.LINES3["neutral_again"]), 1)
+        self.assertTrue([s for s in m["segments"] if s["phase"] == "hold" and s["step"] == 1])
+        self.assertIsNotNone(eyes)
+
+    def test_no_live_goes_on(self):
+        items = [REF, eyes3.move("evil_squint", "ahead", "Squint.")]
+        b, r, out, m, *_ = run3(self, live=None, items=items)
+        self.assertEqual(out["outcome"], "finished", out)
+        self.assertEqual({s["start_neutral"] for s in neutral_segs(m)}, {"no_data"})
+
+    def test_half_closed_not_checked(self):
+        items = [REF, eyes3.item("half_closed", "half", "ahead", "Halfway.", 4)]
+        b, r, out, m, *_ = run3(self, live=None, items=items)
+        self.assertEqual(out["outcome"], "finished", out)
+        self.assertFalse([s for s in neutral_segs(m) if s["step"] == 1])
+
+
+class LevelsRun(Base):
+    def test_whole_run_fake(self):
+        b, r, out, m, card, snd, sent = run3(self, "levels", live=lambda b: eyes_at(1.0), scale=0.01,
+                                             live_scale=0.05)
+        self.assertEqual(out["outcome"], "finished", out)
+        self.assertEqual(m["meta"]["routine"], "levels-v3")
+        self.assertEqual(self.said[0], eyes3.LINES3["intro_levels"])
+        st = r.items
+        for k, it in enumerate(st):
+            segs = [s for s in m["segments"] if s["step"] == k]
+            if it["kind"] == "two":
+                holds = [s["strength"] for s in segs if s["phase"] == "hold"]
+                self.assertEqual(holds, ["little", "full"])
+                self.assertEqual([s["pace"] for s in segs if s["phase"] == "ramp"], ["normal", "normal"])
+            if it["kind"] == "slow":
+                self.assertEqual([s["phase"] for s in segs if s["phase"] in ("ramp", "hold", "back")],
+                                 ["ramp", "hold", "back"])
+                self.assertTrue(all(s["pace"] == "slow" for s in segs if s["phase"] in ("ramp", "back")))
+        self.assertEqual(self.said.count(eyes3.LINES3["all_the_way"]), 4)
+        ticks = sum(1 for e in snd.log if e["sound"] == "tick")
+        counts = sum(1 for s in m["segments"] if s["phase"] == "count")
+        self.assertEqual(ticks, 3 * counts + 4 * (eyes3.SLOW_S * 2))       # the counts, and 4 slow moves there + back
+        self.assertTrue(any(s.get("motion", "").startswith("range:") for s in card.states if s.get("motion")))
+        self.assert_private()
+
+
+if __name__ == "__main__":
+    unittest.main()

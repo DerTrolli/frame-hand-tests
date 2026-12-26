@@ -646,7 +646,7 @@ class VoiceSamples(unittest.TestCase):
 class WalkV3(unittest.TestCase):
     def test_walk_matches_the_plan_and_has_german(self):
         import lang
-        for run in ("eyes", "faces"):
+        for run in ("eyes", "faces", "levels"):
             rows, total = eyes3.walk(run, 1, tr=lambda t: lang.tr(t, "de"))
             self.assertAlmostEqual(total, eyes3.fixed_seconds(eyes3.script(run, 1), run == "faces"), places=3)
             for t, part, en, de, where, note in rows:

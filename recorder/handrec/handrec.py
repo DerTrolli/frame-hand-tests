@@ -4070,7 +4070,7 @@ def main(argv=None):
                     help="the screen overlay alone, about 17 s, records nothing (unworn safety test)")
     ey.add_argument("--card-check", action="store_true",
                     help="the eye card ahead/up/down, then three dots, about 15 s, records nothing (unworn check)")
-    ey.add_argument("--run", choices=("eyes", "faces", "pupils"),
+    ey.add_argument("--run", choices=("eyes", "faces", "pupils", "levels"),
                     help="version 3: the eyes run (lids, forehead at rest) or the faces run (whole face); each keeps "
                          "its own three runs. Without it: version 2 as before")
     ey.add_argument("--no-winks", action="store_true", help="version 3 eyes run: leave out the winks")
