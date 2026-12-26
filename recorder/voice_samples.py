@@ -7,7 +7,9 @@ word voice lines ... just sound a little bit weird"; Trolli's idea: make the wor
       20 ms fades, 60 ms of silence before and after. The phrase is tried in PHRASES' ways in turn (other
       punctuation, then slower) until one has two pauses; if none has, it is cut at the two quietest dips between
       the words (Kokoro speaks "Okay. Relax. Good." without a 120 ms pause, Dec 26; its installed model gives no word
-      times);
+      times). With --align (Vosk, Apache 2.0, the app's own recogniser, in its own environment) a phrase without
+      pauses is cut at the word times Vosk hears instead, and only if Vosk hears the right word there; every cut is
+      kept only if it is 0.7 to 1.5 times as long as (a), otherwise (b) is not made and the report says use (a)/(c);
   (c) a full short sentence instead ("Now relax.").
 
     python3 voice_samples.py OUT --kokoro http://HOST:8880 [--voice bm_fable]           English
@@ -197,6 +199,66 @@ def level(xs, rate, target_db):
     return [v * g for v in xs], round(20 * math.log10(g), 2)
 
 
+def word_times(path, model):
+    """[(word, start_s, end_s)] as Vosk hears the file, or None when vosk or the model is not there."""
+    try:
+        import vosk
+    except ImportError:
+        return None
+    if not model or not os.path.isdir(model):
+        return None
+    xs, rate = read(path)
+    rec = vosk.KaldiRecognizer(vosk.Model(model), rate)
+    rec.SetWords(True)
+    raw = struct.pack(f"<{len(xs)}h", *xs)
+    for k in range(0, len(raw), 8000):
+        rec.AcceptWaveform(raw[k:k + 8000])
+    res = json.loads(rec.FinalResult()).get("result") or []
+    return [(r["word"], float(r["start"]), float(r["end"])) for r in res]
+
+
+def norm(text):
+    return [t.strip(".,!?;:\"'").lower() for t in text.split() if t.strip(".,!?;:\"'")]
+
+
+ALIGN_EDGE_S = 0.03       # a cut is looked for this far around a word's edge when the words touch
+
+
+def cut_by_words(xs, rate, words, before, target, after):
+    """(b) at Vosk's word times: from the end of the `before` words to the start of the `after` words, each cut at the
+    quietest point between the neighbouring words (ALIGN_EDGE_S around the edge when they touch). Returns
+    (samples or None, why)."""
+    if words is None:
+        return None, "no word times (vosk or its model missing)"
+    nb, na = len(norm(before)), len(norm(after))
+    heard = [w for w, _, _ in words]
+    mid = words[nb:len(words) - na] if len(words) > nb + na else []
+    if not mid:
+        return None, f"heard {heard}: not cut"
+    if [w for w, _, _ in mid] != norm(target):
+        return None, f"heard {heard}, not {norm(target)} in the middle: not cut"
+    e0 = words[nb - 1][2] if nb else 0.0
+    s1 = words[len(words) - na][1] if na else len(xs) / rate
+    a0, a1 = sorted((e0, mid[0][1]))
+    b0, b1 = sorted((mid[-1][2], s1))
+    a0, a1 = a0 - ALIGN_EDGE_S, a1 + ALIGN_EDGE_S
+    b0, b1 = b0 - ALIGN_EDGE_S, b1 + ALIGN_EDGE_S
+    clamp = lambda t: max(0, min(len(xs) - 1, int(t * rate)))
+    a = quietest(xs, clamp(a0), clamp(a1), rate)
+    b = quietest(xs, clamp(b0), clamp(b1), rate)
+    if b <= a:
+        return None, "word times overlap: not cut"
+    pad = [0] * int(PAD_S * rate)
+    return pad + fade(xs[a:b], rate) + pad, "cut at the word times Vosk heard"
+
+
+def length_ok(xb, rate_b, xa, rate_a):
+    if xb is None or not xa:
+        return False
+    r = (len(xb) / rate_b) / (len(xa) / rate_a)
+    return 0.7 <= r <= 1.5
+
+
 def speech_db(xs, rate):
     """Loudness of the speech: RMS over windows within 40 dB of the loudest."""
     w, n = windows(xs, rate)
@@ -261,6 +323,8 @@ def main(argv=None):
     ap.add_argument("--length-scale", type=float, default=1.0)
     ap.add_argument("--words", type=int, default=6, help="how many words (V3's first, then V2's)")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--align", nargs="?", const="app", default=None, metavar="VOSK_MODEL",
+                    help="cut phrases without pauses at Vosk's word times (model dir; default: the app's own model)")
     a = ap.parse_args(argv)
     import lang
     v3, v2 = short_lines()
@@ -308,10 +372,24 @@ def main(argv=None):
             if got is not None:
                 xb, phrase = got, ph
                 break
+        if xb is None and a.align:
+            model = a.align
+            if model == "app":
+                import voicecmd
+                model = voicecmd.default_model(a.lang)
+            phrase, xp, prate = first
+            f0 = f"{stem}_phrase0.wav"
+            p0, p1, _ = PHRASES.get(a.lang, PHRASES["en"])[0]
+            xb, why = cut_by_words(xp, prate, word_times(f0, model), p0, tr(w) if a.lang != "en" else w, p1)
+            tries.append(dict(phrase=phrase, how="word times", result=why))
         if xb is None:
             phrase, xp, prate = first
             xb, why = cut_at_dips(xp, prate)
             tries.append(dict(phrase=phrase, how="dips", result=why))
+        if xb is not None and not length_ok(xb, prate, xa, rate):       # the second safeguard
+            ratio = round((len(xb) / prate) / (len(xa) / rate), 2)
+            xb, why = None, f"{why}; but {ratio} times as long as (a): not kept, use (a) or (c)"
+            tries.append(dict(how="length check", result=why))
         sentence = SENTENCE.get(w, "Now " + w[0].lower() + w[1:])
         render(sentence, paths["c"])
         xc, _ = read(paths["c"])

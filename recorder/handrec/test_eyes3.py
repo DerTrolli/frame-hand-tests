@@ -673,6 +673,9 @@ class VoiceSamples(unittest.TestCase):
         rate = 22050
 
         def fake(url, text, path, voice, speed, timeout=0):
+            if not text.startswith("Okay"):      # the word alone, the sentence
+                vs.write(path, [0] * 2000 + self.burst(0.4, 300) + [0] * 2000, rate)
+                return
             gap = [0] * int((0.25 if "..." in text else 0.03) * rate)
             vs.write(path, [0] * 2000 + self.burst(0.3) + gap + self.burst(0.4, 300) + gap + self.burst(0.3) +
                      [0] * 2000, rate)
@@ -690,6 +693,49 @@ class VoiceSamples(unittest.TestCase):
         self.assertIn("...", w["phrase"])
         self.assertTrue(w["checks"]["b"]["made"])
         self.assertEqual(set(w["level_gain_db"]), {"a", "b", "c"})
+
+    def test_cut_by_word_times(self):
+        import voice_samples as vs
+        rate = 22050
+        xs = [0] * 2000 + self.burst(0.3) + self.burst(0.4, 300) + self.burst(0.3) + [0] * 2000     # no gaps at all
+        t0 = 2000 / rate
+        words = [("okay", t0, t0 + 0.3), ("evil", t0 + 0.3, t0 + 0.5), ("squint", t0 + 0.5, t0 + 0.7),
+                 ("good", t0 + 0.7, t0 + 1.0)]
+        mid, why = vs.cut_by_words(xs, rate, words, "Okay.", "Evil squint.", "Good.")
+        self.assertIn("word times", why)
+        self.assertAlmostEqual(len(mid) / rate, 0.4 + 2 * vs.PAD_S, delta=2 * vs.ALIGN_EDGE_S + 0.01)
+        self.assertTrue(vs.ends_quiet(mid, rate))
+        wrong = [("okay", t0, t0 + 0.3), ("evil", t0 + 0.3, t0 + 0.7), ("good", t0 + 0.7, t0 + 1.0)]
+        mid, why = vs.cut_by_words(xs, rate, wrong, "Okay.", "Evil squint.", "Good.")
+        self.assertIsNone(mid)
+        self.assertIn("not cut", why)
+        self.assertEqual(vs.cut_by_words(xs, rate, None, "Okay.", "x", "Good.")[0], None)
+        self.assertIsNone(vs.word_times("/nonexistent.wav", None))
+
+    def test_length_safeguard_drops_b(self):
+        import tempfile
+        import voice_samples as vs
+        import make_voice
+        rate = 22050
+
+        def fake(url, text, path, voice, speed, timeout=0):
+            if text.startswith("Okay"):          # no pauses; dips cut a middle 3 times too long
+                xs = [0] * 2000 + self.burst(0.3) + self.burst(1.2, 300) + self.burst(0.3) + [0] * 2000
+            else:
+                xs = [0] * 2000 + self.burst(0.3) + [0] * 2000
+            vs.write(path, xs, rate)
+        orig = make_voice.kokoro
+        make_voice.kokoro = fake
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                vs.main([d, "--kokoro", "http://x", "--words", "1"])
+                rep = json.load(open(os.path.join(d, "en", "report.json")))
+                made_b = any(f.endswith("_b.wav") for f in os.listdir(os.path.join(d, "en")))
+        finally:
+            make_voice.kokoro = orig
+        w = rep["words"][0]
+        self.assertFalse(made_b)
+        self.assertIn("use (a) or (c)", w["b_cut"])
 
     def test_samples_have_german(self):
         import voice_samples as vs
