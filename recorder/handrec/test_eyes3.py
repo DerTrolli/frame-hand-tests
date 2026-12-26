@@ -576,6 +576,28 @@ class SectionCheck(Base):
         self.assertEqual([s["check"] for s in segs], ["ok", "not_checked"])
         self.assertEqual(m["flagged"], [])
 
+    def test_german_levels_with_every_repeat_finishes_whole(self):
+        """Coordinator, Dec 26: repeats make a run longer; nothing may cut it. The V3 runs have no time limit while
+        they run (max_record_s is only the short check's); eyes open everywhere = every repeat and every try."""
+        import lang
+        was = lang.current()
+        lang.set_current("de")
+        try:
+            b, r, out, m, *_ = run3(self, "levels", live=lambda b: eyes_at(1.0), scale=0.01, live_scale=0.05,
+                                    check=True)
+        finally:
+            lang.set_current(was)
+        self.assertEqual(out["outcome"], "finished", out)
+        self.assertIsNone(r.max_record_s)
+        its = eyes3.script("levels", 1, cut=0)
+        self.assertEqual(m["sections"], list(range(len(its))))
+        self.assertEqual(sorted({s["step"] for s in m["segments"]}), list(range(len(its))))     # every section
+        shut = [s for s in m["segments"] if s["label"] == "shut" and s["phase"] in ("hold", "broken")]
+        self.assertEqual(len(shut), eyes.CHECK["shut_tries"])
+        full = [s for s in m["segments"] if s["label"] in eyes3.CHECK_FULL and s.get("check") == "repeat"]
+        self.assertEqual(len(full), 2)                  # the two full moves, once more each
+        self.assertEqual(self.said[-1], eyes3.LINES3["done_levels"])
+
     def test_half_closed_outside_is_flagged_never_repeated(self):
         half = eyes3.item("half_closed", "half", "ahead", "Close your eyes halfway.", 2)
         b, r, out, m, *_ = run3(self, live=lambda b: eyes_at(1.0), items=[REF, half], scale=0.05, live_scale=0.05,

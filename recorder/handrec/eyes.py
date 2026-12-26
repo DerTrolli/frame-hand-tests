@@ -1152,6 +1152,7 @@ class EyeRun:
         self.segments = []
         self.pausable = False               # V3 runs only (eyes3.EyeRunV3)
         self.flags = []                     # sections that failed the check (V3): never for training
+        self.earlier_flags = []             # the same from earlier parts of this run (a pause; run_parts sets it)
         self.section_check = True           # V3's check after / during holds (tests of other things turn it off)
         self.ipd_start = None
         self.resume_item = 0                # where a paused run goes on (V3: the interrupted section)
@@ -1428,7 +1429,7 @@ class EyeRun:
             out["outcome"] = self.kind if self.kind in ("check", "screen_test") else "finished"
             if self.screen is not None:     # the scene comes back before the last words
                 self.screen.off(SCREEN_OFF_S)
-            if self.flags:                  # said clearly at the end (coordinator, Dec 26); names in the message
+            if self.flags or self.earlier_flags:    # said clearly at the end (coordinator, Dec 26); names in the message
                 self.say(LINES["flagged_end"])
             self.say(self._done_line())
         except Refused as e:
@@ -1452,8 +1453,10 @@ class EyeRun:
         out["message"] = MESSAGES.get(out["outcome"], "") + (f" ({out['message']})" if out.get("message") else "")
         if self.flags:
             out["flagged"] = list(self.flags)
+        every = self.earlier_flags + self.flags
+        if every and out.get("outcome") != "paused":
             out["message"] += " Not used for training: " + "; ".join(
-                f"{f['label']} (section {f.get('section', f.get('step'))}: {f['why']})" for f in self.flags) + "."
+                f"{f['label']} (section {f.get('section', f.get('step'))}: {f['why']})" for f in every) + "."
         if out["outcome"] == "finished":
             dr = sum((out.get("dropped") or {}).values()) if isinstance(out.get("dropped"), dict) else None
             if dr:
@@ -1693,6 +1696,8 @@ class EyeRun:
             m["ready_wait"] = self.ready
         if self.pausable:                   # V3: the section check (CHECK); flagged sections never go to training
             m["flagged"] = list(self.flags)
+            if self.earlier_flags:          # in the earlier parts' own manifests; listed here for the run's end
+                m["flagged_earlier_parts"] = list(self.earlier_flags)
             m["section_check"] = dict(limits=CHECK, measure="Babble's raw lid / the run's normal open; more open "
                                       "eye for shut and open, less open eye for laugh and evil squint",
                                       note="segments carry check: ok | no_data | failed | repeat; "
@@ -1838,7 +1843,7 @@ def wait_go(worn, cancelled, sleep=time.sleep):
 def run_parts(make, say, voice_wait, worn, wait_worn, cancelled=lambda: False, log=print, sleep=time.sleep):
     """One run, in parts when paused. make(resume) -> a run object; resume None (from the start) or dict(item, from,
     part, off_in_pause). The result is the last part's; "parts" lists every part's Babble session."""
-    parts, resume, offs = [], None, []
+    parts, resume, offs, earlier = [], None, [], []
 
     def paused_here():
         if PAUSE is not None and PAUSE.why == "ipd":
@@ -1857,8 +1862,11 @@ def run_parts(make, say, voice_wait, worn, wait_worn, cancelled=lambda: False, l
         if not paused_here():
             return dict(outcome="cancelled", message=MESSAGES["cancelled"], session=None, parts=parts)
     while True:
-        res = make(resume).run()
+        ob = make(resume)
+        ob.earlier_flags = list(earlier)    # flagged before a pause: still named at the run's end (eye thread)
+        res = ob.run()
         parts.append(res.get("session"))
+        earlier += [dict(f, part_session=res.get("session")) for f in res.get("flagged") or []]
         res["parts"] = [x for x in parts if x]
         if res.get("outcome") != "paused":
             if offs:

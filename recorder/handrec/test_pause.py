@@ -84,6 +84,30 @@ class Pause(Base):
             ts = [(s["start_ns"], s["end_ns"]) for s in m["segments"]]
             self.assertTrue(all(a <= b for a, b in ts))
 
+    def test_a_section_flagged_before_the_pause_is_named_at_the_end(self):
+        """Eye thread, review of d810ac2: the end only knew the last part's flags. Here the eyes stay open (fake
+        values 1.0), so the shut hold fails in the first part; after the pause the eyes are shut."""
+        its = self.items()
+        k = next(i for i, it in enumerate(its) if it["kind"] == "two")
+        self.pause_at = [its[k]["cue"]]
+        state = {"paused": False}
+        orig_say = self.say
+
+        def say(text):
+            orig_say(text)
+            if text == eyes.LINES["resumed"]:
+                state["paused"] = True
+        self.say = say
+        self.serve(live=lambda b: eyes_at(0.1 if state["paused"] and self.said[-1] == eyes3.LINES3["shut"]
+                                          else 1.0))
+        res, ms = self.go(serve=False)
+        p, f = ms
+        self.assertIn("shut", [x["label"] for x in p["flagged"]])         # (and the unmoved laughs: values 1.0)
+        self.assertNotIn("shut", [x["label"] for x in f["flagged"]])     # shut again after the pause: fine
+        self.assertEqual(f["flagged_earlier_parts"][0]["part_session"], res["parts"][0])
+        self.assertIn("shut (section 1: eyes open in the shut hold)", res["message"])
+        self.assertEqual(self.said.count(eyes.LINES["flagged_end"]), 1)  # once, at the very end
+
     def test_two_pauses_in_a_row(self):
         its = self.items()
         ks = [i for i, it in enumerate(its) if it["kind"] in ("two", "slow")]
