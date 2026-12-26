@@ -115,6 +115,10 @@ def main():
     ap.add_argument("--cache", default=os.environ.get("HANDREC_VOICE_CACHE") or os.path.expanduser("~/.cache/handrec-voice"),
                     help="WAVs already made, keyed by voice + speed + text; only new lines go to the TTS server "
                          "('' = no cache)")
+    ap.add_argument("--overrides", default=os.environ.get("HANDREC_VOICE_OVERRIDES") or os.path.expanduser(
+        "~/.cache/handrec-voice/overrides"),
+                    help="chosen takes that win over a render: OVERRIDES/<lang>/<file>.wav (voice_samples.py "
+                         "--override puts them there; Dec 26: English single words cut from a phrase)")
     ap.add_argument("--prune", action="store_true", help="list cache entries no current line uses (deletes nothing)")
     ap.add_argument("--group", help="only this recorder group's sentences plus the fixed phrases (quick re-render)")
     a = ap.parse_args()
@@ -146,9 +150,14 @@ def main():
     index = load_index(a.cache) if a.cache else {}
     if a.cache:
         os.makedirs(a.cache, exist_ok=True)
-    reused = 0
+    reused = kept = 0
     for i, t in enumerate(texts, 1):
         path = os.path.join(a.out, os.path.basename(rp.voice_file(t)))
+        chosen = os.path.join(a.overrides, a.lang, os.path.basename(path)) if a.overrides else None
+        if chosen and os.path.exists(chosen):
+            shutil.copyfile(chosen, path)
+            kept += 1
+            continue
         cached = (os.path.join(a.cache, hashlib.sha256(f"{engine}|{said[t]}".encode()).hexdigest() + ".wav")
                   if a.cache else None)
         if cached and os.path.exists(cached):
@@ -168,7 +177,7 @@ def main():
                                                        made=time.strftime("%Y-%m-%d %H:%M:%S"))
                 save_index(a.cache, index)
             print(f"[{i}/{len(texts)}] {said[t][:70]}", flush=True)
-    print(f"{len(texts)} prompts in {a.out}, {reused} from the cache"
+    print(f"{len(texts)} prompts in {a.out}, {reused} from the cache, {kept} chosen takes (overrides)"
           + (f" (Piper, {os.path.basename(a.piper)}, {a.lang})" if a.piper else
              f" (Kokoro, voice {a.voice})" if a.kokoro else " (espeak-ng)"))
     return 0

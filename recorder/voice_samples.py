@@ -325,6 +325,22 @@ def checks(word, a, b, c, rate, sentence_db, code, paths):
     return out
 
 
+def override(pairs, root, code):
+    """TEXT=WAV pairs into ROOT/<lang>/<the line's voice file name>.wav, which make_voice.py copies instead of
+    rendering (Trolli, Dec 26: the English single words cut from a phrase are clearer)."""
+    import shutil
+    import record_poses
+    d = os.path.join(root, code)
+    os.makedirs(d, exist_ok=True)
+    for pair in pairs:
+        text, wav = pair.split("=", 1)
+        read(wav)                                   # a 16-bit WAV, or it stops here
+        dst = os.path.join(d, os.path.basename(record_poses.voice_file(text)))
+        shutil.copyfile(wav, dst)
+        print(f"{text!r} -> {dst}")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("out", nargs="?")
@@ -336,10 +352,16 @@ def main(argv=None):
     ap.add_argument("--length-scale", type=float, default=1.0)
     ap.add_argument("--words", type=int, default=6, help="how many words (V3's first, then V2's)")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--override", action="append", default=[], metavar="TEXT=WAV",
+                    help="keep this take for the line (English key) in make_voice's overrides; repeatable")
+    ap.add_argument("--overrides", default=os.environ.get("HANDREC_VOICE_OVERRIDES") or os.path.expanduser(
+        "~/.cache/handrec-voice/overrides"))
     ap.add_argument("--align", nargs="?", const="app", default=None, metavar="VOSK_MODEL",
                     help="cut phrases without pauses at Vosk's word times (model dir; default: the app's own model)")
     a = ap.parse_args(argv)
     import lang
+    if a.override:
+        return override(a.override, a.overrides, a.lang)
     v3, v2 = short_lines()
     words = (v3 + v2)[:a.words]
     if a.list or not a.out:

@@ -781,6 +781,26 @@ class VoiceSamples(unittest.TestCase):
         finally:
             make_voice.kokoro, vs.word_times = orig, orig_t
 
+    def test_override_takes(self):
+        import tempfile
+        import voice_samples as vs
+        import record_poses
+        with tempfile.TemporaryDirectory() as d:
+            w = os.path.join(d, "b.wav")
+            vs.write(w, self.burst(0.3), 22050)
+            vs.main(["--override", f"Again.={w}", "--overrides", os.path.join(d, "ov")])
+            dst = os.path.join(d, "ov", "en", os.path.basename(record_poses.voice_file("Again.")))
+            self.assertTrue(os.path.exists(dst))
+
+    def test_german_lines_say_whole_phrases(self):
+        """Trolli, Dec 26: German single words sound odd and "Böse kneifen" was not understood."""
+        import lang
+        import eyes_pupils
+        for t in set(eyes3.spoken_lines()) | set(eyes_pupils.spoken_lines()):
+            de = lang.tr(t, "de")
+            self.assertNotIn("kneif", de.lower(), t)
+            self.assertGreaterEqual(len(de.split()), 3, (t, de))
+
     def test_samples_have_german(self):
         import voice_samples as vs
         import lang
