@@ -8,8 +8,9 @@ word voice lines ... just sound a little bit weird"; Trolli's idea: make the wor
       punctuation, then slower) until one has two pauses; if none has, it is cut at the two quietest dips between
       the words (Kokoro speaks "Okay. Relax. Good." without a 120 ms pause, Dec 26; its installed model gives no word
       times). With --align (Vosk, Apache 2.0, the app's own recogniser, in its own environment) a phrase without
-      pauses is cut at the word times Vosk hears instead, and only if Vosk hears the right word there; every cut is
-      kept only if it is 0.7 to 1.5 times as long as (a), otherwise (b) is not made and the report says use (a)/(c);
+      pauses is cut around the word wherever Vosk hears it (extra words ignored) and kept only if Vosk hears exactly
+      that word in the cut take; no word times or a wrong word: no (b) (never the dips). Lengths against (a) only
+      catch gross errors: 0.5-1.5 with word times (a word alone is about 30% longer), 0.7-1.5 otherwise;
   (c) a full short sentence instead ("Now relax.").
 
     python3 voice_samples.py OUT --kokoro http://HOST:8880 [--voice bm_fable]           English
@@ -225,20 +226,20 @@ ALIGN_EDGE_S = 0.03       # a cut is looked for this far around a word's edge wh
 
 
 def cut_by_words(xs, rate, words, before, target, after):
-    """(b) at Vosk's word times: from the end of the `before` words to the start of the `after` words, each cut at the
-    quietest point between the neighbouring words (ALIGN_EDGE_S around the edge when they touch). Returns
-    (samples or None, why)."""
+    """(b) at Vosk's word times: the target word(s) found anywhere in what Vosk heard (extra words such as a "so" before
+    it are ignored); each cut at the quietest point between the target and the word heard next to it (ALIGN_EDGE_S
+    around the edge when they touch). Returns (samples or None, why)."""
     if words is None:
         return None, "no word times (vosk or its model missing)"
-    nb, na = len(norm(before)), len(norm(after))
     heard = [w for w, _, _ in words]
-    mid = words[nb:len(words) - na] if len(words) > nb + na else []
-    if not mid:
-        return None, f"heard {heard}: not cut"
-    if [w for w, _, _ in mid] != norm(target):
-        return None, f"heard {heard}, not {norm(target)} in the middle: not cut"
-    e0 = words[nb - 1][2] if nb else 0.0
-    s1 = words[len(words) - na][1] if na else len(xs) / rate
+    want = norm(target)
+    at = next((i for i in range(len(heard) - len(want) + 1) if heard[i:i + len(want)] == want), None)
+    if at is None:
+        return None, f"heard {heard}, no {want} in it: not cut"
+    mid = words[at:at + len(want)]
+    e0 = words[at - 1][2] if at > 0 else max(0.0, mid[0][1] - 0.1)
+    nxt = at + len(want)
+    s1 = words[nxt][1] if nxt < len(words) else min(len(xs) / rate, mid[-1][2] + 0.1)
     a0, a1 = sorted((e0, mid[0][1]))
     b0, b1 = sorted((mid[-1][2], s1))
     a0, a1 = a0 - ALIGN_EDGE_S, a1 + ALIGN_EDGE_S
@@ -252,11 +253,23 @@ def cut_by_words(xs, rate, words, before, target, after):
     return pad + fade(xs[a:b], rate) + pad, "cut at the word times Vosk heard"
 
 
-def length_ok(xb, rate_b, xa, rate_a):
+LENGTH_RANGE = (0.7, 1.5)       # (b) against (a), for cuts without word times
+LENGTH_RANGE_WORDS = (0.5, 1.5)  # with word times only gross errors: a word alone is about 30% longer (Kokoro, Dec 26)
+
+
+def length_ok(xb, rate_b, xa, rate_a, rng=LENGTH_RANGE):
     if xb is None or not xa:
         return False
     r = (len(xb) / rate_b) / (len(xa) / rate_a)
-    return 0.7 <= r <= 1.5
+    return rng[0] <= r <= rng[1]
+
+
+def hears_alone(path, target, model):
+    """Vosk hears exactly the target word(s) in the cut take: True / False, None without vosk or its model."""
+    got = word_times(path, model)
+    if got is None:
+        return None
+    return [w for w, _, _ in got] == norm(target)
 
 
 def speech_db(xs, rate):
@@ -380,16 +393,32 @@ def main(argv=None):
             phrase, xp, prate = first
             f0 = f"{stem}_phrase0.wav"
             p0, p1, _ = PHRASES.get(a.lang, PHRASES["en"])[0]
-            xb, why = cut_by_words(xp, prate, word_times(f0, model), p0, tr(w) if a.lang != "en" else w, p1)
+            said_w = tr(w) if a.lang != "en" else w
+            xb, why = cut_by_words(xp, prate, word_times(f0, model), p0, said_w, p1)
             tries.append(dict(phrase=phrase, how="word times", result=why))
-        if xb is None:
+            if xb is not None:          # the cut itself: Vosk must hear the whole word, and only it, in the take
+                write(paths["b"], xb, prate)
+                ok = hears_alone(paths["b"], said_w, model)
+                tries.append(dict(how="heard in the cut take", result=ok))
+                if not ok:
+                    xb, why = None, f"{why}; but the cut take is not heard as {norm(said_w)}: no (b), use (a) or (c)"
+                    os.remove(paths["b"])
+            else:
+                why += ": no (b), use (a) or (c)"           # with --align the dips are never the fallback
+            rng = LENGTH_RANGE_WORDS
+        elif xb is None:
             phrase, xp, prate = first
             xb, why = cut_at_dips(xp, prate)
             tries.append(dict(phrase=phrase, how="dips", result=why))
-        if xb is not None and not length_ok(xb, prate, xa, rate):       # the second safeguard
+            rng = LENGTH_RANGE
+        else:
+            rng = LENGTH_RANGE
+        if xb is not None and not length_ok(xb, prate, xa, rate, rng):       # gross errors
             ratio = round((len(xb) / prate) / (len(xa) / rate), 2)
             xb, why = None, f"{why}; but {ratio} times as long as (a): not kept, use (a) or (c)"
-            tries.append(dict(how="length check", result=why))
+            tries.append(dict(how="length check", range=rng, result=why))
+        if xb is None and os.path.exists(paths["b"]):      # a cut that failed a later check leaves no file
+            os.remove(paths["b"])
         sentence = SENTENCE.get(w, "Now " + w[0].lower() + w[1:])
         render(sentence, paths["c"])
         xc, _ = read(paths["c"])

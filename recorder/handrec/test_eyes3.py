@@ -710,6 +710,11 @@ class VoiceSamples(unittest.TestCase):
         self.assertIsNone(mid)
         self.assertIn("not cut", why)
         self.assertEqual(vs.cut_by_words(xs, rate, None, "Okay.", "x", "Good.")[0], None)
+        extra = [("okay", t0, t0 + 0.25), ("so", t0 + 0.25, t0 + 0.3), ("evil", t0 + 0.3, t0 + 0.5),
+                 ("squint", t0 + 0.5, t0 + 0.7), ("good", t0 + 0.7, t0 + 1.0)]       # Vosk heard an extra "so"
+        mid, why = vs.cut_by_words(xs, rate, extra, "Okay.", "Evil squint.", "Good.")
+        self.assertIn("word times", why)
+        self.assertAlmostEqual(len(mid) / rate, 0.4 + 2 * vs.PAD_S, delta=2 * vs.ALIGN_EDGE_S + 0.01)
         self.assertIsNone(vs.word_times("/nonexistent.wav", None))
 
     def test_length_safeguard_drops_b(self):
@@ -736,6 +741,45 @@ class VoiceSamples(unittest.TestCase):
         w = rep["words"][0]
         self.assertFalse(made_b)
         self.assertIn("use (a) or (c)", w["b_cut"])
+
+    def test_align_checks_the_cut_take(self):
+        import tempfile
+        import voice_samples as vs
+        import make_voice
+        rate = 22050
+        t0 = 2000 / rate
+
+        def fake(url, text, path, voice, speed, timeout=0):
+            if text.startswith("Okay"):          # no pauses at all
+                xs = [0] * 2000 + self.burst(0.3) + self.burst(0.3, 300) + self.burst(0.3) + [0] * 2000
+            else:                                # the word alone: longer, as Kokoro says it
+                xs = [0] * 2000 + self.burst(0.5, 300) + [0] * 2000
+            vs.write(path, xs, rate)
+        heard_alone = {"v": ["again"]}
+
+        def times(path, model):
+            if "_phrase" in path:
+                return [("okay", t0, t0 + 0.3), ("so", t0 + 0.3, t0 + 0.32), ("again", t0 + 0.32, t0 + 0.6),
+                        ("good", t0 + 0.6, t0 + 0.9)]
+            return [(x, 0.0, 0.1) for x in heard_alone["v"]]
+        orig, orig_t = make_voice.kokoro, vs.word_times
+        make_voice.kokoro, vs.word_times = fake, times
+        try:
+            for alone, made in ((["again"], True), (["a", "gain"], False)):
+                heard_alone["v"] = alone
+                with tempfile.TemporaryDirectory() as d:
+                    vs.main([d, "--kokoro", "http://x", "--words", "1", "--align", d])
+                    rep = json.load(open(os.path.join(d, "en", "report.json")))
+                    has_b = any(f.endswith("_b.wav") for f in os.listdir(os.path.join(d, "en")))
+                w = rep["words"][0]
+                self.assertEqual(has_b, made, w["b_cut"])
+                if made:          # 0.62 of (a): inside 0.5-1.5 with word times
+                    self.assertEqual(w["b_cut"], "cut at the word times Vosk heard")
+                else:
+                    self.assertIn("no (b)", w["b_cut"])
+                    self.assertNotIn("dips", json.dumps(w["tries"]))
+        finally:
+            make_voice.kokoro, vs.word_times = orig, orig_t
 
     def test_samples_have_german(self):
         import voice_samples as vs
