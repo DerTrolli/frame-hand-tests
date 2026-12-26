@@ -119,8 +119,9 @@ class FakeBabble(threading.Thread):
                             rep(dict(op="error", code="unavailable", message="no eye values"))
                         else:
                             ev = self.live(self) or {}
-                            rep(dict(op="live", t_ns=time.monotonic_ns(), age_ms=10 if ev else None,
-                                     left=ev.get("left"), right=ev.get("right")))
+                            now = time.monotonic_ns()       # _pic_ns: the camera picture's time (V3 same-picture test)
+                            age = (now - ev["_pic_ns"]) / 1e6 if "_pic_ns" in ev else (10 if ev else None)
+                            rep(dict(op="live", t_ns=now, age_ms=age, left=ev.get("left"), right=ev.get("right")))
                     else:
                         rep(dict(op="error", code="bad_request", message="unknown op"))
         except (ConnectionError, OSError):
@@ -1309,7 +1310,8 @@ class Card(Base):
         import theme
         self.assertAlmostEqual(eyecard.DRAW_DX_M, (40 + 210 - 560) / 1120, places=4)
         self.assertAlmostEqual(eyecard.DRAW_DY_M, (300 - (46 + 210)) / 1120, places=4)
-        self.assertEqual(eyecard.DIRECTIONS, {"ahead": (0.0, -5.0), "up": (0.0, 15.0), "down": (0.0, -25.0)})
+        self.assertEqual(eyecard.DIRECTIONS, {"ahead": (0.0, -5.0), "up": (0.0, 15.0), "down": (0.0, -25.0),
+                                              "left": (-20.0, -5.0), "right": (20.0, -5.0)})     # left/right: V3
         p, c = self.card()
         c.place("up")
         c.set(name="laugh", phase="hold", seconds=3, title="Laugh")

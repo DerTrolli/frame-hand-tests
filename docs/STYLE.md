@@ -276,3 +276,19 @@ opacity, 1.3 m, top progress bar, meta row ("Eyes · Part 2 of 3"), title, statu
 - The live check's hint is the warn bar (CARD, 4 px ACCENT outline, ACCENT words), with no take bar under it.
 - Placement: the drawing's middle, not the card's centre, sits at the look direction.
 
+### 16b. Eye card, version 3 (Dec 26, EYE-RUN-V3-SPEC section 2)
+Same card size, colours, fonts, opacity and distance. New layout (`eyecard.draw_card_v3`, `EyeCard(layout="v3")`):
+- The drawing in the **middle** of the card (a 520 x 230 strip at y 40), the title centred under it, one line (two
+  at most) of the cue under that, the status bar and take bar at the bottom as before. Trolli: "the eye was in the
+  center of vision but the text was right of it".
+- The drawing's middle (between the eyes, at eye height: x 560, y 196) sits at the look direction. The **dot** (the
+  panel's own overlay, 0.05 m, drawn over the card) is there in every step, at the card's distance.
+- From the count on (count, ramp, hold, rest, the half-closed target) the card is in **focus**: the drawing small
+  above the dot (or gone during the hold, `--hold-view none`), a count ring around the dot (ACCENT, emptying over each
+  second, the number beside it), a thin ring while recording (RED in the hold).
+- The half-closed **target bar** stands beside the dot: a GREEN band for the target (0.4-0.7 of the normal open lid), a
+  TEXT mark at its middle, and a pointer on both sides (GREEN inside the band, ACCENT outside). Never shown in a hold.
+- Bars: count "Get ready", restart "Once more", target "Into the green" (CARD); follow "Recording · Follow the dot" (RED).
+- Looking down (drawing middle at -25 degrees), the two-line text ends about 35 degrees and the bar about 39 degrees
+  below straight ahead (`eye_render3.py` draws it); whether that is inside the headset's view is not verified yet.
+

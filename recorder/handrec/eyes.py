@@ -275,7 +275,9 @@ def spoken_lines():
 # hold starts (roughly the asked eyes, held 0.3 s), never whether a part is kept: Babble reads Trolli's lids as too
 # closed, and it is what we want to improve. Never blocks for long, stops, repeats or deletes anything. All numbers
 # are first guesses, all here.
-LIVE = dict(poll_s=0.1, fresh_s=0.5, fit_hold_s=0.3, hint_after_s=1.5, give_up_s=4.0, no_data_s=0.5,
+# poll_s (eye thread, Dec 26): 0.04 s, so every camera picture (15 a second) gets its values; answers whose picture time
+# (t_ns - age_ms) is one already saved are dropped (same_pic_ms). The check's rules are in seconds: unchanged by it.
+LIVE = dict(poll_s=0.04, same_pic_ms=10.0, fresh_s=0.5, fit_hold_s=0.3, hint_after_s=1.5, give_up_s=4.0, no_data_s=0.5,
             gaze_near_deg=12.0, gaze_wait_s=3.0, dot_far_deg=20.0)
 LIVE_RULES = {      # label -> rule (rel = lid / the normal open lid of the same eye, from the first normal open step)
     "normal_open": "not_shut", "relaxed": "not_shut", "frown": "not_shut", "sad": "not_shut", "gaze_dot": "not_shut",
@@ -388,6 +390,8 @@ class Live:
         self.c, self.path, self.clock = client, path, clock
         self.poll_s = poll_s if poll_s is not None else LIVE["poll_s"]
         self.last, self.last_t, self.off, self.samples = None, None, None, 0
+        self.pictures, self.repeats, self.asked = 0, 0, 0     # saved (one per picture), dropped as seen, requests
+        self._pic_ns = None
         self._stop = threading.Event()
         self._thread = None
         self.lock = threading.Lock()
@@ -419,6 +423,16 @@ class Live:
                         self.off = f"Babble said {r.get('code')}"
                     return
                 if r.get("op") == "live":
+                    self.asked += 1
+                    pic = (r["t_ns"] - r["age_ms"] * 1e6) if isinstance(r.get("t_ns"), (int, float)) and \
+                        isinstance(r.get("age_ms"), (int, float)) else None
+                    if pic is not None and self._pic_ns is not None and \
+                            abs(pic - self._pic_ns) < LIVE["same_pic_ms"] * 1e6:
+                        self.repeats += 1       # the same camera picture again: already saved
+                        self._stop.wait(self.poll_s)
+                        continue
+                    if pic is not None:
+                        self._pic_ns = pic
                     now = self.clock()
                     eyes_now = {e: r.get(e) for e in ("left", "right")}
                     fresh = any(isinstance(v, dict) and v.get("lid") is not None for v in eyes_now.values())
@@ -426,6 +440,7 @@ class Live:
                         if fresh:
                             self.last, self.last_t = eyes_now, now
                         self.samples += 1
+                        self.pictures += 1
                     if f:
                         f.write(json.dumps(dict(t_ns=time.monotonic_ns(), babble_t_ns=r.get("t_ns"),
                                                 age_ms=r.get("age_ms"), left=r.get("left"), right=r.get("right"))) + "\n")
@@ -1049,6 +1064,15 @@ class EyeRun:
             if again:
                 restarts += 1
 
+    def _intro_line(self):
+        return LINES[dict(check="check_intro", screen_test="screen_intro").get(self.kind, "intro")]
+
+    def _done_line(self):
+        return LINES[dict(check="check_done", screen_test="screen_done").get(self.kind, "done")]
+
+    def _needs_dots(self):
+        return any(len(st) > 3 and st[3] == "dots" for st in self.steps)
+
     def _speak(self, text):
         self.say(text)
         self.voice_wait()
@@ -1090,9 +1114,12 @@ class EyeRun:
 
     def _fit_wait(self, k, label, info, cue, strength, run_p, show):
         """Before a hold: wait until the rule has held for fit_hold_s; a hint once per step after hint_after_s; go on
-        after give_up_s (fit "no"). Returns the segment's fit: yes | no | no_data | off | reference."""
+        after give_up_s (fit "no"). Returns the segment's fit: yes | no | no_data | off | reference. The check and the
+        screen test only save the values: no judging, hints or waiting (eye thread, Dec 26)."""
         if self.live is None or self.live.off:
             return "off"
+        if self.kind != "run":
+            return None
         rule = live_rule(label, strength)
         if rule is None:
             return None
@@ -1133,8 +1160,8 @@ class EyeRun:
 
     def _gaze_wait(self, direction):
         """Before the first repeat of a block: until the gaze is within gaze_near_deg of the drawing, gaze_wait_s at
-        most. Returns dict(near, waited_s) or None (no live check)."""
-        if self.live is None or self.live.off:
+        most. Returns dict(near, waited_s) or None (no live check, or the check / screen test: no waiting)."""
+        if self.live is None or self.live.off or self.kind != "run":
             return None
         yaw, pitch = eyecard.DIRECTIONS[direction]
         t0 = time.monotonic()
@@ -1178,23 +1205,23 @@ class EyeRun:
             if not h.get("recording"):
                 raise Refused("unavailable")
             self._ready_wait((h.get("sources") or {}).get("eye"))
-            if any(len(st) > 3 and st[3] == "dots" for st in self.steps) and not (self.dots and self.dots.loaded):
+            if self._needs_dots() and not (self.dots and self.dots.loaded):
                 raise Refused("dots", "the dot picture is not loaded in the panel" if self.dots else "no panel")
             if self.head is not None and self.head.fault():    # broken already: nothing is started
                 f = self.head.fault()
                 raise Refused("head_tracking", f"{f}: {HEAD_MESSAGES.get(f, f)}")
-            self._speak(LINES[dict(check="check_intro", screen_test="screen_intro").get(self.kind, "intro")])
+            self._speak(self._intro_line())
             has_live = "live" in (h.get("features") or [])
             r = self.c.request(dict(op="start", routine="eye", meta=self.meta))
             if r.get("op") != "started":
                 raise Refused(r.get("code", "io"), r.get("message", ""))
             self.session, self.dir = r.get("session"), r.get("dir")
-            if has_live and self.kind != "screen_test":
+            if has_live:                    # also the screen test and the check: saved there, never judged (Dec 26)
                 os.makedirs(self.manifest_dir(), exist_ok=True)
                 self.live = Live(self.c, os.path.join(self.manifest_dir(), "live.jsonl"), self.live_poll_s)
                 self.live.start()
             else:
-                self.live_off = "this Babble has no live request" if not has_live else "not in the screen test"
+                self.live_off = "this Babble has no live request"
             self.t_started, self.cpu_start = time.monotonic(), cpu_times()
             out.update(session=self.session, dir=self.dir)
             self.write_manifest("recording")
@@ -1215,7 +1242,7 @@ class EyeRun:
             out["outcome"] = self.kind if self.kind in ("check", "screen_test") else "finished"
             if self.screen is not None:     # the scene comes back before the last words
                 self.screen.off(SCREEN_OFF_S)
-            self.say(LINES[dict(check="check_done", screen_test="screen_done").get(self.kind, "done")])
+            self.say(self._done_line())
         except Refused as e:
             out["outcome"] = e.code if e.code in MESSAGES else "io"
             out["message"] = e.message
@@ -1463,10 +1490,13 @@ class EyeRun:
                              steamvr_started=steamvr_started(), wear=self.wear, shown=self.dot_log)
         if self.ready is not None:
             m["ready_wait"] = self.ready
-        m["live_check"] = "on" if (self.live is not None and not self.live.off) else \
+        m["live_check"] = ("on" if self.kind == "run" else "saved only, not judged") \
+            if (self.live is not None and not self.live.off) else \
             f"off ({(self.live.off if self.live is not None else self.live_off) or 'not started'})"
         if self.live is not None:
-            m["live"] = dict(file="live.jsonl", samples=self.live.samples, reference=self.live_ref,
+            m["live"] = dict(file="live.jsonl", samples=self.live.samples, pictures=self.live.pictures,
+                             asked=self.live.asked, same_picture_dropped=self.live.repeats,
+                             judged=self.kind == "run", reference=self.live_ref,
                              reference_label="normal_open", times=LIVE, rules=LIVE_RULES, limits=LIVE_LIMITS,
                              note="decides only when a hold starts; fit is what Babble read, not a label")
         if self.card is not None:
@@ -1522,16 +1552,22 @@ def list_runs():
             except (OSError, ValueError):
                 continue
             out.append(dict(session=n, outcome=m.get("outcome"), wear=m.get("meta", {}).get("wear"),
-                            person=m.get("meta", {}).get("person")))
+                            person=m.get("meta", {}).get("person"), routine=m.get("meta", {}).get("routine"),
+                            version=m.get("version")))
     return out
 
 
-def kept_runs(person):
-    return sum(1 for r in list_runs() if r["person"] == person and r["outcome"] == "finished")
+V3_ROUTINES = ("eyes-v3", "faces-v3")
+
+
+def kept_runs(person, routine=None):
+    """Finished runs of this person: of one V3 routine (eyes-v3 | faces-v3), or (None) the V2 / earlier runs."""
+    return sum(1 for r in list_runs() if r["person"] == person and r["outcome"] == "finished" and
+               (r.get("routine") == routine if routine else r.get("routine") not in V3_ROUTINES))
 
 
 def run_wears(make_client, say, voice_wait, worn, wait_worn, person, place, light, version, consent, wears=WEARS,
-              state=None, log=print, **kw):
+              state=None, log=print, run=None, **kw):
     """Runs until `wears` runs are kept for this person. Before each run it says how to wear the headset (FITS: as
     usual, a little higher, a little lower; a repeat asks for the same position again), and between runs the headset
     comes off and on again. A wear only counts as new if the proximity sensor saw the headset come off
@@ -1541,9 +1577,17 @@ def run_wears(make_client, say, voice_wait, worn, wait_worn, person, place, ligh
     p = st.setdefault(person, dict(wear=0, off_seen=True))
     p.pop("kept", None)                 # counted from the finished runs on disk: a deleted run frees its place
     results = []
+    routine = None
+    if run:                             # V3 (eyes3.py): "eyes" or "faces", each with its own three kept runs
+        import eyes3
+        routine = eyes3.ROUTINES[run]
+        cls = lambda *a, **k: eyes3.EyeRunV3(*a, run=run, **k)
+    else:
+        cls = EyeRun
+    kept = lambda person: kept_runs(person, routine)     # this routine's kept runs only
     first = True
-    while kept_runs(person) < wears:
-        fit = FITS[min(kept_runs(person), len(FITS) - 1)]
+    while kept(person) < wears:
+        fit = FITS[min(kept(person), len(FITS) - 1)]
         if first and fit == "usual":
             say(LINES["fit_usual"])
         first = False
@@ -1551,8 +1595,8 @@ def run_wears(make_client, say, voice_wait, worn, wait_worn, person, place, ligh
             p["wear"] += 1
             p["off_seen"] = False
         save_state(state, st)
-        r = EyeRun(make_client(), say, voice_wait, worn, person, place, light, version, consent, p["wear"],
-                   log=log, fit=fit, **kw).run()
+        r = cls(make_client(), say, voice_wait, worn, person, place, light, version, consent, p["wear"],
+                log=log, fit=fit, **kw).run()
         r["fit"] = fit
         results.append(r)
         log(f"eyes: wear {p['wear']} ({fit}): {r['outcome']}. {r['message']}")
@@ -1563,10 +1607,10 @@ def run_wears(make_client, say, voice_wait, worn, wait_worn, person, place, ligh
         else:
             break                        # Babble, cameras, disk...: the message says what to do
         save_state(state, st)
-        if kept_runs(person) >= wears:
+        if kept(person) >= wears:
             say(LINES["all_done"])
             break
-        nxt = FITS[min(kept_runs(person), len(FITS) - 1)]
+        nxt = FITS[min(kept(person), len(FITS) - 1)]
         say(LINES["fit_" + nxt] if nxt != "usual" else LINES["off_on"] if not p["off_seen"] else LINES["fit_usual"])
         if not p["off_seen"]:
             if not wait_worn(False):
@@ -1576,5 +1620,5 @@ def run_wears(make_client, say, voice_wait, worn, wait_worn, person, place, ligh
         if not wait_worn(True):
             break
     save_state(state, st)
-    log(f"eyes: {kept_runs(person)} of {wears} runs kept for {person} (wears so far: {p['wear']})")
+    log(f"eyes: {kept(person)} of {wears} runs kept for {person} (wears so far: {p['wear']})")
     return results

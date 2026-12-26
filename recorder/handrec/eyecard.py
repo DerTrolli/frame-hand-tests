@@ -13,6 +13,7 @@ import os
 import threading
 import time
 
+import eyesound
 import theme
 from canvas import Canvas
 
@@ -39,6 +40,13 @@ SHAPES = {
     "sun_squint": dict(up=0.3, low=0.5, flat=0.5, brow=0.68),
     "wink_left": dict(shut_l=1.0),
     "wink_right": dict(shut_r=1.0),
+    # V3 (Dec 26, EYE-RUN-V3-SPEC section 4): the faces run's new labels and the eyebrows on normal open eyes
+    "smile": dict(up=0.85, low=0.8, curve=0.5, cheek=0.6),
+    "puppy": dict(up=1.15, tilt=-0.5, brow=1.2, brow_in=-1.2),
+    "shock": dict(up=1.35, low=1.1, brow=1.45),
+    "brows_up": dict(up=1.0, brow=1.4),
+    "brows_neutral": dict(up=1.0),
+    "brows_down": dict(up=0.95, brow=0.78, brow_in=0.3),
 }
 
 
@@ -206,7 +214,8 @@ DRAW_DX_M = round((VIEW_X + VIEW / 2 - theme.CARD_W / 2) * PX_M, 4)
 DRAW_DY_M = round((theme.CARD_H / 2 - (VIEW_Y + VIEW / 2)) * PX_M, 4)
 # Look directions (EYE-RUN-V2-SPEC section 1): yaw, pitch degrees of the drawing's middle; the card stays put within
 # a block. The card's distance is the hand card's near distance.
-DIRECTIONS = {"ahead": (0.0, -5.0), "up": (0.0, 15.0), "down": (0.0, -25.0)}
+DIRECTIONS = {"ahead": (0.0, -5.0), "up": (0.0, 15.0), "down": (0.0, -25.0),
+              "left": (-20.0, -5.0), "right": (20.0, -5.0)}      # left / right: V3's half closed (section 6)
 CARD_DIST_M = 1.3
 # Phases in which the wearer copies the drawing: no text to read then, only the title and the bar (eye thread, Dec 25).
 QUIET = ("ramp", "hold", "rest", "wait", "settle", "break")
@@ -223,7 +232,14 @@ def shape_name(label, strength=None):
 
 def card_state(name, phase, t, seconds, motion=None):
     """(shape numbers, strength 0..1) at t seconds into a part. motion "cycle": shut and open once over the part
-    (slow close); "still": the step's own drawing the whole part. Before a step (intro): relaxed."""
+    (slow close); "still": the step's own drawing the whole part; "hum:<curve>": the eyes follow the hum's curve
+    (eyesound.openness; V3). Before a step (intro): relaxed."""
+    if motion and motion.startswith("hum:"):
+        k = 1.0 - eyesound.openness(motion[4:], t)        # 0 normal open .. 1 shut
+        a, b = shape("normal_open"), shape("shut")
+        return {kk: a[kk] + (b[kk] - a[kk]) * k for kk in a}, k
+    if phase in ("count", "broken", "half", "follow"):    # V3: the target drawing, held (half: the asked half)
+        return shape(name, 1.0), 1.0
     if motion == "still":           # the step's own drawing the whole part (relaxed, normal open, break)
         return shape(name, 1.0), 1.0
     if motion == "cycle":
@@ -282,6 +298,145 @@ def draw_card(fonts, st):
     return cv
 
 
+# ---- the V3 layout (Dec 26, EYE-RUN-V3-SPEC section 2, Trolli: "the eye was in the center of vision but the text was
+# right of it"): the drawing in the middle of the card, the title and one line under it, the status bar below. From the
+# count on (count, ramp, hold, rest, half) the card is in "focus": the dot (its own overlay, at the card's distance)
+# sits where the drawing's middle was, with the count ring around it, and the drawing is small above it or gone
+# (hold_view). Same card size, colours, fonts, opacity and distance as before (docs/STYLE.md section 16).
+V3_BIG = 520                     # the eyes are drawn in a V3_BIG square; rows V3_CROP are used
+V3_CROP = (140, 370)
+V3_BOX = (300, 40)               # where that strip sits on the card (x, y)
+V3_MID = (560, V3_BOX[1] + int(round(V3_BIG * 0.57)) - V3_CROP[0])     # the middle between the eyes, at eye height
+V3_SMALL, V3_SMALL_CROP = 220, (52, 150)
+V3_RING_R = 58
+V3_BAR = (V3_MID[0] + 170, V3_MID[1], 180)     # the half-closed bar: x, middle y, height
+V3_DRAW_DX_M = round((V3_MID[0] - theme.CARD_W / 2) * PX_M, 4)
+V3_DRAW_DY_M = round((theme.CARD_H / 2 - V3_MID[1]) * PX_M, 4)
+FOCUS = ("count", "ramp", "hold", "rest", "broken", "half", "follow")
+HOLD_VIEWS = ("small", "none")
+BAR.update({
+    "count": ("bar_wait", theme.CARD, "Get ready"),
+    "broken": ("bar_wait", theme.CARD, "Once more"),
+    "half": ("bar_wait", theme.CARD, "Into the green"),
+    "follow": ("bar_rec", theme.RED, "Recording · Follow the dot"),
+})
+HALF_TARGET = (0.4, 0.7)         # the half-closed target, as lid / this wear's normal open lid (section 6; first guess)
+HALF_SPAN = 1.1                  # the bar shows 0 (shut) .. 1.1 over its height, the target's middle at its middle
+
+
+def eyes_strip(s, size, crop):
+    """Rows crop[0]..crop[1] of eyes_picture(s, size): the eyes without the empty top and bottom."""
+    key = ("strip", size, crop) + tuple(round(s[k], 2) for k in sorted(s))
+    if key in _CACHE:
+        return _CACHE[key]
+    pic = eyes_picture(s, size)
+    y0, y1 = crop
+    cv = Canvas(size, y1 - y0, theme.PANEL)
+    cv.px[:] = pic.px[y0 * size * 3:y1 * size * 3]
+    _CACHE[key] = cv
+    return cv
+
+
+def ring(cv, cx, cy, r, width, color, frac=1.0):
+    """A ring around (cx, cy), the part from 12 o'clock clockwise over `frac` of the turn, anti-aliased at its edges."""
+    col = bytes(color)
+    for y in range(int(cy - r - width), int(cy + r + width) + 1):
+        if not 0 <= y < cv.h:
+            continue
+        for x in range(int(cx - r - width), int(cx + r + width) + 1):
+            if not 0 <= x < cv.w:
+                continue
+            d = math.hypot(x + 0.5 - cx, y + 0.5 - cy)
+            a = min(1.0, max(0.0, width / 2 + 0.5 - abs(d - r)))
+            if a <= 0:
+                continue
+            ang = (math.atan2(x + 0.5 - cx, cy - (y + 0.5)) / (2 * math.pi)) % 1.0
+            if ang <= frac:
+                _blend(cv.px, (y * cv.w + x) * 3, col, a)
+
+
+def draw_half_bar(cv, value, target=HALF_TARGET):
+    """The half-closed target (section 6): a vertical bar beside the dot, a mark at the target's middle, the target
+    band, and the live value moving on it (green inside the band). value None: the bar without a pointer."""
+    x, my, h = V3_BAR
+    lo, hi = target
+    mid = (lo + hi) / 2
+    yv = lambda v: my - (v - mid) / HALF_SPAN * h
+    cv.rect(x - 10, int(my - h / 2), 20, h, theme.CARD, radius=10)
+    cv.rect(x - 14, int(yv(hi)), 28, int(yv(lo) - yv(hi)), theme.GREEN, radius=6)
+    cv.rect(x - 22, my - 2, 44, 4, theme.TEXT)
+    if value is not None:       # the pointer beside the bar, so the band stays readable under it
+        inside = lo <= value <= hi
+        y = int(min(my + h / 2, max(my - h / 2, yv(value))))
+        col = theme.GREEN if inside else theme.ACCENT
+        cv.rect(x + 22, y - 6, 40, 12, col, radius=6)
+        cv.rect(x - 62, y - 6, 40, 12, col, radius=6)
+
+
+def draw_card_v3(fonts, st):
+    """The V3 card. st as draw_card, plus count (3 / 2 / 1 or None), count_frac (0..1 of that second), half (dict
+    value, low, high: the half-closed bar) and hold_view (small | none)."""
+    W, H = theme.CARD_W, theme.CARD_H
+    cv = Canvas(W, H, theme.BG)
+    cv.rect(0, 0, W, 16, theme.CARD)
+    cv.rect(0, 0, int(W * min(1.0, max(0.0, st.get("run_p") or 0.0))), 16, theme.ACCENT)
+    cv.text(fonts.font("card_meta"), 40, 26, st.get("meta") or "Eyes", max_w=W // 2 - 60)
+    phase = st.get("phase") or "intro"
+    s = st.get("shape") or shape(st.get("name") or "relaxed", st.get("strength", 0.0))
+    mx, my = V3_MID
+    focus = phase in FOCUS
+    if not focus:
+        strip = eyes_strip(s, V3_BIG, V3_CROP)
+        cv.rect(V3_BOX[0] - 12, V3_BOX[1] - 8, strip.w + 24, strip.h + 16, theme.PANEL, radius=12)
+        cv.image(_Img(strip), V3_BOX[0], V3_BOX[1])
+    else:
+        if st.get("hold_view", "small") == "small" or phase not in ("hold", "follow"):
+            sm = eyes_strip(s, V3_SMALL, V3_SMALL_CROP)
+            sx, sy = mx - sm.w // 2, my - V3_RING_R - 14 - sm.h
+            cv.rect(sx - 8, sy - 6, sm.w + 16, sm.h + 12, theme.PANEL, radius=10)
+            cv.image(_Img(sm), sx, sy)
+        if phase == "count" and st.get("count"):
+            ring(cv, mx, my, V3_RING_R, 6, theme.CARD)
+            ring(cv, mx, my, V3_RING_R, 6, theme.ACCENT, 1.0 - min(1.0, max(0.0, st.get("count_frac") or 0.0)))
+            f = fonts.font("card_head")
+            cv.text(f, mx + V3_RING_R + 30, my - f.h // 2, str(st["count"]))
+        elif phase in ("ramp", "hold"):
+            ring(cv, mx, my, V3_RING_R, 4, theme.RED if phase == "hold" else theme.DIM)
+        if phase == "half" and st.get("half") is not None:
+            hv = st["half"]
+            draw_half_bar(cv, hv.get("value"), (hv.get("low", HALF_TARGET[0]), hv.get("high", HALF_TARGET[1])))
+    # text below the drawing: the title, and one line (two at most) while nothing is copied
+    ty = V3_BOX[1] + (V3_CROP[1] - V3_CROP[0]) + 18
+    hf = fonts.font("card_head")
+    cv.text(hf, W // 2, ty, st.get("title") or "", anchor="c", max_w=W - 80)
+    if phase not in QUIET and phase not in FOCUS:
+        font = fonts.font("card_text")
+        for k, ln in enumerate(font.wrap(st.get("text") or "", W - 120)[:2]):
+            cv.text(font, W // 2, ty + hf.h + 14 + int(k * font.h * 1.2), ln, anchor="c", max_w=W - 120)
+    bx, by, bw, bh = 40, H - 120, W - 80, 80
+    bar = BAR.get(phase, BAR["intro"])
+    words = bar[2].format(name=st.get("title") or "")
+    if st.get("hint"):
+        cv.rect(bx, by, bw, bh, theme.ACCENT, radius=16)
+        cv.rect(bx + 4, by + 4, bw - 8, bh - 8, theme.CARD, radius=12)
+        bar, words = ("bar_warn", theme.CARD, ""), st["hint"]
+    else:
+        cv.rect(bx, by, bw, bh, bar[1], radius=16)
+    f = fonts.font(bar[0])
+    cv.text(f, bx + bw // 2, by + (bh - f.h) // 2, words, anchor="c", max_w=bw - 60)
+    pp = st.get("part_p")
+    if pp is not None and not st.get("hint"):
+        cv.rect(bx, by + bh + 12, bw, 10, theme.CARD, radius=5)
+        cv.rect(bx, by + bh + 12, max(10, int(bw * min(1.0, pp))), 10,
+                theme.RED if phase in ("hold", "follow") else theme.DIM, radius=5)
+    return cv
+
+
+def text_lines(fonts, text):
+    """How many lines the V3 card needs for this text (tests: two at most)."""
+    return len(fonts.font("card_text").wrap(text or "", theme.CARD_W - 120))
+
+
 class EyeCard:
     """The eye card on the panel (handrec-panel `eyecard`, `eyecard-hide`; "alive" twice a second while shown).
     set() gives the state of a part with its start time; a thread redraws it while the drawing moves (10 a second)
@@ -289,8 +444,11 @@ class EyeCard:
 
     TICK_S, ALIVE_S = 0.1, 0.5
 
-    def __init__(self, send, fonts, folder, clock=time.monotonic, draw=draw_card):
-        self.send, self.fonts, self.folder, self.clock, self.draw = send, fonts, folder, clock, draw
+    def __init__(self, send, fonts, folder, clock=time.monotonic, draw=None, layout="v2"):
+        self.send, self.fonts, self.folder, self.clock = send, fonts, folder, clock
+        self.layout = layout
+        self.draw = draw or (draw_card_v3 if layout == "v3" else draw_card)
+        self.offset = (V3_DRAW_DX_M, V3_DRAW_DY_M) if layout == "v3" else (DRAW_DX_M, DRAW_DY_M)
         self.direction = "ahead"
         self.st = None
         self.lock = threading.Lock()
@@ -329,6 +487,9 @@ class EyeCard:
         # the take bar in 1/20 steps and the drawing in 1/50 steps: a hold costs 20 pictures, not 10 a second
         st.update(shape={kk: round(v * 50) / 50 for kk, v in shp.items()}, strength=round(k, 2),
                   part_p=(round(min(1.0, t / sec) * 20) / 20 if sec else None))
+        if st.get("phase") == "count" and st.get("count"):    # the ring empties over each second of the count
+            st["count_frac"] = round(min(1.0, max(0.0, t - int(t))) * 10) / 10
+            st["count"] = max(1, int(st["count"]) - int(t))
         return st, direction
 
     def tick(self):
@@ -348,7 +509,7 @@ class EyeCard:
         path = os.path.join(self.folder, f"eyecard-{self._n % 2}.rgba")
         cv.rgba(path, radius=36)
         yaw, pitch = DIRECTIONS[direction]
-        self.send(f"eyecard {path} {yaw:.2f} {pitch:.2f} {CARD_DIST_M:.2f} {DRAW_DX_M:.4f} {DRAW_DY_M:.4f}")
+        self.send(f"eyecard {path} {yaw:.2f} {pitch:.2f} {CARD_DIST_M:.2f} {self.offset[0]:.4f} {self.offset[1]:.4f}")
         self.sent += 1
 
     def _run(self):

@@ -201,6 +201,33 @@ tiny when they squint. This tests that first; the full 12-step run does not chan
 - Longest the check can add to a run: 181 s (4 s before each of the holds with a rule + 3 s per block;
   `eye_run_length.py`). Not measured with a real Babble.
 
+## Version 3: two runs, eyes and faces (Dec 26, EYE-RUN-V3-SPEC)
+`handrec.py eyes --run eyes` (lids and pupils, forehead at rest) and `--run faces` (the whole face, acting cues) are
+`eyes3.py`; each keeps its own three runs (usual, higher, lower; `kept_runs(person, "eyes-v3" | "faces-v3")`), V2
+(without `--run`) is unchanged and its recordings still list and load. Routines `eyes-v3`, `faces-v3`, manifest version 3.
+- Every step: the cue (the drawing plays it), 1.5 s of silence, 3-2-1 with a soft tick each, the move (ramp 2 s), the
+  hold (3 s), "Relax" (rest 2 s). Faces: later repeats are "Again", one tick and 1 s (eye thread, Dec 26).
+- A dot in every step: at the card's distance (1.3 m) whenever the card shows, at 2 m for the 13 gaze dots and the
+  moving dot. Its yaw, pitch and distance are in every segment.
+- Live check during the hold: not fitting for 1 s in a row ends the part as phase `broken` (kept), the hint is said
+  once and the hold starts again once; a second miss goes on. `fit_share` per hold. Rules without a hint (relaxed,
+  normal open, winks) never restart. The faces run starts with its own 3 s normal open hold as the reference.
+- Half closed: a target bar (0.4-0.7 of this wear's normal open lid; looking down: of normal open looking down) until
+  it held 0.5 s, then the start tone and the hold. No live values: "Halfway, like when you're sleepy." and the count.
+- Sounds (`eyesound.py`, all generated, 48 kHz): the hum (330 Hz open, 165 Hz shut, one phase, S-shaped glide) for
+  slow close and blinks, the drawing on the same curve; tick, start and done tones. The app's Sounds switch leaves out
+  ticks and tones, not the hum. Loudness `SOUND_RMS_DBFS` is a first guess until the voice is measured.
+- The moving dot (`FollowPath`): a figure eight, yaw +-20, pitch -20..+15 around the layout centre, at most 15 degrees a
+  second, slower in the turns, 1 s still in the middle at both ends, asked and logged 30 times a second.
+- Faces order: chunks of at most two repeats, mixed per wear number (seeded, in the manifest), never one label twice in
+  a row of chunks. Cut order when a run is too long with the real voices (`eyes3.auto_cut`, from the voice files on
+  the headset; nothing is cut when a file is missing): eyes = second blink round, winks, second normal/relaxed pair;
+  faces = smile, second sun squint, third repeats ahead. Limits: eyes 7 min, faces 8 min, live waits not counted.
+- Live values: asked every 0.04 s; an answer with a picture time (t_ns - age_ms) already saved is dropped. The check
+  and the screen test save them too, never judged ("saved only, not judged").
+- Pictures: `eye_render3.py OUT` (every screen EN/DE, the two hold views, the down layout).
+- Not built yet: section 9 (quick dark/bright change, waits for the pupil numbers), section 8 voice samples.
+
 ## Pictures and the script walk (before the kit)
 - `python3 eye_render.py OUT --pairs`: every step with a card at the start, middle and end of each part, its intro,
   settle and hint, English and German, plus the check; `pairs/` puts eye screens next to the matching hand cards.

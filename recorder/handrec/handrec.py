@@ -41,6 +41,7 @@ sys.path.insert(0, REC)
 import compress  # noqa: E402
 import eyecard  # noqa: E402
 import eyes  # noqa: E402
+import eyes3  # noqa: E402
 import headwatch  # noqa: E402
 import gamemodes  # noqa: E402
 import ghost  # noqa: E402
@@ -3492,7 +3493,14 @@ def cmd_eyes(args):
     if args.no_voice:
         app.settings.override("voice", False)
     screen, dots = eyes.Screen(panel.send), eyes.Dots(panel.send)
-    card = eyecard.EyeCard(panel.send, app.a, runtime_dir())      # the hand card's look, head-fixed (V2 spec 5)
+    card = eyecard.EyeCard(panel.send, app.a, runtime_dir(),      # the hand card's look, head-fixed (V2 spec 5)
+                           layout="v3" if args.run else "v2")    # V3: the drawing in the middle, text below
+    v3 = {}
+    if args.run:                        # V3 (eyes3.py, EYE-RUN-V3-SPEC): the eyes or the faces run
+        import eyesound
+        v3 = dict(run=args.run, winks=not args.no_winks, hold_view=args.hold_view,
+                  sounds=eyesound.Sounds(os.path.join(runtime_dir(), "eye-sounds"), voice_wait=app.voice_wait,
+                                         quiet=not app.settings["sounds"]))
     done = threading.Event()        # SIGTERM / `handrec.py stop`: the run stops Babble's session within ~0.1 s
     panel_gone = threading.Event()  # handrec-panel said "bye" (killed, crashed): every eye command ends at once
     pump_end = threading.Event()    # the panel's events (worn) keep coming until the run has really ended
@@ -3546,9 +3554,9 @@ def cmd_eyes(args):
                                  args.place, args.light, VERSION, consent, wears=args.wears,
                                  log=log, cancelled=done.is_set, step_scale=scale, head=head, dots=dots,
                                  face_spacer=args.face_spacer or "not given", card=card,
-                                 panel_gone=eyes.PANEL_GONE)
+                                 panel_gone=eyes.PANEL_GONE, **v3)
         kept_all = bool(results) and results[-1]["outcome"] == "finished" and \
-            eyes.kept_runs(args.person) >= args.wears
+            eyes.kept_runs(args.person, eyes3.ROUTINES[args.run] if args.run else None) >= args.wears
         if args.then_screen_test and kept_all and not done.is_set():
             # Trolli (Dec 25): the screen test right after the third run, the headset still on; never if the runs
             # ended early; its result does not touch the three kept runs.
@@ -4049,6 +4057,12 @@ def main(argv=None):
                     help="the screen overlay alone, about 17 s, records nothing (unworn safety test)")
     ey.add_argument("--card-check", action="store_true",
                     help="the eye card ahead/up/down, then three dots, about 15 s, records nothing (unworn check)")
+    ey.add_argument("--run", choices=("eyes", "faces"),
+                    help="version 3: the eyes run (lids, forehead at rest) or the faces run (whole face); each keeps "
+                         "its own three runs. Without it: version 2 as before")
+    ey.add_argument("--no-winks", action="store_true", help="version 3 eyes run: leave out the winks")
+    ey.add_argument("--hold-view", choices=("small", "none"), default=None,
+                    help="version 3: during a hold the drawing small above the dot, or none")
     ey.add_argument("--probe", action="store_true", help="Babble status only (hello + status, never start): records nothing")
     ey.add_argument("--check", nargs="?", type=float, const=eyes.CHECK_LIMIT_S, metavar="S",
                     help="one short worn check, stops by itself after S s (55) of recording; a sentence being spoken can add a few "

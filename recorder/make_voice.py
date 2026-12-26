@@ -27,13 +27,14 @@ import record_poses as rp  # noqa: E402
 import record_shots as rs  # noqa: E402
 import texts as app_texts  # noqa: E402
 import eyes  # noqa: E402
+import eyes3  # noqa: E402
 import lang  # noqa: E402
 
 
 def all_texts():
     every = ({p["text"] for ps in rp.SETS.values() for p in ps} | set(rp.FIXED_PHRASES) | set(rs.all_phrases())
              | set(app_texts.all_sentences()) | {app_texts.CONSENT_ASK + " " + app_texts.CONSENT}
-             | set(eyes.spoken_lines()))     # the eye run and check (handrec/eyes.py), Dec 25
+             | set(eyes.spoken_lines()) | set(eyes3.spoken_lines()))     # the eye runs (eyes.py; eyes3.py: V3)
     return sorted(t for t in every if t and t.strip())   # later pieces of a take say nothing before they start
 
 
