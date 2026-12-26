@@ -34,7 +34,7 @@ HALF_GIVE_UP_S = 8.0      # never inside: the hold starts anyway (target "no")
 EYES_LIMIT_S, FACES_LIMIT_S = 420, 480        # with the real voices, everything but the live wait
 LEVELS_LIMIT_S = 210      # the levels run (EYE-RUN-V3-LEVELS.md): at most 3.5 min with the real voices
 NEUTRAL_MIN = 0.85        # neutral before the count: lid at least this share of the run's normal open (eye thread)
-NEUTRAL_SKIP = ("half_closed",)   # steps that don't start from normally open eyes: no neutral check
+NEUTRAL_SKIP = ("half_closed", "relaxed")   # no neutral check (relaxed: 0.82-0.97 of normal open, eye thread Dec 26)
 LITTLE = 0.4              # the drawing's strength for "just a little" (a picture, not a target)
 SLOW_S = 4                # the slow move and the way back, one soft tick a second
 CARD_DOT_M = eyecard.CARD_DIST_M              # the dot while the card shows: the card's own distance
@@ -140,13 +140,13 @@ FACE_CUES = {   # (label, direction or brows) -> cue; the situation is part of t
     ("brows", "neutral"): "Eyes normally open. Eyebrows normal.",
     ("brows", "down"): "Eyes normally open. Lower your eyebrows.",
 }
-# (label, direction, repeats, brows, cut per repeat number): cut 1 = smile, 2 = the second sun squint, 3 = the
-# third repeats straight ahead (section 4's cut order)
+# (label, direction, repeats, brows, cut per repeat number): cut 1 = the third repeats straight ahead (the levels
+# run covers laugh and evil squint ahead), 2 = the second sun squint, 3 = smile (eye thread, Dec 26, after levels)
 FACE_TABLE = [
-    ("laugh", "ahead", 3, "free", {3: 3}), ("laugh", "up", 1, "free", {}), ("laugh", "down", 1, "free", {}),
-    ("smile", "ahead", 2, "free", {1: 1, 2: 1}),
-    ("frown", "ahead", 3, "free", {3: 3}), ("frown", "up", 1, "free", {}), ("frown", "down", 1, "free", {}),
-    ("evil_squint", "ahead", 3, "free", {3: 3}), ("evil_squint", "up", 1, "free", {}),
+    ("laugh", "ahead", 3, "free", {3: 1}), ("laugh", "up", 1, "free", {}), ("laugh", "down", 1, "free", {}),
+    ("smile", "ahead", 2, "free", {1: 3, 2: 3}),
+    ("frown", "ahead", 3, "free", {3: 1}), ("frown", "up", 1, "free", {}), ("frown", "down", 1, "free", {}),
+    ("evil_squint", "ahead", 3, "free", {3: 1}), ("evil_squint", "up", 1, "free", {}),
     ("evil_squint", "down", 1, "free", {}),
     ("sad", "ahead", 2, "free", {}), ("sad", "down", 1, "free", {}),
     ("puppy", "up", 3, "free", {}),

@@ -226,7 +226,8 @@ tiny when they squint. This tests that first; the full 12-step run does not chan
 - Faces order: chunks of at most two repeats, mixed per wear number (seeded, in the manifest), never one label twice in
   a row of chunks. Cut order when a run is too long with the real voices (`eyes3.auto_cut`, from the voice files on
   the headset; nothing is cut when a file is missing): eyes = second blink round, winks, second normal/relaxed pair;
-  faces = smile, second sun squint, third repeats ahead. Limits: eyes 7 min, faces 8 min, live waits not counted.
+  faces = third repeats ahead (laugh, frown, evil squint), second sun squint, smile (changed Dec 26 after the
+  levels run). Limits: eyes 7 min, faces 8 min, live waits not counted.
 - Live values: asked every 0.04 s; an answer with a picture time (t_ns - age_ms) already saved is dropped. The check
   and the screen test save them too, never judged ("saved only, not judged").
 - Pictures: `eye_render3.py OUT` (every screen EN/DE, the two hold views, the down layout).
@@ -258,7 +259,8 @@ Its own commit, so it can be dropped. Not for the headset before Trolli has seen
 - Neutral before the count (eyes, faces, levels): "Keep your eyes normally open until the count ends." once at the
   start of the steps. In the count's last second the lid (mean of both eyes / this run's normal open) is taken from
   the live values; median under `NEUTRAL_MIN` 0.85: "Eyes open first." and the count once more, then it goes on. The
-  count segment gets `start_neutral` yes | no | no_data, `count_attempt`, `neutral_lid`. Half closed is not checked.
+  count segment gets `start_neutral` yes | no | no_data, `count_attempt`, `neutral_lid`. Half closed and relaxed are
+  not checked (relaxed was 0.82-0.97 of normal open).
   The eyes and faces step lists are unchanged (pinned by test); only the line, and a repeat count when not neutral, add
   time.
 - `handrec.py eyes --run levels`, routine `levels-v3`, at most 3.5 min with the real voices. Straight ahead, card and

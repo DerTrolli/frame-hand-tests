@@ -13,9 +13,13 @@ import eyes3  # noqa: E402
 from test_eyes import Base, eyes_at  # noqa: E402
 from test_eyes3 import REF, run3  # noqa: E402
 
-# the eyes and faces step lists as they were at d4928ad (section 2 must not change them)
+# the eyes and faces step lists (section 2 must not change them): eyes as at d4928ad; faces with the new cut ranks
+# (eye thread, Dec 26: third repeats ahead first, then the second sun squint, then smile), steps otherwise as at d4928ad
 OLD = {("eyes", 1): "382a9610f5be0e61", ("eyes", 2): "382a9610f5be0e61", ("eyes", 3): "382a9610f5be0e61",
-       ("faces", 1): "8897dae1e8df3aab", ("faces", 2): "daf0e6f3979d307d", ("faces", 3): "d692e70c3a21022f"}
+       ("faces", 1): "e9d208c958ff5f9d", ("faces", 2): "4097051a21d3f589", ("faces", 3): "d231075f6fb9b187"}
+
+# the same at d4928ad, cut ranks left out
+FACES_NO_CUT = {1: "b08d13a67dfd8bb3", 2: "c70f511d19685265", 3: "551af6f956c1cd65"}
 
 
 def fp(items):
@@ -26,6 +30,9 @@ class Script(unittest.TestCase):
     def test_old_runs_unchanged(self):
         for (run, w), want in OLD.items():
             self.assertEqual(fp(eyes3.script(run, w)), want, (run, w))
+        for w in (1, 2, 3):                      # faces: only the cut ranks moved
+            no_cut = lambda it: {k: v for k, v in it.items() if k != "cut"}
+            self.assertEqual(fp([no_cut(i) for i in eyes3.script("faces", w)]), FACES_NO_CUT[w])
         self.assertEqual(eyes3.fixed_seconds(eyes3.script("eyes", 1), False), 302.1)
         self.assertEqual(eyes3.fixed_seconds(eyes3.script("faces", 1), True), 456.25)
 
@@ -113,6 +120,12 @@ class Neutral(Base):
         b, r, out, m, *_ = run3(self, live=None, items=items)
         self.assertEqual(out["outcome"], "finished", out)
         self.assertEqual({s["start_neutral"] for s in neutral_segs(m)}, {"no_data"})
+
+    def test_relaxed_not_checked(self):
+        items = [REF, eyes3.item("relaxed", "hold", "ahead", "Relax.", 3)]
+        b, r, out, m, *_ = run3(self, live=None, items=items)
+        self.assertEqual(out["outcome"], "finished", out)
+        self.assertFalse([s for s in neutral_segs(m) if s["step"] == 1])
 
     def test_half_closed_not_checked(self):
         items = [REF, eyes3.item("half_closed", "half", "ahead", "Halfway.", 4)]

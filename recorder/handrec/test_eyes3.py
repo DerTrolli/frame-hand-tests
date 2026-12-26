@@ -128,13 +128,19 @@ class Script(unittest.TestCase):
         self.assertIs(first, pre[0])
 
     def test_cut_faces(self):
+        # eye thread, Dec 26 (after the levels run): third repeats ahead first, then the second sun squint, then smile
+        full = eyes3.script("faces", 1, cut=0)
         c1 = eyes3.script("faces", 1, cut=1)
-        self.assertNotIn("smile", [it["label"] for it in c1])
+        for lb in ("laugh", "frown", "evil_squint"):
+            self.assertEqual(sum(1 for it in full if it["label"] == lb and it["dir"] == "ahead"), 3)
+            self.assertEqual(sum(1 for it in c1 if it["label"] == lb and it["dir"] == "ahead"), 2)
+        self.assertEqual(sum(1 for it in c1 if it["label"] == "sun_squint"), 2)
+        self.assertIn("smile", [it["label"] for it in c1])
         c2 = eyes3.script("faces", 1, cut=2)
         self.assertEqual(sum(1 for it in c2 if it["label"] == "sun_squint"), 1)
+        self.assertIn("smile", [it["label"] for it in c2])
         c3 = eyes3.script("faces", 1, cut=3)
-        for lb in ("laugh", "frown", "evil_squint"):
-            self.assertEqual(sum(1 for it in c3 if it["label"] == lb and it["dir"] == "ahead"), 2)
+        self.assertNotIn("smile", [it["label"] for it in c3])
         for it in c3:                            # a cut first repeat: the next one says the full cue
             if it["kind"] == "move" and not it["again"]:
                 self.assertNotEqual(it["cue"], "Again.")
