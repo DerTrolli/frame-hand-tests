@@ -17,7 +17,7 @@ case "$1" in
 check)
   command -v ffmpeg >/dev/null || die "no ffmpeg"; [[ "$(ffmpeg -hide_banner -encoders 2>/dev/null)" == *libx265* ]] || die "ffmpeg has no libx265"
   [ -x "$PY" ] || die "no python at $PY"; "$PY" -c "import numpy" || die "no numpy in $PY"
-  [ -f "$WT/wilor_label.py" ] || die "no $WT/wilor_label.py (the fht clone on the lab is missing or too old; need the PR 53 branch claude/project-thread-ahmkdy or newer)"
+  [ -f "$WT/wilor_label.py" ] || die "no $WT/wilor_label.py (the fht clone on the lab is missing or too old; need main from Dec 26 or newer (PR 53 is merged))"
   grep -q -- "--order" "$WT/wilor_label.py" || die "$WT/wilor_label.py is too old for --claims/--exclude options; update it from PR 53"
   [ -d "$WIL" ] || die "no WiLoR folder $WIL"; [ -f "$ONNX" ] || die "no rtmpose onnx $ONNX"; [ -f "$EXC" ] || die "no exclude file $EXC"
   for st in $TAKES; do S=${st%/*}; T=${st#*/}

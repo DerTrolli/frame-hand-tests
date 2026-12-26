@@ -32,8 +32,8 @@ Nothing is at stage 3 (fork `main`).
 NPU A/B/C on UmeFrame 1.2 (Dec 23, worn ABCCBA, 14 windows per arm, on battery): tracker CPU 66 % (1.2 CPU) vs 32 %
 (PR 14) vs 28 % (ours) of one core; backend p95 15.5 vs 11.0 vs 10.75 ms; power no difference shown (A's repeats
 1.35 W apart); 0 dropouts, 0 NPU failures. Limit: PR 14's version has no NPU failure counter, so "0 NPU failures" is
-counted for ours only (0 of 3,388 runs). Source: frame-hand-tests `docs/NPU-AB-TEST.md` (branch
-`claude/project-thread-r50ksl`).
+counted for ours only (0 of 3,388 runs). Source: frame-hand-tests `docs/NPU-AB-TEST.md` (on `main`
+since PR 57).
 
 ## Upstream
 

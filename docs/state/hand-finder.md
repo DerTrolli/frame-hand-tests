@@ -68,8 +68,8 @@ The full test-room result is the Dec 21 table above.
 | PR | Branch, head | What | State |
 |---|---|---|---|
 | 32 | `claude/rim-and-bedtime`, 0b41c27 (Dec 20 20:47 UTC) | fullnight chain, morning report, empty-folder fix | draft, 22 commits ahead of main, 4 behind |
-| 37 | `claude/project-thread-r50ksl`, 8e18e49 | `bench/compare_finders.py` | draft |
-| 41 | `claude/project-thread-ft9za2`, 55ed260 | explainer doc | draft |
+| 37 | merged as PR 57 (Dec 26) | `bench/compare_finders.py` | on `main` |
+| 41 | merged Dec 26 | explainer doc | on `main` |
 
 Finding on 2026-12-21: the training thread reported at 23:35 UTC Dec 20 that a fix for the bench step (one labelling
 call for all bench sessions) was pushed to PR 32. GitHub shows no commit after 0b41c27 on that branch.
