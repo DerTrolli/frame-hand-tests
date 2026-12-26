@@ -1687,6 +1687,26 @@ class PanelGone(Base):
                          panel_gone=lambda: True)
         self.assertEqual([r["outcome"] for r in rs], ["panel_gone"])
 
+    def test_the_panel_ending_after_a_check_is_no_loss(self):
+        """Dec 26 headset, 5436284: --screen-check passed, then the panel's own end after "quit" (Panel.close waits
+        for it) was taken as a lost panel and the check said NOT OK."""
+        import handrec
+        orig = handrec.FakePanel.close
+
+        def close(p):
+            orig(p)
+            time.sleep(0.6)             # the real close waits for the process; the pump reads its "bye" meanwhile
+        handrec.FakePanel.close = close
+        try:
+            self.serve()
+            for argv in (["eyes", "--screen-check", "--fake"], ["eyes", "--card-check", "--fake"]):
+                rc, text = Gl._cmd(self, argv, "1 fake")
+                self.assertEqual(rc, 0, text)
+                self.assertNotIn("NOT OK", text)
+                self.assertNotIn("handrec-panel ended", text)
+        finally:
+            handrec.FakePanel.close = orig
+
     def test_commands_end_with_a_clear_message(self):
         import handrec
         orig = handrec.FakePanel.__init__

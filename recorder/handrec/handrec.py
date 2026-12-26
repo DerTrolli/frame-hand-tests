@@ -540,6 +540,7 @@ class FakePanel:
 
     def close(self):
         self.sent.append("quit")
+        self.events.put(["bye"])        # as the real one: its stdout ends after "quit" (Dec 26 screen-check fault)
 
 
 # --------------------------------------------------------------------------
@@ -3532,6 +3533,8 @@ def cmd_eyes(args):
                 ev = panel.events.get(timeout=0.5)
             except queue.Empty:
                 continue
+            if ev[:1] == ["bye"] and pump_end.is_set():
+                break                   # its normal end after "quit" (Panel.close): not a lost panel (Dec 26)
             if ev[:1] == ["bye"]:       # the panel is gone (killed, crashed): everything ends at once
                 panel_gone.set()
                 done.set()
