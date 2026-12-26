@@ -11,7 +11,7 @@
 //   stdout: ready | click <x> <y> (pixels, origin top left) | dashboard 1|0 | worn 1|0 | standby 1|0 |
 //           activity <0-4> | moving | keepawake <seconds before> <seconds now> | card <shown 0|1> <degrees from gaze, -1> |
 //           ghost <n> shapes | screen <level> <opacity> <CLOCK_MONOTONIC ns> | screen off <why> <ns> |
-//           dot <yaw> <pitch> <ns shown> | dot off <why> <ns> | ipd <metres> |
+//           dot <yaw> <pitch> <ns shown> | dot off <why> <ns> | ipd <metres> (at start and on every change) |
 //           eyecard <yaw> <pitch> <ns shown> | eyecard off <why> <ns> | error ... | bye
 // The eye card (eye run V2): the hand card's picture on its own head-fixed overlay (same width and opacity), placed
 // with handrec::eyecard_transform so the eye drawing's middle (dx, dy metres from the card's centre) is at the asked
@@ -725,7 +725,7 @@ int main(int argc, char** argv) {
         vr::ETrackedPropertyError pe = vr::TrackedProp_Success;
         const float ipd = vr::VRSystem()->GetFloatTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd,
                                                                         vr::Prop_UserIpdMeters_Float, &pe);
-        if (pe == vr::TrackedProp_Success) say("ipd %.4f", ipd);
+        if (pe == vr::TrackedProp_Success) say("ipd %.9f", ipd);   // the full value (Dec 26: it follows the wheel)
     }
     say("worn %d", vr::VRSystem()->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd) ==
                            vr::k_EDeviceActivityLevel_UserInteraction ? 1 : 0);
@@ -1136,6 +1136,7 @@ int main(int argc, char** argv) {
                 (sys.eventType == vr::VREvent_TrackedDeviceUserInteractionStarted ||
                  sys.eventType == vr::VREvent_TrackedDeviceUserInteractionEnded))
                 say("worn %d", sys.eventType == vr::VREvent_TrackedDeviceUserInteractionStarted ? 1 : 0);
+            if (sys.eventType == vr::VREvent_IpdChanged) say("ipd %.9f", sys.data.ipd.ipdMeters);   // turned wheel
             if (sys.eventType == vr::VREvent_EnterStandbyMode) say("standby 1");
             if (sys.eventType == vr::VREvent_LeaveStandbyMode) say("standby 0");
             if (sys.eventType == vr::VREvent_Quit) {

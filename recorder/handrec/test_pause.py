@@ -151,6 +151,53 @@ class Pause(Base):
         self.assertNotIn("resume", ms[0]["meta"])
 
 
+class Ipd(Base):
+    """Trolli, Dec 26: the lens distance in every recording, unknown never a default; a clear change is said."""
+
+    def tearDown(self):
+        eyes.IPD_NOW = lambda: None
+        super().tearDown()
+
+    def test_saved_in_every_manifest_and_compared(self):
+        self.serve()
+        eyes.IPD_NOW = lambda: 0.0650
+        r, out = self.run_once()
+        m = json.load(open(os.path.join(eyes.eye_root(), out["session"], "manifest.json")))
+        self.assertEqual((m["ipd"]["start_m"], m["ipd"]["end_m"], m["ipd"]["changed"]), (0.065, 0.065, False))
+        self.assertEqual(m["ipd"]["changes"], [])
+        line, off = eyes.ipd_note("p1", 0.0650)
+        self.assertFalse(off)
+        self.assertIn("65.00 mm", line)
+        line, off = eyes.ipd_note("p1", 0.0654)
+        self.assertTrue(off, line)
+        self.assertFalse(eyes.ipd_note("p1", 0.0652)[1])
+        self.assertFalse(eyes.ipd_note("p2", 0.0700)[1])            # another person: nothing to compare
+        self.assertIn("unknown", eyes.ipd_note("p1", None)[0])
+
+    def test_target_wins_and_changes_are_logged(self):
+        eyes.set_ipd_target("p1", 0.065)
+        self.assertFalse(eyes.ipd_note("p1", 0.0652)[1])
+        self.assertTrue(eyes.ipd_note("p1", 0.0666)[1])
+        d = eyes.Dots(lambda line: None)
+        seen = []
+        d.on_ipd_change = lambda a, b: seen.append((a, b))
+        d.on_event(["ipd", "0.065012835"])
+        d.on_event(["ipd", "0.065012835"])
+        d.on_event(["ipd", "0.066700000"])
+        self.assertEqual(seen, [(0.065012835, 0.0667)])
+        eyes.IPD_LOG = lambda: list(d.ipd_log)
+        rec = eyes.ipd_record(0.065012835, 0.0667, since_ns=0)
+        self.assertTrue(rec["changed"])
+        self.assertEqual([c["m"] for c in rec["changes"]], [0.065012835, 0.065012835, 0.0667])
+        eyes.IPD_LOG = lambda: []
+
+    def test_unknown_is_never_a_default(self):
+        self.serve()
+        r, out = self.run_once()
+        m = json.load(open(os.path.join(eyes.eye_root(), out["session"], "manifest.json")))
+        self.assertEqual((m["ipd"]["start_m"], m["ipd"]["end_m"]), ("unknown", "unknown"))
+
+
 class Command(unittest.TestCase):
     def test_pause_and_continue_need_a_running_eye_run(self):
         import tempfile

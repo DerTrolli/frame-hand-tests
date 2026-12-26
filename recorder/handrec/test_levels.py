@@ -23,6 +23,9 @@ FACES_NO_CUT = {1: "b08d13a67dfd8bb3", 2: "c70f511d19685265", 3: "551af6f956c1cd
 
 
 def fp(items):
+    """Dec 26 eve: only the shut cue's words changed (no tone while shut); the guard keeps the rest pinned."""
+    items = [dict(i, cue="Close both eyes. Open them at the tone.") if i.get("cue") == eyes3.LINES3["shut"] else i
+             for i in items]
     return hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -33,8 +36,8 @@ class Script(unittest.TestCase):
         for w in (1, 2, 3):                      # faces: only the cut ranks moved
             no_cut = lambda it: {k: v for k, v in it.items() if k != "cut"}
             self.assertEqual(fp([no_cut(i) for i in eyes3.script("faces", w)]), FACES_NO_CUT[w])
-        self.assertEqual(eyes3.fixed_seconds(eyes3.script("eyes", 1), False), 302.1)
-        self.assertEqual(eyes3.fixed_seconds(eyes3.script("faces", 1), True), 456.25)
+        self.assertEqual(eyes3.fixed_seconds(eyes3.script("eyes", 1), False), 300.6)      # shut: no 3-2-1 (-1.5 s)
+        self.assertEqual(eyes3.fixed_seconds(eyes3.script("faces", 1), True), 454.75)
 
     def test_levels_steps(self):
         for w in (1, 2, 3):
@@ -80,12 +83,13 @@ class Script(unittest.TestCase):
 
     def test_levels_length(self):
         st = eyes3.script("levels", 1)
-        self.assertEqual(eyes3.fixed_seconds(st, False), 164.0)
+        self.assertEqual(eyes3.fixed_seconds(st, False), 162.5)     # Dec 26 eve: no 3-2-1 before shut eyes (-1.5 s)
         r = eyes3.length("levels", 1, speech=lambda t: None)
         self.assertFalse(r["complete"])
         self.assertEqual(r["limit_s"], eyes3.LEVELS_LIMIT_S)
         lines = eyes3.spoken_in(st, "levels")
-        self.assertEqual(lines[:2], [eyes3.LINES3["intro_levels"], eyes3.LINES3["neutral_intro"]])
+        self.assertEqual(lines[:3], [eyes3.LINES3["intro_levels"], eyes3.LINES3["red_dot"],
+                                     eyes3.LINES3["neutral_intro"]])
         self.assertEqual(lines.count(eyes3.LINES3["all_the_way"]), 4)
 
     def test_range_drawing(self):
@@ -111,7 +115,8 @@ class Neutral(Base):
         self.assertEqual(self.said.count(eyes3.LINES3["neutral_intro"]), 1)
         self.assertNotIn(eyes3.LINES3["neutral_again"], self.said)
 
-    def test_not_neutral_counts_again_once_then_goes_on(self):
+    def test_not_neutral_is_recorded_only(self):
+        """Trolli, Dec 26: "Eyes open first." before a laugh made the laugh unnatural: now recorded, nothing said."""
         holder = {}
         live = lambda b: eyes_at(0.5 if holder["r"].live_ref is not None else 1.0)
         items = [REF, eyes3.move("laugh", "ahead", "Laugh.")]
@@ -128,8 +133,8 @@ class Neutral(Base):
             eyes3.EyeRunV3.__init__ = orig
         self.assertEqual(out["outcome"], "finished", out)
         segs = [s for s in neutral_segs(m) if s["step"] == 1]
-        self.assertEqual([(s["start_neutral"], s["count_attempt"]) for s in segs], [("no", 1), ("no", 2)])
-        self.assertEqual(self.said.count(eyes3.LINES3["neutral_again"]), 1)
+        self.assertEqual([(s["start_neutral"], s["count_attempt"]) for s in segs], [("no", 1)])
+        self.assertEqual(self.said.count(eyes3.LINES3["neutral_again"]), 0)
         self.assertTrue([s for s in m["segments"] if s["phase"] == "hold" and s["step"] == 1])
         self.assertIsNotNone(eyes)
 
@@ -172,7 +177,7 @@ class LevelsRun(Base):
                 self.assertTrue(all(s["pace"] == "slow" for s in segs if s["phase"] in ("ramp", "back")))
         self.assertEqual(self.said.count(eyes3.LINES3["all_the_way"]), 4)
         ticks = sum(1 for e in snd.log if e["sound"] == "tick")
-        counts = sum(1 for s in m["segments"] if s["phase"] == "count")
+        counts = sum(1 for s in m["segments"] if s["phase"] == "count" and s.get("count") != "none")   # shut: silent
         self.assertEqual(ticks, 3 * counts + 4 * (eyes3.SLOW_S * 2))       # the counts, and 4 slow moves there + back
         self.assertTrue(any(s.get("motion", "").startswith("range:") for s in card.states if s.get("motion")))
         self.assert_private()

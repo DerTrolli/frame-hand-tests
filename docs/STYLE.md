@@ -291,4 +291,10 @@ Same card size, colours, fonts, opacity and distance. New layout (`eyecard.draw_
 - Bars: count "Get ready", restart "Once more", target "Into the green" (CARD); follow "Recording · Follow the dot" (RED).
 - Looking down (drawing middle at -25 degrees), the two-line text ends about 35 degrees and the bar about 39 degrees
   below straight ahead (`eye_render3.py` draws it); whether that is inside the headset's view is not verified yet.
+- **Dec 26 evening (Trolli, after the first German try):** the drawing is a 600 x 265 strip at (260, 40) in **every**
+  phase (it was very small from the count on), with the dot between the eyes; the count number stands under the title
+  (no ring on the eyes); only a hold with `hold_view none` shows the dot alone with its RED ring. The check uses this
+  layout too (it showed the old one, text beside the drawing). The half-closed bar moved right of the drawing.
+- **Exception: the dot is RED** (DOT_RED 230,40,40 with a thin dark edge, 0.05 m picture, solid 0.38 of it). Trolli
+  asked for "a single red dot ... look at the red dot"; it is the one red thing that is not "recording".
 

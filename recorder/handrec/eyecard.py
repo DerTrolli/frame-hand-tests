@@ -309,13 +309,13 @@ def draw_card(fonts, st):
 # count on (count, ramp, hold, rest, half) the card is in "focus": the dot (its own overlay, at the card's distance)
 # sits where the drawing's middle was, with the count ring around it, and the drawing is small above it or gone
 # (hold_view). Same card size, colours, fonts, opacity and distance as before (docs/STYLE.md section 16).
-V3_BIG = 520                     # the eyes are drawn in a V3_BIG square; rows V3_CROP are used
-V3_CROP = (140, 370)
-V3_BOX = (300, 40)               # where that strip sits on the card (x, y)
+V3_BIG = 600                     # the eyes are drawn in a V3_BIG square; rows V3_CROP are used (Trolli, Dec 26: the
+V3_CROP = (162, 427)             # eyes were very small from the count on: now this size in every phase, the red dot
+V3_BOX = (260, 40)               # between them); where that strip sits on the card (x, y)
 V3_MID = (560, V3_BOX[1] + int(round(V3_BIG * 0.57)) - V3_CROP[0])     # the middle between the eyes, at eye height
 V3_SMALL, V3_SMALL_CROP = 220, (52, 150)
 V3_RING_R = 58
-V3_BAR = (V3_MID[0] + 170, V3_MID[1], 180)     # the half-closed bar: x, middle y, height
+V3_BAR = (V3_BOX[0] + V3_BIG + 70, V3_MID[1], 180)     # the half-closed bar, right of the drawing: x, middle y, height
 V3_DRAW_DX_M = round((V3_MID[0] - theme.CARD_W / 2) * PX_M, 4)
 V3_DRAW_DY_M = round((theme.CARD_H / 2 - V3_MID[1]) * PX_M, 4)
 FOCUS = ("count", "ramp", "hold", "rest", "broken", "half", "follow")
@@ -391,23 +391,14 @@ def draw_card_v3(fonts, st):
     s = st.get("shape") or shape(st.get("name") or "relaxed", st.get("strength", 0.0))
     mx, my = V3_MID
     focus = phase in FOCUS
-    if not focus:
+    bare = focus and phase in ("hold", "follow") and st.get("hold_view", "none") == "none"
+    if not bare:                # the big drawing; the red dot (its own overlay) sits between the eyes (V3_MID)
         strip = eyes_strip(s, V3_BIG, V3_CROP)
         cv.rect(V3_BOX[0] - 12, V3_BOX[1] - 8, strip.w + 24, strip.h + 16, theme.PANEL, radius=12)
         cv.image(_Img(strip), V3_BOX[0], V3_BOX[1])
-    else:
-        if st.get("hold_view", "none") == "small" or phase not in ("hold", "follow"):
-            sm = eyes_strip(s, V3_SMALL, V3_SMALL_CROP)
-            sx, sy = mx - sm.w // 2, my - V3_RING_R - 14 - sm.h
-            cv.rect(sx - 8, sy - 6, sm.w + 16, sm.h + 12, theme.PANEL, radius=10)
-            cv.image(_Img(sm), sx, sy)
-        if phase == "count" and st.get("count"):
-            ring(cv, mx, my, V3_RING_R, 6, theme.CARD)
-            ring(cv, mx, my, V3_RING_R, 6, theme.ACCENT, 1.0 - min(1.0, max(0.0, st.get("count_frac") or 0.0)))
-            f = fonts.font("card_head")
-            cv.text(f, mx + V3_RING_R + 30, my - f.h // 2, str(st["count"]))
-        elif phase in ("ramp", "hold"):
-            ring(cv, mx, my, V3_RING_R, 4, theme.RED if phase == "hold" else theme.DIM)
+    else:                       # a hold without the drawing: the dot alone, with the red ring around it
+        ring(cv, mx, my, V3_RING_R, 4, theme.RED)
+    if focus:
         if phase == "half" and st.get("half") is not None:
             hv = st["half"]
             draw_half_bar(cv, hv.get("value"), (hv.get("low", HALF_TARGET[0]), hv.get("high", HALF_TARGET[1])))
@@ -415,6 +406,9 @@ def draw_card_v3(fonts, st):
     ty = V3_BOX[1] + (V3_CROP[1] - V3_CROP[0]) + 18
     hf = fonts.font("card_head")
     cv.text(hf, W // 2, ty, st.get("title") or "", anchor="c", max_w=W - 80)
+    if focus and phase == "count" and st.get("count"):      # the count under the title, big (no ring on the eyes)
+        cf = fonts.font("card_head")
+        cv.text(cf, W // 2, ty + hf.h + 14, str(st["count"]), anchor="c")
     if phase not in QUIET and phase not in FOCUS:
         font = fonts.font("card_text")
         for k, ln in enumerate(font.wrap(st.get("text") or "", W - 120)[:2]):

@@ -3449,6 +3449,11 @@ def cmd_eyes(args):
         print("asked the eye run to pause (Babble's part is kept, the interrupted section is done again)"
               if args.pause else "asked the eye run to go on")
         return 0
+    if getattr(args, "ipd_target", None) is not None:
+        eyes.set_ipd_target(args.person, round(args.ipd_target / 1000.0, 6))
+        print(f"lens distance target for {args.person}: {args.ipd_target:.2f} mm (a hint from "
+              f"{eyes.IPD_DIFF_M * 1000:.1f} mm off; it never blocks)")
+        return 0
     if args.switch:     # kept in eyes.json, not handrec.json: an installed app that doesn't know the key would drop it
         eyes.set_enabled(args.switch == "on")
         log(f"eyes: eye runs {args.switch}")
@@ -3524,7 +3529,8 @@ def cmd_eyes(args):
         app.settings.override("voice", False)
     screen, dots = eyes.Screen(panel.send), eyes.Dots(panel.send)
     card = eyecard.EyeCard(panel.send, app.a, runtime_dir(),      # the hand card's look, head-fixed (V2 spec 5)
-                           layout="v3" if args.run else "v2")    # V3: the drawing in the middle, text below
+                           layout="v3" if (args.run or args.check is not None) else "v2")   # V3 (and the
+    # check, Trolli Dec 26): the drawing in the middle, the text below, the red dot between the eyes
     v3 = {}
     if args.run:                        # V3 (eyes3.py, EYE-RUN-V3-SPEC): the eyes or the faces run
         import eyesound
@@ -3581,11 +3587,32 @@ def cmd_eyes(args):
             return 1
         return rc
     eyes.PANEL_GONE = panel_gone.is_set     # the runs, the check and the screen test read it
+    eyes.IPD_NOW = lambda: dots.ipd         # the lens distance (panel: at its start and on every change; Dec 26)
+    eyes.IPD_LOG = lambda: list(dots.ipd_log)
+
+    def ipd_changed(was, now):          # the wheel was turned: noted; in a V3 run a pause, so the references repeat
+        log(f"eyes: lens distance changed {was * 1000:.2f} -> {now * 1000:.2f} mm")
+        if eyes.PAUSE is not None and eyes.RECORDING:
+            eyes.PAUSE.request("lens distance changed")
+    dots.on_ipd_change = ipd_changed
+    if not (args.screen_check or args.card_check):
+        t_ipd = time.monotonic()
+        while dots.ipd is None and time.monotonic() - t_ipd < 2.0 and not args.fake:   # the panel's first lines
+            time.sleep(0.05)
+        line, off = eyes.ipd_note(args.person, dots.ipd)
+        print(line, flush=True)
+        log("eyes: " + line)
+        if off:                         # said once, never blocks
+            app.say(eyes.LINES["ipd_changed"])
+            app.voice_wait()
     head = eye_headwatch()
     if args.screen_test:
         return eye_check(args, app, done, pump_end, panel, consent, scale, head, screen=screen)
     if args.check is not None:          # the same card as the runs, where GL works (it is the first thing seen)
-        return eye_check(args, app, done, pump_end, panel, consent, scale, head, card=card if gl_ok else None)
+        if gl_ok and not dots.load(eyes.write_dot_rgba(os.path.join(runtime_dir(), "eye-dot.rgba"))):
+            log(f"eyes: the panel did not load the dot picture ({'; '.join(dots.errors) or 'no answer'})")
+        return eye_check(args, app, done, pump_end, panel, consent, scale, head, card=card if gl_ok else None,
+                         dots=dots if (gl_ok and dots.loaded) else None)
     try:
         if not dots.load(eyes.write_dot_rgba(os.path.join(runtime_dir(), "eye-dot.rgba"))):
             log(f"eyes: the panel did not load the dot picture ({'; '.join(dots.errors) or 'no answer'})")
@@ -3730,7 +3757,7 @@ def eye_card_check(done, pump_end, panel, card, dots, scale):
     return 0 if out["ok"] else 1
 
 
-def eye_check(args, app, done, pump_end, panel, consent, scale, head, screen=None, own=True, card=None):
+def eye_check(args, app, done, pump_end, panel, consent, scale, head, screen=None, own=True, card=None, dots=None):
     """`eyes --check [S]`: one worn run that stops by itself once S s (55) of recording are reached (checked between
     spoken lines, so a sentence being spoken can add a few seconds; the last step, eyes wide, may be cut).
     Its own outcome "check": never one of the three runs. Prints and saves frames, dropped, frames per second, folder
@@ -3746,7 +3773,8 @@ def eye_check(args, app, done, pump_end, panel, consent, scale, head, screen=Non
         run = eyes.EyeRun(eyes.Client(), app.say, app.voice_wait, lambda: app.worn, args.person, args.place, args.light,
                           VERSION, consent, 0, steps=steps, step_scale=scale, log=log,
                           cancelled=done.is_set, kind=kind, max_record_s=limit, head=head, screen=screen,
-                          face_spacer=args.face_spacer or "not given", card=card, panel_gone=eyes.PANEL_GONE)
+                          face_spacer=args.face_spacer or "not given", card=card, panel_gone=eyes.PANEL_GONE,
+                          dots=dots if card is not None else None)
         out = run.run()
         if screen is not None:          # the scene is back before the panel goes (it would hide it at once)
             screen.off()
@@ -4110,6 +4138,8 @@ def main(argv=None):
     rc.add_argument("--fake", action="store_true", help="no SteamVR panel (tests)")
     rc.add_argument("--minutes", type=float, default=0, help="stop after the current take once this long")
     ey = sub.add_parser("eyes", help="eye expression test run through Babble's capture socket (draft, off by default)")
+    ey.add_argument("--ipd-target", type=float, metavar="MM",
+                    help="the person's usual lens distance (IPD) in mm; a run says so when it is 0.3 mm or more off")
     ey.add_argument("--pause", action="store_true", help="pause the running eye run (as saying \"Pause\")")
     ey.add_argument("--continue", dest="go_on", action="store_true",
                     help="go on after a pause (as saying \"weiter\" / \"next\"): the interrupted section again")

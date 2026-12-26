@@ -69,19 +69,17 @@ def dot_orders(wear):
 
 
 def write_dot_rgba(path, n=64):
-    """The dot picture for the panel's GL path (8-byte header w, h; then RGBA rows): a white ring with a dark edge
-    and a clear centre point to fixate, transparent around it."""
+    """The dot picture for the panel's GL path (8-byte header w, h; then RGBA rows): one red dot with a thin dark edge,
+    transparent around it (Trolli, Dec 26: "a single red dot ... look at the red dot"; STYLE.md s16 exception)."""
     px = bytearray(n * n * 4)
     c = (n - 1) / 2.0
     for y in range(n):
         for x in range(n):
             r = ((x - c) ** 2 + (y - c) ** 2) ** 0.5 / c
             col = None
-            if r <= 0.12:
-                col = (255, 255, 255, 255)
-            elif 0.62 <= r <= 0.82:
-                col = (255, 255, 255, 255)
-            elif 0.56 <= r < 0.62 or 0.82 < r <= 0.9 or 0.12 < r <= 0.18:
+            if r <= 0.38:
+                col = DOT_RED + (255,)
+            elif r <= 0.46:
                 col = (20, 20, 20, 255)
             if col:
                 k = (y * n + x) * 4
@@ -89,6 +87,9 @@ def write_dot_rgba(path, n=64):
     with open(path, "wb") as f:
         f.write(struct.pack("<II", n, n) + bytes(px))
     return path
+
+
+DOT_RED = (230, 40, 40)
 
 
 # (label, spoken before the step, [(phase, seconds, short cue or None, strength, repeat)], extra): extra is "dots" for
@@ -173,12 +174,13 @@ TITLES = {   # the card's title per step (16 characters at most, STYLE.md)
 CHECK_LIMIT_S = 55         # Dec 25: measured with the real English voice the check records 32.15 s, + up to 19 s live
 _CHK = dict(dir="ahead", part=None)
 CHECK_STEPS = [     # the same card as the runs (eye thread, Dec 25: it is the first thing Trolli sees)
-    ("relaxed", "Relaxed again. Look straight ahead.", [("hold", 3, None)], dict(_CHK, motion="still", settle=True)),
-    ("laugh", "Laugh, like the drawing.", [("ramp", 2, "Laugh."), ("hold", 3, "Hold."), ("rest", 1, "Relax.")],
+    ("relaxed", "Relax, as if you're watching TV.", [("hold", 3, None)], dict(_CHK, motion="still", settle=True)),
+    # Trolli, Dec 26: "Open your eyes wide. Open wide." said it twice: the step's line once, then only "Now."
+    ("laugh", "Laugh, like the drawing.", [("ramp", 2, "Now."), ("hold", 3, None), ("rest", 1, "Relax.")],
      dict(_CHK, preview=True)),
-    ("evil_squint", "An evil squint, like the drawing.", [("ramp", 2, "Squint.", "strong"), ("hold", 3, "Hold.", "strong"),
+    ("evil_squint", "An evil squint, like the drawing.", [("ramp", 2, "Now.", "strong"), ("hold", 3, None, "strong"),
                                                          ("rest", 1, "Relax.", "strong")], dict(_CHK, preview=True)),
-    ("wide", "Eyes wide open.", [("hold", 3, "Wide."), ("rest", 1, "Relax.")], dict(_CHK, settle=True)),
+    ("wide", "Eyes wide open.", [("hold", 3, "Now."), ("rest", 1, "Relax.")], dict(_CHK, settle=True)),
 ]
 
 # The screen test (Dec 25, Trolli: do the Frame's screens change pupils or lids at all? Pupils glitch to tiny when
@@ -211,7 +213,8 @@ LINES = {   # every line a person hears (texts in English; German in lang_de.jso
     "paused": "Pause. Say next when you want to go on.",     # Trolli, Dec 26: pause and go on later
     "resumed": "Okay, next.",
     "taken_off": "The headset came off. This run is not kept.",
-    "check_intro": "Eye check. Do what the drawing does.",
+    "ipd_changed": "The lens distance is not at your usual setting.",
+    "check_intro": "Eye check. Look at the red dot, and do what the drawing does.",
     "check_done": "Eye check done. Thank you.",
     "screen_intro": "Screen test. About one minute. Sit down and look straight ahead with relaxed eyes. The screen goes "
                     "dark, then bright, then dark again. When I say squint, squint until I say relax. You will not see "
@@ -378,6 +381,64 @@ def gaze_angle(eyes_now, yaw, pitch):
 # come at "state": "Streaming", and on the headset it fell back to Searching after 0.1 s; a failed search took about
 # 15 s, then a pause of about 25 s (eye thread, Dec 25). So: Streaming held READY_HOLD_S, READY_CAMERA_S at most.
 PANEL_GONE = lambda: False      # handrec.cmd_eyes sets it to its panel's "bye"
+IPD_NOW = lambda: None          # handrec.cmd_eyes: the panel's "ipd" (SteamVR Prop_UserIpdMeters_Float, at its start and
+IPD_LOG = lambda: []            # on every VREvent_IpdChanged): the latest value, and every (monotonic ns, metres)
+IPD_DIFF_M = 0.0003             # Trolli, Dec 26: a lens distance this much off the person's last recording is said
+IPD_SOURCE = ("SteamVR Prop_UserIpdMeters_Float: read by handrec-panel when the eye command starts and on every "
+              "VREvent_IpdChanged (the wheel); full float")
+
+
+def ipd_record(start, end, since_ns=None):
+    """The manifest's top-level "ipd" (Trolli, Dec 26: every recording keeps it; unknown is never a default):
+    at the start, at the end, and every change in between with its time (CLOCK_MONOTONIC ns, as the segments)."""
+    f = lambda v: v if isinstance(v, (int, float)) else "unknown"
+    changes = [dict(t_ns=t, m=v) for t, v in IPD_LOG() if since_ns is not None and t >= since_ns]
+    return dict(start_m=f(start), end_m=f(end), changes=changes,
+                changed=bool(changes) or (isinstance(start, (int, float)) and isinstance(end, (int, float)) and
+                                          abs(end - start) > 1e-7), source=IPD_SOURCE)
+
+
+def ipd_target(person):
+    v = (load_state(state_path()).get("_ipd_target") or {}).get(person)
+    return v if isinstance(v, (int, float)) else None
+
+
+def set_ipd_target(person, metres):
+    st = load_state(state_path())
+    st.setdefault("_ipd_target", {})[person] = metres
+    save_state(state_path(), st)
+
+
+def last_ipd(person):
+    """The lens distance of this person's newest recording that has one, or None."""
+    best = None
+    root = eye_root()
+    if not os.path.isdir(root):
+        return None
+    for n in sorted(os.listdir(root)):
+        try:
+            m = json.load(open(os.path.join(root, n, "manifest.json")))
+        except (OSError, ValueError):
+            continue
+        v = (m.get("ipd") or {}).get("end_m")
+        if (m.get("meta") or {}).get("person") == person and isinstance(v, (int, float)):
+            best = v
+    return best
+
+
+def ipd_note(person, now):
+    """(line to print, True if it is IPD_DIFF_M or more off) before a run; never blocks. Against the person's target
+    (eyes --ipd-target MM) if set, else against their last recording."""
+    if not isinstance(now, (int, float)):
+        return "lens distance (IPD): unknown (SteamVR gave no value)", False
+    want, what = ipd_target(person), "target"
+    if want is None:
+        want, what = last_ipd(person), "last recording"
+    if want is None:
+        return f"lens distance (IPD): {now * 1000:.2f} mm (no target or earlier recording for {person})", False
+    off = abs(now - want) >= IPD_DIFF_M - 1e-9
+    return (f"lens distance (IPD): {now * 1000:.2f} mm, {what} {want * 1000:.2f} mm" +
+            (" - DIFFERENT: turn the wheel back if that was not meant" if off else "")), off
 
 READY_WORN_S, READY_CAMERA_S, READY_POLL_S, READY_HOLD_S = 5.0, 90.0, 0.5, 1.0
 
@@ -577,6 +638,7 @@ class Dots:
 
     def __init__(self, send):
         self.send = send
+        self.ipd_log, self.on_ipd_change = [], None     # every "ipd" the panel sent (start, wheel turned)
         self.loaded = self.shown = False
         self.errors, self.reports, self.offs = [], [], []
         self.ipd = None
@@ -615,9 +677,13 @@ class Dots:
     def on_event(self, ev):
         if ev[:1] == ["ipd"] and len(ev) >= 2:
             try:
-                self.ipd = float(ev[1])
+                v = float(ev[1])
             except ValueError:
-                pass
+                return True
+            was, self.ipd = self.ipd, v
+            self.ipd_log.append((time.monotonic_ns(), v))
+            if was is not None and abs(v - was) > 1e-7 and self.on_ipd_change:
+                self.on_ipd_change(was, v)
             return True
         if ev[:2] == ["error", "dot"]:
             with self.cv:
@@ -1012,6 +1078,7 @@ class EyeRun:
         self.session = self.dir = None
         self.segments = []
         self.pausable = False               # V3 runs only (eyes3.EyeRunV3)
+        self.ipd_start = None
         self.resume_item = 0                # where a paused run goes on (V3: the interrupted section)
 
     CONNECT_TRIES, BUSY_WAIT_S, STOPPED_WAIT_S = 3, 1.0, 60
@@ -1216,16 +1283,20 @@ class EyeRun:
             self.sleep(0.02)
 
     def run(self):
+        global RECORDING
         stop_watch = threading.Event()
         threading.Thread(target=self._watch, args=(stop_watch,), daemon=True).start()
+        RECORDING = self.pausable
         try:
             return self._run()
         finally:
+            RECORDING = False
             stop_watch.set()
 
     def _run(self):
         out = dict(outcome=None, session=None, dir=None, frames=None, dropped=None, message=None)
         self.t_wall0 = time.time()
+        self.ipd_start, self.ipd_since_ns = IPD_NOW(), time.monotonic_ns()
         try:
             for k in range(self.CONNECT_TRIES):     # "busy" right after an earlier run: Babble drops it a moment later
                 try:
@@ -1380,6 +1451,12 @@ class EyeRun:
                 self.card.hide()            # every step about looking, the dots and the screen test: no card
             if show:
                 self.card.place(info.get("dir", "ahead"))
+                if self.kind == "check" and self.dots is not None and self.dots.loaded:   # the red dot (Dec 26)
+                    yaw, pitch = eyecard.DIRECTIONS[info.get("dir", "ahead")]
+                    if getattr(self, "_check_dot", None) != (yaw, pitch):
+                        self.dots.show(yaw, pitch, eyecard.CARD_DIST_M, 0.0 if getattr(self, "_check_dot", None)
+                                       else DOT_GROW_S)
+                        self._check_dot = (yaw, pitch)
             if isinstance(extra, tuple) and self.screen is not None:
                 self.screen.set(*extra)
             if intro:
@@ -1513,6 +1590,7 @@ class EyeRun:
         os.makedirs(d, exist_ok=True)
         m = dict(kind="eyes", version=1, outcome=outcome, eye_layout=EYE_LAYOUT, babble_session=self.session, babble_dir=self.dir,
                  meta=self.meta, consent=self.consent, segments=self.segments,
+                 ipd=ipd_record(self.ipd_start, IPD_NOW(), getattr(self, "ipd_since_ns", None)),
                  steps=[dict(label=l, intro=i, parts=[dict(phase=p, seconds=s, cue=c, strength=(r or [None])[0],
                                                            repeat=(r[1] if len(r) > 1 else None))
                                                       for p, s, c, *r in g],
@@ -1654,6 +1732,7 @@ class Pause:
 
 PAUSE = None        # handrec.cmd_eyes sets a Pause for V3 runs; None = no pausing (V2, checks, tests)
 PAUSE_POLL_S = 0.1
+RECORDING = False   # a pausable (V3) run is going: a turned lens wheel pauses it (handrec.cmd_eyes)
 
 
 def wait_go(worn, cancelled, sleep=time.sleep):

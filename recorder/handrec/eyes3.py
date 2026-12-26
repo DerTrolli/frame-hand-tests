@@ -34,6 +34,7 @@ HALF_GIVE_UP_S = 8.0      # never inside: the hold starts anyway (target "no")
 EYES_LIMIT_S, FACES_LIMIT_S = 420, 480        # with the real voices, everything but the live wait
 LEVELS_LIMIT_S = 240      # the levels run (EYE-RUN-V3-LEVELS.md): 4 min with the real voices (eye thread, Dec 26)
 NEUTRAL_MIN = 0.85        # neutral before the count: lid at least this share of the run's normal open (eye thread)
+HINT_LABELS = ("wide",)     # Trolli, Dec 26: no spoken correction during a laugh, squint or other face, nor shut eyes
 NEUTRAL_SKIP = ("half_closed", "relaxed")   # no neutral check (relaxed: 0.82-0.97 of normal open, eye thread Dec 26)
 LITTLE = 0.4              # the drawing's strength for "just a little" (a picture, not a target)
 SLOW_S = 4                # the slow move and the way back, one soft tick a second
@@ -67,7 +68,12 @@ LINES3 = {
     "neutral_intro": "Keep your eyes normally open until the count ends.",
     "neutral_again": "Eyes open first.",
     "all_the_way": "Now all the way.",
+    # Trolli, Dec 26: the ticks and tones while the eyes were shut read as "open now"; the only signal is the voice
+    "shut": "Close both eyes now. Keep them closed until I say: open your eyes.",
+    "open_eyes": "Open your eyes.",
+    "red_dot": "Look at the red dot.",              # Trolli, Dec 26: the dot between the drawn eyes, said once
 }
+SHUT_SETTLE_S = 1.5       # after the shut cue: time to close, silent (no count, no tone), sent as a "count" segment
 TITLES3 = dict(eyes.TITLES, smile="Smile", puppy="Puppy eyes", shock="Shocked", brows="Eyebrows", blink="Blink",
                half_closed="Half closed", follow="Follow the dot", gaze_dots="Follow the dot")
 SHAPE3 = {"evil_squint": "evil_squint_strong", "brows": None}
@@ -119,7 +125,7 @@ def eyes_script(winks=True):
     S += [move("wide", "ahead", "Eyes wide, but keep your eyebrows still.", brows="neutral"),
           move("wide", "ahead", LINES3["again"], 2, True, brows="neutral"),
           move("wide", "ahead", LINES3["again"], 3, True, brows="neutral")]
-    S += [item("shut", "hold", "ahead", "Close both eyes. Open them at the tone.", 5, rest=REST_S)]
+    S += [item("shut", "hold", "ahead", LINES3["shut"], 5, rest=REST_S)]
     if winks:
         S += [item("wink_left", "hold", "ahead", "Wink with your left eye.", 3, rest=REST_S, cut=2, loose=True),
               item("wink_right", "hold", "ahead", "Now wink with your right eye.", 3, rest=REST_S, cut=2, loose=True)]
@@ -192,7 +198,7 @@ def faces_script(wear):
     # the run's own reference points (eye thread, Dec 26: every run is scaled by its own open and shut eyes): five
     # gaze dots in a vertical line, once each, and both eyes shut; never cut
     S += [item("gaze_dots", "dots", None, "Follow the dot with your eyes.", 0, points=LINE_DOTS),
-          item("shut", "hold", "ahead", "Close both eyes. Open them at the tone.", 3, rest=REST_S)]
+          item("shut", "hold", "ahead", LINES3["shut"], 3, rest=REST_S)]
     previewed = False
     order = face_order(wear)
     breaks = {len(order) // 3, 2 * len(order) // 3}
@@ -247,7 +253,7 @@ def face_part_script(part, wear):
     then the part's end steps. Repeat numbers go on from faces1 into faces2."""
     S = [item("normal_open", "hold", "ahead", "First, look at me, as if we're talking.", 3, ref="ahead"),
          item("gaze_dots", "dots", None, "Follow the dot with your eyes.", 0, points=LINE_DOTS),
-         item("shut", "hold", "ahead", "Close both eyes. Open them at the tone.", 3, rest=REST_S)]
+         item("shut", "hold", "ahead", LINES3["shut"], 3, rest=REST_S)]
     before = {}
     if part == "faces2":
         for lb, d, br, n in FACE_PART_TABLE["faces1"]:
@@ -300,7 +306,7 @@ def levels_mix(wear):
 
 def levels_script(wear):
     S = [item("normal_open", "hold", "ahead", "First, look at me, as if we're talking.", 3, ref="ahead"),
-         item("shut", "hold", "ahead", "Close both eyes. Open them at the tone.", 3, rest=REST_S)]
+         item("shut", "hold", "ahead", LINES3["shut"], 3, rest=REST_S)]
     S += [move("laugh", "ahead", LEVEL_BASE["laugh"] + " All the way.", strength="full", pace="normal"),
           move("evil_squint", "ahead", LEVEL_BASE["evil_squint"] + " All the way.", strength="full", pace="normal")]
     seen = {}
@@ -392,6 +398,8 @@ def short(run):
 
 
 def count_seconds(it, short_repeats):
+    if it["label"] == "shut" and it["kind"] == "hold":
+        return CUE_GAP_S + SHUT_SETTLE_S        # no count before shut eyes (_shut)
     return COUNT_S if (it["again"] and short_repeats) else CUE_GAP_S + 3 * COUNT_S
 
 
@@ -726,10 +734,7 @@ class EyeRunV3(eyes.EyeRun):
                 extra = dict(start_neutral=verdict, neutral_min=NEUTRAL_MIN, count_attempt=attempt,
                              neutral_lid=round(sorted(vals)[len(vals) // 2], 3) if vals else None)
             self._seg(it, k, "count", "count", t0, self.clock(), count="short" if short else "full", **extra)
-            if check and extra["start_neutral"] == "no" and attempt == 1:
-                self._say(LINES3["neutral_again"])
-                continue
-            return
+            return      # Trolli, Dec 26: "eyes open first" during a laugh's count forced the eyes open: recorded only
 
     def _neutral_sample(self, vals, ref, since):
         v = self._rel_lid(ref, since) if self.live is not None and not self.live.off else None
@@ -749,7 +754,7 @@ class EyeRunV3(eyes.EyeRun):
         ok = n = 0
         bad_since = None
         can_break = can_break and rule is not None and bool(eyes.HINTS.get({"half": "half_closed"}.get(rule, rule))) \
-            and not it.get("loose")
+            and not it.get("loose") and it["label"] in HINT_LABELS
         ref = self._ref_for(it)
         down = it.get("dir") == "down"
         while True:
@@ -822,6 +827,31 @@ class EyeRunV3(eyes.EyeRun):
             self._hold(sec)
         self._seg(it, k, it["label"], phase, t0, self.clock(), strength=it.get("strength"),
                   **({"pace": it["pace"]} if it.get("pace") else {}))
+
+    def _shut(self, it, k):
+        """Both eyes shut: the cue says the only signal ("until I say: open your eyes"); a silent settle (segment
+        "count", count "none"), the hold without tones or live restarts, then the voice says "Open your eyes." and
+        the rest is silent."""
+        self.voice_wait()
+        if self.sounds is not None:
+            self.sounds.wait()
+        t0 = self.clock()
+        self._card3(it, "count", seconds=(CUE_GAP_S + SHUT_SETTLE_S) * self.scale)
+        self._hold(CUE_GAP_S + SHUT_SETTLE_S)
+        self._seg(it, k, "count", "count", t0, self.clock(), count="none")
+        self._card3(it, "hold", seconds=it["hold"] * self.scale)
+        t0 = self.clock()
+        is_ref = self.live is not None and it.get("ref") == "ahead" and self.live_ref is None
+        share, _ = self._hold_live(dict(it, loose=True), it["hold"], self._rule(it),
+                                   self._take_ref if is_ref else None, can_break=False)
+        t1 = self.clock()
+        self._seg(it, k, it["label"], "hold", t0, t1, fit_share=share, rule=self._rule(it), attempt=1,
+                  strength=it.get("strength"), signal="voice")
+        self._say(LINES3["open_eyes"])
+        t0 = self.clock()
+        self._card3(it, "rest", seconds=it["rest"] * self.scale)
+        self._hold(it["rest"])
+        self._seg(it, k, "rest", "rest", t0, self.clock(), after=it["label"])
 
     def _rest(self, it, k):
         if self.sounds is not None:
@@ -955,6 +985,7 @@ class EyeRunV3(eyes.EyeRun):
     def _steps_v3(self):
         self._plan, self._done = self._planned(), 0.0
         hum_heard = False
+        self._say(LINES3["red_dot"])
         self._say(LINES3["neutral_intro"])           # once (EYE-RUN-V3-LEVELS section 2)
         for k, it in enumerate(self.items):
             self._k, self._k_t0 = k, self.clock()
@@ -1037,6 +1068,10 @@ class EyeRunV3(eyes.EyeRun):
                 self._rest(it, k)
                 self._done += CUE_GAP_S + HALF_IN_S + it["hold"] + REST_S
                 continue
+            if it["label"] == "shut":   # no count, no tones: closed until the voice says to open (Trolli, Dec 26)
+                self._shut(it, k)
+                self._done += CUE_GAP_S + SHUT_SETTLE_S + it["hold"] + it["rest"]
+                continue
             self._count(it, k)
             if kind == "hum":
                 self._hum(it, k)
@@ -1110,11 +1145,13 @@ class EyeRunV3(eyes.EyeRun):
 # ---- length with the real voices, and the cut that keeps a run inside its limit (section 1)
 def spoken_in(items, run):
     """The lines a run waits for, in order (cues, the hum's intro, the breaks' words, first and last line)."""
-    out = [LINES3["intro_" + run], LINES3["neutral_intro"]]
+    out = [LINES3["intro_" + run], LINES3["red_dot"], LINES3["neutral_intro"]]
     heard = False
     for it in items:
         if it.get("cue"):
             out.append(it["cue"])
+        if it["label"] == "shut" and it["kind"] == "hold":
+            out.append(LINES3["open_eyes"])
         if it["kind"] == "two":
             out.append(LINES3["all_the_way"])
         if it["kind"] == "hum" and it.get("preview_hum") and not heard:
@@ -1216,7 +1253,8 @@ def walk(run, wear=1, tr=None, winks=True):
     add = lambda what, text=None, where="", note="": rows.append((round(t, 1), what, text or "", tr(text) if text else "",
                                                                   where, note))
     add("intro", LINES3["intro_" + run], "", "waited for, before Babble starts")
-    add("intro", LINES3["neutral_intro"], "", "once, at the start of the steps")
+    add("intro", LINES3["red_dot"], "", "once, at the start of the steps")
+    add("intro", LINES3["neutral_intro"], "", "once")
     heard = False
     for k, it in enumerate(items):
         kind = it["kind"]
@@ -1252,9 +1290,16 @@ def walk(run, wear=1, tr=None, winks=True):
             add(label, LINES3["relax"], where, f"rest {REST_S} s")
             t += REST_S
             continue
+        if it["label"] == "shut" and kind == "hold":
+            add(label, None, where, f"{CUE_GAP_S + SHUT_SETTLE_S:g} s silence to close; hold {it['hold']} s, no "
+                                    "tones, no ticks")
+            t += CUE_GAP_S + SHUT_SETTLE_S + it["hold"]
+            add(label, LINES3["open_eyes"], where, f"rest {it['rest']} s, silent")
+            t += it["rest"]
+            continue
         cnt = "one tick, 1 s" if (it["again"] and short_rep) else "1.5 s silence, 3-2-1 ticks"
         if it["label"] not in NEUTRAL_SKIP:
-            cnt += "; neutral check in the last second (once more after \"" + LINES3["neutral_again"] + "\")"
+            cnt += "; neutral lid measured in the last second (recorded only, nothing said)"
         add(label, None, where, cnt)
         t += count_seconds(it, short_rep)
         if kind == "two":

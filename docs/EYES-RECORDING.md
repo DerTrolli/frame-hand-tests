@@ -294,6 +294,30 @@ restart of the program always counts as a new wear and skips what is already kep
 run_set, set_index and set_position. "All done. Thank you." only at the very end (a single run keeps "All three eye
 runs are done.").
 
+## Pause, closed eyes, live hints, lens distance (Dec 26 evening, Trolli's first German try)
+- **Pause:** say "Pause" (German) / "pause" (English) at any time in a V3 run, or `handrec.py eyes --pause` over ssh.
+  Babble's session stops and is kept as outcome `paused` (never counted; the interrupted section's segments carry
+  `interrupted`, plus one `interrupted` segment from its start to the pause). "weiter" / "next" or
+  `eyes --continue` goes on: the usual ready wait, a new Babble session with the reference holds again (look ahead,
+  look down where the script had it, eyes shut), then the interrupted section from its start. The new part's
+  manifest has `meta.resume` (continues, first_section, repeated_references, off_in_pause, sections). A pause in a
+  break or after the last section waits before the next run. The pupils run starts again from its beginning.
+  Voice: the hand app's Vosk listener (offline), our own voice never counts.
+- **Eyes shut:** "Close both eyes now. Keep them closed until I say: open your eyes." No count, no ticks, no tones:
+  1.5 s + 1.5 s silent ("count" segment, count "none"), the hold (never restarted), then "Open your eyes." and a
+  silent rest. Same in the pupils run.
+- **No spoken correction** during a laugh, squint, smile or any face: only "wide" can restart with a hint. The
+  neutral check before a count is recorded only (no "Eyes open first.", no second count).
+- **Red dot:** "Look at the red dot." once at the start of every V3 run and in the check's first line.
+- **Check:** each step's line once, then only "Now."; it ends with "Eye check done" ("Augen-Check fertig") and
+  nothing starts after it.
+- **Lens distance (IPD):** every manifest has a top-level `ipd` (start_m, end_m, changes with CLOCK_MONOTONIC ns,
+  full float from SteamVR; "unknown" when SteamVR gave none). The panel reports it at start and on every
+  VREvent_IpdChanged; a change during a V3 run pauses it (so the references repeat). Before the runs the line
+  "lens distance (IPD): ..." is printed and, 0.3 mm or more off the person's target (`eyes --ipd-target 65.0`)
+  or else their last recording, "The lens distance is not at your usual setting." is said (never blocks). 0.3 mm
+  is a choice, not measured.
+
 ## Pictures and the script walk (before the kit)
 - `python3 eye_render.py OUT --pairs`: every step with a card at the start, middle and end of each part, its intro,
   settle and hint, English and German, plus the check; `pairs/` puts eye screens next to the matching hand cards.

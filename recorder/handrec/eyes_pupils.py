@@ -39,7 +39,7 @@ LINES = {
     "intro": "Pupil run. Sit down and look at the dot. The screen goes dark and bright, so you will not see the room. "
              "Squint only when I say, and open your eyes normally at the low tone.",
     "reference": "Look at the dot, eyes normally open.",
-    "shut": "Close both eyes. Open them at the tone.",
+    "shut": eyes3.LINES3["shut"],           # Trolli, Dec 26: no tick or tone while shut, the voice says when to open
     "flash": "Now it gets dark and bright quickly. Close your eyes or take the headset off if it bothers you.",
     "light": "Keep your eyes normally open on the dot.",
     "level": "The light changes. Keep your eyes normally open.",
@@ -67,8 +67,8 @@ def script(wear, flash=True, cut=0):
     S = [step("screen", level=MID, how="fade", seconds=FADE_IN_S, part=0)]
     # 0. reference, at mid
     S += [step("open", "normal_open", 5, 0, say=LINES["reference"], ref=True),
-          step("open", "normal_open", 0, 0, say=LINES["shut"], squint_next=True, min_s=0),
-          step("hold", "shut", 3, 0),
+          step("open", "normal_open", 0, 0, say=LINES["shut"], min_s=0),
+          step("hold", "shut", 3, 0, settle_s=eyes3.SHUT_SETTLE_S, after_say=eyes3.LINES3["open_eyes"]),
           step("open", "normal_open", 3, 0)]
     # 1. quick light changes (never with --no-flash)
     if flash:
@@ -129,7 +129,7 @@ def run_seconds(steps, speech=lambda t: 0.0):
             sp = speech(s["say"]) if s.get("say") else 0.0
             t += max(s["seconds"], sp + BEFORE_SQUINT_S) if s.get("squint_next") else max(s["seconds"], sp)
         elif s["kind"] in ("hold", "hum"):
-            t += s["seconds"]
+            t += s["seconds"] + (s.get("settle_s") or 0.0) + (speech(s["after_say"]) if s.get("after_say") else 0.0)
         elif s["kind"] == "say":
             t += speech(s["text"])
         elif s["kind"] == "screen" and s.get("how") in ("glide", "fade"):
@@ -143,8 +143,13 @@ def fixed_seconds(steps):
 
 
 def spoken(steps):
-    return [LINES["intro"]] + [s.get("say") or s.get("text") for s in steps if s.get("say") or s.get("text")] + \
-        [LINES["done"]]
+    out = [LINES["intro"]]
+    for s in steps:
+        if s.get("say") or s.get("text"):
+            out.append(s.get("say") or s.get("text"))
+        if s.get("after_say"):
+            out.append(s["after_say"])
+    return out + [LINES["done"]]
 
 
 def spoken_lines():
@@ -313,6 +318,17 @@ class EyeRunPupils(eyes3.EyeRunV3):
             if kind == "dot":
                 self._put_dot(s["at"])
                 self._open(dict(s, label="gaze_dot"), k)       # segment "dot": shown degrees, no layout offset added
+                continue
+            if kind == "hold" and s["label"] == "shut":     # silent: closed until the voice says to open
+                t0 = self.clock()
+                self._hold(s.get("settle_s") or 0.0)
+                self._seg3(dict(s, label="normal_open"), k, "settle", t0, self.clock())
+                t0 = self.clock()
+                self._hold(s["seconds"])
+                self._seg3(s, k, "hold", t0, self.clock(), signal="voice")
+                if s.get("after_say"):
+                    self.say(s["after_say"])
+                    self.voice_wait()
                 continue
             if kind == "hold":
                 if s.get("at"):

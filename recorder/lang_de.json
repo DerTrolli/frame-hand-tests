@@ -1482,7 +1482,7 @@
  "Right.": "Rechts.",
  "Up.": "Hoch.",
  "A sad face, like the drawing.": "Ein trauriges Gesicht, wie auf der Zeichnung.",
- "An evil squint, like the drawing.": "Ein böses Zusammenkneifen, wie auf der Zeichnung.",
+ "An evil squint, like the drawing.": "Schau böse und mach die Augen schmal, wie auf der Zeichnung.",
  "As if we're talking.": "Als ob wir uns unterhalten.",
  "As if you're watching TV.": "Als ob du fernsiehst.",
  "Both eyes shut.": "Beide Augen zu.",
@@ -1657,5 +1657,10 @@
  "All done. Thank you.": "Alles fertig. Danke.",
  "Pause. Say next when you want to go on.": "Pause. Sag weiter, wenn es weitergehen soll.",
  "Okay, next.": "Okay, weiter.",
- "Paused: this part is kept but does not count; the run goes on from the interrupted section.": "Pausiert: dieser Teil wird behalten, zählt aber nicht; der Durchgang geht beim unterbrochenen Abschnitt weiter."
+ "Paused: this part is kept but does not count; the run goes on from the interrupted section.": "Pausiert: dieser Teil wird behalten, zählt aber nicht; der Durchgang geht beim unterbrochenen Abschnitt weiter.",
+ "Close both eyes now. Keep them closed until I say: open your eyes.": "Schließ jetzt beide Augen. Lass sie zu, bis ich sage: Öffne die Augen.",
+ "Look at the red dot.": "Bitte schau auf den roten Punkt.",
+ "Now.": "Jetzt.",
+ "Eye check. Look at the red dot, and do what the drawing does.": "Augen-Check. Schau auf den roten Punkt und mach, was die Zeichnung macht.",
+ "The lens distance is not at your usual setting.": "Der Linsenabstand ist nicht auf deinem üblichen Wert."
 }

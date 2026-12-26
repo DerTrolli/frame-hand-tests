@@ -88,6 +88,9 @@ class Script(unittest.TestCase):
                 if s["kind"] in ("hold", "hum"):
                     self.assertFalse(s.get("say") or s.get("text"))
                     prev = st[i - 1]
+                    if s["label"] == "shut":                             # Dec 26 eve: no tick, a silent settle
+                        self.assertGreater(s.get("settle_s") or 0, 0)
+                        continue
                     self.assertTrue(prev.get("squint_next"), (w, i))   # the runner keeps its last 2 s quiet
                 if s["kind"] == "say":                                   # a line between parts: never next to one
                     self.assertNotIn(st[i + 1]["kind"], ("hold", "hum"))
@@ -200,7 +203,7 @@ class RunPupils(Base):
         r, out, m, panel, snd, said = run_p(self, live=lambda b: eyes_at(1.0), scale=scale, cut=1)
         self.assertEqual(out["outcome"], "finished", out)
         starts = [e["asked_ns"] / 1e9 for e in snd.log if e["sound"] == "start" or e["sound"].startswith("hum_")]
-        self.assertEqual(len(starts), 6 * 2 + 1 + 2 + 3)     # part 2, the shut, part 4's laughs, the slow closes
+        self.assertEqual(len(starts), 6 * 2 + 2 + 3)     # part 2, part 4's laughs, the slow closes (shut: no tone)
         for t in starts:
             before = [ts for ts, _ in said if ts <= t]
             self.assertGreaterEqual(t - max(before), P.BEFORE_SQUINT_S * scale - 0.003)

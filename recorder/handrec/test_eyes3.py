@@ -356,12 +356,12 @@ class RunV3(Base):
         st = {}
 
         def live(b):
-            shut_hold = [s for s in b.segments if s.get("label") == "count"]
-            if len(shut_hold) < 2:
+            counts = [s for s in b.segments if s.get("label") == "count"]
+            if len(counts) < 2:
                 return eyes_at(1.0)              # the reference
             st.setdefault("t", time.monotonic())
-            return eyes_at(0.1 if time.monotonic() - st["t"] < 0.2 or "restarted" in st else 1.0)
-        items = [REF, eyes3.item("shut", "hold", "ahead", "Close both eyes.", 20)]
+            return eyes_at(1.3, widen=0.5) if time.monotonic() - st["t"] < 0.2 or "restarted" in st else eyes_at(1.0)
+        items = [REF, eyes3.item("wide", "hold", "ahead", "Eyes wide.", 20)]
         orig = eyes3.EyeRunV3._count
 
         def count(self_, it, k):
@@ -373,9 +373,9 @@ class RunV3(Base):
             b, r, out, m, card, snd, sent = run3(self, live=live, items=items, scale=0.05, live_scale=0.3)
         finally:
             eyes3.EyeRunV3._count = orig
-        segs = [s for s in m["segments"] if s.get("label") == "shut"]
+        segs = [s for s in m["segments"] if s.get("label") == "wide"]
         self.assertEqual([s["phase"] for s in segs], ["broken", "hold"])
-        self.assertEqual(self.said.count("Close your eyes."), 1)         # the hint, once
+        self.assertEqual(self.said.count("Open your eyes."), 1)         # the hint, once
         self.assertEqual(segs[1]["attempt"], 2)
         self.assertGreater(segs[1]["end_ns"] - segs[1]["start_ns"], 0.9 * 20 * 0.05 * 1e9)
         self.assertIn("fit_share", segs[0])
@@ -384,14 +384,35 @@ class RunV3(Base):
         self.assertTrue(all(s["phase"] == "broken" for s in hint_at))
 
     def test_never_fits_goes_on(self):
-        items = [REF, eyes3.item("shut", "hold", "ahead", "Close both eyes.", 10),
+        items = [REF, eyes3.item("wide", "hold", "ahead", "Eyes wide.", 10),
                  eyes3.item("relaxed", "hold", "ahead", "Relax.", 2)]
         b, r, out, m, *_ = run3(self, live=lambda b: eyes_at(1.0), items=items, scale=0.05, live_scale=0.3)
         self.assertEqual(out["outcome"], "finished")
-        segs = [s["phase"] for s in m["segments"] if s.get("label") == "shut"]
+        segs = [s["phase"] for s in m["segments"] if s.get("label") == "wide"]
         self.assertEqual(segs, ["broken", "hold"])                 # one restart, then on
-        self.assertEqual(self.said.count("Close your eyes."), 1)
+        self.assertEqual(self.said.count("Open your eyes."), 1)
         self.assertIn("relaxed", [s["label"] for s in m["segments"]])
+
+    def test_shut_eyes_hear_only_the_voice(self):
+        """Trolli, Dec 26: ticks and tones while the eyes were shut read as "open now"."""
+        items = [REF, eyes3.item("shut", "hold", "ahead", eyes3.LINES3["shut"], 3, rest=2),
+                 eyes3.item("laugh", "hold", "ahead", "Laugh.", 3)]
+        b, r, out, m, card, snd, sent = run3(self, live=lambda b: eyes_at(1.0), items=items, scale=0.05,
+                                             live_scale=0.3)
+        self.assertEqual(out["outcome"], "finished", out)
+        segs = [(s["label"], s["phase"]) for s in m["segments"] if s["step"] == 1]
+        self.assertEqual(segs, [("count", "count"), ("shut", "hold"), ("rest", "rest")])
+        self.assertEqual(m["segments"][[s["step"] for s in m["segments"]].index(1)]["count"], "none")
+        t0 = next(s["start_ns"] for s in m["segments"] if s["step"] == 1)
+        t1 = next(s["end_ns"] for s in m["segments"] if s["step"] == 1 and s["phase"] == "hold")
+        self.assertEqual([e for e in snd.log if t0 <= e["asked_ns"] <= t1], [])
+        i = self.said.index(eyes3.LINES3["shut"])
+        self.assertEqual(self.said[i + 1], eyes3.LINES3["open_eyes"])
+        self.assertNotIn("Close your eyes.", self.said)
+        # the laugh never breaks and nothing tells the eyes to open (eyes_at(1.0) is no squint)
+        self.assertEqual([s["phase"] for s in m["segments"] if s["label"] == "laugh"], ["hold"])
+        self.assertNotIn(eyes3.LINES3["neutral_again"], self.said)
+        self.assertEqual(self.said.count(eyes3.LINES3["red_dot"]), 1)
 
     def test_loose_rules_never_restart(self):
         items = [REF, eyes3.item("wink_left", "hold", "ahead", "Wink.", 6, loose=True),
