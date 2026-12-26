@@ -206,6 +206,8 @@ LINES = {   # every line a person hears (texts in English; German in lang_de.jso
     "done": "Eye run done. Thank you.",
     "off_on": "Take the headset off, then put it on again for the next run.",
     "all_done": "All three eye runs are done. Thank you.",
+    "set_done": "All done. Thank you.",
+    "set_break": "Short break. Blink and relax.",
     "taken_off": "The headset came off. This run is not kept.",
     "check_intro": "Eye check. Do what the drawing does.",
     "check_done": "Eye check done. Thank you.",
@@ -1597,6 +1599,111 @@ def kept_runs(person, routine=None):
                (r.get("routine") == routine if routine else r.get("routine") not in V3_ROUTINES))
 
 
+def run_list(run):
+    """"levels,faces1" or ["levels", "faces1"] -> ["levels", "faces1"]."""
+    if isinstance(run, (list, tuple)):
+        return list(run)
+    return [x.strip() for x in str(run).split(",") if x.strip()]
+
+
+def v3_class(run):
+    import eyes3
+    if run == "pupils":                 # eyes_pupils.py: the screen on, no card
+        import eyes_pupils
+        return eyes_pupils.EyeRunPupils
+    return lambda *a, **k: eyes3.EyeRunV3(*a, run=run, **k)
+
+
+SET_BREAK_S = 10        # between two runs on one head: a short pause, then the next run's own ready wait
+
+
+def run_set(make_client, say, voice_wait, worn, wait_worn, person, place, light, version, consent, runs,
+            wears=WEARS, state=None, log=print, sleep=time.sleep, **kw):
+    """Several V3 runs per headset position, in the listed order (eye thread, Dec 26: `--run levels,faces1`).
+    - Kept runs stay counted per routine. The position is the lowest one a listed run still misses; at it every
+      listed run that misses it runs, in the listed order, with the headset on, SET_BREAK_S and "Short break."
+      between two of them (a restart skips the runs that have it already).
+    - Headset off in the middle: the position's missing runs again on a new wear with the same fit.
+    - A wear number is only shared while the headset stayed on; a restart of the program counts as a new wear.
+    - The manifest gets fit, wear and the list (meta run_set, set_index). "All done." only at the very end.
+    run_kw: {run: extra keyword arguments for that run only} (pupils: flash, screen)."""
+    import eyes3
+    run_kw = kw.pop("run_kw", None) or {}
+    state = state or state_path()
+    st = load_state(state)
+    p = st.setdefault(person, dict(wear=0, off_seen=True))
+    p.pop("kept", None)
+    p["off_seen"] = True                # a restart: can't tell whether it came off, so a new wear
+    kept = {r: (lambda r=r: kept_runs(person, eyes3.ROUTINES[r])) for r in runs}
+    scale = kw.get("step_scale", 1.0)
+    results = []
+    first = True
+    while True:
+        missing = [r for r in runs if kept[r]() < wears]
+        if not missing:
+            say(LINES["set_done"])
+            break
+        pos = min(kept[r]() for r in missing)        # the lowest position a listed run still misses
+        fit = FITS[min(pos, len(FITS) - 1)]
+        todo = [r for r in runs if kept[r]() == pos]  # in the listed order; runs that have it already are skipped
+        if first:                           # also after a restart at a later position: which fit now
+            say(LINES["fit_" + fit])
+        first = False
+        if p["off_seen"]:
+            p["wear"] += 1
+            p["off_seen"] = False
+        save_state(state, st)
+        stop = False
+        for i, r in enumerate(todo):
+            if i:
+                say(LINES["set_break"])
+                voice_wait()
+                end = time.monotonic() + SET_BREAK_S * scale
+                while time.monotonic() < end and worn() is not False:
+                    sleep(min(0.1, max(0.0, end - time.monotonic())))
+                if worn() is False:
+                    p["off_seen"] = True
+                    results.append(dict(outcome="taken_off", run=r, fit=fit, message="taken off in the break"))
+                    break
+            k = dict(kw, **run_kw.get(r, {}))
+            ob = v3_class(r)(make_client(), say, voice_wait, worn, person, place, light, version, consent, p["wear"],
+                             log=log, fit=fit, **k)
+            ob.meta.update(run_set=list(runs), set_index=runs.index(r), set_position=pos + 1)
+            res = ob.run()
+            res.update(fit=fit, run=r, wear=p["wear"])
+            results.append(res)
+            log(f"eyes: {r}, wear {p['wear']} ({fit}): {res['outcome']}. {res['message']}")
+            if res["outcome"] == "finished":
+                continue
+            if res["outcome"] == "taken_off":
+                p["off_seen"] = True        # the rest of this position again, on a new wear, same fit
+                break
+            stop = True                     # Babble, cameras, disk...: the message says what to do
+            break
+        save_state(state, st)
+        if stop:
+            break
+        if not [r for r in runs if kept[r]() < wears]:
+            say(LINES["set_done"])
+            break
+        nxt_pos = min(kept[r]() for r in runs if kept[r]() < wears)
+        nxt = FITS[min(nxt_pos, len(FITS) - 1)]
+        if p["off_seen"]:                   # it came off in the middle: back on, the same fit
+            say(LINES["fit_" + nxt] if nxt != "usual" else LINES["fit_usual"])
+        else:
+            say(LINES["fit_" + nxt] if nxt != "usual" else LINES["off_on"])
+            if not wait_worn(False):
+                break
+            p["off_seen"] = True
+            save_state(state, st)
+        if not wait_worn(True):
+            break
+    save_state(state, st)
+    log(f"eyes: set {','.join(runs)}: " + ", ".join(f"{r} {kept[r]()}/{wears}" for r in runs) +
+        f" kept for {person} (wears so far: {p['wear']})")
+    return results
+
+
 def run_wears(make_client, say, voice_wait, worn, wait_worn, person, place, light, version, consent, wears=WEARS,
               state=None, log=print, run=None, **kw):
     """Runs until `wears` runs are kept for this person. Before each run it says how to wear the headset (FITS: as
@@ -1609,14 +1716,17 @@ def run_wears(make_client, say, voice_wait, worn, wait_worn, person, place, ligh
     p.pop("kept", None)                 # counted from the finished runs on disk: a deleted run frees its place
     results = []
     routine = None
+    if run and len(run_list(run)) > 1:  # several runs per headset position (eye thread, Dec 26)
+        return run_set(make_client, say, voice_wait, worn, wait_worn, person, place, light, version, consent,
+                       run_list(run), wears=wears, state=state, log=log, **kw)
+    run_kw = kw.pop("run_kw", None) or {}
+    if run:
+        run = run_list(run)[0]
+        kw.update(run_kw.get(run, {}))
     if run:                             # V3 (eyes3.py): "eyes" or "faces", each with its own three kept runs
         import eyes3
         routine = eyes3.ROUTINES[run]
-        if run == "pupils":             # eyes_pupils.py: the screen on, no card
-            import eyes_pupils
-            cls = eyes_pupils.EyeRunPupils
-        else:
-            cls = lambda *a, **k: eyes3.EyeRunV3(*a, run=run, **k)
+        cls = v3_class(run)
     else:
         cls = EyeRun
     kept = lambda person: kept_runs(person, routine)     # this routine's kept runs only

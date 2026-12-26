@@ -113,5 +113,17 @@ class Command(Base):
         self.assertIn("faces2", out.getvalue())
 
 
+class CommandList(Base):
+    def test_cli_refuses_unknown_and_repeated(self):
+        import contextlib
+        import io
+        import handrec
+        for arg in ("levels,nope", "levels,levels", "levels,faces"):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = handrec.main(["eyes", "--run", arg, "--agree"])
+            self.assertEqual(rc, 2, arg)
+
+
 if __name__ == "__main__":
     unittest.main()

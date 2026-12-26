@@ -3430,8 +3430,14 @@ def cmd_eyes(args):
     """The eye test run (eyes.py): consent first, three wears with "headset off, on again" between them. Off by
     default: needs the opt-in area (help) and `eyes --switch on`. Never while a hand recording runs."""
     settings = Settings()
-    if getattr(args, "run", None) == "faces":       # eye thread, Dec 26: two parts, each at most 6 min
+    runs = eyes.run_list(args.run) if getattr(args, "run", None) else []
+    if "faces" in runs:                             # eye thread, Dec 26: two parts, each at most 6 min
         print("The faces run is in two parts now: eyes --run faces1, then (later, or another day) eyes --run faces2.")
+        return 2
+    bad = [r for r in runs if r not in eyes3.ROUTINES] + [r for r in set(runs) if runs.count(r) > 1]
+    if bad:
+        print("eyes --run: unknown or repeated run(s): " + ", ".join(sorted(set(bad))) + " (eyes, faces1, faces2, "
+              "pupils, levels)")
         return 2
     if args.switch:     # kept in eyes.json, not handrec.json: an installed app that doesn't know the key would drop it
         eyes.set_enabled(args.switch == "on")
@@ -3514,9 +3520,8 @@ def cmd_eyes(args):
         import eyesound
         v3 = dict(run=args.run, winks=not args.no_winks, hold_view=args.hold_view,
                   sounds=eyesound.Sounds(os.path.join(runtime_dir(), "eye-sounds"), voice_wait=app.voice_wait,
-                                         quiet=not app.settings["sounds"]))
-        if args.run == "pupils":        # the full-view screen the whole run, no card (it would change the light)
-            v3 = dict(run="pupils", flash=not args.no_flash, sounds=v3["sounds"], screen=screen)
+                                         quiet=not app.settings["sounds"]),
+                  run_kw={"pupils": dict(flash=not args.no_flash, screen=screen)})   # the screen on, no card
     done = threading.Event()        # SIGTERM / `handrec.py stop`: the run stops Babble's session within ~0.1 s
     panel_gone = threading.Event()  # handrec-panel said "bye" (killed, crashed): every eye command ends at once
     pump_end = threading.Event()    # the panel's events (worn) keep coming until the run has really ended
@@ -3572,7 +3577,8 @@ def cmd_eyes(args):
                                  face_spacer=args.face_spacer or "not given", card=card,
                                  panel_gone=eyes.PANEL_GONE, **v3)
         kept_all = bool(results) and results[-1]["outcome"] == "finished" and \
-            eyes.kept_runs(args.person, eyes3.ROUTINES[args.run] if args.run else None) >= args.wears
+            all(eyes.kept_runs(args.person, eyes3.ROUTINES[r]) >= args.wears for r in runs) if runs else \
+            eyes.kept_runs(args.person, None) >= args.wears
         if args.then_screen_test and kept_all and not done.is_set():
             # Trolli (Dec 25): the screen test right after the third run, the headset still on; never if the runs
             # ended early; its result does not touch the three kept runs.
@@ -4073,10 +4079,10 @@ def main(argv=None):
                     help="the screen overlay alone, about 17 s, records nothing (unworn safety test)")
     ey.add_argument("--card-check", action="store_true",
                     help="the eye card ahead/up/down, then three dots, about 15 s, records nothing (unworn check)")
-    ey.add_argument("--run", choices=("eyes", "faces", "faces1", "faces2", "pupils", "levels"),
+    ey.add_argument("--run", type=str, default=None, metavar="RUN[,RUN...]",
                     help="version 3: eyes (lids, forehead at rest), faces1 / faces2 (the whole face, two parts; "
-                         "faces alone is refused), pupils, levels; each keeps its own three runs. Without it: "
-                         "version 2 as before")
+                         "faces alone is refused), pupils, levels; each keeps its own three runs. A list "
+                         "(levels,faces1) does every listed run at each headset position. Without it: version 2")
     ey.add_argument("--no-winks", action="store_true", help="version 3 eyes run: leave out the winks")
     ey.add_argument("--no-flash", action="store_true", help="pupils run: leave out the quick dark and bright changes")
     ey.add_argument("--hold-view", choices=("small", "none"), default=None,

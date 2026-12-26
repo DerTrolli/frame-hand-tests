@@ -285,6 +285,15 @@ With the voices faces took 9.80 / 9.36 min (EN / DE, 8.48 / 8.10 with every cut)
 - Levels: the full cue the first time per expression and kind, then "Laugh, just a little." / "Very angry, just a
   little." / "Laugh, slowly." / "Very angry, slowly."; limit 4 min.
 
+## Several runs per headset position (Dec 26, eye thread)
+`eyes --run levels,faces1` (any listed V3 runs, in order; one name works as before). Kept runs stay counted per routine.
+The position is the lowest one a listed run still misses (FITS: usual, higher, lower); at it every listed run that
+misses it runs with the headset on, 10 s and "Short break. Blink and relax." between two of them (each run keeps its
+own ready wait). Headset off in a run or in the break: that position's missing runs again on a new wear, same fit. A
+restart of the program always counts as a new wear and skips what is already kept. The manifest meta gets fit, wear,
+run_set, set_index and set_position. "All done. Thank you." only at the very end (a single run keeps "All three eye
+runs are done.").
+
 ## Pictures and the script walk (before the kit)
 - `python3 eye_render.py OUT --pairs`: every step with a card at the start, middle and end of each part, its intro,
   settle and hint, English and German, plus the check; `pairs/` puts eye screens next to the matching hand cards.
