@@ -3577,8 +3577,8 @@ def cmd_eyes(args):
                                  face_spacer=args.face_spacer or "not given", card=card,
                                  panel_gone=eyes.PANEL_GONE, **v3)
         kept_all = bool(results) and results[-1]["outcome"] == "finished" and \
-            all(eyes.kept_runs(args.person, eyes3.ROUTINES[r]) >= args.wears for r in runs) if runs else \
-            eyes.kept_runs(args.person, None) >= args.wears
+            (all(eyes.kept_runs(args.person, eyes3.ROUTINES[r]) >= args.wears for r in runs) if runs else
+             eyes.kept_runs(args.person, None) >= args.wears)
         if args.then_screen_test and kept_all and not done.is_set():
             # Trolli (Dec 25): the screen test right after the third run, the headset still on; never if the runs
             # ended early; its result does not touch the three kept runs.

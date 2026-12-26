@@ -1140,6 +1140,17 @@ class Chain(Base):
         self.assertIn("screen test: screen_test", text)
         self.assertEqual(eyes.kept_runs("p1"), 1)
 
+    def test_nothing_ran_starts_no_screen_test(self):
+        """Eye thread review of 4536f0f: without --run, all runs already kept, nothing runs: no screen test."""
+        d = os.path.join(eyes.eye_root(), "20261226-000000-0")
+        os.makedirs(d)
+        json.dump(dict(outcome="finished", meta=dict(person="p1", routine="eyes-v2")),
+                  open(os.path.join(d, "manifest.json"), "w"))
+        self.serve()
+        rc, text = self._cmd()
+        self.assertEqual(self.routines(), ["eyes-v2"])          # no new run, no screen test
+        self.assertNotIn("screen test", text)
+
     def test_runs_ending_early_start_no_screen_test(self):
         self.serve(start_error="disk")
         rc, text = self._cmd()
