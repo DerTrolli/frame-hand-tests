@@ -513,8 +513,19 @@ class FakePanel:
         self.sent.append(line)
         w = line.split()
         if w and w[0] == "screen" and len(w) == 3:             # answers like handrec-panel, without the timing
+            self.__dict__.setdefault("screen_shown", True)
+            self.screen_shown = True
             self.events.put(["screen", w[1], "1.000", str(time.monotonic_ns())])
+        elif w and w[0] == "screen-quick" and len(w) == 2:      # the panel's quick limits (eyes.QUICK)
+            q = self.__dict__.setdefault("quick", eyes.QuickLimit(
+                min(1.0, float(os.environ.get("HANDREC_EYE_SCALE") or 1.0))))     # a fake: shortened with the run
+            why = q.ask(time.monotonic(), getattr(self, "screen_shown", False))
+            self.events.put(["error", "screen-quick", "refused", why] if why else
+                            ["screen", w[1], "1.000", str(time.monotonic_ns())])
         elif w and w[0] == "screen-off":
+            self.screen_shown = False
+            if "quick" in self.__dict__:
+                self.quick.reset()
             self.events.put(["screen", "off", "done", str(time.monotonic_ns())])
         elif w and w[0] == "dot-file":
             self.events.put(["dot", "loaded"])
@@ -3501,6 +3512,8 @@ def cmd_eyes(args):
         v3 = dict(run=args.run, winks=not args.no_winks, hold_view=args.hold_view,
                   sounds=eyesound.Sounds(os.path.join(runtime_dir(), "eye-sounds"), voice_wait=app.voice_wait,
                                          quiet=not app.settings["sounds"]))
+        if args.run == "pupils":        # the full-view screen the whole run, no card (it would change the light)
+            v3 = dict(run="pupils", flash=not args.no_flash, sounds=v3["sounds"], screen=screen)
     done = threading.Event()        # SIGTERM / `handrec.py stop`: the run stops Babble's session within ~0.1 s
     panel_gone = threading.Event()  # handrec-panel said "bye" (killed, crashed): every eye command ends at once
     pump_end = threading.Event()    # the panel's events (worn) keep coming until the run has really ended
@@ -4057,10 +4070,11 @@ def main(argv=None):
                     help="the screen overlay alone, about 17 s, records nothing (unworn safety test)")
     ey.add_argument("--card-check", action="store_true",
                     help="the eye card ahead/up/down, then three dots, about 15 s, records nothing (unworn check)")
-    ey.add_argument("--run", choices=("eyes", "faces"),
+    ey.add_argument("--run", choices=("eyes", "faces", "pupils"),
                     help="version 3: the eyes run (lids, forehead at rest) or the faces run (whole face); each keeps "
                          "its own three runs. Without it: version 2 as before")
     ey.add_argument("--no-winks", action="store_true", help="version 3 eyes run: leave out the winks")
+    ey.add_argument("--no-flash", action="store_true", help="pupils run: leave out the quick dark and bright changes")
     ey.add_argument("--hold-view", choices=("small", "none"), default=None,
                     help="version 3: during a hold the drawing small above the dot, or none")
     ey.add_argument("--probe", action="store_true", help="Babble status only (hello + status, never start): records nothing")

@@ -139,6 +139,7 @@ class LoopPanel:
     """Answers the screen lines the way handrec-panel does (levels at once, without the glide timing)."""
     def __init__(self):
         self.sent = []
+        self.shown, self.quick = False, eyes.QuickLimit()
         self.screen = eyes.Screen(self.send)
         self.dots = eyes.Dots(self.send)
 
@@ -146,8 +147,15 @@ class LoopPanel:
         self.sent.append(line)
         w = line.split()
         if w[0] == "screen":
+            self.shown = True
             self.screen.on_event(["screen", w[1], "1.000", str(time.monotonic_ns())])
+        elif w[0] == "screen-quick":                # the panel's limits (eyes.QUICK), as handrec-panel answers
+            why = self.quick.ask(time.monotonic(), self.shown)
+            self.screen.on_event(["error", "screen-quick", "refused", why] if why else
+                                 ["screen", w[1], "1.000", str(time.monotonic_ns())])
         elif w[0] == "screen-off":
+            self.shown = False
+            self.quick.reset()
             self.screen.on_event(["screen", "off", "done", str(time.monotonic_ns())])
         elif w[0] == "dot-file":
             self.dots.on_event(["dot", "loaded"])

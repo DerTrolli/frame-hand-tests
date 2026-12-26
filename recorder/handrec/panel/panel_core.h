@@ -186,8 +186,15 @@ inline std::string utf8_trim(std::string s) {
 // step() returns what the panel must do now. Times are seconds on one monotonic clock.
 struct ScreenGlide {
     static constexpr double kFullS = 3.0, kAliveS = 2.0, kMaxShownS = 480.0;
+    // Quick changes (eye run "pupils", Dec 26): only by their own command, 0.3 s each, at least 4 s after the last
+    // one and 6 at most while the screen is shown; every other glide keeps its 3 s per full step.
+    static constexpr double kQuickS = 0.3, kQuickGapS = 4.0;
+    static constexpr int kQuickMax = 6;
     enum Step { Same = 0, Changed = 1, Hide = 2, HideAlive = 3, HideLimit = 4 };
+    enum Quick { QuickOk = 0, QuickGap = 1, QuickCount = 2, QuickNotShown = 3 };
     bool shown = false, hide_at_end = false;
+    int quick_n = 0;
+    double quick_last = -1e9;
     float level = 0.f, alpha = 0.f, l_from = 0.f, l_to = 0.f, a_from = 0.f, a_to = 0.f;
     double t0 = 0.0, dur = 0.0, alive = 0.0, since = 0.0;
 
@@ -211,8 +218,17 @@ struct ScreenGlide {
         alive = now, hide_at_end = true;
         glide(level, 0.f, secs, now);
     }
+    // "screen-quick <level>": to that level in kQuickS, if the limits allow it (refused: nothing changes)
+    Quick quick(float to_level, double now) {
+        if (!shown || hide_at_end) return QuickNotShown;
+        if (quick_n >= kQuickMax) return QuickCount;
+        if (now - quick_last < kQuickGapS) return QuickGap;
+        ++quick_n, quick_last = now, alive = now;
+        l_from = level, a_from = alpha, l_to = clamp01(to_level), a_to = 1.f, t0 = now, dur = kQuickS;
+        return QuickOk;
+    }
     void ping(double now) { alive = now; }
-    void drop() { shown = false, hide_at_end = false, alpha = 0.f, dur = 0.0; }
+    void drop() { shown = false, hide_at_end = false, alpha = 0.f, dur = 0.0, quick_n = 0, quick_last = -1e9; }
     Step step(double now) {
         if (!shown) return Same;
         if (now - alive > kAliveS) return drop(), HideAlive;

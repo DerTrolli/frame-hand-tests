@@ -5,7 +5,7 @@
 //   stdin:  menu <png> | card <png> | card-hide | cams <png> <metres above the card, - below> [<metres right, - left>] | cams-hide | place | distance <m> | keyboard <pN|room> [name] | open | keepawake on|off |
 //           ghost-shapes <file> | ghost on|off | ghost-recenter | ghost <L|R> hide |
 //           ghost <L|R> <glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz> |
-//           screen <level 0..1> <seconds> | screen-off <seconds> | alive (or screen-alive) |
+//           screen <level 0..1> <seconds> | screen-quick <level> (0.3 s, 4 s apart, 6 per showing) | screen-off <seconds> | alive (or screen-alive) |
 //           dot-file <ring.rgba> | dot <yaw deg> <pitch deg> <metres> <grow s> | dot-hide |
 //           eyecard <card.rgba> <yaw deg> <pitch deg> <metres> <dx m> <dy m> | eyecard-hide | quit
 //   stdout: ready | click <x> <y> (pixels, origin top left) | dashboard 1|0 | worn 1|0 | standby 1|0 |
@@ -942,9 +942,19 @@ int main(int argc, char** argv) {
                         }
                     }
                 }
-            } else if (c.verb == "screen" || c.verb == "screen-off") {
+            } else if (c.verb == "screen" || c.verb == "screen-off" || c.verb == "screen-quick") {
                 if (screen == vr::k_ulOverlayHandleInvalid) {
                     say("error screen %s", screen_why.c_str());
+                } else if (c.verb == "screen-quick") {
+                    float lv = 0.f;
+                    if (std::sscanf(c.arg.c_str(), "%f", &lv) != 1) {
+                        say("error screen-quick wants <level 0..1>");
+                    } else {
+                        const handrec::ScreenGlide::Quick q = sg.quick(lv, mono());
+                        if (q == handrec::ScreenGlide::QuickGap) say("error screen-quick refused gap");
+                        else if (q == handrec::ScreenGlide::QuickCount) say("error screen-quick refused count");
+                        else if (q == handrec::ScreenGlide::QuickNotShown) say("error screen-quick refused not-shown");
+                    }
                 } else if (c.verb == "screen-off") {
                     sg.off(std::atof(c.arg.c_str()), mono());
                 } else {

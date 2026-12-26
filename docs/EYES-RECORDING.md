@@ -230,7 +230,27 @@ tiny when they squint. This tests that first; the full 12-step run does not chan
 - Live values: asked every 0.04 s; an answer with a picture time (t_ns - age_ms) already saved is dropped. The check
   and the screen test save them too, never judged ("saved only, not judged").
 - Pictures: `eye_render3.py OUT` (every screen EN/DE, the two hold views, the down layout).
-- Not built yet: section 9 (quick dark/bright change, waits for the pupil numbers), section 8 voice samples.
+- Section 9 (quick dark/bright change) is replaced by the pupils run below.
+
+## Version 3: the pupils run (Dec 26, EYE-RUN-V3-PUPILS)
+`handrec.py eyes --run pupils [--no-flash]` (`eyes_pupils.py`), routine `pupils-v3`, its own three runs and manifest.
+- The full-view screen (the screen test's overlay) is on from the first step to the end; no card and no drawing, only
+  the gaze dot at 2 m. Levels are settings (dark 0, mid 0.5, bright 1), never measured brightness.
+- Parts: 0 reference at mid (open 5, shut 3, open 3); 1 quick changes dark 8 / bright 5 / dark 8 / bright 5 / dark 8
+  (warning line first; `--no-flash` leaves it out); 2 per level a 3 s glide, 8 s to get used to it, then open 5,
+  laugh 4, open 4, angry squint 4, open 4, laugh 4, open 4, angry squint 4, open 5 (level order by wear: dark-mid-bright,
+  mid-bright-dark, bright-dark-mid); 3 slow close with the hum x3 at mid; 4 dot down 0..-30 and two laughs looking down;
+  5 dot outward 12..24 degrees both sides.
+- The voice speaks only in open parts: a part that has a line before a squint grows so that its last 2 s are quiet,
+  then one tick 1 s before the squint. Live values saved, never judged (no hints, no restarts, no fit waits).
+- Every segment: level, level_name, since_change_s, part, repeat, dot (shown degrees, no layout offset added).
+- Quick changes: panel command `screen-quick <level>` (0.3 s). The panel refuses one within 4 s of the last and more
+  than 6 per showing (`error screen-quick refused gap|count|not-shown`); the app checks the same before it asks
+  (`eyes.QuickLimit`) and ends the run on a refusal. The slow glide keeps its 3 s minimum. Everything that cleared the
+  screen before still does. Needs the unworn panel check again (quick changes, kill while bright, compositor).
+- Length: `python3 eyes3.py --lang en|de` prints eyes, faces and pupils from the voice files there. Speech not counted:
+  287 s (253 s with `--no-flash`). Limit 6 min with the real voices; cut order part 5, then the second laugh/squint
+  pair of every level in part 2.
 
 ## Pictures and the script walk (before the kit)
 - `python3 eye_render.py OUT --pairs`: every step with a card at the start, middle and end of each part, its intro,

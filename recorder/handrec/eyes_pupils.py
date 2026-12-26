@@ -1,0 +1,343 @@
+"""The eye run "pupils" (Dec 26, /mnt/project-files/eye-tracking/EYE-RUN-V3-PUPILS.md; replaces section 9 of the V3
+spec): `eyes --run pupils`, routine pupils-v3, its own three runs. Babble's pupil model reads about 6 mm in the dark
+and 3 mm in the bright, and too small as soon as a lid covers the pupil; this run brackets every squint with open eyes
+at the same brightness, at dark, mid and bright, so the true size can be taken from both sides.
+
+Rules for the whole run:
+- The full-view screen (the screen test's overlay) is on from the first step to the end; the brightness changes only
+  where the script says so. Levels are settings (dark 0, mid 0.5, bright 1), never measured brightness.
+- No card and no drawing (a bright card changes the light): only the gaze dot at 2 m. Cues by voice, starts and ends
+  by the quiet tones.
+- Live values are saved, never judged: no hints, no restarts, no waiting for a fit.
+- The voice speaks only in open parts, never in the last BEFORE_SQUINT_S before a squint, never during one; "laugh" and
+  "angry squint" are followed by one tick and a second.
+- Quick changes go through the panel's own command (eyes.Screen.quick), which refuses one within 4 s of the last and
+  more than 6 while the screen is shown; the app checks the same limits before it asks (eyes.QuickLimit).
+"""
+import os
+import time
+
+import eyes
+import eyes3
+import eyesound
+from eyes import Refused
+
+DARK, MID, BRIGHT = 0.0, 0.5, 1.0
+LEVEL_NAMES = {DARK: "dark", MID: "mid", BRIGHT: "bright"}
+LEVEL_ORDERS = [(DARK, MID, BRIGHT), (MID, BRIGHT, DARK), (BRIGHT, DARK, MID)]   # each level first once in 3 wears
+GLIDE_S = 3.0             # between levels (the panel's slow glide: 3 s per full step at the most)
+FADE_IN_S = 3.0
+ADAPT_S = 8.0             # getting used to a new level before its first open part
+BEFORE_SQUINT_S = 2.0     # no voice this long before a squint
+LIMIT_S = 360             # at most 6 minutes with the real voices, waits not counted
+AHEAD = (0.0, eyes.DOT_LAYOUT_PITCH)       # the dot straight ahead for parts 0-3: the layout centre
+DOT_M = eyes.DOT_DIST_M
+
+LINES = {
+    "intro": "Pupil run. Sit down and look at the dot. The screen goes dark and bright, so you will not see the room. "
+             "Squint only when I say, and open your eyes normally at the low tone.",
+    "reference": "Look at the dot, eyes normally open.",
+    "shut": "Close both eyes. Open them at the tone.",
+    "flash": "Now it gets dark and bright quickly. Close your eyes or take the headset off if it bothers you.",
+    "light": "Keep your eyes normally open on the dot.",
+    "level": "The light changes. Keep your eyes normally open.",
+    "laugh": "Now laugh with a wide grin.",
+    "squint": "Now squint angrily.",
+    "hum": eyes3.LINES3["hum_intro"],
+    "slow": "Close your eyes slowly with the sound, then open them.",
+    "again": eyes3.LINES3["again"],
+    "down": "Follow the dot down with your eyes. Keep your head still.",
+    "down_laugh": "When the dot moves down, follow it and laugh.",
+    "side": "Follow the dot to the side with your eyes. Keep your head still.",
+    "done": "Pupil run done. Thank you.",
+}
+
+
+def step(kind, label=None, seconds=0.0, part=None, **kw):
+    """kind: screen (level, how quick | glide | fade), open (an open part; say: spoken at its start; squint_next:
+    no voice in its last BEFORE_SQUINT_S, then one tick a second before the end), hold (a squint, shut or laugh: start
+    and done tones), hum, dot (a gaze dot hold), say (a line between parts, waited for)."""
+    return dict(kind=kind, label=label, seconds=seconds, part=part, **kw)
+
+
+def script(wear, flash=True, cut=0):
+    """The run's steps. cut 1: part 5 out; cut 2: also the second squint pair of every level in part 2."""
+    S = [step("screen", level=MID, how="fade", seconds=FADE_IN_S, part=0)]
+    # 0. reference, at mid
+    S += [step("open", "normal_open", 5, 0, say=LINES["reference"], ref=True),
+          step("open", "normal_open", 0, 0, say=LINES["shut"], squint_next=True, min_s=0),
+          step("hold", "shut", 3, 0),
+          step("open", "normal_open", 3, 0)]
+    # 1. quick light changes (never with --no-flash)
+    if flash:
+        S += [step("say", text=LINES["flash"], part=1)]
+        for k, (lv, sec) in enumerate([(DARK, 8), (BRIGHT, 5), (DARK, 8), (BRIGHT, 5), (DARK, 8)]):
+            S += [step("screen", level=lv, how="quick", part=1),
+                  step("open", "normal_open", sec, 1, say=LINES["light"] if k == 0 else None, repeat=k + 1)]
+    # 2. squints bracketed at three levels
+    order = LEVEL_ORDERS[(wear - 1) % 3]
+    for lv in order:
+        S += [step("screen", level=lv, how="glide", seconds=GLIDE_S, part=2),
+              step("open", "normal_open", ADAPT_S, 2, phase="adapt", say=LINES["level"])]
+        pairs = 1 if cut >= 2 else 2
+        S += [step("open", "normal_open", 5, 2, say=LINES["laugh"], squint_next=True)]
+        for r in range(1, pairs + 1):
+            S += [step("hold", "laugh", 4, 2, repeat=r),
+                  step("open", "normal_open", 4, 2, say=LINES["squint"], squint_next=True, repeat=r),
+                  step("hold", "evil_squint", 4, 2, repeat=r, strength="strong")]
+            if r < pairs:
+                S += [step("open", "normal_open", 4, 2, say=LINES["laugh"], squint_next=True, repeat=r)]
+        S += [step("open", "normal_open", 5, 2, repeat=pairs)]
+    # 3. slow close at mid, with the hum
+    S += [step("screen", level=MID, how="glide", seconds=GLIDE_S, part=3),
+          step("say", text=LINES["hum"], part=3)]
+    for r in (1, 2, 3):
+        S += [step("open", "normal_open", 0, 3, say=LINES["slow"] if r == 1 else LINES["again"], squint_next=True,
+                   min_s=0),
+              step("hum", "slow_close", eyesound.curve_seconds("slow"), 3, curve="slow", repeat=r),
+              step("open", "normal_open", 3, 3, repeat=r)]
+    # 4. looking down, at mid (degrees from straight ahead, without the layout's -5)
+    S += [step("say", text=LINES["down"], part=4)]
+    S += [step("dot", "gaze_dot", 2.5, 4, at=(0.0, float(p))) for p in (0, -10, -15, -20, -25, -30)]
+    S += [step("dot", "gaze_dot", 3, 4, at=(0.0, 0.0), say=LINES["down_laugh"], squint_next=True),
+          step("hold", "laugh", 4, 4, at=(0.0, -15.0), repeat=1),
+          step("dot", "gaze_dot", 3, 4, at=(0.0, 0.0), squint_next=True),
+          step("hold", "laugh", 4, 4, at=(0.0, -25.0), repeat=2),
+          step("dot", "gaze_dot", 3, 4, at=(0.0, 0.0))]
+    # 5. outward, once
+    if cut < 1:
+        S += [step("say", text=LINES["side"], part=5)]
+        for side in (1, -1):
+            S += [step("dot", "gaze_dot", 1.5, 5, at=(side * float(y), 0.0)) for y in (12, 14, 16, 18, 20, 24)]
+            S += [step("dot", "gaze_dot", 2, 5, at=(0.0, 0.0))]
+    return S
+
+
+def quick_changes(steps):
+    return sum(1 for s in steps if s["kind"] == "screen" and s.get("how") == "quick")
+
+
+def run_seconds(steps, speech=lambda t: 0.0):
+    """The run's time as the runner spends it: a line said in an open part counts inside that part (the part grows
+    only where the line and the quiet 2 s before a squint don't fit); lines between parts add their own time.
+    speech(text) -> seconds; the intro and the closing line are not in here."""
+    t = 0.0
+    for s in steps:
+        if s["kind"] in ("open", "dot"):
+            sp = speech(s["say"]) if s.get("say") else 0.0
+            t += max(s["seconds"], sp + BEFORE_SQUINT_S) if s.get("squint_next") else max(s["seconds"], sp)
+        elif s["kind"] in ("hold", "hum"):
+            t += s["seconds"]
+        elif s["kind"] == "say":
+            t += speech(s["text"])
+        elif s["kind"] == "screen" and s.get("how") in ("glide", "fade"):
+            t += s["seconds"]
+    return round(t, 3)
+
+
+def fixed_seconds(steps):
+    """Speech not counted."""
+    return run_seconds(steps)
+
+
+def spoken(steps):
+    return [LINES["intro"]] + [s.get("say") or s.get("text") for s in steps if s.get("say") or s.get("text")] + \
+        [LINES["done"]]
+
+
+def spoken_lines():
+    out = set(LINES.values())
+    for w in (1, 2, 3):
+        out |= {t for t in spoken(script(w)) if t}
+    return sorted(out)
+
+
+def length(wear=1, flash=True, cut=0, speech=eyes3.voice_seconds):
+    st = script(wear, flash, cut)
+    lines = spoken(st)
+    secs = {t: speech(t) for t in set(lines)}
+    missing = sorted(t for t, v in secs.items() if v is None)
+    sp = sum(secs[t] or 0.0 for t in lines)
+    fixed = fixed_seconds(st)
+    total = run_seconds(st, lambda t: secs.get(t) or 0.0) + (secs[LINES["intro"]] or 0.0) + (secs[LINES["done"]] or 0.0)
+    return dict(run="pupils", wear=wear, cut=cut, fixed_s=fixed, spoken_s=round(sp, 2), total_s=round(total, 2),
+                limit_s=LIMIT_S, not_measured=missing, complete=not missing, quick_changes=quick_changes(st))
+
+
+def auto_cut(wear=1, flash=True, speech=eyes3.voice_seconds):
+    for cut in (0, 1, 2):
+        r = length(wear, flash, cut, speech)
+        if not r["complete"]:
+            return dict(r, cut=0, why="voice files missing: nothing cut")
+        if r["total_s"] <= LIMIT_S:
+            return dict(r, why="inside the limit")
+    return dict(r, why="over the limit even with every cut")
+
+
+class EyeRunPupils(eyes3.EyeRunV3):
+    """The pupils run: eyes3.EyeRunV3's plumbing (sounds, segments, dot), its own script; screen = eyes.Screen."""
+
+    def __init__(self, *a, flash=True, cut="auto", speech=None, **kw):
+        kw.pop("card", None)                      # never a card while the screen is on
+        kw.pop("winks", None)
+        kw.pop("hold_view", None)
+        kw.pop("run", None)
+        sounds = kw.pop("sounds", None)
+        eyes.EyeRun.__init__(self, *a, **kw)
+        self.run_name = "pupils"
+        self.length = None
+        if cut == "auto":
+            self.length = auto_cut(self.wear, flash, speech or eyes3.voice_seconds)
+            cut = self.length["cut"]
+        self.flash, self.cut = flash, cut
+        self.plan = script(self.wear, flash, cut)
+        self.items = []
+        self.steps = [("pupils", None, [], {"v3": True})]
+        self.meta["routine"] = "pupils-v3"
+        self.meta.update(cut=cut, flash=flash, level_order=[LEVEL_NAMES[x] for x in LEVEL_ORDERS[(self.wear - 1) % 3]],
+                         levels="settings: dark 0, mid 0.5, bright 1 (never measured brightness)")
+        self.sounds, self.hold_view, self.short_repeats = sounds, None, True
+        self.ref_down, self._ref_down_samples, self.dot_at, self.follow_log = None, [], None, []
+        self.quick = eyes.QuickLimit(min(1.0, self.scale))
+        self.level, self.t_level = None, None
+        self.card = None
+        if self.screen is None:
+            raise ValueError("the pupils run needs the screen overlay")
+
+    def _planned(self):
+        return fixed_seconds(self.plan)
+
+    def _intro_line(self):
+        return LINES["intro"]
+
+    def _done_line(self):
+        return LINES["done"]
+
+    def _needs_dots(self):
+        return True
+
+    def _put_dot(self, at):
+        yaw, pitch = at
+        want = (yaw, pitch, DOT_M)
+        if self.dot_at != want:
+            self.dots.show(yaw, pitch, DOT_M, 0.0 if self.dot_at else eyes.DOT_GROW_S)
+            self.dot_at = want
+
+    def _seg3(self, s, k, phase, t0, t1, **extra):
+        seg = self._seg(dict(s, cue=s.get("say"), dir=None, brows="neutral" if s["label"] != "laugh" else "free",
+                             repeat=s.get("repeat")), k, s["label"], phase, t0, t1,
+                        level=self.level, level_name=LEVEL_NAMES.get(self.level),
+                        since_change_s=round((time.monotonic() - self.t_level), 2) if self.t_level else None,
+                        part=s["part"], **extra)
+        seg.pop("card", None)
+        return seg
+
+    def _screen(self, s):
+        if s["how"] == "quick":
+            why = self.quick.ask(time.monotonic(), True)
+            if why:                         # never asked past the limits (the panel would refuse it too)
+                raise Refused("screen", f"quick change refused by the app: {why}")
+            self.screen.quick(s["level"])
+        else:
+            self.screen.set(s["level"], s["seconds"] * self.scale)
+        self.level, self.t_level = s["level"], time.monotonic()
+
+    def _open(self, s, k):
+        """An open part: its line at the start (never in its last BEFORE_SQUINT_S if a squint follows: the part
+        grows instead), then, before a squint, one tick a second before its end."""
+        t0 = self.clock()
+        tm = time.monotonic()
+        if s.get("say"):
+            self.say(s["say"])
+            self.voice_wait()
+        need = s["seconds"] * self.scale
+        if s.get("squint_next"):
+            spoken_end = time.monotonic() - tm
+            tail = max(BEFORE_SQUINT_S * self.scale, eyes3.COUNT_S * self.scale)
+            need = max(need, spoken_end + tail)
+        left = need - (time.monotonic() - tm)
+        if s.get("squint_next"):
+            before_tick = left - eyes3.COUNT_S * self.scale
+            if before_tick > 0:
+                self._hold_scaled(before_tick, each=self._take_ref if s.get("ref") else None)
+            self._sound("tick")
+            self._hold_scaled(eyes3.COUNT_S * self.scale)
+        elif left > 0:
+            self._hold_scaled(left, each=self._take_ref if s.get("ref") else None)
+        if s.get("ref"):
+            self._set_ref()
+        phase = s.get("phase") or "open"
+        return self._seg3(s, k, phase, t0, self.clock(), said=s.get("say"),
+                          **({"tick_before_squint": True} if s.get("squint_next") else {}))
+
+    def _hold_scaled(self, secs, each=None):
+        end = time.monotonic() + secs
+        while True:
+            self._check()
+            if each:
+                each()
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            self.sleep(min(0.05, left))
+
+    def _steps(self):
+        self._plan, self._done = self._planned(), 0.0
+        self._put_dot(AHEAD)
+        for k, s in enumerate(self.plan):
+            kind = s["kind"]
+            if kind == "screen":
+                t0 = self.clock()
+                self._screen(s)
+                if s.get("seconds"):
+                    self._hold(s["seconds"])
+                    self._seg3(dict(s, label="normal_open"), k, "glide" if s["how"] != "fade" else "fade_in", t0,
+                               self.clock(), to_level=s["level"], how=s["how"])
+                continue
+            if kind == "say":
+                self.say(s["text"])
+                self.voice_wait()
+                continue
+            if kind == "open":
+                self._open(s, k)
+                continue
+            if kind == "dot":
+                self._put_dot(s["at"])
+                self._open(dict(s, label="gaze_dot"), k)       # segment "dot": shown degrees, no layout offset added
+                continue
+            if kind == "hold":
+                if s.get("at"):
+                    self._put_dot(s["at"])
+                snd = self._sound("start")
+                t0 = self.clock()
+                self._hold(s["seconds"])
+                t1 = self.clock()
+                done = self._sound("done")
+                self._seg3(s, k, "hold", t0, t1, strength=s.get("strength"),
+                           sounds=[x for x in (snd, done) if x])
+                if s.get("at"):
+                    self._put_dot((0.0, 0.0))
+                continue
+            if kind == "hum":
+                t0 = self.clock()
+                snd = self._sound("hum_" + s["curve"])
+                self._hold(s["seconds"])
+                self._seg3(s, k, "move", t0, self.clock(), curve=s["curve"], hum=snd)
+                continue
+
+    def write_manifest(self, outcome, result=None):
+        super().write_manifest(outcome, result)
+        import json
+        p = os.path.join(self.manifest_dir(), "manifest.json")
+        m = json.load(open(p))
+        m["script"] = self.plan
+        m["timing"] = dict(glide_s=GLIDE_S, adapt_s=ADAPT_S, before_squint_s=BEFORE_SQUINT_S, dot_m=DOT_M,
+                           quick=eyes.QUICK)
+        if self.live is not None:
+            m["live"]["judged"] = False
+            m["live_check"] = "saved only, not judged"
+        m.pop("card", None)
+        tmp = p + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(m, f, indent=1)
+        os.replace(tmp, p)

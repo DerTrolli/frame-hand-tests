@@ -157,6 +157,32 @@ int main() {
         }
         m.ping(480.5);
         assert(m.step(480.5) == ScreenGlide::HideLimit && !m.shown);
+        // quick changes (pupils run): 0.3 s, at least 4 s apart, 6 per showing, never while hidden or going off
+        ScreenGlide q;
+        assert(q.quick(1.f, 0.0) == ScreenGlide::QuickNotShown);
+        q.screen(0.f, 3.0, 0.0);
+        q.ping(3.0), q.step(3.0);
+        assert(q.quick(1.f, 3.0) == ScreenGlide::QuickOk);
+        assert(q.step(3.15) == ScreenGlide::Changed && q.level > 0.4f && q.level < 0.6f);
+        assert(q.step(3.31) == ScreenGlide::Changed && near(q.level, 1.f));
+        assert(q.quick(0.f, 6.9) == ScreenGlide::QuickGap && near(q.l_to, 1.f));    // refused: nothing changes
+        double t = 7.0;
+        for (int k = 1; k < ScreenGlide::kQuickMax; ++k, t += 4.0) {
+            q.ping(t);
+            assert(q.quick(k % 2 ? 0.f : 1.f, t) == ScreenGlide::QuickOk);
+            q.step(t + 0.31);
+        }
+        q.ping(t);
+        assert(q.quick(1.f, t + 10.0) == ScreenGlide::QuickCount);               // the 7th
+        q.screen(0.5f, 3.0, t);                                                  // the slow glide keeps 3 s
+        assert(q.dur >= 1.5 - 1e-9);
+        q.off(3.0, t);
+        assert(q.quick(1.f, t + 20.0) == ScreenGlide::QuickNotShown);            // going off
+        q.ping(t + 3.0);
+        while (q.shown) q.step(t += 0.5);
+        q.screen(0.f, 3.0, t);                                                   // shown again: a new count
+        q.ping(t + 3.0), q.step(t + 3.0);
+        assert(q.quick(1.f, t + 3.0) == ScreenGlide::QuickOk && q.quick_n == 1);
         // levels outside 0..1 and NaN are clamped
         ScreenGlide c;
         c.screen(7.f, 100.0, 0.0);

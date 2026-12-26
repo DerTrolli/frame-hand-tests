@@ -458,6 +458,30 @@ class Live:
             return self.last
 
 
+QUICK = dict(seconds=0.3, gap_s=4.0, most=6)     # the panel's own limits (panel_core.h ScreenGlide::quick)
+
+
+class QuickLimit:
+    """The panel's quick-change limits, mirrored: the app checks them before it asks, and the fake panels answer
+    with them. now: monotonic seconds."""
+
+    def __init__(self, scale=1.0):
+        self.n, self.last, self.scale = 0, -1e9, scale     # scale: tests only (shortened runs, fake panels)
+
+    def ask(self, now, shown=True):
+        if not shown:
+            return "not-shown"
+        if self.n >= QUICK["most"]:
+            return "count"
+        if now - self.last < QUICK["gap_s"] * self.scale:
+            return "gap"
+        self.n, self.last = self.n + 1, now
+        return None
+
+    def reset(self):
+        self.n, self.last = 0, -1e9
+
+
 class Screen:
     """The panel's screen overlay (handrec-panel `screen`, `screen-off`, `screen-alive`). Sends "screen-alive" twice a
     second while shown (the panel hides it after 2 s without); keeps what was asked and what the panel reported, both
@@ -488,6 +512,13 @@ class Screen:
             self._alive = threading.Thread(target=self._keep_alive, daemon=True)
             self._alive.start()
 
+    def quick(self, level):
+        """A quick change (the pupils run): the panel's own command, 0.3 s; the panel refuses one within 4 s of the
+        last and more than 6 while shown (an "error screen-quick refused ..." line, kept in errors)."""
+        level = min(1.0, max(0.0, float(level)))
+        self.asked.append(dict(level=level, quick=True, ns=time.monotonic_ns()))
+        self.send(f"screen-quick {level:.3f}")
+
     def off(self, glide_s=SCREEN_OFF_S):
         """Glide back to the scene; the panel hides it at the end. Keeps the alive line going until then."""
         if not self.shown or self.off_sent:
@@ -509,7 +540,7 @@ class Screen:
 
     def on_event(self, ev):
         """True if the event was the screen's."""
-        if ev[:2] == ["error", "screen"]:
+        if ev[:2] in (["error", "screen"], ["error", "screen-quick"]):
             with self.cv:
                 self.errors.append(" ".join(ev[2:]))
                 self.cv.notify_all()
@@ -1557,7 +1588,7 @@ def list_runs():
     return out
 
 
-V3_ROUTINES = ("eyes-v3", "faces-v3")
+V3_ROUTINES = ("eyes-v3", "faces-v3", "pupils-v3")
 
 
 def kept_runs(person, routine=None):
@@ -1581,7 +1612,11 @@ def run_wears(make_client, say, voice_wait, worn, wait_worn, person, place, ligh
     if run:                             # V3 (eyes3.py): "eyes" or "faces", each with its own three kept runs
         import eyes3
         routine = eyes3.ROUTINES[run]
-        cls = lambda *a, **k: eyes3.EyeRunV3(*a, run=run, **k)
+        if run == "pupils":             # eyes_pupils.py: the screen on, no card
+            import eyes_pupils
+            cls = eyes_pupils.EyeRunPupils
+        else:
+            cls = lambda *a, **k: eyes3.EyeRunV3(*a, run=run, **k)
     else:
         cls = EyeRun
     kept = lambda person: kept_runs(person, routine)     # this routine's kept runs only

@@ -37,7 +37,7 @@ FREE_DOT_M = eyes.DOT_DIST_M                  # the gaze dots and the moving dot
 HOLD_VIEW = "none"        # during a hold: no drawing, the dot only (eye thread, Dec 26: a drawing above the dot can pull
                           # the eyes up; it was just shown before the count and in the ramp); "small" stays an option
 LINE_DOTS = [(0, 20), (0, 9), (0, 0), (0, -9), (0, -24)]     # the faces run's own reference: five of the 13, a line
-ROUTINES = {"eyes": "eyes-v3", "faces": "faces-v3"}
+ROUTINES = {"eyes": "eyes-v3", "faces": "faces-v3", "pupils": "pupils-v3"}
 CUES_VERSION = "faces-cues-1"     # Trolli: "I think that's very personal to me": the cue wording's version, per run
 
 LINES3 = {
@@ -926,6 +926,17 @@ def main(argv=None):
         print(f"{run}: the run would take cut {ac['cut']} ({ac['why']})")
         for t in length(run, a.wear, not a.no_winks)["not_measured"]:
             print("   not measured:", t)
+    import eyes_pupils                       # the third run, from the same command (EYE-RUN-V3-PUPILS.md)
+    for cut in range(3):
+        r = eyes_pupils.length(a.wear, True, cut)
+        print(f"pupils ({a.lang}) cut {cut}: fixed {r['fixed_s']} s, spoken {r['spoken_s']} s (partly inside open "
+              f"parts), whole run {r['total_s']} s "
+              f"({r['total_s'] / 60:.2f} min), limit {r['limit_s']} s" +
+              ("" if r["complete"] else f", NOT COMPLETE: {len(r['not_measured'])} line(s) without a voice file"))
+    ac = eyes_pupils.auto_cut(a.wear)
+    print(f"pupils: the run would take cut {ac['cut']} ({ac['why']})")
+    for t in eyes_pupils.length(a.wear)["not_measured"]:
+        print("   not measured:", t)
     return 0
 
 
