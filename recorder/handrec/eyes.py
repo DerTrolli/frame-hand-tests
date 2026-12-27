@@ -973,6 +973,7 @@ class Readback:
 # What the look check wants SteamVR to hold (handrec-panel panel_core.h: kScreenDistM 6, kScreenWidthM 48, sort
 # orders screen 30 / eye card 35 / dot 36, nothing shown at kFarthestShownM 5 m or more).
 READBACK_WANT = dict(screen_dist_m=6.0, screen_width_m=48.0, sort=dict(screen=30, eyecard=35, dot=36),
+                     alpha=dict(screen=1.0, eyecard=0.85, dot=1.0), alpha_tol=0.01,   # the card: kCardAlpha (STYLE.md)
                      farthest_shown_m=5.0, card_dist_m=CARD_DIST_FOR_DOT, dist_tol_m=0.15)
 
 
@@ -991,8 +992,8 @@ def readback_problems(rb):
             out.append(f"{name}: SteamVR error {d['err']}")
         if d.get("visible") != 1:
             out.append(f"{name}: not visible")
-        if d.get("alpha") is None or d["alpha"] < 0.99:
-            out.append(f"{name}: opacity {d.get('alpha')}")
+        if d.get("alpha") is None or abs(d["alpha"] - W["alpha"][name]) > W["alpha_tol"]:
+            out.append(f"{name}: opacity {d.get('alpha')}, want {W['alpha'][name]}")
         if d.get("sort") != W["sort"][name]:
             out.append(f"{name}: sort order {d.get('sort')}, want {W['sort'][name]}")
         if d.get("device") != 0:

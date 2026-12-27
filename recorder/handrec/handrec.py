@@ -539,8 +539,9 @@ class FakePanel:
         elif w and w[0] == "eyecard-hide":
             self.events.put(["eyecard", "off", "done", str(time.monotonic_ns())])
         elif w and w[0] == "readback":           # SteamVR's view as the real panel reports it, everything as wanted
-            for name, sort, dist, width in (("screen", 30, 6.0, 48.0), ("eyecard", 35, 1.3, 0.5), ("dot", 36, 1.3, 0.03)):
-                self.events.put(["readback", name, "visible=1", "alpha=1.000", "level=0.500", f"width={width:.3f}",
+            for name, sort, dist, width, alpha in (("screen", 30, 6.0, 48.0, 1.0), ("eyecard", 35, 1.3, 0.5, 0.85),
+                                                   ("dot", 36, 1.3, 0.03, 1.0)):
+                self.events.put(["readback", name, "visible=1", f"alpha={alpha:.3f}", "level=0.500", f"width={width:.3f}",
                                  f"sort={sort}", "device=0", f"dist={dist:.3f}", "x=0.000", "y=0.000",
                                  f"z={-dist:.3f}", "err=None"])
             self.events.put(["readback", "end", str(time.monotonic_ns())])

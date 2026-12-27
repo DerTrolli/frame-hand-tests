@@ -1748,7 +1748,7 @@ class PanelGone(Base):
 class PanelReadback(unittest.TestCase):
     """eyes --look-check reads what SteamVR holds (Dec 27: the grey once hid the card and the dot)."""
     GOOD = {"screen": "visible=1 alpha=1.000 level=0.500 width=48.000 sort=30 device=0 dist=6.000 x=0 y=0 z=-6 err=None",
-            "eyecard": "visible=1 alpha=1.000 level=1.000 width=0.500 sort=35 device=0 dist=1.300 x=0 y=0 z=-1.3 err=None",
+            "eyecard": "visible=1 alpha=0.850 level=1.000 width=0.500 sort=35 device=0 dist=1.300 x=0 y=0 z=-1.3 err=None",
             "dot": "visible=1 alpha=1.000 level=1.000 width=0.030 sort=36 device=0 dist=1.300 x=0 y=0 z=-1.3 err=None"}
 
     def answer(self, lines):
@@ -1781,6 +1781,21 @@ class PanelReadback(unittest.TestCase):
         self.assertTrue(any(x.startswith("screen: 0.5 m away") for x in p), p)
         self.assertTrue(any(x.startswith("eyecard: not in front of the grey") for x in p), p)
         self.assertIn("dot: not visible", p)
+
+    def test_opacity_per_overlay(self):
+        """The PC's look check on a1cda08 (Dec 27 eve): the card is 0.85 on purpose (kCardAlpha, the look of every
+        earlier recording); the grey and the dot must be opaque."""
+        import re
+        src = open(os.path.join(os.path.dirname(eyes.__file__), "panel", "handrec-panel.cpp")).read()
+        self.assertEqual(float(re.search(r"kCardAlpha = ([0-9.]+)f", src).group(1)),
+                         eyes.READBACK_WANT["alpha"]["eyecard"])            # the check follows the panel's own value
+        self.assertEqual(eyes.readback_problems(self.answer(self.GOOD)), [])
+        bad = dict(self.GOOD, eyecard=self.GOOD["eyecard"].replace("alpha=0.850", "alpha=1.000"),
+                   screen=self.GOOD["screen"].replace("alpha=1.000", "alpha=0.850"),
+                   dot=self.GOOD["dot"].replace("alpha=1.000", "alpha=0.500"))
+        p = eyes.readback_problems(self.answer(bad))
+        self.assertEqual(sorted(p), ["dot: opacity 0.5, want 1.0", "eyecard: opacity 1.0, want 0.85",
+                                     "screen: opacity 0.85, want 1.0"])
 
     def test_errors_sort_and_missing(self):
         bad = dict(self.GOOD, eyecard=self.GOOD["eyecard"].replace("sort=35", "sort=30").replace(
