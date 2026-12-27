@@ -29,7 +29,8 @@ CUE_GAP_S = 1.5           # silence between the end of a cue and the count (Trol
 COUNT_S = 1.0             # one tick a second: 3, 2, 1
 RAMP_S, HOLD_S, REST_S = 2, 3, 2
 BROKEN_AFTER_S = 1.0      # not fitting this long in a row during a hold: the hold starts again (once)
-HALF_IN_S = 0.5           # the half-closed value inside the target this long: tone, the bar goes, the hold starts
+HALF_IN_S = 1.0           # the half-closed value inside the green this long, with a fill line and "Good, hold it",
+#                           before the bar freezes and the hold starts (Trolli, Dec 27: 0.5 s was too quick to trust)
 HALF_GIVE_UP_S = 8.0      # never inside: the hold starts anyway (target "no")
 EYES_LIMIT_S, FACES_LIMIT_S = 420, 480        # with the real voices, everything but the live wait
 LEVELS_LIMIT_S = 240      # the levels run (EYE-RUN-V3-LEVELS.md): 4 min with the real voices (eye thread, Dec 26)
@@ -57,7 +58,7 @@ HOLD_VIEW = "small"       # Dec 26 eve (eye thread review): the red dot sits bet
                           # during a hold: no drawing, the dot only (eye thread, Dec 26: a drawing above the dot can pull
                           # the eyes up; it was just shown before the count and in the ramp); "small" stays an option
 LINE_DOTS = [(0, 20), (0, 9), (0, 0), (0, -9), (0, -24)]     # the faces run's own reference: five of the 13, a line
-ROUTINES = {"eyes": "eyes-v4", "faces": "faces-v4", "pupils": "pupils-v3", "levels": "levels-v4",
+ROUTINES = {"eyes": "eyes-v4", "faces": "faces-v4", "pupils": "pupils-v3", "levels": "levels-v5",
             "faces1": "faces1-v4", "faces2": "faces2-v4"}
 FACE_PARTS = ("faces1", "faces2")     # the faces run in two (eye thread, Dec 26: 9.4-9.8 min was too long for one)
 FACES_PART_LIMIT_S = 360              # each part, with the real voices; never cut automatically
@@ -76,10 +77,8 @@ LINES3 = {
     "again": "Again.",
     "half_no_live": "Halfway, like when you're sleepy.",
     "break": "Short break. Blink and relax.",
-    "intro_levels": "This one is about how much. Sometimes just a little, sometimes all the way. Before each face, keep "
-                    "your eyes normally open. I'll name the face when it's time, and you start right away. Next to the "
-                    "dot you'll sometimes see a bar. Your eyes are the marker: move it into the green and keep the face "
-                    "going.",
+    "intro_levels": "This one is about different strengths. Before each face, keep your eyes normally open. I'll name "
+                    "the face when it's time, and you start right away.",
     "done_levels": "Levels run done. Thank you.",
     # the redesign (Dec 27): Ready, then the name is the go; no ticks (the levels intro says it itself)
     "neutral_intro": "Before each face, keep your eyes normally open. I'll name the face when it's time, and you start "
@@ -106,14 +105,15 @@ LINES3 = {
 CHECK_OPEN = ("normal_open", "relaxed")         # flagged if the eyes were shut; one repeat
 CHECK_FULL = ("laugh", "evil_squint")           # full / normal strength only: flagged if nothing moved; one repeat
 SHUT_SETTLE_S = 1.5       # after the shut cue: time to close, silent (no count, no tone), sent as a "count" segment
-TITLES3 = dict(eyes.TITLES, smile="Smile", puppy="Puppy eyes", shock="Shocked", brows="Eyebrows", blink="Blink",
+TITLES3 = dict(eyes.TITLES, grin="Grin", angry="Angry", very_angry="Really angry", smile="Smile", puppy="Puppy eyes", shock="Shocked", brows="Eyebrows", blink="Blink",
                half_closed="Half closed", follow="Follow the dot", gaze_dots="Follow the dot")
-SHAPE3 = {"evil_squint": "evil_squint_strong", "brows": None}
+SHAPE3 = {"evil_squint": "evil_squint_strong", "brows": None, "grin": "laugh", "laugh": "laugh_strong",
+          "angry": "evil_squint_light", "very_angry": "evil_squint_strong"}
 RULES3 = {      # label -> live rule (eyes.live_fits); None: no check. Rules without a hint never restart a hold.
     "normal_open": "not_shut", "relaxed": "not_shut", "wide": "wide", "half_closed": "half", "shut": "shut",
     "wink_left": "wink_left", "wink_right": "wink_right", "laugh": "squint", "smile": "not_shut",
     "frown": "not_shut", "evil_squint": "squint", "sad": "not_shut", "puppy": "not_shut", "shock": "wide",
-    "sun_squint": "squint", "brows": "not_shut",
+    "sun_squint": "squint", "brows": "not_shut", "grin": "squint", "angry": "squint", "very_angry": "squint",
 }
 
 
@@ -391,22 +391,35 @@ def levels_singles(wear):
     raise RuntimeError("no order without one label three times in a row")
 
 
+# Levels v5 (rework thread, Dec 27, after Trolli's worn run; label-checked by the eye thread): six named stages
+# in two families, each stage twice (round 2 in another order per wear), each the four phases; no bar but half closed.
+LEVEL_FAMILIES = (
+    ("smiles", "Three smiles", "Now three smiles, from light to big: a light smile for the camera, a grin with teeth, and a real laugh.",
+     (("smile", "A light smile for the camera."), ("grin", "A grin."), ("laugh", "A real laugh."))),
+    ("angry_looks", "Three angry looks", "Now three angry looks, from light to full: a frown with your eyes open, angry, and really angry with "
+              "your whole face.",
+     (("frown", "Frown, eyes open."), ("angry", "Angry."), ("very_angry", "Really angry, your whole face."))),
+)
+LEVEL_OVERVIEW_WORDS = "Watch the three, then do them one by one"
+LEVEL_FROWN_MIN = 0.85          # a frown keeps the lids at this share of normal open or more (else repeat once)
+LEVEL_NOT_SHUT = ("grin", "laugh", "angry", "very_angry")      # repeated once if the eyes were fully shut
+LEVEL_LABELS = tuple(lb for _, _, _, st in LEVEL_FAMILIES for lb, _ in st)
+
+
 def levels_script(wear):
-    """Redesign 5A: the reference, the shut eyes, each full face twice (the scale), the two staircases with bar C,
-    six single partial faces with words only, half closed with bar C."""
+    """Levels v5: the reference, the shut eyes, per family an overview line and its three stages twice (round 1 light
+    to full, round 2 another order seeded per wear), then half closed with the bar."""
     S = [item("normal_open", "hold", "ahead", "Look at the dot, as if you're talking to someone.", 3, ref="ahead"),
          item("shut", "hold", "ahead", LINES3["shut"], 3, rest=REST_S)]
-    for n, lb in enumerate(("laugh", "evil_squint", "laugh", "evil_squint")):
-        S.append(move(lb, "ahead", FULL_CUE[lb], n // 2 + 1, strength="full", full_pair=True, guided="words"))
-    S.append(item("laugh", "stair", "ahead", STAIR_CUE["laugh"], STAIR_HOLD_S, strength="stair", brows="free",
-                  loose=True))
-    S.append(item("evil_squint", "stair", "ahead", STAIR_CUE["evil_squint"], STAIR_HOLD_S, strength="stair",
-                  brows="free", loose=True, cut=2, asked="lid"))
-    seen = {}
-    for lb, amount, _ in levels_singles(wear):      # the repeat counts in order; the later "a little" is cut first
-        seen[(lb, amount)] = r = seen.get((lb, amount), 0) + 1
-        S.append(move(lb, "ahead", SINGLE_CUE[(lb, amount)], r, strength=amount, guided="words", loose=True,
-                      cut=1 if (amount == "little" and r == 2) else None))
+    rng = random.Random(f"levels-v5-{wear}")
+    for fam, title, overview, stages in LEVEL_FAMILIES:
+        S.append(item(fam, "overview", "ahead", overview, 0, stages=[lb for lb, _ in stages], title=title))
+        second = list(stages)
+        while second == list(stages):
+            rng.shuffle(second)
+        for r, rnd in ((1, stages), (2, second)):
+            for lb, cue in rnd:
+                S.append(move(lb, "ahead", cue, r, strength="named", guided="words", brows="free", family=fam))
     S.append(item("half_closed", "half", "ahead", LEVELS_HALF_CUE, 4))
     return S
 
@@ -457,6 +470,8 @@ def step_seconds(it, hum_heard=True):
         return (0.0 if hum_heard else eyesound.curve_seconds(it["curve"])) + READY_HOLD_S + it["hold"]
     if k == "half":
         return READY_HOLD_S + HALF_IN_S + it["hold"] + RELAX_S
+    if k == "overview":
+        return 0.0
     if it["label"] == "shut" and k == "hold":
         return SHUT_SETTLE_S + it["hold"] + it["rest"]
     if k == "hold" and it["label"] in NEUTRAL_HOLDS:
@@ -1005,7 +1020,7 @@ class EyeRunV3(eyes.EyeRun):
         t_name = time.monotonic()
         ref = self._ref_for(it)
         live_ok = self._live_ok(ref)
-        need_move = it["label"] in GO_MOVERS and ready_value is not None
+        need_move = it["label"] in GO_MOVERS and ready_value is not None and self.run_name != "levels"
         go_move = GO_MOVE_LITTLE if it.get("strength") == "little" else GO_MOVE
         win, seen, moved, settled, calm_at = [], None, not need_move, "no_data", None
         while True:
@@ -1096,9 +1111,10 @@ class EyeRunV3(eyes.EyeRun):
                 self.live_ref, self._ref_samples = None, []
 
     # ---- bar C: the strength steps and half closed
-    def _bar_in(self, it, k, to_p, zone, words, top, bottom, max_s, in_s, at="dot"):
+    def _bar_in(self, it, k, to_p, zone, words, top, bottom, max_s, in_s, at="dot", good=None):
         """Bar C until the marker (to_p(): the eyes as a position, or None) was in the zone for in_s, max_s at most.
-        Returns dict(target yes | no | no_data, value p, barc as last shown)."""
+        Returns dict(target yes | no | no_data, value p, barc as last shown). good: words while inside, with a fill
+        line under the bar for the in_s (half closed, Dec 27); leaving the green resets it."""
         t0, since = self.clock(), time.monotonic()
         t_in, shown, p, seen_any = None, "-", None, False
         barc = dict(zone=zone, marker=None, state="wait", top=top, bottom=bottom, at=at)
@@ -1109,10 +1125,14 @@ class EyeRunV3(eyes.EyeRun):
             seen_any = seen_any or p is not None
             q = None if p is None else round(p * 50) / 50
             inside = p is not None and zone[0] <= p and (zone[1] is None or p <= zone[1])
-            if (q, inside) != shown:
-                barc = dict(barc, marker=q, state="in" if inside else "wait")
-                self._card3(it, "stair", words=words, barc=barc)
-                shown = (q, inside)
+            fill = None
+            if good is not None and inside and t_in is not None:
+                fill = round(min(1.0, (now - t_in) / max(1e-9, in_s * self.live_scale)) * 10) / 10
+            if (q, inside, fill) != shown:
+                barc = dict(barc, marker=q, state="in" if inside else "wait",
+                            **({"fill": fill} if good is not None else {}))
+                self._card3(it, "stair", words=good if (good is not None and inside) else words, barc=barc)
+                shown = (q, inside, fill)
             if inside:
                 t_in = t_in or now
                 if now - t_in >= in_s * self.live_scale:
@@ -1206,7 +1226,8 @@ class EyeRunV3(eyes.EyeRun):
             def to_p(since):
                 v = self._rel_lid(ref, since)
                 return None if v is None else 1.0 - v
-            rec = self._bar_in(it, k, to_p, zone, "Into the green", "open", "shut", HALF_GIVE_UP_S, HALF_IN_S)
+            rec = self._bar_in(it, k, to_p, zone, "Into the green", "open", "shut", HALF_GIVE_UP_S, HALF_IN_S,
+                               good="Good, hold it")
             seg = self._do_hold(it, k, it["hold"],
                                 extra=dict(target=dict(target=rec["target"], low=lo, high=hi,
                                                        reference="normal_open_down" if ref is self.ref_down
@@ -1408,6 +1429,17 @@ class EyeRunV3(eyes.EyeRun):
             xs = [x for x in (eyes.more_open(v, ref) for v in vals) if x is not None] if ref else []
             med = eyes.median(xs)
             return ("no_data", None) if med is None else ("ok" if med >= C["open_shut"] else "closed", round(med, 3))
+        if self.run_name == "levels" and label == "frown":           # lids narrowing in a frown: unusable
+            ref = self._ref_for(it)
+            xs = [x for x in (eyes.less_open(v, ref) for v in vals) if x is not None] if ref else []
+            med = eyes.median(xs)
+            return ("no_data", None) if med is None else \
+                ("ok" if med >= LEVEL_FROWN_MIN else "narrowed", round(med, 3))
+        if self.run_name == "levels" and label in LEVEL_NOT_SHUT:    # eyes fully shut in a grin, laugh, anger
+            ref = self._ref_for(it)
+            xs = [x for x in (eyes.more_open(v, ref) for v in vals) if x is not None] if ref else []
+            med = eyes.median(xs)
+            return ("no_data", None) if med is None else ("ok" if med >= C["open_shut"] else "closed", round(med, 3))
         if label in CHECK_FULL and it.get("strength") in ("normal", "full") and it["kind"] in ("move", "hold", "two"):
             ref = self._ref_for(it)
             xs = [x for x in (eyes.less_open(v, ref) for v in vals) if x is not None] if ref else []
@@ -1422,7 +1454,8 @@ class EyeRunV3(eyes.EyeRun):
             return ("ok" if C["half_low"] <= med <= C["half_high"] else "out_of_range"), round(med, 3)
         return "not_checked", None
 
-    WHY = dict(closed="eyes closed in an open step", unmoved="nothing moved", out_of_range="not half closed")
+    WHY = dict(closed="eyes closed in an open step", unmoved="nothing moved", out_of_range="not half closed",
+               narrowed="lids narrowed in the frown")
 
     def _checked(self, it, k, seg, first_ref=False, can_repeat=False):
         """Judge a hold and write it on its segment; True if it should be done once more (one repeat at most)."""
@@ -1529,6 +1562,12 @@ class EyeRunV3(eyes.EyeRun):
                 t0 = self.clock()
                 self._hold(it["hold"])
                 self._seg(it, k, "break", "hold", t0, self.clock())
+            elif kind == "overview":
+                self._card3(it, "intro", name="normal_open", title=it["title"],
+                            words=LEVEL_OVERVIEW_WORDS)
+                t0 = self.clock()
+                self._say(it["cue"])
+                self._seg(it, k, it["label"], "overview", t0, self.clock(), stages=it["stages"])
             elif kind == "hum":
                 self._hum4(it, k, hum_heard)
             elif kind == "half":
@@ -1637,7 +1676,7 @@ def rehearsal_lines(run):
 def relaxes(it):
     """Steps that end with "Now relax." (the four phases, the staircase, half closed)."""
     k = it["kind"]
-    if k in ("dots", "follow", "break", "hum"):
+    if k in ("dots", "follow", "break", "hum", "overview"):
         return False
     if k == "hold" and (it["label"] in NEUTRAL_HOLDS or it["label"] == "shut"):
         return False

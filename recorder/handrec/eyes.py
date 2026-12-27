@@ -1876,7 +1876,7 @@ def list_runs():
 
 # eyes3.ROUTINES (now) and the routines before the Dec 27 redesign: none of these counts as a V2 / earlier run
 V3_ROUTINES = ("eyes-v3", "faces-v3", "pupils-v3", "levels-v3", "faces1-v3", "faces2-v3",
-               "eyes-v4", "faces-v4", "levels-v4", "faces1-v4", "faces2-v4")
+               "eyes-v4", "faces-v4", "levels-v4", "faces1-v4", "faces2-v4", "levels-v5")
 
 
 def kept_runs(person, routine=None):

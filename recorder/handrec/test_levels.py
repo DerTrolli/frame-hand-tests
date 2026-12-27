@@ -1,5 +1,5 @@
-"""The levels run since the Dec 27 redesign (EYE-INSTRUCTIONS-REDESIGN.md section 5A, EYE-LABEL-CHECK.md): the full
-pairs that scale the staircases, the staircases on bar C, the single partial faces by words, and the Ready check in
+"""The levels run v5 (rework thread, Dec 27 after Trolli's worn run): six named stages in two families, each twice,
+an overview line per family, the frown and not-shut checks, half closed with its 1 s dwell, and the Ready check in
 front of every face. Synthetic data only."""
 import os
 import sys
@@ -17,58 +17,62 @@ from test_eyes3 import REF, run3  # noqa: E402
 
 class Script(unittest.TestCase):
     def test_levels_steps(self):
+        """Levels v5: reference, shut, per family the overview and its three named stages twice, then half closed."""
         for w in (1, 2, 3):
             st = eyes3.script("levels", w)
-            self.assertEqual([(i["label"], i["kind"]) for i in st[:6]],
-                             [("normal_open", "hold"), ("shut", "hold"), ("laugh", "move"), ("evil_squint", "move"),
-                              ("laugh", "move"), ("evil_squint", "move")])
+            self.assertEqual([(i["label"], i["kind"]) for i in st[:2]], [("normal_open", "hold"), ("shut", "hold")])
             self.assertEqual(st[0].get("ref"), "ahead")
-            self.assertTrue(all(i["strength"] == "full" and i["full_pair"] for i in st[2:6]))
-            self.assertEqual([i["cue"] for i in st[2:6]], [eyes3.FULL_CUE["laugh"], eyes3.FULL_CUE["evil_squint"]] * 2)
-            self.assertEqual([(i["label"], i["kind"]) for i in st[6:8]], [("laugh", "stair"), ("evil_squint", "stair")])
-            self.assertEqual(st[7]["asked"], "lid")              # the squint's staircase asks how narrow, not how angry
-            singles = st[8:-1]
-            self.assertEqual(sorted((i["label"], i["strength"]) for i in singles),
-                             sorted([(lb, a) for lb in ("laugh", "evil_squint") for a in ("little", "little", "half")]))
-            self.assertTrue(all(i["guided"] == "words" and i["cue"] == eyes3.SINGLE_CUE[(i["label"], i["strength"])]
-                                for i in singles))
-            labels = [i["label"] for i in st[6:-1]]
-            self.assertFalse([k for k in range(len(labels) - 2) if labels[k] == labels[k + 1] == labels[k + 2]])
+            k = 2
+            for fam, title, overview, stages in eyes3.LEVEL_FAMILIES:
+                ov = st[k]
+                self.assertEqual((ov["label"], ov["kind"], ov["cue"], ov["title"]), (fam, "overview", overview, title))
+                self.assertEqual(ov["stages"], [lb for lb, _ in stages])
+                one, two = st[k + 1:k + 4], st[k + 4:k + 7]
+                self.assertEqual([(i["label"], i["cue"]) for i in one], list(stages))        # round 1: light to full
+                self.assertEqual(sorted((i["label"], i["cue"]) for i in two), sorted(stages))
+                self.assertNotEqual([i["label"] for i in two], [i["label"] for i in one])   # round 2: another order
+                for i in one + two:
+                    self.assertEqual((i["kind"], i["strength"], i["guided"], i["family"]),
+                                     ("move", "named", "words", fam))
+                self.assertEqual([i["repeat"] for i in one + two], [1, 1, 1, 2, 2, 2])
+                k += 7
+            self.assertEqual(k, len(st) - 1)
             self.assertEqual((st[-1]["label"], st[-1]["kind"], st[-1]["cue"]),
                              ("half_closed", "half", eyes3.LEVELS_HALF_CUE))
-            self.assertNotIn(eyes3.LINES3["again"], [i["cue"] for i in st])
-        orders = {tuple((i["label"], i["strength"]) for i in eyes3.script("levels", w)) for w in (1, 2, 3)}
-        self.assertEqual(len(orders), 3)
+            self.assertFalse([i for i in st if i["kind"] == "stair" or i.get("full_pair")])
+        self.assertEqual(eyes3.LEVEL_LABELS, ("smile", "grin", "laugh", "frown", "angry", "very_angry"))
+        orders = {tuple(i["label"] for i in eyes3.script("levels", w)) for w in (1, 2, 3, 4, 5)}
+        self.assertGreater(len(orders), 1)
         self.assertEqual(eyes3.script("levels", 1), eyes3.script("levels", 1))
-
-    def test_cut_order(self):
-        """Cut first: the second "a little" of each face, then the evil squint's staircase (label check)."""
-        for w in (1, 2, 3):
-            full = eyes3.script("levels", w, cut=0)
-            c1 = eyes3.script("levels", w, cut=1)
-            c2 = eyes3.script("levels", w, cut=2)
-            self.assertEqual(len(full) - len(c1), 2)
-            gone = [i for i in full if i not in c1]
-            self.assertEqual({(i["label"], i["strength"], i["repeat"]) for i in gone},
-                             {("laugh", "little", 2), ("evil_squint", "little", 2)})
-            self.assertEqual([(i["label"], i["kind"]) for i in c1 if i not in c2], [("evil_squint", "stair")])
-            for st in (c1, c2):
-                labels = [i["label"] for i in st[6:-1]]
-                self.assertFalse([k for k in range(len(labels) - 2) if labels[k] == labels[k + 1] == labels[k + 2]])
+        self.assertEqual(eyes3.ROUTINES["levels"], "levels-v5")
 
     def test_levels_length(self):
         st = eyes3.script("levels", 1)
-        stair = eyes3.READY_HOLD_S + eyes3.STAIR_IN_S + 2 * max(eyes3.STAIR_IN_S, eyesound.CHIME_S) + \
-            3 * eyes3.STAIR_HOLD_S + 1.8 + eyes3.RELAX_S
         four = eyes3.READY_HOLD_S + eyes3.GO_MIN_S + 3 + eyes3.RELAX_S
-        want = (1 + 3) + (1.5 + 3 + 2) + 4 * four + 2 * stair + 6 * four + (1 + 0.5 + 4 + 2)
+        want = (1 + 3) + (1.5 + 3 + 2) + 12 * four + (eyes3.READY_HOLD_S + eyes3.HALF_IN_S + 4 + eyes3.RELAX_S)
         self.assertAlmostEqual(eyes3.fixed_seconds(st, False), want, places=3)
+        self.assertAlmostEqual(want, 102.5, places=3)
         r = eyes3.length("levels", 1, speech=lambda t: None)
         self.assertFalse(r["complete"])
         self.assertEqual(r["limit_s"], eyes3.LEVELS_LIMIT_S)
         lines = eyes3.spoken_in(st, "levels")
         self.assertEqual(lines[:2], [eyes3.LINES3["intro_levels"], eyes3.LINES3["red_dot"]])   # the intro says it all
-        self.assertEqual(lines.count(eyes3.LINES3["relax_now"]), 4 + 2 + 6 + 1)
+        for _, _, overview, stages in eyes3.LEVEL_FAMILIES:
+            self.assertEqual(lines.count(overview), 1)
+            for _, cue in stages:
+                self.assertEqual(lines.count(cue), 2)
+        self.assertEqual(lines.count(eyes3.LINES3["relax_now"]), 12 + 1)
+
+    def test_german_for_every_new_line(self):
+        import lang
+        de = lang.table("de")
+        news = [eyes3.LINES3["intro_levels"], eyes3.LEVEL_OVERVIEW_WORDS, "Good, hold it"]
+        for _, title, overview, stages in eyes3.LEVEL_FAMILIES:
+            news += [title, overview] + [c for _, c in stages]
+        for t in news:
+            self.assertIn(t, de)
+        for lb in eyes3.LEVEL_LABELS:
+            self.assertIn(eyes3.TITLES3[lb], de)
 
     def test_range_drawing(self):
         _, k0 = eyecard.card_state("laugh", "ramp", 0.0, 2.0, "range:0:0.4")
@@ -131,12 +135,10 @@ class Ready(Base):
 
 
 class LevelsRun(Base):
-    FULL = {1: 0.50, 2: 0.52, 3: 0.51}       # the full holds' lid share by try: they agree within 0.10
-
-    def run_levels(self, full=None, scale=0.01, beyond=None):
-        """A levels run whose fake eyes do what the card asks: open in Ready, the full face in Go and the hold, the
-        green zone's lid on bar C (beyond: the position given in the open full zone, a stronger face)."""
-        full = full or self.FULL
+    def run_levels(self, face=None, half=0.6, scale=0.01):
+        """A levels run whose fake eyes do what is asked: open in Ready, face[label] (lid share) in the named
+        stage's go and hold (open by default), half (share of normal open) in half closed."""
+        face = face or {}
         holder = {}
         orig = eyes3.EyeRunV3.__init__
 
@@ -150,107 +152,82 @@ class LevelsRun(Base):
             if not st or r.live_ref is None:
                 return eyes_at(1.0)
             it = r.items[r._k] if r._k < len(r.items) else {}
-            barc = st.get("barc")
-            if barc and barc.get("zone") and st["phase"] in ("stair", "hold") and it.get("kind") == "stair":
-                lo, hi = barc["zone"]
-                p = (lo + hi) / 2 if hi is not None else (beyond if beyond is not None else lo + 0.1)
-                scale_ = r.level_scale[it["label"]]["scale"]
-                return eyes_at(1 - p * (1 - scale_))
+            if it.get("kind") == "half" and st["phase"] in ("stair", "hold"):
+                return eyes_at(half)
             now = getattr(r, "step_now", None) or {}
-            if now.get("full_pair") and st["phase"] in ("go", "hold"):
-                return eyes_at(full[now["repeat"]])
+            if now.get("label") in face and st["phase"] in ("go", "hold"):
+                return eyes_at(face[now["label"]])
             return eyes_at(1.0)
         eyes3.EyeRunV3.__init__ = init
         try:
-            return run3(self, "levels", live=live, scale=scale, live_scale=0.05)
+            return run3(self, "levels", live=live, scale=scale, live_scale=0.05, check=True)
         finally:
             eyes3.EyeRunV3.__init__ = orig
 
+    def holds(self, m, label):
+        return [s for s in m["segments"] if s["label"] == label and s["phase"] == "hold"]
+
     def test_whole_run_fake(self):
-        b, r, out, m, card, snd, sent = self.run_levels()
+        b, r, out, m, card, snd, sent = self.run_levels(face={"grin": 0.7, "laugh": 0.5, "angry": 0.7,
+                                                              "very_angry": 0.5})
         self.assertEqual(out["outcome"], "finished", out)
-        self.assertEqual(m["meta"]["routine"], "levels-v4")
+        self.assertEqual(m["meta"]["routine"], "levels-v5")
         self.assertEqual(self.said[0], eyes3.LINES3["intro_levels"])
-        for label in ("laugh", "evil_squint"):
-            sc = m["level_scale"][label]
-            self.assertAlmostEqual(sc["scale"], 0.51, places=2)
-            self.assertEqual(sorted({h["try"] for h in sc["holds"]}), [1, 2])     # no third try
-        for k, it in enumerate(r.items):
-            if it["kind"] != "stair":
-                continue
-            holds = [s for s in m["segments"] if s["step"] == k and s["phase"] == "hold"]
-            self.assertEqual([s["strength"] for s in holds], list(eyes3.STAIR_ZONE_NAMES))
-            self.assertEqual([s["reached"] for s in holds], ["yes"] * 3)
-            self.assertTrue(all(s["guided"] == "bar" for s in holds))
-            self.assertEqual([s["asked_share"] for s in holds], [0.333, 0.667, 1.0])
-            self.assertEqual([s["check"] for s in holds], ["not_checked"] * 3)        # staircase holds: never judged
-            self.assertEqual([s["zone_half"] for s in holds], [0.12] * 3)            # scale 0.51: the 0.12 floor
-            self.assertIsNone(holds[2]["zone"][1])                                  # the full zone is open
-            if it["label"] == "evil_squint":
-                self.assertTrue(all(s["asked"] == "lid" for s in holds))
-            tgts = [s for s in m["segments"] if s["step"] == k and s["phase"] == "target"]
-            self.assertEqual(len(tgts), 3)
-            for t, h in zip(tgts, holds):            # the hold starts after the green was reached and the chime ended
-                self.assertGreaterEqual(h["start_ns"], t["end_ns"])
-                if h.get("chime"):
-                    self.assertGreaterEqual(h["start_ns"], h["chime"]["asked_ns"] + h["chime"]["seconds"] * 1e9 * 0.9)
-        # sounds: zone 2 and 3 chimes and the release per staircase, nothing else
-        self.assertEqual([e["sound"] for e in snd.log], ["chime_2", "chime_3", "release"] * 2)
-        # bar C frozen in every staircase hold; the single partial faces have no bar
-        stair_holds = [st for st in card.states if st["phase"] == "hold" and st.get("barc")]
-        self.assertTrue(stair_holds and all(st["barc"]["state"] == "frozen" for st in stair_holds))
-        single = [s for s in m["segments"] if s["phase"] == "hold" and s.get("strength") in ("little", "half")]
-        self.assertEqual(len(single), 6)
-        self.assertTrue(all(s["guided"] == "words" for s in single))
-        self.assertEqual(m["pattern"]["stair_zones"], [0.3333, 0.6667, 1.0])
-        moves = [s for s in m["segments"] if s["phase"] == "move" and s.get("go_move") is not None]
-        self.assertEqual({s["go_move"] for s in moves if s["strength"] == "little"}, {eyes3.GO_MOVE_LITTLE})
-        self.assertEqual({s["go_move"] for s in moves if s["strength"] == "full"}, {eyes3.GO_MOVE})
+        self.assertNotIn("level_scale", m)
+        for lb in eyes3.LEVEL_LABELS:
+            hs = self.holds(m, lb)
+            self.assertEqual(len(hs), 2, lb)                               # each stage twice, nothing repeated
+            self.assertEqual({s["check"] for s in hs}, {"not_checked" if lb == "smile" else "ok"}, lb)
+            self.assertTrue(all(s["strength"] == "named" and s["guided"] == "words" for s in hs))
+        ovs = [s for s in m["segments"] if s["phase"] == "overview"]
+        self.assertEqual([s["label"] for s in ovs], [f for f, *_ in eyes3.LEVEL_FAMILIES])
+        shown = [st for st in card.states if st.get("words") == eyes3.LEVEL_OVERVIEW_WORDS]
+        self.assertEqual({st["title"] for st in shown}, {t for _, t, *_ in eyes3.LEVEL_FAMILIES})
+        self.assertEqual({st["name"] for st in card.states if st.get("barc")}, {"half_closed"})   # the only bar
+        moves = [s for s in m["segments"] if s["phase"] == "move" and s["label"] in eyes3.LEVEL_LABELS]
+        self.assertTrue(moves and all(s.get("go_move") is None for s in moves))      # no lid move asked
+        self.assertEqual([e["sound"] for e in snd.log if e["sound"].startswith("chime")], [])
         self.assert_private()
 
-    def test_zone_width_follows_the_scale(self):
-        """Eye thread, review of fac2044: at least 0.04 of lid either side, at most 1/6 of the face."""
-        self.assertEqual(eyes3.stair_half(0.4), 0.12)
-        self.assertAlmostEqual(eyes3.stair_half(0.8), 1 / 6)
-        self.assertAlmostEqual(eyes3.stair_half(0.7), 0.1333, places=3)
-        self.assertEqual(eyes3.stair_zone(0, 0.4), (1 / 3 - 0.12, 1 / 3 + 0.12))
-        self.assertIsNone(eyes3.stair_zone(2, 0.8)[1])
-        for full, half in ((0.4, 0.12), (0.8, 0.167)):
-            b, r, out, m, card, snd, sent = self.run_levels(full={1: full, 2: full, 3: full})
-            self.assertEqual(out["outcome"], "finished", out)
-            holds = [s for s in m["segments"] if s["phase"] == "hold" and s.get("asked_share")
-                     and s.get("guided") == "bar"]
-            self.assertEqual(len(holds), 6)
-            self.assertEqual({s["zone_half"] for s in holds}, {half})
-            self.assertEqual([s["reached"] for s in holds], ["yes"] * 6)
-            self.tearDown()
-            self.setUp()
-
-    def test_a_stronger_face_than_full_counts(self):
-        b, r, out, m, card, snd, sent = self.run_levels(beyond=1.3)
-        holds = [s for s in m["segments"] if s["phase"] == "hold" and s.get("asked_share") == 1.0]
-        self.assertEqual([s["reached"] for s in holds], ["yes", "yes"])
-        shown = [st["barc"] for st in card.states if st.get("barc") and st["barc"].get("marker") == 1.3
-                 and st["barc"]["state"] != "frozen"]
-        self.assertTrue(shown and all(b_["state"] == "in" for b_ in shown))
-
-    def test_full_pair_not_agreeing_gets_a_third_try(self):
-        b, r, out, m, card, snd, sent = self.run_levels(full={1: 0.40, 2: 0.60, 3: 0.55})
+    def test_frown_with_narrowed_lids_is_repeated_once(self):
+        b, r, out, m, *_ = self.run_levels(face={"frown": 0.7})
         self.assertEqual(out["outcome"], "finished", out)
-        sc = m["level_scale"]["laugh"]
-        self.assertEqual(sorted({h["try"] for h in sc["holds"]}), [1, 2, 3])
-        self.assertAlmostEqual(sc["scale"], 0.575, places=3)                 # 0.60 and 0.55: the closest two
-        self.assertEqual(self.said.count(eyes3.FULL_CUE["laugh"]), 3)
+        hs = self.holds(m, "frown")
+        self.assertEqual(len(hs), 4)                                       # both frowns, each once more
+        checks = [s["check"] for s in hs]
+        self.assertEqual(checks.count("repeat"), 2, checks)
+        self.assertEqual(checks.count("failed"), 2, checks)
+        self.assertEqual([s["check_value"] for s in hs], [0.7] * 4)
+        flags = [f for f in m["flagged"] if f["label"] == "frown"]
+        self.assertEqual(len(flags), 2)
+        self.assertTrue(all(f["why"] == "lids narrowed in the frown" for f in flags), flags)
 
-    def test_no_pair_means_words_only(self):
-        b, r, out, m, card, snd, sent = self.run_levels(full={1: 0.30, 2: 0.60, 3: 0.82})
+    def test_a_shut_laugh_is_repeated_once(self):
+        b, r, out, m, *_ = self.run_levels(face={"laugh": 0.0})
         self.assertEqual(out["outcome"], "finished", out)
-        self.assertIsNone(m["level_scale"]["laugh"]["scale"])
-        k = next(i for i, it in enumerate(r.items) if it["kind"] == "stair" and it["label"] == "laugh")
-        holds = [s for s in m["segments"] if s["step"] == k and s["phase"] == "hold"]
-        self.assertEqual([s["guided"] for s in holds], ["words"] * 3)
-        self.assertIn(eyes3.LINES3["more"], self.said)
-        self.assertIn(eyes3.LINES3["full_way"], self.said)
+        checks = [s["check"] for s in self.holds(m, "laugh")]
+        self.assertEqual((checks.count("repeat"), checks.count("failed")), (2, 2), checks)
+        self.assertEqual([s["check"] for s in self.holds(m, "grin")], ["ok", "ok"])
+
+    def test_a_shut_smile_is_not_judged(self):
+        b, r, out, m, *_ = self.run_levels(face={"smile": 0.0, "frown": 1.0})
+        self.assertEqual([s["check"] for s in self.holds(m, "smile")], ["not_checked"] * 2)
+        self.assertEqual([s["check"] for s in self.holds(m, "frown")], ["ok", "ok"])
+
+    def test_half_closed_dwell_fills_and_says_good(self):
+        b, r, out, m, card, *_ = self.run_levels(half=0.6)
+        self.assertEqual(out["outcome"], "finished", out)
+        tgt = [s for s in m["segments"] if s["label"] == "half_closed" and s["phase"] == "target"]
+        self.assertEqual([s["target"] for s in tgt], ["yes"])
+        bars = [st for st in card.states if st.get("barc") and st.get("name") == "half_closed"
+                and st["barc"].get("state") == "in"]
+        self.assertTrue(bars and all(st["words"] == "Good, hold it" for st in bars))
+        fills = [st["barc"]["fill"] for st in bars]
+        self.assertTrue(any(f and f > 0 for f in fills), fills)
+        self.assertEqual(fills, sorted(fills, key=lambda f: f or 0))
+        held = [s for s in m["segments"] if s["label"] == "half_closed" and s["phase"] == "hold"]
+        self.assertEqual(len(held), 1)
+        self.assertGreaterEqual(held[0]["start_ns"], tgt[0]["end_ns"])
 
 
 if __name__ == "__main__":

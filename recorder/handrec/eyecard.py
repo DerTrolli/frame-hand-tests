@@ -432,6 +432,11 @@ def draw_bar_c(cv, fonts, b):
         col = theme.DIM if frozen else theme.GREEN if inside else theme.ACCENT
         cv.rect(x + 18, y - 6, 30, 12, col, radius=6)
         cv.rect(x - 48, y - 6, 30, 12, col, radius=6)
+    if b.get("fill") is not None and not frozen:     # the dwell in the green (half closed): a line fills under the bar
+        y = int(barc_y(BARC_P[1])) + 14
+        cv.rect(x - 40, y, 80, 6, theme.CARD, radius=3)
+        if b["fill"] > 0:
+            cv.rect(x - 40, y, max(6, int(80 * min(1.0, b["fill"]))), 6, theme.GREEN, radius=3)
     f = fonts.font("card_meta")
     if b.get("top"):
         cv.text(f, x + 60, int(barc_y(BARC_P[0])) - 4, b["top"])

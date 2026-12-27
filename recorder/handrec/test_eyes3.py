@@ -649,9 +649,8 @@ class SectionCheck(Base):
 
     def test_german_levels_with_every_repeat_finishes_whole(self):
         """Coordinator, Dec 26: repeats make a run longer; nothing may cut it. The V3 runs have no time limit while
-        they run (max_record_s is only the short check's); eyes open everywhere = every repeat and every try. Since
-        Dec 27 no full pair agrees either (nothing moved), so both faces get their third try and the staircases fall
-        back to words."""
+        they run (max_record_s is only the short check's). Levels v5: eyes open everywhere, so only the shut hold is
+        repeated; the six stages pass (a frown with open lids, nothing shut)."""
         import lang
         was = lang.current()
         lang.set_current("de")
@@ -667,12 +666,11 @@ class SectionCheck(Base):
         self.assertEqual(sorted({s["step"] for s in m["segments"]}), list(range(len(its))))     # every section
         shut = [s for s in m["segments"] if s["label"] == "shut" and s["phase"] in ("hold", "broken")]
         self.assertEqual(len(shut), eyes.CHECK["shut_tries"])
-        full = [s for s in m["segments"] if s["label"] in eyes3.CHECK_FULL and s.get("check") == "repeat"]
-        self.assertEqual(len(full), 6)                  # four full moves and two third tries, once more each
-        self.assertEqual(m["level_scale"]["laugh"]["scale"], None)
-        self.assertEqual(sorted({h["try"] for h in m["level_scale"]["laugh"]["holds"]}), [1, 2, 3])
-        words = [s for s in m["segments"] if s.get("no_bar")]
-        self.assertEqual(len(words), 6)                 # both staircases by words, three zones each
+        holds = [s for s in m["segments"] if s["label"] in eyes3.LEVEL_LABELS and s["phase"] == "hold"]
+        self.assertEqual(sorted(s["label"] for s in holds), sorted(eyes3.LEVEL_LABELS * 2))   # open eyes: no repeat
+        self.assertEqual({s["label"]: s["check"] for s in holds},           # a light smile may not reach the eyes
+                         dict({lb: "ok" for lb in eyes3.LEVEL_LABELS}, smile="not_checked"))
+        self.assertNotIn("level_scale", m)
         self.assertEqual(self.said[-1], eyes3.LINES3["done_levels"])
 
     def test_half_closed_outside_is_flagged_never_repeated(self):
@@ -1097,17 +1095,21 @@ class VoiceSamples(unittest.TestCase):
             else:                                # the word alone: longer, as Kokoro says it
                 xs = [0] * 2000 + self.burst(0.5, 300) + [0] * 2000
             vs.write(path, xs, rate)
-        heard_alone = {"v": ["again"]}
+        first = vs.short_lines()[0][0]                    # the first sample word ("A grin." since levels v5)
+        toks = [x.strip(".,").lower() for x in first.split()]
+        heard_alone = {"v": list(toks)}
 
         def times(path, model):
             if "_phrase" in path:
-                return [("okay", t0, t0 + 0.3), ("so", t0 + 0.3, t0 + 0.32), ("again", t0 + 0.32, t0 + 0.6),
-                        ("good", t0 + 0.6, t0 + 0.9)]
+                step = 0.28 / len(toks)
+                return [("okay", t0, t0 + 0.3), ("so", t0 + 0.3, t0 + 0.32)] + \
+                    [(x, t0 + 0.32 + i * step, t0 + 0.32 + (i + 1) * step) for i, x in enumerate(toks)] + \
+                    [("good", t0 + 0.6, t0 + 0.9)]
             return [(x, 0.0, 0.1) for x in heard_alone["v"]]
         orig, orig_t = make_voice.kokoro, vs.word_times
         make_voice.kokoro, vs.word_times = fake, times
         try:
-            for alone, made in ((["again"], True), (["a", "gain"], False)):
+            for alone, made in ((list(toks), True), (["something", "else"], False)):
                 heard_alone["v"] = alone
                 with tempfile.TemporaryDirectory() as d:
                     vs.main([d, "--kokoro", "http://x", "--words", "1", "--align", d])
@@ -1148,8 +1150,8 @@ class VoiceSamples(unittest.TestCase):
         import lang
         de = lang.table("de")
         v3, v2 = vs.short_lines()
-        self.assertEqual(v3, ["Again.", "Eyebrows normal.", "Look sad.", "More.", "Now relax.", "Puppy eyes.",
-                              "Shocked."])
+        self.assertEqual(v3, ["A grin.", "Again.", "Angry.", "Eyebrows normal.", "Look sad.", "More.", "Now relax.",
+                              "Puppy eyes.", "Shocked."])
         for w in (v3 + v2)[:6]:
             self.assertIn(w, de)
             self.assertIn(vs.SENTENCE[w], de)

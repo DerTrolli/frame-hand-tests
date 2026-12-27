@@ -56,6 +56,8 @@ SENTENCE = {   # (c): a full short sentence for the word (English key; German in
     # the redesign's short cues (Dec 27)
     "Eyebrows normal.": "Now eyebrows normal.", "Look sad.": "Now look sad.", "More.": "A bit more now.",
     "Puppy eyes.": "Now puppy eyes.", "Shocked.": "Now look shocked.", "Now relax.": "And now relax.",
+    # levels v5 (Dec 27)
+    "A grin.": "Now a grin, please.", "Angry.": "Now look angry.",
 }
 
 
