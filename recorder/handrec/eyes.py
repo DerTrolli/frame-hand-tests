@@ -214,7 +214,7 @@ LINES = {   # every line a person hears (texts in English; German in lang_de.jso
     "set_break": "Short break. Blink and relax.",
     "paused": "Pause. Say next when you want to go on.",     # Trolli, Dec 26: pause and go on later
     "resumed": "Okay, next.",
-    "paused_quiet": "Pause.",           # no spoken "weiter" (German): it goes on with eyes --continue
+    "paused_quiet": "Pause.",           # no spoken "next": it goes on with the headset off and on, or eyes --continue
     "taken_off": "The headset came off. This run is not kept.",
     "ipd_changed": "The lens distance is not at your usual setting.",
     "ipd_paused": "The lens distance changed.",
@@ -1362,6 +1362,7 @@ class EyeRun:
         self.section_check = True           # V3's check after / during holds (tests of other things turn it off)
         self.ipd_start = None
         self.resume_item = 0                # where a paused run goes on (V3: the interrupted section)
+        self.ready_worn_s = READY_WORN_S    # a part after a pause: RESUME_WORN_S (it was on through the pause)
 
     CONNECT_TRIES, BUSY_WAIT_S, STOPPED_WAIT_S = 3, 1.0, 60
 
@@ -1394,6 +1395,9 @@ class EyeRun:
         if self.max_record_s and self.t_started and time.monotonic() - self.t_started >= self.max_record_s:
             raise Refused("time_limit")     # the hard limit, outside the step script
         if self.off_seen.is_set() or self.worn() is False:
+            if self.pausable and PAUSE is not None and self.session:     # V3: a pause, the finished steps stay
+                PAUSE.request("headset off", why="off")
+                raise Refused("paused")
             raise Refused("taken_off")
         ev = self.c.wait_event("stopped", 0) if self.session else None
         if ev:                              # Babble ended the session on its own (disk low, encoder error...)
@@ -1421,7 +1425,7 @@ class EyeRun:
                 now = time.monotonic()
                 if self.worn() is not False:
                     t_on = t_on or now
-                    if now - t_on >= READY_WORN_S * sc:
+                    if now - t_on >= self.ready_worn_s * sc:
                         break
                 else:
                     t_on = None
@@ -2054,37 +2058,56 @@ VOICE_PAUSE = False     # handrec.cmd_eyes: the listener runs, so "next" / "weit
 RECORDING = None    # the pausable (V3) run that is going: a lens wheel turned 0.3 mm from its start pauses it
 
 
-def wait_go(worn, cancelled, sleep=time.sleep):
-    """While paused: (went_on, came_off). Ends on "weiter" or when the command is stopped."""
-    off = False
+BACK_ON_S = 2.0         # a pause goes on once the headset is back on this long (it came off in the pause)
+RESUME_WORN_S = 1.0     # the part after a pause: on this long before its cameras are asked (instead of READY_WORN_S)
+
+
+def wait_go(worn, cancelled, sleep=time.sleep, clock=time.monotonic, off=False):
+    """While paused: (went_on, came_off). Ends on "next" / eyes --continue, or once the headset came off and has been
+    back on for BACK_ON_S (Dec 27 eve: going on must not need speech), or when the command is stopped. off: it came
+    off already (the pause was the headset off)."""
+    on_since = None
     while PAUSE is not None and PAUSE.wanted() and not cancelled():
-        off = off or worn() is False
+        w = worn()
+        if w is False:
+            off, on_since = True, None
+        elif off:
+            on_since = clock() if on_since is None else on_since
+            if clock() - on_since >= BACK_ON_S:
+                PAUSE.resume("headset back on")
+                break
         sleep(PAUSE_POLL_S)
     off = off or worn() is False
     return not cancelled(), off
 
 
-def run_parts(make, say, voice_wait, worn, wait_worn, cancelled=lambda: False, log=print, sleep=time.sleep):
+def run_parts(make, say, voice_wait, worn, wait_worn, cancelled=lambda: False, log=print, sleep=time.sleep,
+              clock=time.monotonic):
     """One run, in parts when paused. make(resume) -> a run object; resume None (from the start) or dict(item, from,
-    part, off_in_pause). The result is the last part's; "parts" lists every part's Babble session."""
+    part, off_in_pause, earlier, carry). The result is the last part's; "parts" lists every part's Babble session.
+    carry: the earlier part's references (live_ref, ref_down, from_session) when the headset stayed on in the pause;
+    the next part then needs no reference holds of its own (eye thread, Dec 27 eve)."""
     parts, resume, offs, earlier = [], None, [], []
 
     def paused_here():
-        if PAUSE is not None and PAUSE.why == "ipd":
+        why = PAUSE.why if PAUSE is not None else None
+        if why == "ipd":
             say(LINES["ipd_paused"])
-        say(LINES["paused" if VOICE_PAUSE else "paused_quiet"])
-        went, off = wait_go(worn, cancelled, sleep)
+        # Dec 27 eve: no new voice lines (the voice server is busy); the headset off and on is how to go on
+        say(LINES["paused"] if VOICE_PAUSE and why != "off" else LINES["paused_quiet"])
+        went, off = wait_go(worn, cancelled, sleep, clock, off=why == "off")
         offs.append(off)
         if not went:
             return False
-        say(LINES["resumed"])
-        voice_wait()
         if worn() is False and not wait_worn(True):
             return False
         return True
     if PAUSE is not None and PAUSE.wanted():     # asked in a break or right after the last run: before this one
         if not paused_here():
             return dict(outcome="cancelled", message=MESSAGES["cancelled"], session=None, parts=parts)
+        say(LINES["resumed"])
+        voice_wait()
+    pre = len(offs)                         # offs[pre:]: the pauses between this run's parts
     while True:
         ob = make(resume)
         ob.earlier_flags = list(earlier)    # flagged before a pause: still named at the run's end (eye thread)
@@ -2095,19 +2118,48 @@ def run_parts(make, say, voice_wait, worn, wait_worn, cancelled=lambda: False, l
         if res.get("outcome") != "paused":
             if offs:
                 res["off_in_pause"] = any(offs)
+            if len(res["parts"]) > 1:       # every part names the others (eye thread: readable as one run)
+                link_parts(res["parts"], offs[pre:])
             return res
         log(f"eyes: paused at section {res.get('resume_item')} (session {res.get('session')})")
         if not paused_here():
+            if len(res["parts"]) > 1:
+                link_parts(res["parts"], offs[pre:])
             return res
+        prev = (resume or {}).get("carry") or {}
+        carry = None
+        if not offs[-1] and getattr(ob, "live_ref", None) is not None:      # stayed on: its references still hold
+            carry = dict(live_ref=ob.live_ref, ref_down=getattr(ob, "ref_down", None),
+                         from_session=prev.get("from_session") if ob.meta.get("resume", {}).get("references_from")
+                         else res.get("session"))
         resume = dict(item=res.get("resume_item") or 0, part=len(parts) + 1, off_in_pause=offs[-1],
+                      earlier=list(res["parts"]), carry=carry,
                       **{"from": res.get("session") or (resume or {}).get("from")})
 
 
-SET_BREAK_S = 10        # between two runs on one head: a short pause, then the next run's own ready wait
+def link_parts(sessions, offs):
+    """After a run in parts: each part's manifest gets the whole list (run_parts: part n, its session, and whether the
+    headset came off in the pause before it), so any one of them leads to the others."""
+    rows = [dict(part=n + 1, session=sx, off_in_pause_before=(bool(offs[n - 1]) if 0 < n <= len(offs) else None))
+            for n, sx in enumerate(sessions)]
+    for sx in sessions:
+        path = os.path.join(eye_root(), str(sx), "manifest.json")
+        try:
+            m = json.load(open(path))
+        except (OSError, ValueError):
+            continue
+        m["run_parts"] = rows
+        tmp = path + ".part"
+        with open(tmp, "w") as f:
+            json.dump(m, f, indent=1)
+        os.replace(tmp, path)
+
+
+SET_BREAK_S = 10        # between two runs on one head without a Pause (tests): a short pause; with one, the wearer decides
 
 
 def run_set(make_client, say, voice_wait, worn, wait_worn, person, place, light, version, consent, runs,
-            wears=WEARS, state=None, log=print, sleep=time.sleep, **kw):
+            wears=WEARS, state=None, log=print, sleep=time.sleep, clock=time.monotonic, **kw):
     """Several V3 runs per headset position, in the listed order (eye thread, Dec 26: `--run levels,faces1`).
     - Kept runs stay counted per routine. The position is the lowest one a listed run still misses; at it every
       listed run that misses it runs, in the listed order, with the headset on, SET_BREAK_S and "Short break."
@@ -2144,7 +2196,20 @@ def run_set(make_client, say, voice_wait, worn, wait_worn, person, place, light,
         save_state(state, st)
         stop = False
         for i, r in enumerate(todo):
-            if i:
+            if i and PAUSE is not None:     # Dec 27 eve (coordinator: 10 s is short for tired eyes): the wearer
+                PAUSE.request("break between runs", why="break")    # decides, without speech: off and on
+                say(LINES["set_break"])     # again, or eyes --continue (also while these lines play)
+                say(LINES["off_on"])
+                voice_wait()
+                went, off = wait_go(worn, kw.get("cancelled", lambda: False), sleep, clock)
+                if not went:
+                    stop = True
+                    break
+                if off:                     # a new wear, the same fit (as when it comes off in a run)
+                    p["wear"] += 1
+                    save_state(state, st)
+                    log(f"eyes: off and on in the break: wear {p['wear']} ({fit})")
+            elif i:
                 say(LINES["set_break"])
                 voice_wait()
                 end = time.monotonic() + SET_BREAK_S * scale

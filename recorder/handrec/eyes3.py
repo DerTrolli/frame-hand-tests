@@ -770,6 +770,11 @@ class EyeRunV3(eyes.EyeRun):
         self.short_repeats = short(run)
         self.ref_down = None
         self._ref_down_samples = []
+        carry = (resume or {}).get("carry") if resume else None
+        if carry and not (self.meta.get("resume") or {}).get("repeated_references"):
+            self.live_ref, self.ref_down = carry.get("live_ref"), carry.get("ref_down")
+        if resume:
+            self.ready_worn_s = eyes.RESUME_WORN_S      # it was on through the pause (or back on BACK_ON_S)
         self.dot_at = None
         self.follow_log = []
         self.v3_dots = any(it["kind"] == "dots" for it in self.items)
@@ -780,11 +785,15 @@ class EyeRunV3(eyes.EyeRun):
         self.rehearsal = []
 
     def _resume_items(self, resume):
-        """A part after a pause (Trolli, Dec 26): the reference holds of the script before the interrupted section
-        (look ahead / down normally open, eyes shut), then the interrupted section from its start and the rest.
-        A part is its own Babble session, so it needs its own references, also when the headset stayed on."""
+        """A part after a pause (Trolli, Dec 26): the interrupted section from its start and the rest. Before it, the
+        reference holds of the script before the interrupted section (look ahead / down normally open, eyes shut)
+        only when the headset came off in the pause or the earlier part has no reference to carry over (eye thread,
+        Dec 27 eve; the coordinator: no references again unless they are really needed). Carried references name the
+        part that measured them (meta resume references_from)."""
         full, k = self.items, max(0, min(int(resume.get("item") or 0), len(self.items) - 1))
-        refs = [i for i in range(k) if full[i].get("ref") or (full[i]["label"] == "shut" and full[i]["kind"] == "hold")]
+        carry = resume.get("carry") if not resume.get("off_in_pause") else None
+        refs = [] if carry and carry.get("live_ref") is not None else \
+            [i for i in range(k) if full[i].get("ref") or (full[i]["label"] == "shut" and full[i]["kind"] == "hold")]
         if any(full[j]["kind"] == "stair" for j in range(k, len(full))):    # levels: a staircase still ahead needs
             refs += [i for i in range(k) if full[i].get("full_pair")]       # this part's own full faces (its scale)
         self.item_map = refs + list(range(k, len(full)))
@@ -800,7 +809,9 @@ class EyeRunV3(eyes.EyeRun):
         self.items = items
         self.meta["resume"] = dict(part=resume.get("part"), continues=resume.get("from"), first_section=k,
                                    repeated_references=refs, off_in_pause=bool(resume.get("off_in_pause")),
-                                   sections=self.item_map)
+                                   sections=self.item_map, earlier_parts=list(resume.get("earlier") or []),
+                                   references="repeated" if refs or not carry else "carried",
+                                   references_from=None if refs or not carry else carry.get("from_session"))
 
     def _steps(self):
         """Pause (eyes.Pause): the interrupted section's segments are marked, and Babble gets an "interrupted"
@@ -842,7 +853,9 @@ class EyeRunV3(eyes.EyeRun):
             self._dot("ahead", CARD_DOT_M)
             it0 = dict(label="normal_open", kind="hold", dir="ahead", cue=None)
             self._card3(it0, "ready", name="normal_open", title="Listen first", words="Listen first")
-        return LINES3["intro_" + self.run_name]
+        # Dec 27 eve: a part after a pause has no intro again (Trolli: it sounded like starting over), only "Okay,
+        # next." (an existing line), then the interrupted step
+        return eyes.LINES["resumed"] if self.resume else LINES3["intro_" + self.run_name]
 
     def _before_start(self):
         """The faces runs (redesign 5B): each face once with its story before Babble starts, nothing recorded, then a
@@ -1742,9 +1755,10 @@ class EyeRunV3(eyes.EyeRun):
         hum_heard = False
         self.level_scale, self.full_holds = {}, {}
         self._ready_verdict = None
-        self._say(LINES3["red_dot"])
-        if self._neutral_intro():
-            self._say(self._neutral_intro())             # once
+        if not self.resume:                             # a part after a pause: only "Okay, next." (its intro)
+            self._say(LINES3["red_dot"])
+            if self._neutral_intro():
+                self._say(self._neutral_intro())         # once
         for k, it in enumerate(self.items):
             self._k, self._k_t0 = k, self.clock()
             self._check()

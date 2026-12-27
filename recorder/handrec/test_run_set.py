@@ -151,6 +151,45 @@ class RunSet(unittest.TestCase):
                          [("levels", 1, "usual"), ("faces1", 2, "usual")])
         self.assertEqual(self.said[-1], eyes.LINES["set_done"])
 
+    def test_the_wearer_decides_when_the_next_run_starts(self):
+        """Dec 27 eve (coordinator: 10 s is short for tired eyes): between two runs it waits until the headset came
+        off and is back on (a new wear, the same fit), or eyes --continue (the same wear); no speech needed."""
+        fake = FakeRuns()
+        eyes.v3_class = fake
+        eyes.PAUSE = eyes.Pause(log=lambda m: None)
+        self.addCleanup(setattr, eyes, "PAUSE", None)
+        t, state = [0.0], {"n": 0, "back": None}
+
+        def say(text):
+            self.said.append(text)
+            if text == eyes.LINES["off_on"]:
+                state["n"] += 1
+                if state["n"] == 1:
+                    self.worn[0], state["back"] = False, 30     # first break: off for 3 s, then on again
+                else:
+                    state["cont"] = True                         # second break: stays on, the command goes on
+
+        def sleep(s):
+            t[0] += 0.1
+            if state.pop("cont", None):
+                eyes.PAUSE.resume("eyes --continue")
+            if state["back"] is not None:
+                state["back"] -= 1
+                if state["back"] <= 0:
+                    self.worn[0], state["back"] = True, None
+
+        def wait_worn(want):
+            self.worn[0] = want
+            return True
+        eyes.run_wears(lambda: None, say, lambda: None, lambda: self.worn[0], wait_worn, "p1", "bedroom", "C",
+                       "test", {}, wears=1, run="levels,faces1,faces2", log=lambda m: None, step_scale=0.001,
+                       sleep=sleep, clock=lambda: t[0])
+        self.assertEqual([(d["run"], d["wear"], d["fit"]) for d in fake.done],
+                         [("levels", 1, "usual"), ("faces1", 2, "usual"), ("faces2", 2, "usual")])
+        self.assertGreaterEqual(t[0], 3.0 + eyes.BACK_ON_S)             # it waited for the wearer, not 10 s
+        self.assertEqual(self.said.count(eyes.LINES["off_on"]), 2)
+        self.assertEqual(self.said[-1], eyes.LINES["set_done"])
+
     def test_single_run_unchanged(self):
         fake = FakeRuns()
         eyes.v3_class = fake

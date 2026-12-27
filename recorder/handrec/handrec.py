@@ -3589,7 +3589,12 @@ def cmd_eyes(args):
         eyes.PAUSE = eyes.Pause(log=log)     # V3 runs: "Pause" / "weiter", or eyes --pause / --continue
         signal.signal(signal.SIGUSR1, lambda *_: eyes.PAUSE.request("eyes --pause"))
         signal.signal(signal.SIGUSR2, lambda *_: eyes.PAUSE.resume("eyes --continue"))
-        lis = eye_listener(app, eyes.PAUSE, done)
+        # Dec 27 eve: a German video in the room paused a run three times. Spoken pause only with --voice-pause; the
+        # pause that needs no speech is the headset off, and back on goes on (eyes.run_parts)
+        lis = eye_listener(app, eyes.PAUSE, done) if getattr(args, "voice_pause", False) else None
+        if not getattr(args, "voice_pause", False):
+            log("eyes: no spoken pause (off unless --voice-pause); headset off pauses, back on goes on; "
+                "eyes --pause / --continue work")
         eyes.VOICE_PAUSE = lis is not None      # the pause line names "next" only when it can be heard
     results = []
     scale = float(os.environ.get("HANDREC_EYE_SCALE") or 1.0)       # tests only: shorter holds
@@ -3713,6 +3718,12 @@ def eye_listener(app, pause, done):
     lis = voicecmd.Listener()
     lis.on_pause = lambda: pause.request("heard pause")   # no on_stop: a false "stop" would cost the run (PC, Dec 26)
     lis.on_next = lambda: pause.resume("heard next")     # "weiter" in German
+    lis.min_conf = voicecmd.EYE_MIN_CONF                  # finished phrases only, every word this sure (Dec 27 eve)
+
+    def heard(text, words, hit):        # what the recognizer heard, with its confidence (no audio is kept)
+        confs = " ".join(f"{w}:{c:.2f}" if isinstance(c, (int, float)) else f"{w}:?" for w, c in words or [])
+        log(f"eyes: heard {text!r} [{confs}]" + (f" -> {hit}" if hit else " (not counted)"))
+    lis.on_heard = heard
     why = lis.start()
     if why:
         log(f"eyes: no spoken pause ({why}); eyes --pause / --continue work")
@@ -4200,6 +4211,8 @@ def main(argv=None):
     ey.add_argument("--ipd-target", type=float, metavar="MM",
                     help="the person's usual lens distance (IPD) in mm; a run says so when it is 0.3 mm or more off")
     ey.add_argument("--pause", action="store_true", help="pause the running eye run (as saying \"Pause\")")
+    ey.add_argument("--voice-pause", action="store_true", help="V3 runs: also listen for spoken pause / next (off by "
+                    "default: speech in the room paused runs, Dec 27); the headset off always pauses")
     ey.add_argument("--continue", dest="go_on", action="store_true",
                     help="go on after a pause (as saying \"weiter\" / \"next\"): the interrupted section again")
     ey.add_argument("--switch", choices=("on", "off"), help="allow eye runs on this headset (needs the opt-in area)")

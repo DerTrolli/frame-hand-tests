@@ -1,5 +1,6 @@
 """Pause and go on in the V3 eye runs (Trolli, Dec 26): a paused part is kept but never counts, the run goes on in
-a new Babble session with the reference holds again and the interrupted section from its start."""
+a new Babble session with the interrupted section from its start. Dec 27 eve: no intro again; the reference holds
+again only when the headset came off; the headset off is itself a pause, and back on goes on."""
 import json
 import os
 import sys
@@ -21,21 +22,41 @@ class Pause(Base):
         self.worn = True
         self.pause_at = []          # cues: a pause is asked when this one is said (one per pause)
         self.off_in_pause = False
+        self.off_at = []            # cues: the headset comes off when this one is said
+        self.by_headset = False     # go on by taking the headset off and on (no "next")
+        self.t, self.back_on_in = 0.0, None
 
     def tearDown(self):
         eyes.PAUSE = None
         super().tearDown()
+
+    PAUSE_LINES = (eyes.LINES["paused"], eyes.LINES["paused_quiet"])
 
     def say(self, text):
         self.said.append(text)
         if self.pause_at and text == self.pause_at[0]:
             self.pause_at.pop(0)
             eyes.PAUSE.request("test")
-        if text in (eyes.LINES["paused"], eyes.LINES["paused_quiet"]):
+        if self.off_at and text == self.off_at[0]:
+            self.off_at.pop(0)
+            self.worn = False
+        if text in self.PAUSE_LINES and self.worn is False:     # the headset off was the pause
+            self.back_on_in = 5             # polls until it is back on
+        elif text in self.PAUSE_LINES:
+            if self.by_headset:
+                self.worn, self.back_on_in = False, 5
+                return
             if self.off_in_pause:
                 self.worn = False
-            self.worn_after = True
             eyes.PAUSE.resume("test")
+
+    def tick(self, s):
+        """The fake sleep in the pause: the clock goes on, and the headset is back on after a few polls."""
+        self.t += eyes.PAUSE_POLL_S
+        if self.back_on_in is not None:
+            self.back_on_in -= 1
+            if self.back_on_in <= 0:
+                self.worn, self.back_on_in = True, None
 
     def test_heard_pause_counts_only_from_the_intro_on(self):
         """Dec 27 faces1 start: the listener heard "pause" before the first line and the run paused at once."""
@@ -72,7 +93,7 @@ class Pause(Base):
             self.worn = want
             return True
         res = eyes.run_parts(make, self.say, lambda: None, lambda: self.worn, wait_worn, log=lambda m: None,
-                             sleep=lambda s: None)
+                             sleep=self.tick, clock=lambda: self.t)
         ms = [json.load(open(os.path.join(eyes.eye_root(), s, "manifest.json"))) for s in res["parts"]]
         return res, ms
 
@@ -96,16 +117,26 @@ class Pause(Base):
         self.assertTrue(all(s.get("interrupted") for s in p["segments"] if s["step"] == k))
         self.assertIn("interrupted", [s["label"] for s in p["segments"]])
         self.assertFalse(any(s.get("interrupted") for s in p["segments"] if s["step"] < k))
-        refs = [i for i in range(k) if its[i].get("ref") or its[i]["label"] == "shut"]
-        self.assertEqual(refs, [0, 1])
         self.assertEqual(f["meta"]["resume"]["first_section"], k)
-        self.assertEqual(f["meta"]["resume"]["repeated_references"], refs)
+        self.assertEqual(f["meta"]["resume"]["repeated_references"], [])     # the headset stayed on: carried
+        self.assertEqual(f["meta"]["resume"]["references"], "carried")
+        self.assertEqual(f["meta"]["resume"]["references_from"], res["parts"][0])
         self.assertEqual(f["meta"]["resume"]["continues"], res["parts"][0])
-        self.assertEqual(f["sections"], refs + list(range(k, len(its))))
+        self.assertEqual(f["meta"]["resume"]["earlier_parts"], res["parts"][:1])
+        self.assertEqual(f["sections"], list(range(k, len(its))))
+        self.assertEqual(f["live"]["reference"], p["live"]["reference"])
         self.assertFalse(f["meta"]["resume"]["off_in_pause"])
         self.assertEqual(eyes.kept_runs("p1", "levels-v5"), 1)          # the paused part never counts
-        self.assertEqual(self.said.count(eyes.LINES["paused_quiet"]), 1)     # no listener in tests: "Pause." only
+        self.assertEqual(self.said.count(eyes.LINES["paused_quiet"]), 1)    # no listener: off and on to go on
+        # no intro again (Trolli, Dec 27 eve: it sounded like starting over), only the resume line
+        self.assertEqual(self.said.count(eyes3.LINES3["intro_levels"]), 1)
+        self.assertEqual(self.said.count(eyes3.LINES3["red_dot"]), 1)
         self.assertEqual(self.said.count(eyes.LINES["resumed"]), 1)
+        nxt = self.said[self.said.index(eyes.LINES["resumed"]) + 1]
+        self.assertEqual(nxt, its[k]["cue"])                            # straight into the interrupted step
+        for m in ms:                                                     # the parts name each other
+            self.assertEqual([r["session"] for r in m["run_parts"]], res["parts"])
+            self.assertEqual([r["off_in_pause_before"] for r in m["run_parts"]], [None, False])
         for m in ms:                                                     # every part's times are its own, in order
             ts = [(s["start_ns"], s["end_ns"]) for s in m["segments"]]
             self.assertTrue(all(a <= b for a, b in ts))
@@ -144,13 +175,14 @@ class Pause(Base):
         self.assertEqual(ms[1]["paused"]["interrupted_section"], ks[2])
         self.assertEqual(ms[2]["meta"]["resume"]["continues"], res["parts"][1])
         self.assertEqual(ms[2]["meta"]["resume"]["part"], 3)
-        self.assertEqual(ms[2]["sections"][:2], [0, 1])
-        self.assertEqual(ms[2]["sections"][2], ks[2])
+        self.assertEqual(ms[2]["meta"]["resume"]["references_from"], res["parts"][0])   # measured in part 1
+        self.assertEqual(ms[2]["sections"][0], ks[2])
         self.assertEqual(eyes.kept_runs("p1", "levels-v5"), 1)
 
     def test_a_second_pause_in_the_repeated_references_goes_on_at_the_same_section(self):
         its = self.items()
         k = self.mid(its)
+        self.off_in_pause = True                                         # off: the references come again
         self.pause_at = [its[k]["cue"], its[1]["cue"]]                  # the second in the repeated "eyes shut"
         res, ms = self.go()
         self.assertEqual([m["outcome"] for m in ms], ["paused", "paused", "finished"])
@@ -162,7 +194,7 @@ class Pause(Base):
         self.pause_at = [its[-1]["cue"]]
         res, ms = self.go()
         self.assertEqual([m["outcome"] for m in ms], ["paused", "finished"])
-        self.assertEqual(ms[1]["sections"], [0, 1, len(its) - 1])
+        self.assertEqual(ms[1]["sections"], [len(its) - 1])
 
     def test_pause_after_the_last_section_waits_before_the_next_run(self):
         res, ms = self.go()
@@ -182,7 +214,61 @@ class Pause(Base):
         res, ms = self.go()
         self.assertEqual(res["outcome"], "finished", res)
         self.assertTrue(ms[1]["meta"]["resume"]["off_in_pause"])
+        self.assertEqual(ms[1]["meta"]["resume"]["references"], "repeated")    # eye thread: own open and shut
+        self.assertIsNone(ms[1]["meta"]["resume"]["references_from"])
         self.assertEqual(ms[1]["sections"][:2], [0, 1])
+
+    def test_the_headset_off_is_a_pause_and_back_on_goes_on(self):
+        """Dec 27 eve: a pause that needs no speech. The finished steps stay; back on BACK_ON_S, it goes on with the
+        interrupted step after its own open and shut eyes, never "taken off, not kept"."""
+        its = self.items()
+        k = self.mid(its)
+        self.off_at = [its[k]["cue"]]
+        res, ms = self.go()
+        self.assertEqual(res["outcome"], "finished", res)
+        self.assertEqual([m["outcome"] for m in ms], ["paused", "finished"])
+        self.assertNotIn(eyes.LINES["taken_off"], self.said)
+        self.assertEqual(self.said.count(eyes.LINES["paused_quiet"]), 1)
+        self.assertEqual(ms[0]["paused"]["interrupted_section"], k)
+        r = ms[1]["meta"]["resume"]
+        self.assertTrue(r["off_in_pause"])
+        self.assertEqual((r["references"], r["first_section"]), ("repeated", k))
+        self.assertEqual(ms[1]["sections"], [0, 1] + list(range(k, len(its))))
+        self.assertTrue(res["off_in_pause"])
+        self.assertEqual([x["off_in_pause_before"] for x in ms[1]["run_parts"]], [None, True])
+        self.assertGreaterEqual(self.t, eyes.BACK_ON_S)                  # it waited until it was back on that long
+        self.assertEqual(self.said.count(eyes3.LINES3["intro_levels"]), 1)
+
+    def test_a_quiet_pause_goes_on_by_taking_the_headset_off_and_on(self):
+        its = self.items()
+        k = self.mid(its)
+        self.pause_at = [its[k]["cue"]]
+        self.by_headset = True
+        res, ms = self.go()
+        self.assertEqual([m["outcome"] for m in ms], ["paused", "finished"])
+        self.assertTrue(ms[1]["meta"]["resume"]["off_in_pause"])
+        self.assertEqual(ms[1]["meta"]["resume"]["references"], "repeated")
+
+    def test_wait_go_needs_the_headset_back_on_long_enough(self):
+        eyes.PAUSE.request("headset off", why="off")
+        seq = iter([False] * 3 + [True] * 3 + [False] + [True] * 100)
+        t = [0.0]
+
+        def sleep(s):
+            t[0] += 0.5
+        went, off = eyes.wait_go(lambda: next(seq), lambda: False, sleep, lambda: t[0], off=True)
+        self.assertEqual((went, off), (True, True))
+        self.assertFalse(eyes.PAUSE.wanted())
+        self.assertGreaterEqual(t[0], 0.5 * (3 + 3 + 1) + eyes.BACK_ON_S)    # off once more in between: anew
+
+    def test_a_resumed_part_waits_only_briefly(self):
+        r = eyes3.EyeRunV3(eyes.Client(), self.say, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+                           self.consent, 1, run="levels", cut=0, resume=dict(item=3, part=2, **{"from": "x"}))
+        self.assertEqual(r.ready_worn_s, eyes.RESUME_WORN_S)
+        self.assertEqual(r._intro_line(), eyes.LINES["resumed"])
+        first = eyes3.EyeRunV3(eyes.Client(), self.say, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+                               self.consent, 1, run="levels", cut=0)
+        self.assertEqual(first.ready_worn_s, eyes.READY_WORN_S)
 
     def test_again_after_a_pause_says_the_whole_cue(self):
         its = eyes3.script("eyes", 1, cut=0)

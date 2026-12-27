@@ -59,5 +59,27 @@ class Replay(unittest.TestCase):
         self.assertEqual([h for _, h in hits], ["next"])
 
 
+class Confidence(unittest.TestCase):
+    """Eye runs with --voice-pause (Dec 27 eve: a German video in the room paused a run three times): only finished
+    phrases count, every word at least min_conf sure; every finished phrase is reported with its confidences."""
+
+    def test_unsure_words_and_partials_do_not_count(self):
+        def final(text, conf):
+            return dict(text=text, result=[dict(word=w, conf=conf) for w in text.split()]), ""
+        script = [(None, "pause")] * 6 + [final("pause", 0.62), final("next", 0.99), final("pause", 0.97)]
+        heard = []
+        hits = voicecmd.replay_file(fake(script), chunks(len(script)), min_conf=0.95, heard=heard)
+        self.assertEqual([h for _, h in hits], ["next", "pause"])         # the partials and the 0.62 never
+        self.assertEqual([(t, w, hit) for _, t, w, hit in heard],
+                         [("pause", [("pause", 0.62)], None), ("next", [("next", 0.99)], "next"),
+                          ("pause", [("pause", 0.97)], "pause")])
+
+    def test_no_confidence_is_not_sure(self):
+        hits = voicecmd.replay_file(fake([("pause", "")]), chunks(1), min_conf=0.95)
+        self.assertEqual(hits, [])
+        hits = voicecmd.replay_file(fake([("pause", "")]), chunks(1))   # the hand app's rule is unchanged
+        self.assertEqual([h for _, h in hits], ["pause"])
+
+
 if __name__ == "__main__":
     unittest.main()
