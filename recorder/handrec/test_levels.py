@@ -245,13 +245,18 @@ class LevelsRun(Base):
         self.assertEqual([s["target"] for s in tgt], ["yes"])
         bars = [st for st in card.states if st.get("barc") and st.get("name") == "half_closed"
                 and st["barc"].get("state") == "in"]
-        self.assertTrue(bars and all(st["words"] == "Good, hold it" for st in bars))
+        self.assertEqual([w for i, w in enumerate(st["words"] for st in bars) if i == 0 or bars[i - 1]["words"] != w],
+                         ["Hold still", "Good, hold it"])           # still first (Dec 27 eve), then the fill
+        bars = [st for st in bars if st["words"] == "Good, hold it"]
         fills = [st["barc"]["fill"] for st in bars]
         self.assertTrue(any(f and f > 0 for f in fills), fills)
         self.assertEqual(fills, sorted(fills, key=lambda f: f or 0))
         held = [s for s in m["segments"] if s["label"] == "half_closed" and s["phase"] == "hold"]
         self.assertEqual(len(held), 1)
         self.assertGreaterEqual(held[0]["start_ns"], tgt[0]["end_ns"])
+        self.assertEqual((held[0]["check"], held[0]["hold_spread"]), ("ok", 0.0))
+        self.assertEqual(tgt[0]["still_spread"], 0.0)
+        self.assertGreaterEqual(tgt[0]["still_s"], eyes3.HALF_STILL_S)
 
 
 if __name__ == "__main__":

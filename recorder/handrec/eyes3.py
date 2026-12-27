@@ -29,9 +29,18 @@ CUE_GAP_S = 1.5           # silence between the end of a cue and the count (Trol
 COUNT_S = 1.0             # one tick a second: 3, 2, 1
 RAMP_S, HOLD_S, REST_S = 2, 3, 2
 BROKEN_AFTER_S = 1.0      # not fitting this long in a row during a hold: the hold starts again (once)
-HALF_IN_S = 1.0           # the half-closed value inside the green this long, with a fill line and "Good, hold it",
+HALF_IN_S = 1.0           # the fill line under the bar ("Good, hold it") once the eyes are still in the green,
 #                           before the bar freezes and the hold starts (Trolli, Dec 27: 0.5 s was too quick to trust)
-HALF_GIVE_UP_S = 8.0      # never inside: the hold starts anyway (target "no")
+HALF_GIVE_UP_S = 15.0     # never still in the green: the hold starts anyway (target "no"; was 8 s)
+# Half closed must be still before it records (Trolli, Dec 27 eve: it locked in while the eyes still moved; levels
+# 20261227-215008 swung 0.50-0.69 in the last second before the lock and opened fully twice in the hold; agreed with
+# the eye thread). rel = mean lid / own normal open; the green is 1 - eyecard.HALF_TARGET on the bar = 0.40-0.70.
+HALF_STILL_S = 1.0        # still: in the green for the whole last second ...
+HALF_STILL_SPREAD = 0.08  # ... with max - min of rel at most this (the eye thread's calm-eye limit)
+HALF_BLINK_REL = 0.30     # under this: a blink; back in the green within HALF_BLINK_S it only pauses the fill
+HALF_BLINK_S = 0.5
+HALF_HOLD_SPREAD = 0.15   # the hold: p90 - p10 of rel at most this, median in the green (first 0.3 s, last 0.1 s and
+HALF_HOLD_SKIP_S, HALF_HOLD_TAIL_S = 0.3, 0.1   # blinks left out); else once more, then flagged
 EYES_LIMIT_S, FACES_LIMIT_S = 420, 480        # with the real voices, everything but the live wait
 LEVELS_LIMIT_S = 240      # the levels run (EYE-RUN-V3-LEVELS.md): 4 min with the real voices (eye thread, Dec 26)
 NEUTRAL_MIN = 0.85        # neutral before the count: lid at least this share of the run's normal open (eye thread)
@@ -643,6 +652,79 @@ def shut_judge(times, vals, held_s, broke=False):
                 steady=None if share is None else share <= C["shut_steady_share"])
 
 
+class HalfStill:
+    """Half closed until it records (no clock of its own: feed(t, rel) per picture, t in unscaled seconds). Phases:
+    out (not in the green), settling (in it, not yet still), still (the fill runs), blink (paused), done."""
+
+    def __init__(self, low=None, high=None):
+        lo, hi = eyecard.HALF_TARGET          # rel's green (the bar shows 1 - rel)
+        self.low, self.high = (lo if low is None else low), (hi if high is None else high)
+        self.reset()
+        self.still_spread = self.still_s = None
+
+    def reset(self):
+        self.win, self.start, self.fill_s, self.last_still_t, self.blink_at = [], None, 0.0, None, None
+        self.phase = "out"
+
+    def feed(self, t, rel):
+        if rel is None:
+            return self.phase
+        if rel < HALF_BLINK_REL:                           # a blink: pause; too long and it starts again
+            if self.blink_at is None:
+                self.blink_at = t
+            if t - self.blink_at > HALF_BLINK_S:
+                self.reset()
+                self.blink_at = t
+            elif self.phase != "out":
+                self.phase, self.last_still_t = "blink", None
+            return self.phase
+        blinked = self.blink_at is not None
+        self.blink_at = None
+        if not (self.low <= rel <= self.high):              # out of the green (up or down): from the start
+            self.reset()
+            return self.phase
+        if self.start is None:
+            self.start = t
+        self.win.append((t, rel))
+        self.win = [(u, x) for u, x in self.win if u >= t - HALF_STILL_S]
+        spread = max(x for _, x in self.win) - min(x for _, x in self.win)
+        if t - self.start >= HALF_STILL_S and spread <= HALF_STILL_SPREAD:
+            if self.last_still_t is not None and not blinked:
+                self.fill_s += t - self.last_still_t
+            elif self.phase == "settling":
+                self.fill_s = 0.0
+            self.last_still_t = t
+            self.phase = "still"
+            if self.fill_s >= HALF_IN_S:
+                self.phase = "done"
+                self.still_spread, self.still_s = round(spread, 3), round(t - self.start, 2)
+        else:
+            self.phase, self.fill_s, self.last_still_t = "settling", 0.0, None
+        return self.phase
+
+    def fill(self):
+        return round(min(1.0, self.fill_s / HALF_IN_S) * 10) / 10
+
+
+def zone_to_rel(zone):
+    """Bar C's zone (1 - rel) as rel's (low, high)."""
+    return 1.0 - zone[1], 1.0 - zone[0]
+
+
+def half_hold_judge(times, rels, held_s):
+    """The half-closed hold (t in unscaled seconds from its start): ok | not_half (median outside the green) |
+    unsteady (p90 - p10 over HALF_HOLD_SPREAD) | no_data; the first 0.3 s, the last 0.1 s and blinks left out."""
+    lo, hi = eyecard.HALF_TARGET
+    xs = [x for t, x in zip(times, rels) if x is not None and x >= HALF_BLINK_REL
+          and HALF_HOLD_SKIP_S <= t <= held_s - HALF_HOLD_TAIL_S]
+    if not xs:
+        return dict(check="no_data", median=None, hold_spread=None)
+    med = eyes.median(xs)
+    spread = eyes.percentile(xs, 90) - eyes.percentile(xs, 10)
+    check = "not_half" if not (lo <= med <= hi) else "unsteady" if spread > HALF_HOLD_SPREAD else "ok"
+    return dict(check=check, median=round(med, 3), hold_spread=round(spread, 3))
+
+
 class EyeRunV3(eyes.EyeRun):
     """eyes.EyeRun with the V3 script. run: "eyes" | "faces". sounds: eyesound.Sounds (or None: no sounds, tests).
     hold_view: small | none (the drawing during a hold)."""
@@ -1239,8 +1321,20 @@ class EyeRunV3(eyes.EyeRun):
         self._relax(it, k)
 
     def _half(self, it, k):
-        """Half closed: Ready, the cue with bar C (the live lid against normal open, top open, bottom shut), into
-        HALF_TARGET for HALF_IN_S, the hold with the bar frozen, relax. No live values: the words and the drawing."""
+        """Half closed: Ready, the cue with bar C (the live lid against normal open, top open, bottom shut), still in
+        the green (HalfStill: "Hold still", then "Good, hold it" with the fill line), the hold with the bar frozen,
+        relax. The hold is judged (half_hold_judge): once more if it wasn't steady half closed, then flagged; after
+        giving up only flagged. No live values: the words and the drawing."""
+        for attempt in (1, 2):
+            if attempt == 2:
+                self._card3(it, "broken", hint=LINES3["again"])
+                self._say(LINES3["again"])
+            if not self._half_once(it, k, attempt):
+                break
+        self._relax(it, k)
+
+    def _half_once(self, it, k, attempt):
+        """One try; True if it should be done once more."""
         self._ready(it, k)
         ref = self.ref_down if it["dir"] == "down" and self.ref_down is not None else self.live_ref
         lo, hi = eyecard.HALF_TARGET
@@ -1249,25 +1343,82 @@ class EyeRunV3(eyes.EyeRun):
             self._go(it, k, None)
             seg = self._do_hold(it, k, it["hold"], extra=dict(target=dict(target="no_live"), guided="words",
                                                               start_neutral=self._ready_verdict))
-        else:
-            zone = (1.0 - hi, 1.0 - lo)
-            self._card3(it, "stair", words="Into the green", barc=dict(zone=zone, marker=None, state="wait",
-                                                                       top="open", bottom="shut"))
-            self._say(it["cue"])
+            self._checked(it, k, seg)           # recorded only
+            return False
+        zone = (1.0 - hi, 1.0 - lo)
+        barc = dict(zone=zone, marker=None, state="wait", top="open", bottom="shut", at="dot")
+        self._card3(it, "stair", words="Into the green", barc=barc)
+        self._say(it["cue"])
+        rec = self._half_in(it, k, ref, zone, barc)
+        seg = self._do_hold(it, k, it["hold"],
+                            extra=dict(target=dict(target=rec["target"], low=lo, high=hi,
+                                                   reference="normal_open_down" if ref is self.ref_down
+                                                   else "normal_open_ahead"),
+                                       guided="bar", start_neutral=self._ready_verdict, check_try=attempt),
+                            card=dict(barc=dict(rec["barc"], state="frozen")))
+        if not self.section_check:
+            seg["check"] = "not_checked"
+            return False
+        t0 = seg["start_ns"]
+        pts = [((t - t0) / 1e9 / max(self.scale, 1e-9), self._mean_rel(v, ref))
+               for t, v in self._live_hist(seg["start_ns"], seg["end_ns"])]
+        j = half_hold_judge([t for t, _ in pts], [x for _, x in pts], it["hold"])
+        seg["hold_spread"], seg["check_value"] = j["hold_spread"], j["median"]
+        if j["check"] in ("ok", "no_data"):
+            seg["check"] = j["check"]
+            return False
+        can = attempt == 1 and rec["target"] == "yes"      # giving up never repeats (eye thread)
+        seg["check"] = "repeat" if can else "failed"
+        if not can:
+            self._flag(it, k, "not half closed" if j["check"] == "not_half" else "half closed not steady",
+                       value=j["median"], hold_spread=j["hold_spread"], target=rec["target"])
+        return can
 
-            def to_p(since):
-                v = self._rel_lid(ref, since)
-                return None if v is None else 1.0 - v
-            rec = self._bar_in(it, k, to_p, zone, "Into the green", "open", "shut", HALF_GIVE_UP_S, HALF_IN_S,
-                               good="Good, hold it")
-            seg = self._do_hold(it, k, it["hold"],
-                                extra=dict(target=dict(target=rec["target"], low=lo, high=hi,
-                                                       reference="normal_open_down" if ref is self.ref_down
-                                                       else "normal_open_ahead"),
-                                           guided="bar", start_neutral=self._ready_verdict),
-                                card=dict(barc=dict(rec["barc"], state="frozen")))
-        self._checked(it, k, seg)               # recorded only
-        self._relax(it, k)
+    def _live_hist(self, t0_ns, t1_ns):
+        if self.live is None or self.live.off:
+            return []
+        with self.live.lock:
+            return [(t, v) for t, v in self.live.hist if t0_ns <= t <= t1_ns]
+
+    def _half_in(self, it, k, ref, zone, barc):
+        """Bar C until HalfStill is done (HALF_GIVE_UP_S at most). Returns dict(target yes | no | no_data, barc)."""
+        t0, since = self.clock(), time.monotonic()
+        hs, seen, shown, p, seen_any = HalfStill(*zone_to_rel(zone)), None, None, None, False
+        target = None
+        words = {"out": "Into the green", "settling": "Hold still", "blink": "Hold still", "still": "Good, hold it",
+                 "done": "Good, hold it"}
+        while True:
+            self._check()
+            now = time.monotonic()
+            v, lt = self._live_now(), (self.live.last_t if self.live is not None else None)
+            if v is not None and lt is not None and lt >= since and lt != seen:
+                seen = lt
+                x = self._mean_rel(v, ref)
+                if x is not None:
+                    seen_any = True
+                    p = 1.0 - x
+                    hs.feed((lt - since) / max(self.live_scale, 1e-9), x)
+            q = None if p is None else round(p * 50) / 50
+            inside = hs.phase in ("settling", "still", "blink", "done")
+            fill = hs.fill() if hs.phase in ("still", "done", "blink") else None
+            if (q, hs.phase, fill) != shown:
+                barc = dict(barc, marker=q, state="in" if inside else "wait", fill=fill)
+                self._card3(it, "stair", words=words[hs.phase], barc=barc)
+                shown = (q, hs.phase, fill)
+            if hs.phase == "done":
+                target = "yes"
+                break
+            if not seen_any and now - since >= GO_NO_DATA_S * self.live_scale:
+                target = "no_data"
+                break
+            if now - since >= HALF_GIVE_UP_S * self.live_scale:
+                target = "no"
+                break
+            self.sleep(0.03)
+        self._seg(it, k, it["label"], "target", t0, self.clock(), target=target,
+                  zone=[round(z, 3) for z in zone], value=round(p, 3) if p is not None else None, guided="bar",
+                  still_spread=hs.still_spread, still_s=hs.still_s)
+        return dict(target=target, barc=barc)
 
     def _hum4(self, it, k, hum_heard):
         """Slow closing and the blinks: (the hum once to listen to), Ready, the cue ending "in 3, 2, 1" is the go, the
