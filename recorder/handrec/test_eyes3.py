@@ -574,20 +574,20 @@ class SectionCheck(Base):
         self.assertTrue(hints and all(st["phase"] == "broken" for st in hints))  # never shown in a hold
 
     def test_shut_eyes_pass_and_a_late_close_or_single_high_pictures_do_not_fail(self):
-        n = [0]
-
-        def flicker():          # every 12th picture reads 0.9 (night5: 10 of 152 shut pictures reached 0.5; under the
-            n[0] += 1           # steady rule's 10 %)
-            return 0.9 if n[0] % 12 == 0 else 0.15
-        shut = dict(self.SHUT, hold=10)     # about 10 pictures read in the hold (fewer would make the median chance)
-        b, r, out, m, *_ = run3(self, live=self.by_line({eyes3.LINES3["shut"]: flicker}), items=[REF, shut],
-                                scale=0.05, check=True)
+        """No clock (eye thread review of 0cb56c9): 40 pictures, open in the first 0.2 s (a late close) and every 12th
+        reading 0.9 (night5: 10 of 152 shut pictures reached 0.5)."""
+        times = [3.0 * (i + 0.5) / 40 for i in range(40)]
+        vals = [0.9 if t < 0.2 or i % 12 == 11 else 0.15 for i, t in enumerate(times)]
+        res = eyes3.shut_judge(times, vals, 3.0)
+        self.assertEqual((res["check"], res["steady"], res["more_open_p10"]), ("shut", True, 0.15))
+        self.fake_watch([res])
+        b, r, out, m, *_ = run3(self, live=lambda b: eyes_at(1.0), items=[REF, self.SHUT], scale=0.05, check=True)
         shut = [s for s in m["segments"] if s["label"] == "shut"]
         self.assertEqual([(s["phase"], s["check"]) for s in shut], [("hold", "shut")], shut)
         self.assertFalse(shut[0]["broke_early"])
         self.assertEqual(m["flagged"], [])
         self.assertNotIn(eyes3.LINES3["shut_again"], self.said)
-        self.assertEqual(shut[0]["more_open_p10"], 0.15)      # steadiness itself: test_judge_* (no clock)
+        self.assertNotIn(eyes3.LINES3["shut_steady_again"], self.said)
 
     def fake_watch(self, results):
         """shut_watch per try from a list of shut_judge results (no clock, no live pictures; eye thread review)."""

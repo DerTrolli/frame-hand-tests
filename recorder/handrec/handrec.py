@@ -485,7 +485,7 @@ class Panel:
     def close(self):
         self.send("quit")
         try:
-            self.p.wait(timeout=5)
+            self.p.wait(timeout=8)         # the panel fades the grey out over 3 s (at most 4) before it ends
         except subprocess.TimeoutExpired:
             self.p.kill()
 
