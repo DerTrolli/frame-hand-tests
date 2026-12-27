@@ -232,6 +232,15 @@ struct ScreenGlide {
         l_from = level, a_from = alpha, l_to = clamp01(to_level), a_to = 1.f, t0 = now, dur = kQuickS;
         return QuickOk;
     }
+    // The panel ends (quit, stdin EOF when the recorder was killed, a signal) while the screen shows (Dec 27, the
+    // crash fade): the opacity glides to 0 over kFullS from where it is, then it hides; an off glide already going
+    // on just ends. orphan: no alive timeout and no restart while it fades.
+    void end_fade(double now) {
+        if (!shown) return;
+        const bool going_off = hide_at_end && dur > 0.0 && a_to == 0.f;
+        hide_at_end = true, orphan = true, alive = now, since = now;
+        if (!going_off) glide(level, 0.f, kFullS, now);
+    }
     void ping(double now) { alive = now; }
     bool renew(double now) {
         if (!shown || orphan || hide_at_end) return false;

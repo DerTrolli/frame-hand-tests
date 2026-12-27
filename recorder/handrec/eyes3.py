@@ -625,6 +625,24 @@ def path_speeds(path, hz=120.0):
 
 
 # ---- the run
+def shut_judge(times, vals, held_s, broke=False):
+    """A shut hold's verdict from its pictures (times in s from the hold's start, the more open eye's share of normal
+    open) and how long it was held: check shut | open | no_data, p10 / p50 / p90, the share of pictures at
+    shut_steady_open or above between shut_steady_skip_s and shut_steady_tail_s before the end, and steady."""
+    C = eyes.CHECK
+    med = eyes.median(vals)
+    check = "no_data" if not vals else "open" if broke or med >= C["shut_open"] else "shut"
+    p10, p90 = eyes.percentile(vals, 10), eyes.percentile(vals, 90)
+    lo, hi = C["shut_steady_skip_s"], held_s - C["shut_steady_tail_s"]
+    mid = [x for t, x in zip(times, vals) if lo <= t <= hi]
+    share = sum(1 for x in mid if x >= C["shut_steady_open"]) / len(mid) if mid else None
+    return dict(check=check, more_open_p50=round(med, 3) if med is not None else None, pictures=len(vals),
+                broke_early=broke, more_open_p10=None if p10 is None else round(p10, 3),
+                more_open_p90=None if p90 is None else round(p90, 3),
+                open_share=None if share is None else round(share, 3),
+                steady=None if share is None else share <= C["shut_steady_share"])
+
+
 class EyeRunV3(eyes.EyeRun):
     """eyes.EyeRun with the V3 script. run: "eyes" | "faces". sounds: eyesound.Sounds (or None: no sounds, tests).
     hold_view: small | none (the drawing during a hold)."""
@@ -1413,7 +1431,7 @@ class EyeRunV3(eyes.EyeRun):
                     x = eyes.more_open(v, ref)
                     if x is not None:
                         vals.append(x)
-                        times.append(now - t_start)
+                        times.append((now - t_start) / max(self.scale, 1e-9))     # in unscaled seconds
                         if x >= C["shut_open"]:
                             open_since = open_since or now
                             if now - open_since >= C["shut_break_s"] * self.live_scale:
@@ -1425,17 +1443,7 @@ class EyeRunV3(eyes.EyeRun):
             if left <= 0:
                 break
             self.sleep(min(0.05, left))
-        med = eyes.median(vals)
-        check = "no_data" if not vals else "open" if broke or med >= C["shut_open"] else "shut"
-        p10, p90 = eyes.percentile(vals, 10), eyes.percentile(vals, 90)
-        lo, hi = C["shut_steady_skip_s"] * self.scale, (seconds - C["shut_steady_tail_s"]) * self.scale
-        mid = [x for t, x in zip(times, vals) if lo <= t <= hi]
-        share = sum(1 for x in mid if x >= C["shut_steady_open"]) / len(mid) if mid else None
-        return dict(check=check, more_open_p50=round(med, 3) if med is not None else None, pictures=len(vals),
-                    broke_early=broke, more_open_p10=None if p10 is None else round(p10, 3),
-                    more_open_p90=None if p90 is None else round(p90, 3),
-                    open_share=None if share is None else round(share, 3),
-                    steady=None if share is None else share <= C["shut_steady_share"])
+        return shut_judge(times, vals, seconds, broke)
 
     # ---- the section check after a hold (eyes.CHECK)
     def _flag(self, it, k, why, **extra):

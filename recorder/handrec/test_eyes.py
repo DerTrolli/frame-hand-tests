@@ -1632,6 +1632,14 @@ class CardCheck(Base):
         self.assertIn("OK", text)
         self.assertEqual((b.received, b.sessions), ([], []))
 
+    def test_look_check_reads_back_steamvr(self):
+        b = self.serve()
+        rc, text = self._cmd(["eyes", "--look-check", "--fake"])
+        self.assertEqual(rc, 0, text)
+        for name in ("screen", "eyecard", "dot"):
+            self.assertIn(f"SteamVR {name}: visible=1", text)
+        self.assertNotIn("NOT AS WANTED", text)
+
     def test_card_check_without_gl_fails(self):
         rc, text = self._cmd(["eyes", "--card-check", "--fake"], "0 eglInitialize failed 0x3001")
         self.assertEqual(rc, 1)
@@ -1735,3 +1743,65 @@ class PanelGone(Base):
             self.assertIn("panel_gone", text)
         finally:
             handrec.FakePanel.__init__ = orig
+
+
+class PanelReadback(unittest.TestCase):
+    """eyes --look-check reads what SteamVR holds (Dec 27: the grey once hid the card and the dot)."""
+    GOOD = {"screen": "visible=1 alpha=1.000 level=0.500 width=48.000 sort=30 device=0 dist=6.000 x=0 y=0 z=-6 err=None",
+            "eyecard": "visible=1 alpha=1.000 level=1.000 width=0.500 sort=35 device=0 dist=1.300 x=0 y=0 z=-1.3 err=None",
+            "dot": "visible=1 alpha=1.000 level=1.000 width=0.030 sort=36 device=0 dist=1.300 x=0 y=0 z=-1.3 err=None"}
+
+    def answer(self, lines):
+        sent = []
+        rb = eyes.Readback(sent.append)
+
+        def feed():
+            while not sent:
+                time.sleep(0.01)
+            for name, line in lines.items():
+                rb.on_event(["readback", name] + line.split())
+            rb.on_event(["readback", "end", "1"])
+        threading.Thread(target=feed, daemon=True).start()
+        got = rb.request(timeout=2.0)
+        self.assertEqual(sent, ["readback"])
+        return got
+
+    def test_good(self):
+        got = self.answer(self.GOOD)
+        self.assertEqual(got["screen"]["sort"], 30)
+        self.assertEqual(got["eyecard"]["dist"], 1.3)
+        self.assertIsNone(got["dot"]["err"])
+        self.assertEqual(eyes.readback_problems(got), [])
+
+    def test_the_old_fault_is_caught(self):
+        """The grey at 0.5 m in front of the card (ccc1a87) and a hidden dot."""
+        bad = dict(self.GOOD, screen=self.GOOD["screen"].replace("dist=6.000", "dist=0.500").replace(
+            "width=48.000", "width=4.000"), dot=self.GOOD["dot"].replace("visible=1", "visible=0"))
+        p = eyes.readback_problems(self.answer(bad))
+        self.assertTrue(any(x.startswith("screen: 0.5 m away") for x in p), p)
+        self.assertTrue(any(x.startswith("eyecard: not in front of the grey") for x in p), p)
+        self.assertIn("dot: not visible", p)
+
+    def test_errors_sort_and_missing(self):
+        bad = dict(self.GOOD, eyecard=self.GOOD["eyecard"].replace("sort=35", "sort=30").replace(
+            "err=None", "err=VROverlayError_WrongTransformType"))
+        del bad["dot"]
+        got = self.answer(bad)
+        p = eyes.readback_problems(dict(got, dot=None))
+        self.assertIn("eyecard: sort order 30, want 35", p)
+        self.assertIn("eyecard: SteamVR error VROverlayError_WrongTransformType", p)
+        self.assertIn("dot: no overlay", p)
+        self.assertEqual(eyes.readback_problems(None), ["the panel did not answer the readback"])
+
+    def test_no_answer_times_out(self):
+        rb = eyes.Readback(lambda line: None)
+        self.assertIsNone(rb.request(timeout=0.05))
+
+    def test_screen_fading_line_is_kept_not_misread(self):
+        sc = eyes.Screen(lambda line: None)
+        self.assertTrue(sc.on_event(["screen", "fading", "quit", "123"]))
+        self.assertEqual((sc.fadings, sc.reported), ([dict(why="quit", ns=123)], []))
+
+
+if __name__ == "__main__":
+    unittest.main()

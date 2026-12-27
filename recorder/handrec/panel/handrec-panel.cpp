@@ -7,12 +7,14 @@
 //           ghost <L|R> <glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz> |
 //           screen <level 0..1> <seconds> | screen-quick <level> (0.3 s, 4 s apart, 6 per showing) | screen-off <seconds> | alive (or screen-alive) | screen-renew |
 //           dot-file <ring.rgba> | dot <yaw deg> <pitch deg> <metres> <grow s> | dot-hide |
-//           eyecard <card.rgba> <yaw deg> <pitch deg> <metres> <dx m> <dy m> | eyecard-hide | quit
+//           eyecard <card.rgba> <yaw deg> <pitch deg> <metres> <dx m> <dy m> | eyecard-hide | readback | quit
 //   stdout: ready | click <x> <y> (pixels, origin top left) | dashboard 1|0 | worn 1|0 | standby 1|0 |
 //           activity <0-4> | moving | keepawake <seconds before> <seconds now> | card <shown 0|1> <degrees from gaze, -1> |
 //           ghost <n> shapes | screen <level> <opacity> <CLOCK_MONOTONIC ns> | screen off <why> <ns> |
 //           dot <yaw> <pitch> <ns shown> | dot off <why> <ns> | ipd <metres> (at start and on every change) |
 //           eyecard <yaw> <pitch> <ns shown> | eyecard off <why> <ns> | error ... | bye
+//           readback <screen|eyecard|dot> visible= alpha= level= width= sort= device= dist= x= y= z= err= | readback end <ns>
+//           (answer to the "readback" command: SteamVR's own view of the eye overlays, for eyes --look-check)
 // The eye card (eye run V2): the hand card's picture on its own head-fixed overlay (same width and opacity), placed
 // with handrec::eyecard_transform so the eye drawing's middle (dx, dy metres from the card's centre) is at the asked
 // angle. GL only; the same lifetime rules as the dot (alive, 30 minutes, quit/EOF/signal); no input on it.
@@ -21,8 +23,9 @@
 // line, 30 minutes; no input on it (no laser click can reach SteamVR's calibration from it).
 // The screen (eye screen test, Dec 25): a plain head-fixed overlay over the whole view; grey level and opacity only
 // glide, at least 3 s per full step (handrec::ScreenGlide). It hides at once on quit, stdin EOF, a signal, or after
-// 30 minutes shown; 2 s without a screen line ("screen-alive", the recorder died) it fades out over 3 s (Dec 27, the
-// eye runs' grey surround: no hard cut to a bright scene). Its colour is SetOverlayColor on one small white
+// 30 minutes shown; 2 s without a screen line ("screen-alive", the recorder hangs) it fades out over 3 s (Dec 27, the
+// eye runs' grey surround: no hard cut to a bright scene). On quit, stdin EOF (the recorder was killed) or a signal it
+// also fades out over 3 s before the panel ends (ScreenGlide::end_fade), unless SteamVR itself is quitting. Its colour is SetOverlayColor on one small white
 // GL texture loaded once; without GL there is no screen ("error screen ...").
 // The ghost (docs/GHOST-HAND.md): two see-through guide hands drawn by fht_handview from UDP packets to 127.0.0.1:27873
 // (HANDREC_GHOST_PORT overrides the port, for tests). A sender thread owns the timing (60 Hz while something glides,
@@ -676,6 +679,33 @@ int main(int argc, char** argv) {
         if (ecard != vr::k_ulOverlayHandleInvalid) ov->HideOverlay(ecard);
         say("eyecard off %s %lld", why, mono_ns());
     };
+    // "readback": one line per overlay with what SteamVR reports for it (not what we asked): visible, alpha, grey
+    // level, width, sort order, the head-relative distance and offset; err = the first error SteamVR gave, None if none.
+    auto readback = [&](const char* name, vr::VROverlayHandle_t h) {
+        if (h == vr::k_ulOverlayHandleInvalid) {
+            say("readback %s none", name);
+            return;
+        }
+        vr::EVROverlayError err = vr::VROverlayError_None;
+        auto keep = [&](vr::EVROverlayError e) {
+            if (err == vr::VROverlayError_None) err = e;
+        };
+        float alpha = -1.f, width = -1.f, r = -1.f, g = -1.f, b = -1.f;
+        uint32_t sort = 0;
+        vr::TrackedDeviceIndex_t dev = vr::k_unTrackedDeviceIndexInvalid;
+        vr::HmdMatrix34_t m{};
+        keep(ov->GetOverlayAlpha(h, &alpha));
+        keep(ov->GetOverlayWidthInMeters(h, &width));
+        keep(ov->GetOverlaySortOrder(h, &sort));
+        keep(ov->GetOverlayColor(h, &r, &g, &b));
+        const vr::EVROverlayError et = ov->GetOverlayTransformTrackedDeviceRelative(h, &dev, &m);
+        keep(et);
+        const float x = m.m[0][3], y = m.m[1][3], z = m.m[2][3];
+        say("readback %s visible=%d alpha=%.3f level=%.3f width=%.3f sort=%u device=%d dist=%.3f x=%.3f y=%.3f "
+            "z=%.3f err=%s", name, ov->IsOverlayVisible(h) ? 1 : 0, alpha, g, width, sort,
+            et == vr::VROverlayError_None ? int(dev) : -1, std::sqrt(x * x + y * y + z * z), x, y, z,
+            err == vr::VROverlayError_None ? "None" : ov->GetOverlayErrorNameFromEnum(err));
+    };
     auto screen_hide = [&](const char* why) {
         if (screen != vr::k_ulOverlayHandleInvalid) {
             ov->SetOverlayAlpha(screen, 0.f);
@@ -854,6 +884,11 @@ int main(int argc, char** argv) {
                 say("keepawake off %s %g", ch ? "restored" : "unchanged", screens_timeout());
             } else if (c.verb.compare(0, 5, "ghost") == 0) {
                 for (const auto& l : ghost_tx.command(line)) say("%s", l.c_str());
+            } else if (c.verb == "readback") {      // eyes --look-check (Dec 27): what SteamVR itself holds
+                const std::pair<const char*, vr::VROverlayHandle_t> rb[] = {{"screen", screen}, {"eyecard", ecard},
+                                                                             {"dot", dot}};
+                for (const auto& r : rb) readback(r.first, r.second);
+                say("readback end %lld", mono_ns());
             } else if (c.verb == "screen-renew") {
                 if (!sg.renew(mono())) say("error screen-renew not-shown");
             } else if (c.verb == "alive" || c.verb == "screen-alive") {
@@ -1188,9 +1223,21 @@ int main(int argc, char** argv) {
         es.hide();
         ecard_hide(g_stop ? "signal" : "quit");
     }
-    if (sg.shown) {
+    if (sg.shown) {                  // the grey fades to the scene over 3 s, never a hard cut to a bright room
+        const char* why = g_stop ? "signal" : "quit";
+        if (screen != vr::k_ulOverlayHandleInvalid && !vr_quit_requested()) {
+            sg.end_fade(mono());
+            say("screen fading %s %lld", why, mono_ns());
+            const double t_end = mono() + handrec::ScreenGlide::kFullS + 1.0;
+            while (sg.shown && mono() < t_end) {
+                if (sg.step(mono()) == handrec::ScreenGlide::Changed) {
+                    if (ov->SetOverlayAlpha(screen, sg.alpha) != vr::VROverlayError_None) break;
+                }
+                sleep_ms(30);
+            }
+        }
         sg.drop();
-        screen_hide(g_stop ? "signal" : "quit");
+        screen_hide(why);
     }
     ghost_tx.command("ghost off");   // quit, stdin EOF or a signal: the hands go first, the viewer need not wait 300 ms
     ghost_tx.stop();

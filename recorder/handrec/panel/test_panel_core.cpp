@@ -160,6 +160,28 @@ int main() {
         assert(a.step(6.6) == ScreenGlide::Changed && a.alpha > 0.4f && a.alpha < 0.6f && a.level == 0.5f);
         a.ping(6.7);
         assert(a.step(8.2) == ScreenGlide::HideAlive && !a.shown);
+        // the panel ends while the screen shows (crash fade): 3 s to the scene, no alive restart, then hidden
+        ScreenGlide e;
+        e.screen(0.5f, 3.0, 0.0);
+        e.ping(3.0);
+        e.step(3.0);
+        e.ping(9.5);
+        assert(e.step(9.5) == ScreenGlide::Same);
+        e.end_fade(10.0);
+        assert(e.step(11.5) == ScreenGlide::Changed && e.alpha > 0.4f && e.alpha < 0.6f && e.level == 0.5f);
+        assert(e.step(12.9) == ScreenGlide::Changed && e.shown);       // no FadeAlive although nothing pinged
+        assert(e.step(13.1) == ScreenGlide::HideAlive && !e.shown);
+        ScreenGlide e2;                                  // an off glide already going on just ends, not restarted
+        e2.screen(0.5f, 3.0, 0.0);
+        e2.ping(3.0);
+        e2.step(3.0);
+        e2.off(3.0, 4.0);
+        e2.step(5.5);
+        e2.end_fade(5.5);
+        assert(e2.step(7.1) != ScreenGlide::Changed && !e2.shown);
+        ScreenGlide e3;                                  // not shown: nothing
+        e3.end_fade(1.0);
+        assert(!e3.shown && e3.step(2.0) == ScreenGlide::Same);
         // "screen-renew" starts the shown time again: up past kMaxShownS with renews, never once fading
         ScreenGlide r;
         r.screen(0.5f, 3.0, 0.0);

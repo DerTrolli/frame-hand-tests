@@ -587,48 +587,77 @@ class SectionCheck(Base):
         self.assertFalse(shut[0]["broke_early"])
         self.assertEqual(m["flagged"], [])
         self.assertNotIn(eyes3.LINES3["shut_again"], self.said)
-        self.assertTrue(shut[0]["steady"])
-        self.assertEqual((shut[0]["more_open_p10"], shut[0]["more_open_p90"]), (0.15, 0.15))
+        self.assertEqual(shut[0]["more_open_p10"], 0.15)      # steadiness itself: test_judge_* (no clock)
 
-    def unsteady_run(self, steady_on_try):
-        """A shut hold whose median passes but a third of its pictures read 0.6; steady from try steady_on_try."""
-        tries, n = [0], [0]
+    def fake_watch(self, results):
+        """shut_watch per try from a list of shut_judge results (no clock, no live pictures; eye thread review)."""
+        it = iter(results)
         orig = eyes3.EyeRunV3.shut_watch
+        eyes3.EyeRunV3.shut_watch = lambda self_, seconds: next(it)
+        self.addCleanup(setattr, eyes3.EyeRunV3, "shut_watch", orig)
 
-        def watch(self_, seconds):
-            tries[0] += 1
-            return orig(self_, seconds)
+    @staticmethod
+    def pictures(n_high, high=0.6, low=0.12, n=40, held=3.0, early=False):
+        """n pictures evenly over a held-second hold; n_high of them at high (spread over the hold, or all in the
+        first 0.3 s if early)."""
+        times = [held * (i + 0.5) / n for i in range(n)]
+        if early:
+            hi = {i for i, t in enumerate(times) if t < 0.3}
+            assert len(hi) >= n_high
+            hi = set(sorted(hi)[:n_high])
+        else:
+            hi = {int(round(k * n / n_high)) % n for k in range(n_high)} if n_high else set()
+            assert len(hi) == n_high
+        return times, [high if i in hi else low for i in range(n)]
 
-        def live(b):
-            n[0] += 1
-            if self.said and self.said[-1] in (eyes3.LINES3["shut"], ) and tries[0] and tries[0] < steady_on_try:
-                return eyes_at(0.6 if n[0] % 3 == 0 else 0.12)
-            return eyes_at(0.12 if self.said and self.said[-1] == eyes3.LINES3["shut"] else 1.0)
-        eyes3.EyeRunV3.shut_watch = watch
-        try:
-            return run3(self, live=live, items=[REF, dict(self.SHUT, hold=10)], scale=0.05, check=True)
-        finally:
-            eyes3.EyeRunV3.shut_watch = orig
+    def test_judge_steady_unsteady_open_early(self):
+        J = eyes3.shut_judge
+        r = J(*self.pictures(3), 3.0)
+        self.assertEqual((r["check"], r["steady"], r["pictures"]), ("shut", True, 40))
+        r = J(*self.pictures(13), 3.0)
+        self.assertEqual((r["check"], r["steady"], r["more_open_p90"], r["more_open_p10"]), ("shut", False, 0.6, 0.12))
+        self.assertGreater(r["open_share"], 0.1)
+        r = J(*self.pictures(30), 3.0)
+        self.assertEqual(r["check"], "open")
+        r = J(*self.pictures(4, early=True), 3.0)       # opened only in the first 0.3 s (still closing): steady
+        self.assertEqual((r["check"], r["steady"], r["open_share"]), ("shut", True, 0.0))
+        t, v = self.pictures(0)
+        v[-1] = 0.9                                     # the last 0.1 s doesn't count either
+        self.assertEqual(J(t, v, 3.0)["open_share"], 0.0)
+        self.assertEqual(J([], [], 3.0)["check"], "no_data")
 
     def test_unsteady_shut_hold_is_done_once_more(self):
         """Eye thread, Dec 27 (levels shut hold p10-p90 spread 0.42): accepted but not steady -> once more."""
-        b, r, out, m, *_ = self.unsteady_run(steady_on_try=2)
+        J = eyes3.shut_judge
+        self.fake_watch([J(*self.pictures(13), 3.0), J(*self.pictures(3), 3.0)])
+        b, r, out, m, *_ = run3(self, live=lambda b: eyes_at(1.0), items=[REF, self.SHUT], scale=0.05, check=True)
         shut = [s for s in m["segments"] if s["label"] == "shut"]
         self.assertEqual([(s["phase"], s["check"], s["steady"]) for s in shut],
                          [("hold", "repeat", False), ("hold", "shut", True)])
-        self.assertGreater(shut[0]["open_share"], 0.1)
         self.assertEqual(shut[0]["more_open_p90"], 0.6)
         self.assertEqual(self.said.count(eyes3.LINES3["shut_steady_again"]), 1)
         self.assertNotIn(eyes3.LINES3["shut_again"], self.said)
         self.assertEqual(m["flagged"], [])
 
     def test_unsteady_twice_is_kept_and_flagged(self):
-        b, r, out, m, *_ = self.unsteady_run(steady_on_try=9)
+        J = eyes3.shut_judge
+        self.fake_watch([J(*self.pictures(13), 3.0), J(*self.pictures(13), 3.0)])
+        b, r, out, m, *_ = run3(self, live=lambda b: eyes_at(1.0), items=[REF, self.SHUT], scale=0.05, check=True)
         self.assertEqual(out["outcome"], "finished", out)
         shut = [s for s in m["segments"] if s["label"] == "shut"]
         self.assertEqual([(s["phase"], s["check"]) for s in shut], [("hold", "repeat"), ("hold", "shut")])
         self.assertEqual([f["why"] for f in m["flagged"]], ["shut hold not steady"])
         self.assertEqual(m["flagged"][0]["more_open_p90"], 0.6)
+
+    def test_open_then_unsteady_then_steady(self):
+        """The opened-eyes tries and the one steady repeat are counted apart."""
+        J = eyes3.shut_judge
+        self.fake_watch([J(*self.pictures(30), 3.0), J(*self.pictures(13), 3.0), J(*self.pictures(3), 3.0)])
+        b, r, out, m, *_ = run3(self, live=lambda b: eyes_at(1.0), items=[REF, self.SHUT], scale=0.05, check=True)
+        shut = [s for s in m["segments"] if s["label"] == "shut"]
+        self.assertEqual([(s["phase"], s["check"]) for s in shut],
+                         [("broken", "open"), ("hold", "repeat"), ("hold", "shut")])
+        self.assertEqual(m["flagged"], [])
 
     def test_eyes_shut_on_the_second_try(self):
         tries = [0]

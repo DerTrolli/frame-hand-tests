@@ -713,7 +713,7 @@ class Screen:
 
     def __init__(self, send):
         self.send = send
-        self.asked, self.reported, self.offs, self.errors = [], [], [], []
+        self.asked, self.reported, self.offs, self.errors, self.fadings = [], [], [], [], []
         self.level = self.alpha = None
         self.shown = self.off_sent = False
         self.cv = threading.Condition()
@@ -773,6 +773,8 @@ class Screen:
             if len(ev) >= 4 and ev[1] == "off":
                 self.offs.append(dict(why=ev[2], ns=int(ev[3])))
                 self.shown, self.alpha = False, 0.0
+            elif len(ev) >= 4 and ev[1] == "fading":         # the panel fades it out by itself (recorder gone, end)
+                self.fadings.append(dict(why=ev[2], ns=int(ev[3])))
             elif len(ev) >= 4:
                 self.level, self.alpha = float(ev[1]), float(ev[2])
                 self.reported.append((self.level, self.alpha, int(ev[3])))
@@ -926,27 +928,120 @@ def card_check(card, dots, sleep=time.sleep, log=print):
 
 
 LOOK_CHECK_S = 15.0
+LOOK_READBACK_AT_S = 6.0    # the grey has faded in (SURROUND_FADE_S) and the dot has grown
 
 
-def look_check(screen, card, dots, sleep=time.sleep, log=print):
+class Readback:
+    """The panel's "readback" answer (Dec 27): SteamVR's own view of the eye overlays, one dict per overlay (None:
+    the panel has no such overlay). on_event() gets the panel's lines (the event pump hands them over)."""
+
+    def __init__(self, send):
+        self.send = send
+        self.cv = threading.Condition()
+        self.got, self.ended = {}, False
+
+    def request(self, timeout=2.0):
+        with self.cv:
+            self.got, self.ended = {}, False
+        self.send("readback")
+        with self.cv:
+            self.cv.wait_for(lambda: self.ended, timeout)
+            return dict(self.got) if self.ended else None
+
+    def on_event(self, ev):
+        if not ev or ev[0] != "readback" or len(ev) < 2:
+            return False
+        with self.cv:
+            if ev[1] == "end":
+                self.ended = True
+            elif len(ev) == 3 and ev[2] == "none":
+                self.got[ev[1]] = None
+            else:
+                d = {}
+                for kv in ev[2:]:
+                    k, _, v = kv.partition("=")
+                    try:
+                        d[k] = int(v) if k in ("visible", "sort", "device") else (None if v == "None" else
+                                                                                   v if k == "err" else float(v))
+                    except ValueError:
+                        d[k] = v
+                self.got[ev[1]] = d
+            self.cv.notify_all()
+        return True
+
+
+# What the look check wants SteamVR to hold (handrec-panel panel_core.h: kScreenDistM 6, kScreenWidthM 48, sort
+# orders screen 30 / eye card 35 / dot 36, nothing shown at kFarthestShownM 5 m or more).
+READBACK_WANT = dict(screen_dist_m=6.0, screen_width_m=48.0, sort=dict(screen=30, eyecard=35, dot=36),
+                     farthest_shown_m=5.0, card_dist_m=CARD_DIST_FOR_DOT, dist_tol_m=0.15)
+
+
+def readback_problems(rb):
+    """What is wrong in a readback taken while the grey, the eye card and the dot all show ([] = all as wanted)."""
+    W = READBACK_WANT
+    if rb is None:
+        return ["the panel did not answer the readback"]
+    out = []
+    for name in ("screen", "eyecard", "dot"):
+        d = rb.get(name)
+        if d is None:
+            out.append(f"{name}: no overlay")
+            continue
+        if d.get("err") is not None:
+            out.append(f"{name}: SteamVR error {d['err']}")
+        if d.get("visible") != 1:
+            out.append(f"{name}: not visible")
+        if d.get("alpha") is None or d["alpha"] < 0.99:
+            out.append(f"{name}: opacity {d.get('alpha')}")
+        if d.get("sort") != W["sort"][name]:
+            out.append(f"{name}: sort order {d.get('sort')}, want {W['sort'][name]}")
+        if d.get("device") != 0:
+            out.append(f"{name}: not fixed to the headset (device {d.get('device')})")
+    sc, ec, dt = rb.get("screen"), rb.get("eyecard"), rb.get("dot")
+    if sc:
+        if abs((sc.get("dist") or 0) - W["screen_dist_m"]) > W["dist_tol_m"]:
+            out.append(f"screen: {sc.get('dist')} m away, want {W['screen_dist_m']}")
+        if abs((sc.get("width") or 0) - W["screen_width_m"]) > 0.5:
+            out.append(f"screen: {sc.get('width')} m wide, want {W['screen_width_m']}")
+    for name, d in (("eyecard", ec), ("dot", dt)):
+        if not d:
+            continue
+        if not 0.3 < (d.get("dist") or 0) < W["farthest_shown_m"]:
+            out.append(f"{name}: {d.get('dist')} m away, must be nearer than {W['farthest_shown_m']}")
+        if abs((d.get("dist") or 0) - W["card_dist_m"]) > 0.3:
+            out.append(f"{name}: {d.get('dist')} m away, want about {W['card_dist_m']}")
+        if sc and (d.get("dist") or 0) >= (sc.get("dist") or 0):
+            out.append(f"{name}: not in front of the grey ({d.get('dist')} vs {sc.get('dist')} m)")
+    return out
+
+
+def look_check(screen, card, dots, sleep=time.sleep, log=print, readback=None):
     """`eyes --look-check` (Dec 27, after a worn run showed only the grey): the grey surround as in a run, the eye card
     ahead and the red dot between its eyes for LOOK_CHECK_S, then all three gone. Records nothing, no Babble. The
-    wearer says what they see; the panel's reports and errors are printed."""
+    wearer says what they see; the panel's reports and errors are printed. readback (a Readback): after
+    LOOK_READBACK_AT_S SteamVR's own view of the three overlays is read and judged (readback_problems)."""
     sur = Surround(screen)
     sur.up(scale=0.0)
     card.place("ahead")
     card.set(name="normal_open", phase="ready", seconds=0, title="Eyes normally open", meta="Look check")
     dots.show(0.0, DOT_LAYOUT_PITCH, CARD_DIST_FOR_DOT, DOT_GROW_S)
-    sleep(LOOK_CHECK_S)
+    rb = problems = None
+    if readback is not None:
+        sleep(LOOK_READBACK_AT_S)
+        rb = readback.request()
+        problems = readback_problems(rb)
+        sleep(LOOK_CHECK_S - LOOK_READBACK_AT_S)
+    else:
+        sleep(LOOK_CHECK_S)
     card.hide()
     dots.hide()
     sur.down()
     sleep(0.5)
     out = dict(card_reports=list(card.reports), card_errors=list(card.errors), dot_reports=list(dots.reports),
                dot_errors=list(dots.errors), screen_reports=len(screen.reported), screen_errors=list(screen.errors),
-               screen_offs=list(screen.offs))
+               screen_offs=list(screen.offs), readback=rb, readback_problems=problems)
     out["ok"] = bool(card.reports and dots.reports and screen.reported and not card.errors and not dots.errors
-                     and not screen.errors)
+                     and not screen.errors and not problems)
     return out
 
 

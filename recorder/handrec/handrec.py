@@ -537,6 +537,12 @@ class FakePanel:
             self.events.put(["eyecard", w[2], w[3], str(time.monotonic_ns())])
         elif w and w[0] == "eyecard-hide":
             self.events.put(["eyecard", "off", "done", str(time.monotonic_ns())])
+        elif w and w[0] == "readback":           # SteamVR's view as the real panel reports it, everything as wanted
+            for name, sort, dist, width in (("screen", 30, 6.0, 48.0), ("eyecard", 35, 1.3, 0.5), ("dot", 36, 1.3, 0.03)):
+                self.events.put(["readback", name, "visible=1", "alpha=1.000", "level=0.500", f"width={width:.3f}",
+                                 f"sort={sort}", "device=0", f"dist={dist:.3f}", "x=0.000", "y=0.000",
+                                 f"z={-dist:.3f}", "err=None"])
+            self.events.put(["readback", "end", str(time.monotonic_ns())])
 
     def close(self):
         self.sent.append("quit")
@@ -3528,6 +3534,7 @@ def cmd_eyes(args):
     if args.no_voice:
         app.settings.override("voice", False)
     screen, dots = eyes.Screen(panel.send), eyes.Dots(panel.send)
+    readback = eyes.Readback(panel.send)
     card = eyecard.EyeCard(panel.send, app.a, runtime_dir(),      # the hand card's look, head-fixed (V2 spec 5)
                            layout="v3" if (args.run or args.check is not None or args.look_check) else "v2")   # V3 (and the
     # check, Trolli Dec 26): the drawing in the middle, the text below, the red dot between the eyes
@@ -3557,7 +3564,8 @@ def cmd_eyes(args):
                 continue
             if ev[:1] in (["eyecard"], ["dot"], ["error"]) or ev[:2] in (["screen", "off"], ["screen", "fading"]):
                 log("panel event: " + " ".join(ev))      # Dec 27: the run's log says what the panel showed
-            if not screen.on_event(ev) and not dots.on_event(ev) and not card.on_event(ev):
+            if not screen.on_event(ev) and not dots.on_event(ev) and not card.on_event(ev) and \
+                    not readback.on_event(ev):
                 app.handle(ev)
     threading.Thread(target=pump, daemon=True).start()
 
@@ -3585,7 +3593,7 @@ def cmd_eyes(args):
     scale = float(os.environ.get("HANDREC_EYE_SCALE") or 1.0)       # tests only: shorter holds
     if args.screen_check or args.card_check or args.look_check:
         rc = (eye_screen_check(done, pump_end, panel, screen, scale) if args.screen_check else
-              eye_look_check(done, pump_end, panel, screen, card, dots, scale) if args.look_check else
+              eye_look_check(done, pump_end, panel, screen, card, dots, scale, readback) if args.look_check else
               eye_card_check(done, pump_end, panel, card, dots, scale))
         if panel_gone.is_set():
             print("NOT OK: " + eyes.MESSAGES["panel_gone"])
@@ -3744,13 +3752,13 @@ def eye_screen_check(done, pump_end, panel, screen, scale):
     return 0 if out["cleared"] and not out["errors"] else 1
 
 
-def eye_look_check(done, pump_end, panel, screen, card, dots, scale):
+def eye_look_check(done, pump_end, panel, screen, card, dots, scale, readback=None):
     """`eyes --look-check`: the grey, the eye card and the red dot together for 15 s, as a run shows them; records
     nothing. The wearer says what they see. Prints the panel's reports and errors; exit 1 if anything is wrong."""
     try:
         if not dots.load(eyes.write_dot_rgba(os.path.join(runtime_dir(), "eye-dot.rgba"))):
             dots.errors.append("the dot picture was not loaded (" + ("; ".join(dots.errors) or "no answer") + ")")
-        out = eyes.look_check(screen, card, dots, sleep=lambda s: done.wait(s * scale), log=log)
+        out = eyes.look_check(screen, card, dots, sleep=lambda s: done.wait(s * scale), log=log, readback=readback)
     finally:
         card.hide()
         dots.hide()
@@ -3764,6 +3772,10 @@ def eye_look_check(done, pump_end, panel, screen, card, dots, scale):
         panel.close()
     for e in out["card_errors"] + out["dot_errors"] + out["screen_errors"]:
         print(f"  panel: error {e}")
+    for name, d in (out.get("readback") or {}).items():         # SteamVR's own view, taken while all three show
+        print(f"  SteamVR {name}: " + ("no overlay" if d is None else " ".join(f"{k}={v}" for k, v in d.items())))
+    for p in out.get("readback_problems") or []:
+        print(f"  NOT AS WANTED: {p}")
     print(f"look check: grey {out['screen_reports']} reports, card {len(out['card_reports'])} pictures, dot "
           f"{len(out['dot_reports'])} reports; {'OK' if out['ok'] else 'NOT OK'} (the panel's side only: ask the "
           "wearer whether the card and the red dot were in front of the grey)")
