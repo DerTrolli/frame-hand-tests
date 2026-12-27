@@ -827,6 +827,23 @@ class CardV3(unittest.TestCase):
         import handrec
         cls.fonts = handrec.Assets(handrec.assets_dir())
 
+    def test_open_full_zone_marks_a_stronger_face_green(self):
+        """Eye thread, review of 0eb9cc8: with the full zone open, a marker past the bar's end (clamped there) is
+        inside, so its marks are green, not amber; a closed zone still marks it amber."""
+        import canvas
+        import theme
+
+        def mark(zone, marker):
+            cv = canvas.Canvas(theme.CARD_W, theme.CARD_H, theme.BG)
+            eyecard.draw_bar_c(cv, self.fonts, dict(zone=zone, marker=marker, state="in"))
+            x, y = eyecard.barc_x("dot") + 33, int(eyecard.barc_y(marker))
+            i = (y * cv.w + x) * len(theme.BG)
+            return tuple(cv.px[i:i + 3])
+        for p in (0.9, 1.1, 1.12, 1.3):
+            self.assertEqual(mark((0.88, None), p), theme.GREEN, p)
+        self.assertEqual(mark((0.88, 1.0), 1.3), theme.ACCENT)
+        self.assertEqual(mark((0.88, None), 0.5), theme.ACCENT)
+
     def test_title_ends_above_the_bar_and_no_cue_text_is_drawn(self):
         """Dec 27 redesign: taller drawing (brows not cut), the title names the step, the voice says the cue."""
         ty, rows = eyecard.v3_rows(self.fonts)

@@ -343,7 +343,7 @@ LEVELS_HALF_CUE = "Close your eyes halfway, like when you're sleepy. Move into t
 # full holds that agree; numbers are the eye thread's (choices, not measured)
 STAIR_ZONES = (1 / 3, 2 / 3, 1.0)
 STAIR_ZONE_NAMES = ("third", "two_thirds", "full")
-STAIR_ZONE_WORDS = ("a third", "two thirds", "all the way")
+STAIR_ZONE_WORDS = ("a little", "more", "all the way")     # the voice's words (coordinator, Dec 27)
 STAIR_WORDS = {"laugh": "Keep laughing", "evil_squint": "Keep the squint"}
 STAIR_HALF_W = 0.12       # a zone is its level +- this (in shares of the own full face): about 50 px on bar C
 STAIR_HALF_MAX, STAIR_LID_W = 1 / 6, 0.04     # ... at least STAIR_LID_W of lid (the calm rule allows 0.08 of range)

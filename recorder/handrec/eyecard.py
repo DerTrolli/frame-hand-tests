@@ -416,7 +416,8 @@ def draw_bar_c(cv, fonts, b):
     cv.rect(x - 10, int(my - BARC_H / 2), 20, BARC_H, theme.CARD, radius=10)
     frozen = b.get("state") == "frozen"
     zone, marker = b.get("zone"), b.get("marker")
-    if zone is not None and zone[1] is None:      # open toward the full end (staircase top zone): to the bar's end
+    open_end = zone is not None and zone[1] is None     # the staircase's full zone: stronger counts too
+    if open_end:                                        # drawn to the bar's end
         zone = (zone[0], BARC_P[1])
     inside = False
     if zone is not None:
@@ -424,7 +425,7 @@ def draw_bar_c(cv, fonts, b):
         cv.rect(x - 14, int(y0), 28, max(8, int(y1 - y0)), theme.DIM if frozen else theme.GREEN, radius=6)
         if marker == "zone":
             marker = (zone[0] + zone[1]) / 2
-        inside = marker is not None and min(zone) <= marker <= max(zone)
+        inside = marker is not None and min(zone) <= marker and (open_end or marker <= max(zone))
     if marker is not None:
         y = int(barc_y(marker))
         col = theme.DIM if frozen else theme.GREEN if inside else theme.ACCENT
