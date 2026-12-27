@@ -882,6 +882,7 @@ def screen_check(screen, sleep=time.sleep, log=print):
 
 
 CARD_CHECK_DOTS = [(0, 0), (-12, 0), (12, 0)]
+CARD_DIST_FOR_DOT = 1.3     # the red dot at the card's distance, between its eyes (eyecard.CARD_DIST_M; no import here)
 
 
 def card_check(card, dots, sleep=time.sleep, log=print):
@@ -909,6 +910,31 @@ def card_check(card, dots, sleep=time.sleep, log=print):
                card_hidden=card_off, dot_hidden=dot_off)
     out["ok"] = (len(card.reports) >= 3 and len(dots.reports) >= len(CARD_CHECK_DOTS) and card_off and dot_off
                  and not card.errors and not dots.errors)
+    return out
+
+
+LOOK_CHECK_S = 15.0
+
+
+def look_check(screen, card, dots, sleep=time.sleep, log=print):
+    """`eyes --look-check` (Dec 27, after a worn run showed only the grey): the grey surround as in a run, the eye card
+    ahead and the red dot between its eyes for LOOK_CHECK_S, then all three gone. Records nothing, no Babble. The
+    wearer says what they see; the panel's reports and errors are printed."""
+    sur = Surround(screen)
+    sur.up(scale=0.0)
+    card.place("ahead")
+    card.set(name="normal_open", phase="ready", seconds=0, title="Eyes normally open", meta="Eyes · Look check")
+    dots.show(0.0, DOT_LAYOUT_PITCH, CARD_DIST_FOR_DOT, DOT_GROW_S)
+    sleep(LOOK_CHECK_S)
+    card.hide()
+    dots.hide()
+    sur.down()
+    sleep(0.5)
+    out = dict(card_reports=list(card.reports), card_errors=list(card.errors), dot_reports=list(dots.reports),
+               dot_errors=list(dots.errors), screen_reports=len(screen.reported), screen_errors=list(screen.errors),
+               screen_offs=list(screen.offs))
+    out["ok"] = bool(card.reports and dots.reports and screen.reported and not card.errors and not dots.errors
+                     and not screen.errors)
     return out
 
 

@@ -1624,6 +1624,14 @@ class CardCheck(Base):
         self.assertEqual(text.count("panel: dot "), 3)
         self.assertEqual((b.received, b.sessions), ([], []))
 
+    def test_look_check_shows_grey_card_and_dot_and_records_nothing(self):
+        b = self.serve()
+        rc, text = self._cmd(["eyes", "--look-check", "--fake"])
+        self.assertEqual(rc, 0, text)
+        self.assertIn("look check: grey", text)
+        self.assertIn("OK", text)
+        self.assertEqual((b.received, b.sessions), ([], []))
+
     def test_card_check_without_gl_fails(self):
         rc, text = self._cmd(["eyes", "--card-check", "--fake"], "0 eglInitialize failed 0x3001")
         self.assertEqual(rc, 1)

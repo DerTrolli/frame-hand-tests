@@ -3477,12 +3477,12 @@ def cmd_eyes(args):
         gone = eyes.delete(args.delete)
         print("deleted: " + (", ".join(gone) if gone else "nothing (no such eye run)"))
         return 0 if gone else 1
-    if args.screen_check or args.card_check:    # records nothing: no consent, no Babble, eye runs may be off
+    if args.screen_check or args.card_check or args.look_check:    # records nothing: no consent, no Babble, eye runs may be off
         pass
     elif not (settings["help"] and eyes.enabled()):
         print("eye runs are off: turn on Help improve hand tracking, then `handrec.py eyes --switch on`", file=sys.stderr)
         return 1
-    if not args.agree and not args.screen_check and not args.card_check:
+    if not args.agree and not args.screen_check and not args.card_check and not args.look_check:
         print("Read the eye consent text to the person first; run again with --agree once they agreed:\n\n  "
               + eyes.CONSENT_TEXT + ("\n\n(draft wording, not approved yet)" if not eyes.CONSENT_APPROVED else ""),
               file=sys.stderr)
@@ -3515,8 +3515,8 @@ def cmd_eyes(args):
             panel.events.put(ev)
     gl_ok = gl[:1] == ["1"]
     print(f"GL: {'works' if gl_ok else 'NOT available: ' + ' '.join(gl[1:])}",
-          file=sys.stderr if not (args.screen_check or args.card_check) else sys.stdout)
-    needs_gl = args.screen_check or args.card_check or args.screen_test or args.check is None   # dots, screen, card
+          file=sys.stderr if not (args.screen_check or args.card_check or args.look_check) else sys.stdout)
+    needs_gl = args.screen_check or args.card_check or args.look_check or args.screen_test or args.check is None   # dots, screen, card
     if needs_gl and not gl_ok:
         # Dec 25 headset: over ssh there is no DISPLAY and eglInitialize fails (0x3001); as a user unit it works.
         print("The headset's graphics (GL) are not available, so the screen and the gaze dots can't be shown: "
@@ -3529,7 +3529,7 @@ def cmd_eyes(args):
         app.settings.override("voice", False)
     screen, dots = eyes.Screen(panel.send), eyes.Dots(panel.send)
     card = eyecard.EyeCard(panel.send, app.a, runtime_dir(),      # the hand card's look, head-fixed (V2 spec 5)
-                           layout="v3" if (args.run or args.check is not None) else "v2")   # V3 (and the
+                           layout="v3" if (args.run or args.check is not None or args.look_check) else "v2")   # V3 (and the
     # check, Trolli Dec 26): the drawing in the middle, the text below, the red dot between the eyes
     v3 = {}
     if args.run:                        # V3 (eyes3.py, EYE-RUN-V3-SPEC): the eyes or the faces run
@@ -3555,6 +3555,8 @@ def cmd_eyes(args):
                 done.set()
                 log("eyes: handrec-panel ended")
                 continue
+            if ev[:1] in (["eyecard"], ["dot"], ["error"]) or ev[:2] in (["screen", "off"], ["screen", "fading"]):
+                log("panel event: " + " ".join(ev))      # Dec 27: the run's log says what the panel showed
             if not screen.on_event(ev) and not dots.on_event(ev) and not card.on_event(ev):
                 app.handle(ev)
     threading.Thread(target=pump, daemon=True).start()
@@ -3572,7 +3574,8 @@ def cmd_eyes(args):
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: done.set())
     lis = None
-    if args.run and not (args.screen_check or args.card_check or args.screen_test or args.check is not None):
+    if args.run and not (args.screen_check or args.card_check or args.look_check or args.screen_test
+                         or args.check is not None):
         eyes.PAUSE = eyes.Pause(log=log)     # V3 runs: "Pause" / "weiter", or eyes --pause / --continue
         signal.signal(signal.SIGUSR1, lambda *_: eyes.PAUSE.request("eyes --pause"))
         signal.signal(signal.SIGUSR2, lambda *_: eyes.PAUSE.resume("eyes --continue"))
@@ -3580,8 +3583,9 @@ def cmd_eyes(args):
         eyes.VOICE_PAUSE = lis is not None      # the pause line names "next" only when it can be heard
     results = []
     scale = float(os.environ.get("HANDREC_EYE_SCALE") or 1.0)       # tests only: shorter holds
-    if args.screen_check or args.card_check:
+    if args.screen_check or args.card_check or args.look_check:
         rc = (eye_screen_check(done, pump_end, panel, screen, scale) if args.screen_check else
+              eye_look_check(done, pump_end, panel, screen, card, dots, scale) if args.look_check else
               eye_card_check(done, pump_end, panel, card, dots, scale))
         if panel_gone.is_set():
             print("NOT OK: " + eyes.MESSAGES["panel_gone"])
@@ -3596,7 +3600,7 @@ def cmd_eyes(args):
         if eyes.PAUSE is not None and eyes.ipd_should_pause(eyes.RECORDING, now, lis is not None):
             eyes.PAUSE.request("lens distance changed", why="ipd")
     dots.on_ipd_change = ipd_changed
-    if not (args.screen_check or args.card_check):
+    if not (args.screen_check or args.card_check or args.look_check):
         t_ipd = time.monotonic()
         while dots.ipd is None and time.monotonic() - t_ipd < 2.0 and not args.fake:   # the panel's first lines
             time.sleep(0.05)
@@ -3738,6 +3742,32 @@ def eye_screen_check(done, pump_end, panel, screen, scale):
     for e in out["errors"]:
         print(f"  panel: error screen {e}")
     return 0 if out["cleared"] and not out["errors"] else 1
+
+
+def eye_look_check(done, pump_end, panel, screen, card, dots, scale):
+    """`eyes --look-check`: the grey, the eye card and the red dot together for 15 s, as a run shows them; records
+    nothing. The wearer says what they see. Prints the panel's reports and errors; exit 1 if anything is wrong."""
+    try:
+        if not dots.load(eyes.write_dot_rgba(os.path.join(runtime_dir(), "eye-dot.rgba"))):
+            dots.errors.append("the dot picture was not loaded (" + ("; ".join(dots.errors) or "no answer") + ")")
+        out = eyes.look_check(screen, card, dots, sleep=lambda s: done.wait(s * scale), log=log)
+    finally:
+        card.hide()
+        dots.hide()
+        screen.close()
+        done.set()
+        pump_end.set()
+        try:
+            os.remove(eyes.lock_path())
+        except OSError:
+            pass
+        panel.close()
+    for e in out["card_errors"] + out["dot_errors"] + out["screen_errors"]:
+        print(f"  panel: error {e}")
+    print(f"look check: grey {out['screen_reports']} reports, card {len(out['card_reports'])} pictures, dot "
+          f"{len(out['dot_reports'])} reports; {'OK' if out['ok'] else 'NOT OK'} (the panel's side only: ask the "
+          "wearer whether the card and the red dot were in front of the grey)")
+    return 0 if out["ok"] else 1
 
 
 def eye_card_check(done, pump_end, panel, card, dots, scale):
@@ -4178,6 +4208,8 @@ def main(argv=None):
                     help="the screen overlay alone, about 17 s, records nothing (unworn safety test)")
     ey.add_argument("--card-check", action="store_true",
                     help="the eye card ahead/up/down, then three dots, about 15 s, records nothing (unworn check)")
+    ey.add_argument("--look-check", action="store_true",
+                    help="the grey, the eye card and the red dot together for 15 s, records nothing (look before a run)")
     ey.add_argument("--run", type=str, default=None, metavar="RUN[,RUN...]",
                     help="version 3: eyes (lids, forehead at rest), faces1 / faces2 (the whole face, two parts; "
                          "faces alone is refused), pupils, levels; each keeps its own three runs. A list "

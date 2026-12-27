@@ -269,6 +269,14 @@ struct ScreenGlide {
 // metres, yaw + = right, pitch + = up, seen from the head centre. dot_transform gives the head-relative pose: the
 // point is dist along that direction and the overlay faces back at the head (its +Z points to the eye), kept level
 // (its +X has no up component).
+// The grey surround is the farthest thing the panel shows (Dec 27: at 0.5 m it hid the eye card at 1.3 m and the dots
+// at 2 m in a worn run although its sort order was lower). It sits at kScreenDistM, as wide as it needs to cover the
+// same angle as the old 4 m at 0.5 m (about 152 degrees); the eye card and the dot are refused at kFarthestShownM or
+// farther. Sort orders agree with the distances: the nearer, the higher.
+constexpr float kScreenDistM = 6.0f, kScreenWidthM = 4.0f / 0.5f * kScreenDistM, kFarthestShownM = 5.0f;
+constexpr int kScreenOrder = 30, kEyeCardOrder = 35, kDotOrder = 36;
+inline bool shown_dist_ok(float dist) { return dist > 0.3f && dist < kFarthestShownM; }
+
 inline void dot_transform(float yaw_deg, float pitch_deg, float dist, float out[3][4]) {
     const float d2r = 3.14159265f / 180.f, y = yaw_deg * d2r, p = pitch_deg * d2r;
     const float dir[3] = {std::sin(y) * std::cos(p), std::sin(p), -std::cos(y) * std::cos(p)};   // -Z is forward

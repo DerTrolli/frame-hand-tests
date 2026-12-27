@@ -789,6 +789,17 @@ class SurroundRenew(unittest.TestCase):
         self.assertGreater(eyes.SURROUND_MAX_S, 480.0)
         self.assertLessEqual(eyes.SURROUND_MAX_S, 4 * 3600.0)        # never for ever: the panel's own limit wins then
 
+    def test_the_grey_is_behind_every_card_and_dot(self):
+        """Dec 27 worn run: the grey at 0.5 m hid the card (1.3 m) and the dot (2 m). The panel refuses a card or dot
+        at kFarthestShownM or farther; everything the runs show must be nearer."""
+        src = open(os.path.join(HERE, "panel", "panel_core.h")).read()
+        num = lambda name: float(src.split(name + " = ")[1].split(",")[0].split(";")[0].rstrip("f"))
+        far, grey = num("kFarthestShownM"), num("kScreenDistM")
+        self.assertGreater(grey, far)
+        import eyes_pupils
+        for d in (eyecard.CARD_DIST_M, eyes.DOT_DIST_M, eyes3.CARD_DOT_M, eyes3.FREE_DOT_M, eyes_pupils.DOT_M):
+            self.assertLess(d, far)
+
     def test_renews_while_up_and_stops_at_down(self):
         sc = self.FakeScreen()
         s = eyes.Surround(sc, renew_s=0.01, max_s=60.0)

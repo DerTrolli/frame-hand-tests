@@ -613,12 +613,12 @@ int main(int argc, char** argv) {
             gl.upload(st, 4, 4, white);
             vr::Texture_t t{reinterpret_cast<void*>(uintptr_t(st)), vr::TextureType_OpenGL, vr::ColorSpace_Auto};
             ov->SetOverlayTexture(screen, &t);
-            ov->SetOverlayWidthInMeters(screen, 4.0f);          // 4 m at 0.5 m: about 152 degrees across
-            ov->SetOverlaySortOrder(screen, 30);                 // over the hand card and the tab; under the eye card
+            ov->SetOverlayWidthInMeters(screen, handrec::kScreenWidthM);   // about 152 degrees across, as before
+            ov->SetOverlaySortOrder(screen, handrec::kScreenOrder);  // over the hand card and the tab; under the eye card
             ov->SetOverlayInputMethod(screen, vr::VROverlayInputMethod_None);
             vr::HmdMatrix34_t at{};
             at.m[0][0] = at.m[1][1] = at.m[2][2] = 1.f;
-            at.m[2][3] = -0.5f;                                  // 0.5 m in front, centred
+            at.m[2][3] = -handrec::kScreenDistM;                 // behind the eye card and every dot (Dec 27)
             ov->SetOverlayTransformTrackedDeviceRelative(screen, vr::k_unTrackedDeviceIndex_Hmd, &at);
             ov->SetOverlayColor(screen, 0.f, 0.f, 0.f);
             ov->SetOverlayAlpha(screen, 0.f);
@@ -632,7 +632,7 @@ int main(int argc, char** argv) {
         char key[64];
         std::snprintf(key, sizeof key, "trolli.tools.dot.%d", int(::getpid()));
         if (ov->CreateOverlay(key, "Trolli Tools dot", &dot) == vr::VROverlayError_None) {
-            ov->SetOverlaySortOrder(dot, 36);                    // over the eye card (35) and the screen (30)
+            ov->SetOverlaySortOrder(dot, handrec::kDotOrder);    // over the eye card (35) and the screen (30)
             ov->SetOverlayInputMethod(dot, vr::VROverlayInputMethod_None);
             dot_tex = gl.texture();
         } else {
@@ -645,7 +645,7 @@ int main(int argc, char** argv) {
         char key[64];
         std::snprintf(key, sizeof key, "trolli.tools.eyecard.%d", int(::getpid()));
         if (ov->CreateOverlay(key, "Trolli Tools eye card", &ecard) == vr::VROverlayError_None) {
-            ov->SetOverlaySortOrder(ecard, 35);                  // in front of the grey surround (Dec 27)
+            ov->SetOverlaySortOrder(ecard, handrec::kEyeCardOrder);  // in front of the grey surround (Dec 27)
             ov->SetOverlayInputMethod(ecard, vr::VROverlayInputMethod_None);
             ov->SetOverlayWidthInMeters(ecard, kCardWidthM);
             ov->SetOverlayAlpha(ecard, kCardAlpha);
@@ -873,7 +873,7 @@ int main(int argc, char** argv) {
                     float yaw = 0.f, pitch = 0.f, dist = 0.f, dx = 0.f, dy = 0.f;
                     int w = 0, hh = 0;
                     if (std::sscanf(c.arg.c_str(), "%1023s %f %f %f %f %f", file, &yaw, &pitch, &dist, &dx, &dy) != 6 ||
-                        !(dist > 0.3f && dist < 10.f) || std::fabs(yaw) > 60.f || std::fabs(pitch) > 60.f ||
+                        !handrec::shown_dist_ok(dist) || std::fabs(yaw) > 60.f || std::fabs(pitch) > 60.f ||
                         std::fabs(dx) > 1.f || std::fabs(dy) > 1.f) {
                         say("error eyecard wants <picture> <yaw> <pitch> <metres> <dx> <dy>");
                     } else if (!glt::read_rgba(file, w, hh, px)) {
@@ -926,7 +926,7 @@ int main(int argc, char** argv) {
                     if (!dot_loaded) {
                         say("error dot no picture");
                     } else if (std::sscanf(c.arg.c_str(), "%f %f %f %lf", &yaw, &pitch, &dist, &grow) != 4 ||
-                               !(dist > 0.3f && dist < 10.f) || std::fabs(yaw) > 60.f || std::fabs(pitch) > 60.f) {
+                               !handrec::shown_dist_ok(dist) || std::fabs(yaw) > 60.f || std::fabs(pitch) > 60.f) {
                         say("error dot wants <yaw> <pitch> <metres> <grow s>");
                     } else {
                         vr::HmdMatrix34_t at{};

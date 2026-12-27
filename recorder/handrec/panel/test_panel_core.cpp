@@ -62,6 +62,12 @@ int main() {
         assert(utf8_trim("\x80\x80") == "");
         assert(utf8_trim("") == "");
     }
+    // The grey surround is behind everything the runs show (Dec 27 worn run: it hid the card and the dot at 0.5 m)
+    // and still covers about 152 degrees; nearer things have the higher sort order.
+    static_assert(kScreenDistM > kFarthestShownM, "the grey must be farther than any card or dot");
+    static_assert(kScreenOrder < kEyeCardOrder && kEyeCardOrder < kDotOrder, "nearer = higher sort order");
+    assert(std::fabs(2.0 * std::atan(kScreenWidthM / 2.0 / kScreenDistM) - 2.0 * std::atan(2.0 / 0.5)) < 1e-4);
+    assert(shown_dist_ok(1.3f) && shown_dist_ok(2.0f) && !shown_dist_ok(kFarthestShownM) && !shown_dist_ok(9.f));
     std::puts("panel_core: all checks passed");
     {   // CardPlacer: placed once, still for small turns, glides (no jump) after a big turn, settles in front.
         CardPlacer cp;
