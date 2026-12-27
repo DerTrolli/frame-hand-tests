@@ -100,6 +100,7 @@ LINES3 = {
     "ready_again": "Open your eyes normally.",
     "relax_now": "Now relax.",
     "open_again": "Keep your eyes open. Once more.",
+    "not_shut_again": "Not fully shut. Once more.",
     "full_again": "Once more, all the way.",
 }
 CHECK_OPEN = ("normal_open", "relaxed")         # flagged if the eyes were shut; one repeat
@@ -283,6 +284,10 @@ FACE_PART_TABLE = {       # (label, direction, brows, repeats in this part)
     "faces2": [x + (1,) for x in AHEAD_ONCE] + [("puppy", "up", "free", 1), ("shock", "ahead", "free", 2)] +
               [(lb, "up", "free", 1) for lb in ("laugh", "frown", "evil_squint")],
 }
+FOLLOW_NOTE = {            # Trolli, Dec 27 faces1: unsure why only the smile followed the dot (said before its cue)
+    "faces1": "Only one face follows the moving dot in this part. The angry one comes in part two.",
+    "faces2": "In this part the angry face follows the moving dot. The smile was in part one.",
+}
 FACE_PART_END = {         # my reading (not in the eye thread's list): talk and the two moving dots split between them
     "faces1": [("talk", None), ("follow", "smile")],
     "faces2": [("follow", "frown")],
@@ -326,10 +331,10 @@ def face_part_script(part, wear):
             S.append(item("talk", "hold", "ahead", "Talk normally. Tell me about your day.", 10, brows="free"))
         elif face == "smile":
             S.append(item("follow", "follow", None, "Now smile and follow the dot around.", 15, face="smile",
-                          brows="free"))
+                          brows="free", note=FOLLOW_NOTE[part]))
         else:
             S.append(item("follow", "follow", None, "Now look angry and follow the dot around.", 15, face="frown",
-                          brows="free"))
+                          brows="free", note=FOLLOW_NOTE[part]))
     return _with_dir_lines(S)
 
 
@@ -400,9 +405,11 @@ LEVEL_FAMILIES = (
               "your whole face.",
      (("frown", "Frown, eyes open."), ("angry", "Angry."), ("very_angry", "Really angry, your whole face."))),
 )
-LEVEL_OVERVIEW_WORDS = "Watch the three, then do them one by one"
+LEVEL_OVERVIEW_WORDS = "Listen first"   # the card shows open eyes while the overview is said (drawings side by side: later)
 LEVEL_FROWN_MIN = 0.85          # a frown keeps the lids at this share of normal open or more (else repeat once)
-LEVEL_NOT_SHUT = ("grin", "laugh", "angry", "very_angry")      # repeated once if the eyes were fully shut
+LEVEL_NOT_SHUT = ("smile", "grin", "laugh", "angry", "very_angry")   # repeated once if the eyes were fully shut
+LEVEL_SHUT_MAX = 0.20           # ... = mean lid share below this (eye thread: real full faces 0.26-0.55, shut 0.11-0.17)
+LEVEL_GO_MOVE = {"grin": 0.04, "angry": 0.04, "laugh": 0.07, "very_angry": 0.07}   # the lid move the go waits for
 LEVEL_LABELS = tuple(lb for _, _, _, st in LEVEL_FAMILIES for lb, _ in st)
 
 
@@ -451,6 +458,7 @@ def spoken_lines():
     for run in ("eyes", "faces", "levels") + FACE_PARTS:
         for wear in (1, 2, 3):
             out |= {it["cue"] for it in script(run, wear) if it.get("cue")}
+            out |= {it["note"] for it in script(run, wear) if it.get("note")}
     out |= set(eyes.HINTS.values())
     return sorted(out)
 
@@ -1020,8 +1028,12 @@ class EyeRunV3(eyes.EyeRun):
         t_name = time.monotonic()
         ref = self._ref_for(it)
         live_ok = self._live_ok(ref)
-        need_move = it["label"] in GO_MOVERS and ready_value is not None and self.run_name != "levels"
-        go_move = GO_MOVE_LITTLE if it.get("strength") == "little" else GO_MOVE
+        if self.run_name == "levels":      # levels v5: a stage's own move; smile and frown none (eye thread)
+            need_move = it["label"] in LEVEL_GO_MOVE and ready_value is not None
+            go_move = LEVEL_GO_MOVE.get(it["label"])
+        else:
+            need_move = it["label"] in GO_MOVERS and ready_value is not None
+            go_move = GO_MOVE_LITTLE if it.get("strength") == "little" else GO_MOVE
         win, seen, moved, settled, calm_at = [], None, not need_move, "no_data", None
         while True:
             self._check()
@@ -1076,7 +1088,8 @@ class EyeRunV3(eyes.EyeRun):
         try:
             for attempt in (1, 2):
                 if attempt == 2:
-                    line = LINES3["full_again"] if it["label"] in CHECK_FULL else LINES3["open_again"]
+                    line = LINES3["not_shut_again"] if self._last_check == "shut_face" else \
+                        LINES3["full_again"] if it["label"] in CHECK_FULL else LINES3["open_again"]
                     self._card3(it, "broken", hint=line)
                     self._say(line)
                 rv = self._ready(it, k)
@@ -1435,11 +1448,12 @@ class EyeRunV3(eyes.EyeRun):
             med = eyes.median(xs)
             return ("no_data", None) if med is None else \
                 ("ok" if med >= LEVEL_FROWN_MIN else "narrowed", round(med, 3))
-        if self.run_name == "levels" and label in LEVEL_NOT_SHUT:    # eyes fully shut in a grin, laugh, anger
+        if self.run_name == "levels" and label in LEVEL_NOT_SHUT:    # eyes fully shut in a smile, grin, laugh, anger
             ref = self._ref_for(it)
-            xs = [x for x in (eyes.more_open(v, ref) for v in vals) if x is not None] if ref else []
+            xs = [x for x in (self._mean_rel(v, ref) for v in vals) if x is not None] if ref else []   # both eyes
             med = eyes.median(xs)
-            return ("no_data", None) if med is None else ("ok" if med >= C["open_shut"] else "closed", round(med, 3))
+            return ("no_data", None) if med is None else \
+                ("ok" if med >= LEVEL_SHUT_MAX else "shut_face", round(med, 3))
         if label in CHECK_FULL and it.get("strength") in ("normal", "full") and it["kind"] in ("move", "hold", "two"):
             ref = self._ref_for(it)
             xs = [x for x in (eyes.less_open(v, ref) for v in vals) if x is not None] if ref else []
@@ -1454,12 +1468,15 @@ class EyeRunV3(eyes.EyeRun):
             return ("ok" if C["half_low"] <= med <= C["half_high"] else "out_of_range"), round(med, 3)
         return "not_checked", None
 
+    _last_check = None     # the last section check's verdict (picks the repeat line)
+
     WHY = dict(closed="eyes closed in an open step", unmoved="nothing moved", out_of_range="not half closed",
-               narrowed="lids narrowed in the frown")
+               narrowed="lids narrowed in the frown", shut_face="eyes fully shut in the face")
 
     def _checked(self, it, k, seg, first_ref=False, can_repeat=False):
         """Judge a hold and write it on its segment; True if it should be done once more (one repeat at most)."""
         check, val = self._judge(it, seg, first_ref)
+        self._last_check = check
         seg["check"] = check if check in ("ok", "no_data", "not_checked") else "repeat" if can_repeat else "failed"
         seg["check_value"] = val
         if seg["check"] == "failed":
@@ -1553,6 +1570,8 @@ class EyeRunV3(eyes.EyeRun):
             elif kind == "follow":
                 self.dot_at = None
                 self._dot_free_middle()
+                if it.get("note"):
+                    self._say(it["note"])
                 self._say(it["cue"])
                 self._hold(CUE_GAP_S)
                 self._follow(it, k)
@@ -1696,6 +1715,8 @@ def spoken_in(items, run):
             heard = True
         if it.get("dir_line"):
             out.append(it["dir_line"])
+        if it.get("note"):
+            out.append(it["note"])
         if it.get("cue"):
             out.append(it["cue"])
         if it["label"] == "shut" and it["kind"] == "hold":

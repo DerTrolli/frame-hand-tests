@@ -668,8 +668,7 @@ class SectionCheck(Base):
         self.assertEqual(len(shut), eyes.CHECK["shut_tries"])
         holds = [s for s in m["segments"] if s["label"] in eyes3.LEVEL_LABELS and s["phase"] == "hold"]
         self.assertEqual(sorted(s["label"] for s in holds), sorted(eyes3.LEVEL_LABELS * 2))   # open eyes: no repeat
-        self.assertEqual({s["label"]: s["check"] for s in holds},           # a light smile may not reach the eyes
-                         dict({lb: "ok" for lb in eyes3.LEVEL_LABELS}, smile="not_checked"))
+        self.assertEqual({s["label"]: s["check"] for s in holds}, {lb: "ok" for lb in eyes3.LEVEL_LABELS})
         self.assertNotIn("level_scale", m)
         self.assertEqual(self.said[-1], eyes3.LINES3["done_levels"])
 

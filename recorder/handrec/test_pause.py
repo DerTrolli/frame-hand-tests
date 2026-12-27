@@ -37,6 +37,27 @@ class Pause(Base):
             self.worn_after = True
             eyes.PAUSE.resume("test")
 
+    def test_heard_pause_counts_only_from_the_intro_on(self):
+        """Dec 27 faces1 start: the listener heard "pause" before the first line and the run paused at once."""
+        eyes.PAUSE.request("heard pause")                    # while getting ready: ignored
+        self.assertFalse(eyes.PAUSE.wanted())
+        self.assertEqual(eyes.PAUSE.ignored, 1)
+        eyes.PAUSE.request("eyes --pause")                   # the command always counts
+        self.assertTrue(eyes.PAUSE.wanted())
+        eyes.PAUSE.resume("test")
+        heard = []
+        orig = self.say
+
+        def say(text):
+            if text == eyes3.LINES3["intro_levels"]:
+                heard.append(eyes.PAUSE.heard_from.is_set())
+            orig(text)
+        self.say = say
+        res, ms = self.go()
+        self.assertEqual(heard, [True])                     # armed before the intro is said
+        eyes.PAUSE.request("heard pause")
+        self.assertTrue(eyes.PAUSE.wanted())
+
     def go(self, run="levels", serve=True):
         if serve:
             self.serve(live=lambda b: eyes_at(1.0))

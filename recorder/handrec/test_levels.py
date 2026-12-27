@@ -66,7 +66,7 @@ class Script(unittest.TestCase):
     def test_german_for_every_new_line(self):
         import lang
         de = lang.table("de")
-        news = [eyes3.LINES3["intro_levels"], eyes3.LEVEL_OVERVIEW_WORDS, "Good, hold it"]
+        news = [eyes3.LINES3["intro_levels"], eyes3.LEVEL_OVERVIEW_WORDS, "Good, hold it", eyes3.LINES3["not_shut_again"]]
         for _, title, overview, stages in eyes3.LEVEL_FAMILIES:
             news += [title, overview] + [c for _, c in stages]
         for t in news:
@@ -177,15 +177,17 @@ class LevelsRun(Base):
         for lb in eyes3.LEVEL_LABELS:
             hs = self.holds(m, lb)
             self.assertEqual(len(hs), 2, lb)                               # each stage twice, nothing repeated
-            self.assertEqual({s["check"] for s in hs}, {"not_checked" if lb == "smile" else "ok"}, lb)
+            self.assertEqual({s["check"] for s in hs}, {"ok"}, lb)
             self.assertTrue(all(s["strength"] == "named" and s["guided"] == "words" for s in hs))
         ovs = [s for s in m["segments"] if s["phase"] == "overview"]
         self.assertEqual([s["label"] for s in ovs], [f for f, *_ in eyes3.LEVEL_FAMILIES])
         shown = [st for st in card.states if st.get("words") == eyes3.LEVEL_OVERVIEW_WORDS]
-        self.assertEqual({st["title"] for st in shown}, {t for _, t, *_ in eyes3.LEVEL_FAMILIES})
+        self.assertLessEqual({t for _, t, *_ in eyes3.LEVEL_FAMILIES}, {st["title"] for st in shown})
         self.assertEqual({st["name"] for st in card.states if st.get("barc")}, {"half_closed"})   # the only bar
         moves = [s for s in m["segments"] if s["phase"] == "move" and s["label"] in eyes3.LEVEL_LABELS]
-        self.assertTrue(moves and all(s.get("go_move") is None for s in moves))      # no lid move asked
+        self.assertEqual({s["label"]: s.get("go_move") for s in moves},          # eye thread, review of 83cb3f0
+                         {"smile": None, "frown": None, "grin": 0.04, "angry": 0.04, "laugh": 0.07, "very_angry": 0.07})
+        self.assertTrue(all(s["settled"] == "yes" and s["moved"] for s in moves), moves)
         self.assertEqual([e["sound"] for e in snd.log if e["sound"].startswith("chime")], [])
         self.assert_private()
 
@@ -203,16 +205,38 @@ class LevelsRun(Base):
         self.assertTrue(all(f["why"] == "lids narrowed in the frown" for f in flags), flags)
 
     def test_a_shut_laugh_is_repeated_once(self):
-        b, r, out, m, *_ = self.run_levels(face={"laugh": 0.0})
+        b, r, out, m, *_ = self.run_levels(face={"laugh": 0.12})
         self.assertEqual(out["outcome"], "finished", out)
         checks = [s["check"] for s in self.holds(m, "laugh")]
         self.assertEqual((checks.count("repeat"), checks.count("failed")), (2, 2), checks)
+        self.assertEqual(self.said.count(eyes3.LINES3["not_shut_again"]), 2)
+        self.assertNotIn(eyes3.LINES3["full_again"], self.said)
         self.assertEqual([s["check"] for s in self.holds(m, "grin")], ["ok", "ok"])
+        flags = [f for f in m["flagged"] if f["label"] == "laugh"]
+        self.assertEqual([f["why"] for f in flags], ["eyes fully shut in the face"] * 2)
 
-    def test_a_shut_smile_is_not_judged(self):
-        b, r, out, m, *_ = self.run_levels(face={"smile": 0.0, "frown": 1.0})
-        self.assertEqual([s["check"] for s in self.holds(m, "smile")], ["not_checked"] * 2)
+    def test_strong_real_faces_pass(self):
+        """Eye thread: tonight's full faces went to 0.26-0.55 of normal open; only below 0.20 is shut."""
+        b, r, out, m, *_ = self.run_levels(face={"laugh": 0.26, "very_angry": 0.26, "angry": 0.45, "grin": 0.45,
+                                                 "smile": 0.26})
+        self.assertEqual(out["outcome"], "finished", out)
+        for lb in ("smile", "grin", "laugh", "angry", "very_angry"):
+            self.assertEqual([s["check"] for s in self.holds(m, lb)], ["ok", "ok"], lb)
+        self.assertFalse(m["flagged"][1:] if m["flagged"] and m["flagged"][0]["label"] == "shut" else m["flagged"])
+
+    def test_a_shut_smile_is_repeated_too(self):
+        b, r, out, m, *_ = self.run_levels(face={"smile": 0.12, "frown": 1.0})
+        self.assertEqual([s["check"] for s in self.holds(m, "smile")].count("repeat"), 2)
         self.assertEqual([s["check"] for s in self.holds(m, "frown")], ["ok", "ok"])
+
+    def test_no_lid_move_goes_on_after_the_longest_wait(self):
+        """A grin may really not move the lids: settled no after GO_MAX_S, moved false, no repeat, no flag."""
+        b, r, out, m, *_ = self.run_levels(face={"grin": 1.0})
+        moves = [s for s in m["segments"] if s["phase"] == "move" and s["label"] == "grin"]
+        self.assertEqual([(s["settled"], s["moved"]) for s in moves], [("no", False)] * 2)
+        self.assertTrue(all(s["go_after_name_s"] >= eyes3.GO_MAX_S - 0.2 for s in moves), moves)
+        self.assertEqual([s["check"] for s in self.holds(m, "grin")], ["ok", "ok"])
+        self.assertFalse([f for f in m["flagged"] if f["label"] == "grin"])
 
     def test_half_closed_dwell_fills_and_says_good(self):
         b, r, out, m, card, *_ = self.run_levels(half=0.6)

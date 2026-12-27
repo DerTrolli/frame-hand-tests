@@ -1498,7 +1498,10 @@ class EyeRun:
             if self.head is not None and self.head.fault():    # broken already: nothing is started
                 f = self.head.fault()
                 raise Refused("head_tracking", f"{f}: {HEAD_MESSAGES.get(f, f)}")
-            self._speak(self._intro_line())
+            line = self._intro_line()
+            if PAUSE is not None:           # from here on a heard "pause" counts
+                PAUSE.heard_from.set()
+            self._speak(line)
             self._before_start()            # the faces runs' rehearsal (nothing recorded yet)
             has_live = "live" in (h.get("features") or [])
             r = self.c.request(dict(op="start", routine="eye", meta=self.meta))
@@ -1912,8 +1915,14 @@ class Pause:
         self.want = threading.Event()       # a pause was asked for and has not been ended yet
         self.go = threading.Event()         # "weiter" after it
         self.asked = 0
+        self.heard_from = threading.Event()   # a heard "pause" counts from the first run's intro on (Dec 27: a start
+        self.ignored = 0                      # paused itself before its first line on a word heard while getting ready)
 
     def request(self, how="asked", why=None):
+        if how.startswith("heard") and not self.heard_from.is_set():
+            self.ignored += 1
+            self.log(f"eyes: pause ({how}) before the first intro: ignored")
+            return
         if not self.want.is_set():
             self.why = why
             self.go.clear()
