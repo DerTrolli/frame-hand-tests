@@ -58,9 +58,14 @@ class Pause(Base):
     def items(self, run="levels"):
         return eyes3.script(run, 1, cut=0)
 
+    @staticmethod
+    def mid(its):
+        """A section in the middle whose cue is said once (levels v4: "Laugh, halfway.")."""
+        return next(i for i, it in enumerate(its) if it["cue"] == "Laugh, halfway.")
+
     def test_pause_in_the_middle_of_a_section(self):
         its = self.items()
-        k = next(i for i, it in enumerate(its) if it["kind"] == "two")
+        k = self.mid(its)
         self.pause_at = [its[k]["cue"]]
         res, ms = self.go()
         self.assertEqual(res["outcome"], "finished", res)
@@ -77,7 +82,7 @@ class Pause(Base):
         self.assertEqual(f["meta"]["resume"]["continues"], res["parts"][0])
         self.assertEqual(f["sections"], refs + list(range(k, len(its))))
         self.assertFalse(f["meta"]["resume"]["off_in_pause"])
-        self.assertEqual(eyes.kept_runs("p1", "levels-v3"), 1)          # the paused part never counts
+        self.assertEqual(eyes.kept_runs("p1", "levels-v4"), 1)          # the paused part never counts
         self.assertEqual(self.said.count(eyes.LINES["paused_quiet"]), 1)     # no listener in tests: "Pause." only
         self.assertEqual(self.said.count(eyes.LINES["resumed"]), 1)
         for m in ms:                                                     # every part's times are its own, in order
@@ -88,7 +93,7 @@ class Pause(Base):
         """Eye thread, review of d810ac2: the end only knew the last part's flags. Here the eyes stay open (fake
         values 1.0), so the shut hold fails in the first part; after the pause the eyes are shut."""
         its = self.items()
-        k = next(i for i, it in enumerate(its) if it["kind"] == "two")
+        k = self.mid(its)
         self.pause_at = [its[k]["cue"]]
         state = {"paused": False}
         orig_say = self.say
@@ -110,7 +115,7 @@ class Pause(Base):
 
     def test_two_pauses_in_a_row(self):
         its = self.items()
-        ks = [i for i, it in enumerate(its) if it["kind"] in ("two", "slow")]
+        ks = [self.mid(its), None, next(i for i, it in enumerate(its) if it["kind"] == "half")]
         self.pause_at = [its[ks[0]]["cue"], its[ks[2]]["cue"]]
         res, ms = self.go()
         self.assertEqual([m["outcome"] for m in ms], ["paused", "paused", "finished"])
@@ -120,11 +125,11 @@ class Pause(Base):
         self.assertEqual(ms[2]["meta"]["resume"]["part"], 3)
         self.assertEqual(ms[2]["sections"][:2], [0, 1])
         self.assertEqual(ms[2]["sections"][2], ks[2])
-        self.assertEqual(eyes.kept_runs("p1", "levels-v3"), 1)
+        self.assertEqual(eyes.kept_runs("p1", "levels-v4"), 1)
 
     def test_a_second_pause_in_the_repeated_references_goes_on_at_the_same_section(self):
         its = self.items()
-        k = next(i for i, it in enumerate(its) if it["kind"] == "two")
+        k = self.mid(its)
         self.pause_at = [its[k]["cue"], its[1]["cue"]]                  # the second in the repeated "eyes shut"
         res, ms = self.go()
         self.assertEqual([m["outcome"] for m in ms], ["paused", "paused", "finished"])
@@ -146,11 +151,11 @@ class Pause(Base):
         res, ms = self.go(serve=False)              # the next run waits for "weiter" before it starts
         self.assertEqual(self.said[n:n + 2], [eyes.LINES["paused_quiet"], eyes.LINES["resumed"]])
         self.assertEqual([m["outcome"] for m in ms], ["finished"])
-        self.assertEqual(eyes.kept_runs("p1", "levels-v3"), 2)
+        self.assertEqual(eyes.kept_runs("p1", "levels-v4"), 2)
 
     def test_off_in_the_pause_is_marked_and_the_references_come_again(self):
         its = self.items()
-        k = next(i for i, it in enumerate(its) if it["kind"] == "slow")
+        k = next(i for i, it in enumerate(its) if it["kind"] == "move")
         self.pause_at = [its[k]["cue"]]
         self.off_in_pause = True
         res, ms = self.go()

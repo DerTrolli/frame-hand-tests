@@ -100,7 +100,7 @@ class Script(unittest.TestCase):
         for w in (1, 2, 3):
             f = P.fixed_seconds(P.script(w))
             self.assertLess(f, P.LIMIT_S)
-        self.assertLess(P.LIMIT_S, 480)       # the panel's ScreenGlide kMaxShownS
+        self.assertLess(P.LIMIT_S, 1800)      # the panel's ScreenGlide kMaxShownS
 
     def test_length_lists_missing_voices(self):
         r = P.length(1, speech=lambda t: None)

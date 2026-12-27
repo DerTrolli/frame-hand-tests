@@ -5,7 +5,7 @@
 //   stdin:  menu <png> | card <png> | card-hide | cams <png> <metres above the card, - below> [<metres right, - left>] | cams-hide | place | distance <m> | keyboard <pN|room> [name] | open | keepawake on|off |
 //           ghost-shapes <file> | ghost on|off | ghost-recenter | ghost <L|R> hide |
 //           ghost <L|R> <glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz> |
-//           screen <level 0..1> <seconds> | screen-quick <level> (0.3 s, 4 s apart, 6 per showing) | screen-off <seconds> | alive (or screen-alive) |
+//           screen <level 0..1> <seconds> | screen-quick <level> (0.3 s, 4 s apart, 6 per showing) | screen-off <seconds> | alive (or screen-alive) | screen-renew |
 //           dot-file <ring.rgba> | dot <yaw deg> <pitch deg> <metres> <grow s> | dot-hide |
 //           eyecard <card.rgba> <yaw deg> <pitch deg> <metres> <dx m> <dy m> | eyecard-hide | quit
 //   stdout: ready | click <x> <y> (pixels, origin top left) | dashboard 1|0 | worn 1|0 | standby 1|0 |
@@ -15,13 +15,14 @@
 //           eyecard <yaw> <pitch> <ns shown> | eyecard off <why> <ns> | error ... | bye
 // The eye card (eye run V2): the hand card's picture on its own head-fixed overlay (same width and opacity), placed
 // with handrec::eyecard_transform so the eye drawing's middle (dx, dy metres from the card's centre) is at the asked
-// angle. GL only; the same lifetime rules as the dot (alive, 8 minutes, quit/EOF/signal); no input on it.
+// angle. GL only; the same lifetime rules as the dot (alive, 30 minutes, quit/EOF/signal); no input on it.
 // The gaze dot (eye run, GAZE-DOTS-SPEC): a ring fixed to the head (handrec::dot_transform), its picture loaded once
 // ("dot-file", GL), then only moved. Same rules as the screen: hidden at once on quit, EOF, a signal, 2 s without a
-// line, 8 minutes; no input on it (no laser click can reach SteamVR's calibration from it).
+// line, 30 minutes; no input on it (no laser click can reach SteamVR's calibration from it).
 // The screen (eye screen test, Dec 25): a plain head-fixed overlay over the whole view; grey level and opacity only
-// glide, at least 3 s per full step (handrec::ScreenGlide). It hides at once on quit, stdin EOF, a signal, 2 s
-// without a screen line ("screen-alive"), or after 8 minutes shown. Its colour is SetOverlayColor on one small white
+// glide, at least 3 s per full step (handrec::ScreenGlide). It hides at once on quit, stdin EOF, a signal, or after
+// 30 minutes shown; 2 s without a screen line ("screen-alive", the recorder died) it fades out over 3 s (Dec 27, the
+// eye runs' grey surround: no hard cut to a bright scene). Its colour is SetOverlayColor on one small white
 // GL texture loaded once; without GL there is no screen ("error screen ...").
 // The ghost (docs/GHOST-HAND.md): two see-through guide hands drawn by fht_handview from UDP packets to 127.0.0.1:27873
 // (HANDREC_GHOST_PORT overrides the port, for tests). A sender thread owns the timing (60 Hz while something glides,
@@ -613,7 +614,7 @@ int main(int argc, char** argv) {
             vr::Texture_t t{reinterpret_cast<void*>(uintptr_t(st)), vr::TextureType_OpenGL, vr::ColorSpace_Auto};
             ov->SetOverlayTexture(screen, &t);
             ov->SetOverlayWidthInMeters(screen, 4.0f);          // 4 m at 0.5 m: about 152 degrees across
-            ov->SetOverlaySortOrder(screen, 30);                 // over the card and the tab
+            ov->SetOverlaySortOrder(screen, 30);                 // over the hand card and the tab; under the eye card
             ov->SetOverlayInputMethod(screen, vr::VROverlayInputMethod_None);
             vr::HmdMatrix34_t at{};
             at.m[0][0] = at.m[1][1] = at.m[2][2] = 1.f;
@@ -631,7 +632,7 @@ int main(int argc, char** argv) {
         char key[64];
         std::snprintf(key, sizeof key, "trolli.tools.dot.%d", int(::getpid()));
         if (ov->CreateOverlay(key, "Trolli Tools dot", &dot) == vr::VROverlayError_None) {
-            ov->SetOverlaySortOrder(dot, 31);
+            ov->SetOverlaySortOrder(dot, 36);                    // over the eye card (35) and the screen (30)
             ov->SetOverlayInputMethod(dot, vr::VROverlayInputMethod_None);
             dot_tex = gl.texture();
         } else {
@@ -644,7 +645,7 @@ int main(int argc, char** argv) {
         char key[64];
         std::snprintf(key, sizeof key, "trolli.tools.eyecard.%d", int(::getpid()));
         if (ov->CreateOverlay(key, "Trolli Tools eye card", &ecard) == vr::VROverlayError_None) {
-            ov->SetOverlaySortOrder(ecard, 30);
+            ov->SetOverlaySortOrder(ecard, 35);                  // in front of the grey surround (Dec 27)
             ov->SetOverlayInputMethod(ecard, vr::VROverlayInputMethod_None);
             ov->SetOverlayWidthInMeters(ecard, kCardWidthM);
             ov->SetOverlayAlpha(ecard, kCardAlpha);
@@ -853,6 +854,8 @@ int main(int argc, char** argv) {
                 say("keepawake off %s %g", ch ? "restored" : "unchanged", screens_timeout());
             } else if (c.verb.compare(0, 5, "ghost") == 0) {
                 for (const auto& l : ghost_tx.command(line)) say("%s", l.c_str());
+            } else if (c.verb == "screen-renew") {
+                if (!sg.renew(mono())) say("error screen-renew not-shown");
             } else if (c.verb == "alive" || c.verb == "screen-alive") {
                 sg.ping(mono());
                 ds.ping(mono());
@@ -1005,6 +1008,8 @@ int main(int argc, char** argv) {
                 }
             } else if (st == handrec::ScreenGlide::Hide) {
                 screen_hide("done");
+            } else if (st == handrec::ScreenGlide::FadeAlive) {
+                say("screen fading alive-timeout %lld", mono_ns());     // the recorder is gone: 3 s to the scene
             } else if (st == handrec::ScreenGlide::HideAlive) {
                 screen_hide("alive-timeout");
             } else if (st == handrec::ScreenGlide::HideLimit) {

@@ -53,6 +53,9 @@ SENTENCE = {   # (c): a full short sentence for the word (English key; German in
     "Sun.": "Squint into the sun.", "Harder.": "A bit harder now.", "Stronger.": "A bit stronger now.",
     "Evil squint.": "Now an evil squint.", "Middle.": "Now the middle.", "Up.": "Now look up.", "Down.": "Now look down.",
     "Left.": "Now look left.", "Right.": "Now look right.", "Once more.": "Once more, please.",
+    # the redesign's short cues (Dec 27)
+    "Eyebrows normal.": "Now eyebrows normal.", "Look sad.": "Now look sad.", "More.": "A bit more now.",
+    "Puppy eyes.": "Now puppy eyes.", "Shocked.": "Now look shocked.", "Now relax.": "And now relax.",
 }
 
 

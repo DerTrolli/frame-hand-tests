@@ -621,6 +621,77 @@ class QuickLimit:
         self.n, self.last = 0, -1e9
 
 
+# The grey surround (EYE-INSTRUCTIONS-REDESIGN section 7, Trolli Dec 26 23:30: fade from whatever is showing to a grey
+# screen with the card in front, the same light in every run). The panel's screen overlay at SURROUND_LEVEL (a
+# setting 0..1 of SetOverlayColor, not a measured brightness), from before the first run to after the last, through
+# breaks and pauses; the pupils run changes the light on purpose and goes back to it at its end. The card (sort 35)
+# and the dot (36) are in front of it (30): not verified on the headset yet.
+SURROUND_LEVEL, SURROUND_FADE_S, SURROUND_SETTLE_S = 0.5, 3.0, 10.0
+# The panel hides any screen 30 min after it was shown (its own safety). The surround stays up through a set of runs,
+# repeats and pauses, so it renews that time every SURROUND_RENEW_S, for SURROUND_MAX_S at most; the alive line still
+# clears it within 2 s + a 3 s fade if the recorder dies.
+SURROUND_RENEW_S, SURROUND_MAX_S = 600.0, 4 * 3600.0
+SURROUND = None             # the Surround while it is up (eyes command)
+
+
+class Surround:
+    def __init__(self, screen, level=SURROUND_LEVEL, renew_s=SURROUND_RENEW_S, max_s=SURROUND_MAX_S):
+        self.screen, self.level = screen, level
+        self.shown_at_ns = self.down_at_ns = None
+        self.backs, self.renews = [], []
+        self.renew_s, self.max_s = renew_s, max_s
+        self._stop = threading.Event()
+        self._thread = None
+
+    def _renew_loop(self):
+        t0 = time.monotonic()
+        while not self._stop.wait(self.renew_s):
+            if time.monotonic() - t0 > self.max_s:
+                return
+            if self.screen.shown and not self.screen.off_sent:
+                self.renews.append(time.monotonic_ns())
+                self.screen.send("screen-renew")
+
+    def up(self, scale=1.0, cancelled=lambda: False, sleep=time.sleep):
+        """Fade in over SURROUND_FADE_S, then SURROUND_SETTLE_S for the eyes to settle (both scaled in tests)."""
+        self.screen.set(self.level, SURROUND_FADE_S)
+        self.shown_at_ns = time.monotonic_ns()
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._renew_loop, daemon=True)
+            self._thread.start()
+        end = time.monotonic() + (SURROUND_FADE_S + SURROUND_SETTLE_S) * scale
+        while time.monotonic() < end and not cancelled():
+            sleep(min(0.1, max(0.0, end - time.monotonic())))
+
+    def back(self):
+        """Back to the surround's level (after the pupils run or the screen test changed it)."""
+        self.backs.append(time.monotonic_ns())
+        self.screen.set(self.level, SURROUND_FADE_S)
+
+    def down(self):
+        self._stop.set()
+        self.down_at_ns = time.monotonic_ns()
+        self.screen.off(SURROUND_FADE_S)
+        self.screen.wait_off(SURROUND_FADE_S + 2.0)
+
+    def record(self):
+        rep = [list(r) for r in getattr(self.screen, "reported", [])          # (level, alpha, ns) from the panel
+               if self.shown_at_ns is None or r[2] >= self.shown_at_ns]
+        return dict(level=self.level, alpha=1.0, fade_in_s=SURROUND_FADE_S, fade_out_s=SURROUND_FADE_S,
+                    settle_s=SURROUND_SETTLE_S, shown_at_ns=self.shown_at_ns, back_at_ns=list(self.backs),
+                    renew_s=self.renew_s, renewed_at_ns=list(self.renews),
+                    panel_reports=len(rep), last_report=rep[-1] if rep else None,
+                    note="level is a setting of the panel's grey overlay (0..1), not measured light")
+
+
+def screen_end(screen):
+    """At a run's end: back to the surround if it is up, else the scene comes back."""
+    if SURROUND is not None and screen is SURROUND.screen:
+        SURROUND.back()
+    else:
+        screen.off(SCREEN_OFF_S)
+
+
 class Screen:
     """The panel's screen overlay (handrec-panel `screen`, `screen-off`, `screen-alive`). Sends "screen-alive" twice a
     second while shown (the panel hides it after 2 s without); keeps what was asked and what the panel reported, both
@@ -1152,6 +1223,7 @@ class EyeRun:
         self.segments = []
         self.pausable = False               # V3 runs only (eyes3.EyeRunV3)
         self.flags = []                     # sections that failed the check (V3): never for training
+        self.t_created_ns = time.monotonic_ns()     # the card log from here on is this run's
         self.earlier_flags = []             # the same from earlier parts of this run (a pause; run_parts sets it)
         self.section_check = True           # V3's check after / during holds (tests of other things turn it off)
         self.ipd_start = None
@@ -1246,6 +1318,9 @@ class EyeRun:
                 eye = (r.get("sources") or {}).get("eye") if r.get("op") == "status" else eye
             if again:
                 restarts += 1
+
+    def _before_start(self):
+        """Before Babble starts recording (after the intro): nothing here; V3's faces runs rehearse."""
 
     def _intro_line(self):
         return LINES[dict(check="check_intro", screen_test="screen_intro").get(self.kind, "intro")]
@@ -1398,6 +1473,7 @@ class EyeRun:
                 f = self.head.fault()
                 raise Refused("head_tracking", f"{f}: {HEAD_MESSAGES.get(f, f)}")
             self._speak(self._intro_line())
+            self._before_start()            # the faces runs' rehearsal (nothing recorded yet)
             has_live = "live" in (h.get("features") or [])
             r = self.c.request(dict(op="start", routine="eye", meta=self.meta))
             if r.get("op") != "started":
@@ -1427,8 +1503,8 @@ class EyeRun:
                 why = (fin.get("error") or fin.get("reason") or "") if fin else "no stopped event from Babble"
                 raise Refused("failed", f"status {fin.get('status')}, eye frames {eye_frames}" + (f", {why}" if why else ""))
             out["outcome"] = self.kind if self.kind in ("check", "screen_test") else "finished"
-            if self.screen is not None:     # the scene comes back before the last words
-                self.screen.off(SCREEN_OFF_S)
+            if self.screen is not None:     # the scene (or the grey surround) comes back before the last words
+                screen_end(self.screen)
             if self.flags or self.earlier_flags:    # said clearly at the end (coordinator, Dec 26); names in the message
                 self.say(LINES["flagged_end"])
             self.say(self._done_line())
@@ -1471,7 +1547,7 @@ class EyeRun:
             if not out["valve_eye_bytes"]:
                 out["message"] += " Warning: Babble's valve_eye.bin (SteamVR's gaze) is missing or empty."
         if self.screen is not None:         # every end: finished, stopped, failed, taken off, head tracking, lost
-            self.screen.off(SCREEN_OFF_S)
+            screen_end(self.screen)
             out["screen"] = self.screen.summary()
         if self.kind in ("check", "screen_test") and self.session:
             out["check"] = self.check_report(out)
@@ -1694,6 +1770,8 @@ class EyeRun:
                              steamvr_started=steamvr_started(), wear=self.wear, shown=self.dot_log)
         if self.ready is not None:
             m["ready_wait"] = self.ready
+        if SURROUND is not None:
+            m["surround"] = SURROUND.record()
         if self.pausable:                   # V3: the section check (CHECK); flagged sections never go to training
             m["flagged"] = list(self.flags)
             if self.earlier_flags:          # in the earlier parts' own manifests; listed here for the run's end
@@ -1714,6 +1792,7 @@ class EyeRun:
         if self.card is not None:
             m["card"] = dict(directions=eyecard.DIRECTIONS, dist_m=eyecard.CARD_DIST_M, drawing_dx_m=eyecard.DRAW_DX_M,
                              drawing_dy_m=eyecard.DRAW_DY_M, pictures_sent=self.card.sent, errors=list(self.card.errors),
+                             log=[e for e in getattr(self.card, "log", []) if e.get("ns", 0) >= self.t_created_ns],
                              offs=list(self.card.offs),
                              note="yaw/pitch are of the drawing's middle; the card's centre is dx/dy away from it")
         tmp = os.path.join(d, "manifest.json.part")
@@ -1769,7 +1848,9 @@ def list_runs():
     return out
 
 
-V3_ROUTINES = ("eyes-v3", "faces-v3", "pupils-v3", "levels-v3", "faces1-v3", "faces2-v3")   # = eyes3.ROUTINES
+# eyes3.ROUTINES (now) and the routines before the Dec 27 redesign: none of these counts as a V2 / earlier run
+V3_ROUTINES = ("eyes-v3", "faces-v3", "pupils-v3", "levels-v3", "faces1-v3", "faces2-v3",
+               "eyes-v4", "faces-v4", "levels-v4", "faces1-v4", "faces2-v4")
 
 
 def kept_runs(person, routine=None):

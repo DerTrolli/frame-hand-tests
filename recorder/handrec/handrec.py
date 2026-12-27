@@ -3617,6 +3617,10 @@ def cmd_eyes(args):
     try:
         if not dots.load(eyes.write_dot_rgba(os.path.join(runtime_dir(), "eye-dot.rgba"))):
             log(f"eyes: the panel did not load the dot picture ({'; '.join(dots.errors) or 'no answer'})")
+        if runs and gl_ok:              # the grey surround, card in front, the same light in every run (Dec 27)
+            eyes.SURROUND = eyes.Surround(screen)
+            eyes.SURROUND.up(scale, done.is_set)
+            log(f"eyes: grey surround up at {eyes.SURROUND.level}")
         results = eyes.run_wears(eyes.Client, app.say, app.voice_wait, lambda: app.worn, wait_worn, args.person,
                                  args.place, args.light, VERSION, consent, wears=args.wears,
                                  log=log, cancelled=done.is_set, step_scale=scale, head=head, dots=dots,
@@ -3642,6 +3646,9 @@ def cmd_eyes(args):
             app.voice_wait()
     finally:
         dots.hide()
+        if eyes.SURROUND is not None:   # every end: finished, stopped, failed... the scene comes back over 3 s
+            eyes.SURROUND.down()
+            eyes.SURROUND = None
         done.set()
         pump_end.set()
         if lis is not None:

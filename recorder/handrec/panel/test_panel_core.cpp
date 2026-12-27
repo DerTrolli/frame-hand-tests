@@ -143,20 +143,60 @@ int main() {
         assert(g.step(11.0) == ScreenGlide::Changed && g.alpha < 0.7f && g.alpha > 0.6f);
         g.ping(13.1);
         assert(g.step(13.1) == ScreenGlide::Hide && !g.shown);
-        // no alive line for 2 s: hidden at once
+        // no alive line for 2 s (the recorder died): fades out over 3 s, then hidden; a late line doesn't stop it
         ScreenGlide a;
-        a.screen(0.f, 3.0, 0.0);
-        assert(a.step(1.9) == ScreenGlide::Changed);
-        assert(a.step(2.1) == ScreenGlide::HideAlive && !a.shown);
-        // 8 minutes shown in one go: hidden at once
+        a.screen(0.5f, 3.0, 0.0);
+        a.ping(3.0);
+        a.step(3.0);
+        assert(a.alpha == 1.f);
+        assert(a.step(4.9) == ScreenGlide::Same);
+        assert(a.step(5.1) == ScreenGlide::FadeAlive && a.shown);
+        assert(a.step(6.6) == ScreenGlide::Changed && a.alpha > 0.4f && a.alpha < 0.6f && a.level == 0.5f);
+        a.ping(6.7);
+        assert(a.step(8.2) == ScreenGlide::HideAlive && !a.shown);
+        // "screen-renew" starts the shown time again: up past kMaxShownS with renews, never once fading
+        ScreenGlide r;
+        r.screen(0.5f, 3.0, 0.0);
+        for (double tr = 0.0; tr < 3 * ScreenGlide::kMaxShownS; tr += 1.0) {
+            r.ping(tr);
+            if (std::fmod(tr, 600.0) == 0.0) assert(r.renew(tr));
+            assert(r.step(tr) != ScreenGlide::HideLimit);
+        }
+        assert(r.shown && r.alpha == 1.f);
+        ScreenGlide r2;                                  // without renews: hidden at the limit
+        r2.screen(0.5f, 3.0, 0.0);
+        bool hid = false;
+        for (double u = 0.0; u < ScreenGlide::kMaxShownS + 5.0; u += 1.0) {
+            r2.ping(u);
+            hid = hid || r2.step(u) == ScreenGlide::HideLimit;
+        }
+        assert(hid && !r2.shown);
+        assert(!r2.renew(10000.0));                       // a hidden screen is not brought back
+        ScreenGlide r3;                                  // nor one fading after the alive timeout
+        r3.screen(0.5f, 3.0, 0.0);
+        r3.ping(3.0);
+        r3.step(3.0);
+        assert(r3.step(5.5) == ScreenGlide::FadeAlive);
+        assert(!r3.renew(5.6));
+        // a new "screen" while fading takes it back
+        ScreenGlide b;
+        b.screen(0.5f, 3.0, 0.0);
+        b.ping(3.0);
+        b.step(3.0);
+        assert(b.step(5.1) == ScreenGlide::FadeAlive);
+        b.screen(0.5f, 3.0, 5.5);
+        assert(!b.orphan && !b.hide_at_end);
+        b.ping(9.0);
+        assert(b.step(9.0) == ScreenGlide::Changed && b.alpha == 1.f);
+        // 30 minutes shown in one go: hidden at once
         ScreenGlide m;
         m.screen(0.f, 3.0, 0.0);
-        for (double t = 1.0; t < 480.0; t += 1.0) {
+        for (double t = 1.0; t < 1800.0; t += 1.0) {
             m.ping(t);
             assert(m.step(t) != ScreenGlide::HideLimit);
         }
-        m.ping(480.5);
-        assert(m.step(480.5) == ScreenGlide::HideLimit && !m.shown);
+        m.ping(1800.5);
+        assert(m.step(1800.5) == ScreenGlide::HideLimit && !m.shown);
         // quick changes (pupils run): 0.3 s, at least 4 s apart, 6 per showing, never while hidden or going off
         ScreenGlide q;
         assert(q.quick(1.f, 0.0) == ScreenGlide::QuickNotShown);
@@ -241,9 +281,9 @@ int main() {
         assert(d.step(2.1) == DotState::HideAlive && !d.shown);
         DotState l;
         l.show(0.05f, 0.0, 0.0);
-        for (double t = 1.0; t < 480.0; t += 1.0) l.ping(t), l.step(t);
-        l.ping(480.5);
-        assert(l.step(480.5) == DotState::HideLimit);
+        for (double t = 1.0; t < 1800.0; t += 1.0) l.ping(t), l.step(t);
+        l.ping(1800.5);
+        assert(l.step(1800.5) == DotState::HideLimit);
     }
     return 0;
 }

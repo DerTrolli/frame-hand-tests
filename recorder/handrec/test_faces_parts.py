@@ -58,8 +58,8 @@ class Parts(unittest.TestCase):
             self.assertTrue(all(i.get("cut") is None for i in st))           # never cut automatically
             self.assertIn(eyes3.LINES3["neutral_intro"], eyes3.spoken_in(st, part))
             self.assertEqual(eyes3.spoken_in(st, part)[0], eyes3.LINES3["intro_" + part])
-            previews = [i for i in st if i.get("preview")]
-            self.assertEqual(len(previews), 1)
+            self.assertFalse([i for i in st if i.get("preview")])           # the rehearsal replaced the preview
+            self.assertEqual(eyes3.rehearsal_lines(part)[0], eyes3.LINES3["rehearsal"])
 
     def test_repeats_numbered_across_parts(self):
         for w in (1, 2, 3):
@@ -78,8 +78,9 @@ class Parts(unittest.TestCase):
             for w in (1, 2, 3):
                 m = moves(part, w)
                 for a, b in zip(m, m[1:]):
-                    if a["label"] == b["label"]:          # only inside a repeat pair: the second is "Again"
-                        self.assertTrue(b["again"] and b["dir"] == a["dir"], (part, w, a["label"]))
+                    if a["label"] == b["label"]:          # only inside a repeat pair: the same short cue again
+                        self.assertTrue(not b["again"] and b["dir"] == a["dir"] and b["cue"] == a["cue"]
+                                        and b["repeat"] == a["repeat"] + 1, (part, w, a["label"]))
                 self.assertEqual(eyes3.script(part, w), eyes3.script(part, w))
         self.assertNotEqual([i["label"] for i in moves("faces1", 1)], [i["label"] for i in moves("faces2", 1)])
 
@@ -97,7 +98,7 @@ class Parts(unittest.TestCase):
         self.assertIn("faces1", str(e.exception))
         self.assertIn("faces2", str(e.exception))
         self.assertTrue({"faces1-v3", "faces2-v3", "levels-v3"} <= set(eyes.V3_ROUTINES))
-        self.assertEqual(set(eyes.V3_ROUTINES), set(eyes3.ROUTINES.values()))
+        self.assertLessEqual(set(eyes3.ROUTINES.values()), set(eyes.V3_ROUTINES))
 
 
 class Command(Base):

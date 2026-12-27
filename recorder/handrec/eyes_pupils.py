@@ -40,13 +40,14 @@ LINES = {
              "Squint only when I say, and open your eyes normally at the low tone.",
     "reference": "Look at the dot, eyes normally open.",
     "shut": eyes3.LINES3["shut"],           # Trolli, Dec 26: no tick or tone while shut, the voice says when to open
-    "flash": "Now it gets dark and bright quickly. Close your eyes or take the headset off if it bothers you.",
+    # redesign (Dec 27): read as an instruction before; now it says it is allowed
+    "flash": "Now it gets dark and bright quickly. If it bothers you, you can close your eyes or take the headset off.",
     "light": "Keep your eyes normally open on the dot.",
     "level": "The light changes. Keep your eyes normally open.",
     "laugh": "Now laugh with a wide grin.",
     "squint": "Now squint angrily.",
     "hum": eyes3.LINES3["hum_intro"],
-    "slow": "Close your eyes slowly with the sound, then open them.",
+    "slow": eyes3.SLOW_CUE,                 # the end of "in 3, 2, 1" is the go: the hum starts there
     "again": eyes3.LINES3["again"],
     "down": "Follow the dot down with your eyes. Keep your head still.",
     "down_laugh": "When the dot moves down, follow it and laugh.",
@@ -212,6 +213,8 @@ class EyeRunPupils(eyes3.EyeRunV3):
                          levels="settings: dark 0, mid 0.5, bright 1 (never measured brightness)")
         self.sounds, self.hold_view, self.short_repeats = sounds, None, True
         self.ref_down, self._ref_down_samples, self.dot_at, self.follow_log = None, [], None, []
+        self._four, self._plan, self._done, self._ready_verdict = False, None, 0.0, None
+        self.level_scale, self.full_holds, self.rehearsal = {}, {}, []
         self.quick = eyes.QuickLimit(min(1.0, self.scale))
         self.level, self.t_level = None, None
         self.card = None
@@ -270,19 +273,35 @@ class EyeRunPupils(eyes3.EyeRunV3):
             tail = max(BEFORE_SQUINT_S * self.scale, eyes3.COUNT_S * self.scale)
             need = max(need, spoken_end + tail)
         left = need - (time.monotonic() - tm)
+        extra = {}
         if s.get("squint_next"):
             before_tick = left - eyes3.COUNT_S * self.scale
             if before_tick > 0:
                 self._hold_scaled(before_tick, each=self._take_ref if s.get("ref") else None)
             self._sound("tick")
-            self._hold_scaled(eyes3.COUNT_S * self.scale)
+            vals = []                   # start_neutral (eye thread, Dec 27): the lid in the second before a squint
+            since = time.monotonic()
+            ref = self.live_ref
+            live = self.live is not None and not self.live.off and ref is not None
+
+            def sample():
+                v = self._live_now() if live else None
+                if v is not None and (self.live.last_t or 0) >= since:
+                    x = self._mean_rel(v, ref)
+                    if x is not None:
+                        vals.append(x)
+            self._hold_scaled(eyes3.COUNT_S * self.scale, each=sample)
+            med = sorted(vals)[len(vals) // 2] if vals else None
+            extra = dict(start_neutral="no_data" if med is None else ("yes" if med >= eyes3.READY_MIN else "no"),
+                         neutral_lid=round(med, 3) if med is not None else None, neutral_min=eyes3.READY_MIN)
+            self._neutral_next = extra
         elif left > 0:
             self._hold_scaled(left, each=self._take_ref if s.get("ref") else None)
         if s.get("ref"):
             self._set_ref()
         phase = s.get("phase") or "open"
         return self._seg3(s, k, phase, t0, self.clock(), said=s.get("say"),
-                          **({"tick_before_squint": True} if s.get("squint_next") else {}))
+                          **({"tick_before_squint": True} if s.get("squint_next") else {}), **extra)
 
     def _hold_scaled(self, secs, each=None):
         end = time.monotonic() + secs
@@ -355,8 +374,9 @@ class EyeRunPupils(eyes3.EyeRunV3):
                 self._hold(s["seconds"])
                 t1 = self.clock()
                 done = self._sound("done")
+                nn, self._neutral_next = getattr(self, "_neutral_next", None), None
                 self._seg3(s, k, "hold", t0, t1, strength=s.get("strength"),
-                           sounds=[x for x in (snd, done) if x],
+                           sounds=[x for x in (snd, done) if x], **({"start_neutral": nn["start_neutral"]} if nn else {}),
                            **({"onset_s": ONSET_S} if s["label"] in SQUINT_LABELS else {}))
                 if s.get("at"):
                     self._put_dot((0.0, 0.0))

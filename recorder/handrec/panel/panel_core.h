@@ -182,17 +182,22 @@ inline std::string utf8_trim(std::string s) {
 // The screen overlay for the eye screen test (docs/EYES-RECORDING.md, Dec 25): a head-fixed plain overlay whose grey
 // level (0 black .. 1 white) and opacity only ever glide. The limits live here, in the panel, not only in Python:
 //   - any glide takes at least kFullS per full step (black -> white, or scene -> opaque), in proportion for less;
-//   - it hides at once (no glide) if no command or "screen-alive" came for kAliveS, or after kMaxShownS shown in one go.
+//   - no command or "screen-alive" for kAliveS (the recorder died): it fades out over kFullS, then hides (Dec 27, the
+//     grey surround of the eye runs: a hard cut from grey to a bright game was the old behaviour);
+//   - after kMaxShownS shown in one go it hides at once (30 min since Dec 27; it was 8 min for the screen test alone).
+//     "screen-renew" starts that time again (the grey surround of a set of eye runs, which can pass 30 min with
+//     repeats and a long pause, renews it every 10 min; the recorder caps that itself). It never shows a hidden or
+//     fading screen again.
 // step() returns what the panel must do now. Times are seconds on one monotonic clock.
 struct ScreenGlide {
-    static constexpr double kFullS = 3.0, kAliveS = 2.0, kMaxShownS = 480.0;
+    static constexpr double kFullS = 3.0, kAliveS = 2.0, kMaxShownS = 1800.0;
     // Quick changes (eye run "pupils", Dec 26): only by their own command, 0.3 s each, at least 4 s after the last
     // one and 6 at most while the screen is shown; every other glide keeps its 3 s per full step.
     static constexpr double kQuickS = 0.3, kQuickGapS = 4.0;
     static constexpr int kQuickMax = 6;
-    enum Step { Same = 0, Changed = 1, Hide = 2, HideAlive = 3, HideLimit = 4 };
+    enum Step { Same = 0, Changed = 1, Hide = 2, HideAlive = 3, HideLimit = 4, FadeAlive = 5 };
     enum Quick { QuickOk = 0, QuickGap = 1, QuickCount = 2, QuickNotShown = 3 };
-    bool shown = false, hide_at_end = false;
+    bool shown = false, hide_at_end = false, orphan = false;    // orphan: fading out after the alive timeout
     int quick_n = 0;
     double quick_last = -1e9;
     float level = 0.f, alpha = 0.f, l_from = 0.f, l_to = 0.f, a_from = 0.f, a_to = 0.f;
@@ -209,7 +214,7 @@ struct ScreenGlide {
         if (!shown) {
             shown = true, alpha = 0.f, level = clamp01(to_level), since = now;
         }
-        alive = now, hide_at_end = false;
+        alive = now, hide_at_end = false, orphan = false;
         glide(to_level, 1.f, secs, now);
     }
     // "screen-off <seconds>": the opacity glides to 0 (the scene comes back slowly), then it hides
@@ -228,10 +233,21 @@ struct ScreenGlide {
         return QuickOk;
     }
     void ping(double now) { alive = now; }
-    void drop() { shown = false, hide_at_end = false, alpha = 0.f, dur = 0.0, quick_n = 0, quick_last = -1e9; }
+    bool renew(double now) {
+        if (!shown || orphan || hide_at_end) return false;
+        since = now, alive = now;
+        return true;
+    }
+    void drop() {
+        shown = false, hide_at_end = false, orphan = false, alpha = 0.f, dur = 0.0, quick_n = 0, quick_last = -1e9;
+    }
     Step step(double now) {
         if (!shown) return Same;
-        if (now - alive > kAliveS) return drop(), HideAlive;
+        if (!orphan && now - alive > kAliveS) {         // the recorder is gone: fade to the scene, then hide
+            orphan = true, hide_at_end = true;
+            glide(level, 0.f, kFullS, now);
+            return FadeAlive;
+        }
         if (now - since > kMaxShownS) return drop(), HideLimit;
         if (dur <= 0.0) return Same;
         const double f = std::min(1.0, std::max(0.0, (now - t0) / dur));
@@ -239,7 +255,11 @@ struct ScreenGlide {
         alpha = a_from + float(f) * (a_to - a_from);
         if (f >= 1.0) {
             dur = 0.0, level = l_to, alpha = a_to;
-            if (hide_at_end) return drop(), Hide;
+            if (hide_at_end) {
+                const bool was_orphan = orphan;
+                drop();
+                return was_orphan ? HideAlive : Hide;
+            }
         }
         return Changed;
     }
@@ -275,7 +295,7 @@ inline void eyecard_transform(float yaw_deg, float pitch_deg, float dist, float 
 // The dot's lifetime rules, the same as the screen's: hidden at once after kAliveS without a line, or kMaxShownS in
 // one go; it grows from 0 to full width over grow_s when shown.
 struct DotState {
-    static constexpr double kAliveS = 2.0, kMaxShownS = 480.0;
+    static constexpr double kAliveS = 2.0, kMaxShownS = 1800.0;   // 30 min (Dec 27): repeats make runs longer than 8
     enum Step { Same = 0, Grow = 1, HideAlive = 3, HideLimit = 4 };
     bool shown = false, growing = false;
     double since = 0.0, alive = 0.0, t_show = 0.0, grow = 0.0;

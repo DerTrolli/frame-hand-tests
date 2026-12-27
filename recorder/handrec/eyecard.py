@@ -244,6 +244,11 @@ def card_state(name, phase, t, seconds, motion=None):
         k = 1.0 - eyesound.openness(motion[4:], t)        # 0 normal open .. 1 shut
         a, b = shape("normal_open"), shape("shut")
         return {kk: a[kk] + (b[kk] - a[kk]) * k for kk in a}, k
+    if phase == "ready":            # redesign: open eyes only, the face is never shown before its name
+        return shape(name or "normal_open", 1.0), 1.0
+    if phase == "go":               # the face's drawing plays in over 1 s with its name, then held
+        k = ease(t / 1.0)
+        return shape(name, k), k
     if phase in ("count", "broken", "half", "follow"):    # V3: the target drawing, held (half: the asked half)
         return shape(name, 1.0), 1.0
     if motion == "still":           # the step's own drawing the whole part (relaxed, normal open, break)
@@ -310,7 +315,9 @@ def draw_card(fonts, st):
 # sits where the drawing's middle was, with the count ring around it, and the drawing is small above it or gone
 # (hold_view). Same card size, colours, fonts, opacity and distance as before (docs/STYLE.md section 16).
 V3_BIG = 600                     # the eyes are drawn in a V3_BIG square; rows V3_CROP are used (Trolli, Dec 26: the
-V3_CROP = (162, 427)             # eyes were very small from the count on: now this size in every phase, the red dot
+V3_CROP = (108, 412)             # eyes were very small from the count on: now this size in every phase, the red dot
+#                                  (Dec 27 redesign: rows 108-412, was 162-427, which cut the brows of sad, brows up,
+#                                  shock and puppy; the dot and the card's placement move with V3_MID)
 V3_BOX = (260, 40)               # between them); where that strip sits on the card (x, y)
 V3_MID = (560, V3_BOX[1] + int(round(V3_BIG * 0.57)) - V3_CROP[0])     # the middle between the eyes, at eye height
 V3_SMALL, V3_SMALL_CROP = 220, (52, 150)
@@ -318,13 +325,26 @@ V3_RING_R = 58
 V3_BAR = (V3_BOX[0] + V3_BIG + 70, V3_MID[1], 180)     # the half-closed bar, right of the drawing: x, middle y, height
 V3_DRAW_DX_M = round((V3_MID[0] - theme.CARD_W / 2) * PX_M, 4)
 V3_DRAW_DY_M = round((theme.CARD_H / 2 - V3_MID[1]) * PX_M, 4)
-FOCUS = ("count", "ramp", "hold", "rest", "broken", "half", "follow")
+FOCUS = ("count", "ramp", "hold", "rest", "broken", "half", "follow", "ready", "go", "stair", "guide")
 HOLD_VIEWS = ("small", "none")
 BAR.update({
     "count": ("bar_wait", theme.CARD, "Get ready"),
     "broken": ("bar_wait", theme.CARD, "Once more"),
     "half": ("bar_wait", theme.CARD, "Into the green"),
     "follow": ("bar_rec", theme.RED, "Recording · Follow the dot"),
+    # the redesign's four phases (Dec 27): Ready (open eyes, the face not shown), Go (the face and its name), Hold
+    # (red, the only red), Relax
+    "ready": ("bar_wait", theme.CARD, "Eyes normally open"),
+    "go": ("bar_count", theme.ACCENT, "Go"),
+})
+# Bar C (redesign section 6, eye thread change 6): level with the dot, BARC_DX px beside it (about 3 degrees at 1.3 m),
+# BARC_H tall; the drawn eyes are hidden while it is up. A position p runs from BARC_P[0] (top) to BARC_P[1] (bottom):
+# for the strength steps 0 = own normal open, 1 = own full face; the green zone sits where its level is. "edge": the
+# slow-close guide at the drawing's right edge (as worn), the eyes drawn beside it.
+BARC_DX, BARC_H, BARC_P = 62, 250, (-0.1, 1.1)
+BAR.update({
+    "stair": ("bar_count", theme.ACCENT, "{name}"),        # getting into the green: amber; inside: green (st barc)
+    "guide": ("bar_ok", theme.GREEN, "Follow the green with the sound"),
 })
 HALF_TARGET = (0.4, 0.7)         # the half-closed target, as lid / this wear's normal open lid (section 6; first guess)
 HALF_SPAN = 1.1                  # the bar shows 0 (shut) .. 1.1 over its height, the target's middle at its middle
@@ -379,6 +399,42 @@ def draw_half_bar(cv, value, target=HALF_TARGET):
         cv.rect(x - 62, y - 6, 40, 12, col, radius=6)
 
 
+def barc_x(at):
+    return V3_BAR[0] if at == "edge" else V3_MID[0] + BARC_DX
+
+
+def barc_y(p):
+    lo, hi = BARC_P
+    return V3_MID[1] - BARC_H / 2 + (min(hi, max(lo, p)) - lo) / (hi - lo) * BARC_H
+
+
+def draw_bar_c(cv, fonts, b):
+    """Bar C. b: zone (p_low, p_high) or None, marker p or None ("zone": the marks sit on the zone), state wait |
+    in | frozen, top / bottom words, at dot | edge. The marks are the eyes; the zone is where to go."""
+    x = barc_x(b.get("at"))
+    my = V3_MID[1]
+    cv.rect(x - 10, int(my - BARC_H / 2), 20, BARC_H, theme.CARD, radius=10)
+    frozen = b.get("state") == "frozen"
+    zone, marker = b.get("zone"), b.get("marker")
+    inside = False
+    if zone is not None:
+        y0, y1 = barc_y(min(zone)), barc_y(max(zone))
+        cv.rect(x - 14, int(y0), 28, max(8, int(y1 - y0)), theme.DIM if frozen else theme.GREEN, radius=6)
+        if marker == "zone":
+            marker = (zone[0] + zone[1]) / 2
+        inside = marker is not None and min(zone) <= marker <= max(zone)
+    if marker is not None:
+        y = int(barc_y(marker))
+        col = theme.DIM if frozen else theme.GREEN if inside else theme.ACCENT
+        cv.rect(x + 18, y - 6, 30, 12, col, radius=6)
+        cv.rect(x - 48, y - 6, 30, 12, col, radius=6)
+    f = fonts.font("card_meta")
+    if b.get("top"):
+        cv.text(f, x + 60, int(barc_y(BARC_P[0])) - 4, b["top"])
+    if b.get("bottom"):
+        cv.text(f, x + 60, int(barc_y(BARC_P[1])) - f.h + 4, b["bottom"])
+
+
 def draw_card_v3(fonts, st):
     """The V3 card. st as draw_card, plus count (3 / 2 / 1 or None), count_frac (0..1 of that second), half (dict
     value, low, high: the half-closed bar) and hold_view (small | none)."""
@@ -392,12 +448,18 @@ def draw_card_v3(fonts, st):
     mx, my = V3_MID
     focus = phase in FOCUS
     bare = focus and phase in ("hold", "follow") and st.get("hold_view", "none") == "none"
-    if not bare:                # the big drawing; the red dot (its own overlay) sits between the eyes (V3_MID)
+    barc = st.get("barc")
+    hide = bool(barc) and barc.get("at") != "edge"   # bar C beside the dot: the drawing, its box and the title go
+    if hide:
+        pass
+    elif not bare:                # the big drawing; the red dot (its own overlay) sits between the eyes (V3_MID)
         strip = eyes_strip(s, V3_BIG, V3_CROP)
         cv.rect(V3_BOX[0] - 12, V3_BOX[1] - 8, strip.w + 24, strip.h + 16, theme.PANEL, radius=12)
         cv.image(_Img(strip), V3_BOX[0], V3_BOX[1])
     else:                       # a hold without the drawing: the dot alone, with the red ring around it
         ring(cv, mx, my, V3_RING_R, 4, theme.RED)
+    if barc:
+        draw_bar_c(cv, fonts, barc)
     if focus:
         if phase == "half" and st.get("half") is not None:
             hv = st["half"]
@@ -405,17 +467,18 @@ def draw_card_v3(fonts, st):
     # text below the drawing: the title, and one line (two at most) while nothing is copied
     ty, rows = v3_rows(fonts)
     hf = fonts.font("card_head")
-    cv.text(hf, W // 2, ty, st.get("title") or "", anchor="c", max_w=W - 80)
+    if not hide:
+        cv.text(hf, W // 2, ty, st.get("title") or "", anchor="c", max_w=W - 80)
     if focus and phase == "count" and st.get("count"):      # the count under the title, big (no ring on the eyes)
         cf = fonts.font("card_head")
         cv.text(cf, W // 2, rows[0], str(st["count"]), anchor="c")
-    if phase not in QUIET and phase not in FOCUS:
-        font = fonts.font("card_text")
-        for k, ln in enumerate(font.wrap(st.get("text") or "", W - 120)[:2]):
-            cv.text(font, W // 2, rows[k], ln, anchor="c", max_w=W - 120)
+    # no cue text under the title since the Dec 27 redesign: the voice says it, the title names the step (st "text"
+    # is kept for the manifest's card log only)
     bx, by, bw, bh = 40, V3_BAR_Y, W - 80, 80
     bar = BAR.get(phase, BAR["intro"])
-    words = bar[2].format(name=st.get("title") or "")
+    if phase == "stair" and barc and barc.get("state") == "in":
+        bar = ("bar_ok", theme.GREEN, bar[2])
+    words = st.get("words") or bar[2].format(name=st.get("title") or "")
     if st.get("hint"):
         cv.rect(bx, by, bw, bh, theme.ACCENT, radius=16)
         cv.rect(bx + 4, by + 4, bw - 8, bh - 8, theme.CARD, radius=12)
@@ -457,6 +520,9 @@ def text_lines(fonts, text):
     return len(fonts.font("card_text").wrap(text or "", theme.CARD_W - 120))
 
 
+LOG_KEYS = ("phase", "name", "title", "hint", "count", "hold_view", "seconds", "bar", "text", "words", "barc")
+
+
 class EyeCard:
     """The eye card on the panel (handrec-panel `eyecard`, `eyecard-hide`; "alive" twice a second while shown).
     set() gives the state of a part with its start time; a thread redraws it while the drawing moves (10 a second)
@@ -475,6 +541,7 @@ class EyeCard:
         self.cv = threading.Condition()
         self.errors, self.reports, self.offs = [], [], []
         self.sent = 0
+        self.log = []               # every set(): what the card was asked to show, and the first picture's mean
         self._digest = self._placed = self._key = None
         self._stop = threading.Event()
         self._thread = None
@@ -487,8 +554,11 @@ class EyeCard:
     def set(self, **st):
         """name, phase, seconds, motion, title, text, meta, run_p, hint; the part starts now."""
         st.setdefault("t0", self.clock())
+        entry = dict(ns=time.monotonic_ns(), **{k: st.get(k) for k in LOG_KEYS if st.get(k) is not None})
         with self.lock:
             self.st = st
+            self.log.append(entry)
+            self._log_open = entry
         if self._thread is None:
             self._stop.clear()
             self._thread = threading.Thread(target=self._run, daemon=True)
@@ -507,6 +577,10 @@ class EyeCard:
         # the take bar in 1/20 steps and the drawing in 1/50 steps: a hold costs 20 pictures, not 10 a second
         st.update(shape={kk: round(v * 50) / 50 for kk, v in shp.items()}, strength=round(k, 2),
                   part_p=(round(min(1.0, t / sec) * 20) / 20 if sec else None))
+        b = st.get("barc")
+        if b and b.get("follow"):       # the slow-close guide: the green glides on the hum's curve (one curve)
+            q = round((1.0 - eyesound.openness(b["follow"], t)) * 50) / 50
+            st["barc"] = dict(b, zone=(q - 0.1, q + 0.1), marker="zone")
         if st.get("phase") == "count" and st.get("count"):    # the ring empties over each second of the count
             st["count_frac"] = round(min(1.0, max(0.0, t - int(t))) * 10) / 10
             st["count"] = max(1, int(st["count"]) - int(t))
@@ -525,6 +599,11 @@ class EyeCard:
         if digest == self._digest and self._placed == direction:
             return
         self._digest, self._placed = digest, direction
+        with self.lock:
+            entry, self._log_open = getattr(self, "_log_open", None), None
+        if entry is not None:           # the card's own light (redesign section 7): sRGB mean 0..255, not light
+            entry["mean"] = round(sum(cv.px[::97]) / max(1, len(cv.px[::97])), 1)
+            entry["picture_ns"] = time.monotonic_ns()
         self._n += 1
         path = os.path.join(self.folder, f"eyecard-{self._n % 2}.rgba")
         cv.rgba(path, radius=36)
