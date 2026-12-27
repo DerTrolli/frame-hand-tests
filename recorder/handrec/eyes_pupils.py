@@ -95,7 +95,9 @@ def script(wear, flash=True, cut=0):
     S += [step("screen", level=MID, how="glide", seconds=GLIDE_S, part=3),
           step("say", text=LINES["hum"], part=3)]
     for r in (1, 2, 3):
-        S += [step("open", "normal_open", 0, 3, say=LINES["slow"] if r == 1 else LINES["again"], squint_next=True,
+        # the end of "in 3, 2, 1" is the go (eye thread, review of fac2044): start_neutral first, then the cue, and
+        # the hum starts as the cue ends (no tick, no wait)
+        S += [step("open", "normal_open", 0, 3, say=LINES["slow"] if r == 1 else LINES["again"], count_go=True,
                    min_s=0),
               step("hum", "slow_close", eyesound.curve_seconds("slow"), 3, curve="slow", repeat=r),
               step("open", "normal_open", 3, 3, repeat=r)]
@@ -129,6 +131,7 @@ def run_seconds(steps, speech=lambda t: 0.0):
         if s["kind"] in ("open", "dot"):
             sp = speech(s["say"]) if s.get("say") else 0.0
             t += max(s["seconds"], sp + BEFORE_SQUINT_S) if s.get("squint_next") else max(s["seconds"], sp)
+            t += eyes3.COUNT_S if s.get("count_go") else 0.0
         elif s["kind"] in ("hold", "hum"):
             t += s["seconds"] + (s.get("settle_s") or 0.0) + (speech(s["after_say"]) if s.get("after_say") else 0.0)
         elif s["kind"] == "say":
@@ -263,6 +266,14 @@ class EyeRunPupils(eyes3.EyeRunV3):
         """An open part: its line at the start (never in its last BEFORE_SQUINT_S if a squint follows: the part
         grows instead), then, before a squint, one tick a second before its end."""
         t0 = self.clock()
+        if s.get("count_go"):           # start_neutral before the cue; the hum (next step) starts as the cue ends
+            extra = self._neutral_second()
+            self._neutral_next = extra
+            if s.get("say"):
+                self.say(s["say"])
+                self.voice_wait()
+            return self._seg3(s, k, s.get("phase") or "open", t0, self.clock(), said=s.get("say"), go="cue_end",
+                              **extra)
         tm = time.monotonic()
         if s.get("say"):
             self.say(s["say"])
@@ -279,21 +290,7 @@ class EyeRunPupils(eyes3.EyeRunV3):
             if before_tick > 0:
                 self._hold_scaled(before_tick, each=self._take_ref if s.get("ref") else None)
             self._sound("tick")
-            vals = []                   # start_neutral (eye thread, Dec 27): the lid in the second before a squint
-            since = time.monotonic()
-            ref = self.live_ref
-            live = self.live is not None and not self.live.off and ref is not None
-
-            def sample():
-                v = self._live_now() if live else None
-                if v is not None and (self.live.last_t or 0) >= since:
-                    x = self._mean_rel(v, ref)
-                    if x is not None:
-                        vals.append(x)
-            self._hold_scaled(eyes3.COUNT_S * self.scale, each=sample)
-            med = sorted(vals)[len(vals) // 2] if vals else None
-            extra = dict(start_neutral="no_data" if med is None else ("yes" if med >= eyes3.READY_MIN else "no"),
-                         neutral_lid=round(med, 3) if med is not None else None, neutral_min=eyes3.READY_MIN)
+            extra = self._neutral_second()
             self._neutral_next = extra
         elif left > 0:
             self._hold_scaled(left, each=self._take_ref if s.get("ref") else None)
@@ -302,6 +299,24 @@ class EyeRunPupils(eyes3.EyeRunV3):
         phase = s.get("phase") or "open"
         return self._seg3(s, k, phase, t0, self.clock(), said=s.get("say"),
                           **({"tick_before_squint": True} if s.get("squint_next") else {}), **extra)
+
+    def _neutral_second(self):
+        """start_neutral (eye thread, Dec 27): the median lid over one second (COUNT_S) against normal open."""
+        vals = []
+        since = time.monotonic()
+        ref = self.live_ref
+        live = self.live is not None and not self.live.off and ref is not None
+
+        def sample():
+            v = self._live_now() if live else None
+            if v is not None and (self.live.last_t or 0) >= since:
+                x = self._mean_rel(v, ref)
+                if x is not None:
+                    vals.append(x)
+        self._hold_scaled(eyes3.COUNT_S * self.scale, each=sample)
+        med = sorted(vals)[len(vals) // 2] if vals else None
+        return dict(start_neutral="no_data" if med is None else ("yes" if med >= eyes3.READY_MIN else "no"),
+                    neutral_lid=round(med, 3) if med is not None else None, neutral_min=eyes3.READY_MIN)
 
     def _hold_scaled(self, secs, each=None):
         end = time.monotonic() + secs
@@ -385,7 +400,9 @@ class EyeRunPupils(eyes3.EyeRunV3):
                 t0 = self.clock()
                 snd = self._sound("hum_" + s["curve"])
                 self._hold(s["seconds"])
-                self._seg3(s, k, "move", t0, self.clock(), curve=s["curve"], hum=snd)
+                nn, self._neutral_next = getattr(self, "_neutral_next", None), None
+                self._seg3(s, k, "move", t0, self.clock(), curve=s["curve"], hum=snd,
+                           **({"start_neutral": nn["start_neutral"]} if nn else {}))
                 continue
 
     def write_manifest(self, outcome, result=None):

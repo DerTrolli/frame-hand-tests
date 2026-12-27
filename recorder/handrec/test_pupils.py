@@ -92,6 +92,9 @@ class Script(unittest.TestCase):
                     if s["label"] == "shut":                             # Dec 26 eve: no tick, a silent settle
                         self.assertGreater(s.get("settle_s") or 0, 0)
                         continue
+                    if s["kind"] == "hum":      # eye thread, review of fac2044: the end of the count is the go
+                        self.assertTrue(prev.get("count_go"), (w, i))
+                        continue
                     self.assertTrue(prev.get("squint_next"), (w, i))   # the runner keeps its last 2 s quiet
                 if s["kind"] == "say":                                   # a line between parts: never next to one
                     self.assertNotIn(st[i + 1]["kind"], ("hold", "hum"))
@@ -227,13 +230,35 @@ class RunPupils(Base):
         scale = 0.05
         r, out, m, panel, snd, said = run_p(self, live=lambda b: eyes_at(1.0), scale=scale, cut=1)
         self.assertEqual(out["outcome"], "finished", out)
-        starts = [e["asked_ns"] / 1e9 for e in snd.log if e["sound"] == "start" or e["sound"].startswith("hum_")]
-        self.assertEqual(len(starts), 6 * 2 + 2 + 3)     # part 2, part 4's laughs, the slow closes (shut: no tone)
+        starts = [e["asked_ns"] / 1e9 for e in snd.log if e["sound"] == "start"]
+        self.assertEqual(len(starts), 6 * 2 + 2)     # part 2, part 4's laughs (shut: no tone; slow close: below)
         for t in starts:
             before = [ts for ts, _ in said if ts <= t]
             self.assertGreaterEqual(t - max(before), P.BEFORE_SQUINT_S * scale - 0.003)
         ticks = [e for e in snd.log if e["sound"] == "tick"]
         self.assertEqual(len(ticks), len(starts))
+
+    def test_slow_close_hum_starts_as_the_count_ends(self):
+        """Eye thread, review of fac2044: the end of "in 3, 2, 1" is the go, so the hum starts as the cue ends (no
+        tick, no wait); start_neutral is taken in the second before the cue."""
+        scale = 0.05
+        r, out, m, panel, snd, said = run_p(self, live=lambda b: eyes_at(1.0), scale=scale, cut=1)
+        self.assertEqual(out["outcome"], "finished", out)
+        hums = [e for e in snd.log if e["sound"].startswith("hum_")]
+        self.assertEqual(len(hums), 3)
+        cues = (P.LINES["slow"], P.LINES["again"])
+        for e in hums:
+            t = e["asked_ns"] / 1e9
+            last = max((ts, x) for ts, x in said if ts <= t)
+            self.assertIn(last[1], cues)
+            self.assertLess(t - last[0], 0.2)
+            between = [x for x in snd.log if x["sound"] == "tick" and last[0] * 1e9 <= x["asked_ns"] <= e["asked_ns"]]
+            self.assertEqual(between, [])
+        moves = [s_ for s_ in m["segments"] if s_["label"] == "slow_close" and s_["phase"] == "move"]
+        self.assertEqual([s_["start_neutral"] for s_ in moves], ["yes"] * 3)
+        cue_segs = [s_ for s_ in m["segments"] if s_.get("go") == "cue_end"]
+        self.assertEqual(len(cue_segs), 3)
+        self.assertTrue(all(s_["start_neutral"] == "yes" for s_ in cue_segs))
 
     def test_no_live_values_goes_on(self):
         r, out, m, panel, snd, said = run_p(self, live=None, cut=1)
