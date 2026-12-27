@@ -42,6 +42,7 @@ READY_MIN, READY_HOLD_S = 0.85, 1.0       # mean lid / own normal open at least 
 READY_ASK_S, READY_GIVE_UP_S, READY_NO_DATA_S = 5.0, 5.0, 2.0
 GO_MIN_S, GO_MOVE, GO_CALM_S, GO_CALM_RANGE, GO_MAX_S, GO_NO_DATA_S = 1.0, 0.07, 0.5, 0.08, 4.0, 2.0
 GO_MOVERS = ("laugh", "evil_squint")      # these must move the lid GO_MOVE from Ready before the hold
+GO_MOVE_LITTLE = 0.04     # "a little" (eye thread, review of fac2044): a third of a weak full face can be under 0.07
 RELAX_S = 2.0
 NEUTRAL_HOLDS = ("normal_open", "relaxed")    # the neutral states themselves: no Ready, no Relax
 DOWN_REF_S, DOWN_REF_MIN = 2.0, 0.5       # looking down gets its own Ready reference (eye thread, change 5)
@@ -345,6 +346,21 @@ STAIR_ZONE_NAMES = ("third", "two_thirds", "full")
 STAIR_ZONE_WORDS = ("a third", "two thirds", "all the way")
 STAIR_WORDS = {"laugh": "Keep laughing", "evil_squint": "Keep the squint"}
 STAIR_HALF_W = 0.12       # a zone is its level +- this (in shares of the own full face): about 50 px on bar C
+STAIR_HALF_MAX, STAIR_LID_W = 1 / 6, 0.04     # ... at least STAIR_LID_W of lid (the calm rule allows 0.08 of range)
+
+
+def stair_half(scale):
+    """The zone's half width for a face whose full hold is `scale` of normal open (eye thread, review of fac2044: at
+    scale 0.8, +-0.12 of the face was only +-0.024 of lid)."""
+    return min(STAIR_HALF_MAX, max(STAIR_HALF_W, STAIR_LID_W / max(1e-6, 1.0 - scale)))
+
+
+def stair_zone(z, scale):
+    """Zone z (0, 1, 2) as (low, high) on bar C; the full zone is open downward on the bar (stronger counts): high
+    None. A position p counts if low <= p and (high is None or p <= high)."""
+    half = stair_half(scale)
+    share = STAIR_ZONES[z]
+    return (share - half, None if z == len(STAIR_ZONES) - 1 else share + half)
 STAIR_IN_MAX_S, STAIR_IN_S, STAIR_HOLD_S = 4.0, 0.5, 2.0
 FULL_PAIR = dict(calm=0.15, low=0.2, high=0.85, agree=0.10, tries=3)
 LEVELS_SINGLES = [("laugh", "little", 1), ("laugh", "half", 1), ("laugh", "little", 2),
@@ -630,6 +646,8 @@ class EyeRunV3(eyes.EyeRun):
         A part is its own Babble session, so it needs its own references, also when the headset stayed on."""
         full, k = self.items, max(0, min(int(resume.get("item") or 0), len(self.items) - 1))
         refs = [i for i in range(k) if full[i].get("ref") or (full[i]["label"] == "shut" and full[i]["kind"] == "hold")]
+        if any(full[j]["kind"] == "stair" for j in range(k, len(full))):    # levels: a staircase still ahead needs
+            refs += [i for i in range(k) if full[i].get("full_pair")]       # this part's own full faces (its scale)
         self.item_map = refs + list(range(k, len(full)))
         items = [dict(full[i]) for i in self.item_map]
         for n, it in enumerate(items):          # "Again." means nothing without the step before it: its full cue
@@ -698,7 +716,7 @@ class EyeRunV3(eyes.EyeRun):
             self._say(story)
             self._hold(REHEARSAL_EACH_S)
             self.rehearsal.append(dict(label=label, line=story, start_ns=t0, end_ns=time.monotonic_ns()))
-        self._card3(it0, "rest", seconds=RELAX_S * self.scale, name="normal_open", motion="still")
+        self._card3(it0, "rest", seconds=RELAX_S * self.scale, name="normal_open", motion="still", title="Relax")
         self._say(LINES3["relax_now"])
         self._hold(RELAX_S)
 
@@ -979,6 +997,7 @@ class EyeRunV3(eyes.EyeRun):
         ref = self._ref_for(it)
         live_ok = self._live_ok(ref)
         need_move = it["label"] in GO_MOVERS and ready_value is not None
+        go_move = GO_MOVE_LITTLE if it.get("strength") == "little" else GO_MOVE
         win, seen, moved, settled, calm_at = [], None, not need_move, "no_data", None
         while True:
             self._check()
@@ -994,7 +1013,7 @@ class EyeRunV3(eyes.EyeRun):
                     x = self._mean_rel(v, ref)
                     if x is not None:
                         win.append((now, x))
-                        moved = moved or abs(x - ready_value) >= GO_MOVE
+                        moved = moved or abs(x - ready_value) >= go_move
                 span = GO_CALM_S * self.live_scale
                 win = [(t, x) for t, x in win if t >= now - span]
                 calm = len(win) >= 2 and win[0][0] <= now - span * 0.8 and \
@@ -1007,13 +1026,15 @@ class EyeRunV3(eyes.EyeRun):
                     break
             self.sleep(0.02)
         self._seg(it, k, it["label"], "move", t0, self.clock(), settled=settled, moved=moved if live_ok else None,
+                  **({"go_move": go_move} if need_move else {}),
                   strength=it.get("strength"), calm_after_name_s=calm_at, guided=it.get("guided", "words"),
                   go_after_name_s=round((time.monotonic() - t_name) / max(self.live_scale, 1e-9), 2))
         return settled
 
     def _relax(self, it, k):
         """Phase 4: "Now relax.", open eyes, RELAX_S."""
-        self._card3(it, "rest", seconds=RELAX_S * self.scale, name="normal_open", motion="still")
+        self._card3(it, "rest", seconds=RELAX_S * self.scale, name="normal_open", motion="still",
+                    title="Relax")
         self._say(LINES3["relax_now"])
         t0 = self.clock()
         self._hold(RELAX_S)
@@ -1077,7 +1098,7 @@ class EyeRunV3(eyes.EyeRun):
             p = to_p(since)
             seen_any = seen_any or p is not None
             q = None if p is None else round(p * 50) / 50
-            inside = p is not None and zone[0] <= p <= zone[1]
+            inside = p is not None and zone[0] <= p and (zone[1] is None or p <= zone[1])
             if (q, inside) != shown:
                 barc = dict(barc, marker=q, state="in" if inside else "wait")
                 self._card3(it, "stair", words=words, barc=barc)
@@ -1096,7 +1117,8 @@ class EyeRunV3(eyes.EyeRun):
                 target = "no"
                 break
             self.sleep(0.03)
-        self._seg(it, k, it["label"], "target", t0, self.clock(), target=target, zone=[round(z, 3) for z in zone],
+        self._seg(it, k, it["label"], "target", t0, self.clock(), target=target,
+                  zone=[None if z is None else round(z, 3) for z in zone],
                   value=round(p, 3) if p is not None else None, guided="bar")
         return dict(target=target, value=p, barc=barc)
 
@@ -1125,15 +1147,17 @@ class EyeRunV3(eyes.EyeRun):
         extra = dict(guided="bar", scale=scale, **({"asked": it["asked"]} if it.get("asked") else {}))
         for z, share in enumerate(STAIR_ZONES):
             snd = self._sound(f"chime_{z + 1}") if z else None
-            zone = (share - STAIR_HALF_W, share + STAIR_HALF_W)
+            zone = stair_zone(z, scale)
             words = f"{STAIR_WORDS[label]} · {STAIR_ZONE_WORDS[z]}"
             rec = self._bar_in(it, k, self._lid_p(ref, scale), zone, words, "normal", "full", STAIR_IN_MAX_S,
                                STAIR_IN_S)
             if self.sounds is not None:
                 self.sounds.wait()              # the chime ends before the hold starts
-            lid = [round(1 - zz * (1 - scale), 3) for zz in (zone[1], zone[0])]
+            lid = [None if zz is None else round(1 - zz * (1 - scale), 3) for zz in (zone[1], zone[0])]
             self._do_hold(dict(it, strength=STAIR_ZONE_NAMES[z]), k, it["hold"],
                           extra=dict(extra, asked_share=round(share, 3), zone_lid=lid, reached=rec["target"],
+                                     zone=[None if zz is None else round(zz, 3) for zz in zone],
+                                     zone_half=round(stair_half(scale), 3), check="not_checked",
                                      start_neutral=self._ready_verdict, **({"chime": snd} if snd else {})),
                           card=dict(barc=dict(rec["barc"], state="frozen"), words=None))
         self._sound("release")
@@ -1144,9 +1168,10 @@ class EyeRunV3(eyes.EyeRun):
         label = it["label"]
         for z, share in enumerate(STAIR_ZONES):
             cue = SINGLE_CUE[(label, "little")] if z == 0 else (LINES3["more"] if z == 1 else LINES3["full_way"])
-            self._go(dict(it, cue=cue), k, rv if z == 0 else None)
+            self._go(dict(it, cue=cue, strength="little" if z == 0 else it.get("strength")), k, rv if z == 0 else None)
             self._do_hold(dict(it, strength=STAIR_ZONE_NAMES[z]), k, it["hold"],
                           extra=dict(guided="words", asked_share=round(share, 3), no_bar="no usable full pair",
+                                     check="not_checked",
                                      start_neutral=self._ready_verdict, **({"asked": it["asked"]} if it.get("asked")
                                                                            else {})))
         self._relax(it, k)
@@ -1298,7 +1323,8 @@ class EyeRunV3(eyes.EyeRun):
             break
         self._say(LINES3["open_eyes"])
         t0 = self.clock()
-        self._card3(it, "rest", seconds=it["rest"] * self.scale, name="normal_open", motion="still")
+        self._card3(it, "rest", seconds=it["rest"] * self.scale, name="normal_open", motion="still",
+                    title="Relax")
         self._hold(it["rest"])
         self._seg(it, k, "rest", "rest", t0, self.clock(), after=it["label"])
 

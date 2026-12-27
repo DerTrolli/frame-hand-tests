@@ -136,6 +136,46 @@ class Pause(Base):
         self.assertEqual(ms[1]["paused"]["interrupted_section"], k)
         self.assertEqual(ms[2]["meta"]["resume"]["first_section"], k)
 
+    def test_a_staircase_after_a_pause_gets_this_part_s_own_full_faces(self):
+        """Eye thread, review of fac2044: the resumed part repeats the full pairs when a staircase is still ahead."""
+        its = self.items()
+        k = next(i for i, it in enumerate(its) if it["kind"] == "stair")
+        self.pause_at = [its[k]["cue"]]                 # said only with a bar (scale known)
+        full = [i for i, it in enumerate(its) if it.get("full_pair")]
+        holder = {}
+        orig = eyes3.EyeRunV3.__init__
+
+        def init(self_, *a, **kw):
+            orig(self_, *a, **kw)
+            holder["r"] = self_
+
+        def live(b):
+            r = holder.get("r")
+            st = r.card.st if r is not None and r.card is not None else None
+            now = getattr(r, "step_now", None) or {}
+            if not st or r.live_ref is None:
+                return eyes_at(1.0)
+            barc = st.get("barc")
+            if barc and barc.get("zone") and st["phase"] in ("stair", "hold") and now.get("kind") == "stair":
+                lo, hi = barc["zone"]
+                p = (lo + hi) / 2 if hi is not None else lo + 0.1
+                return eyes_at(1 - p * 0.5)
+            if now.get("full_pair") and st["phase"] in ("go", "hold"):
+                return eyes_at(0.5)
+            return eyes_at(1.0)
+        self.serve(live=live)
+        eyes3.EyeRunV3.__init__ = init
+        try:
+            res, ms = self.go(serve=False)
+        finally:
+            eyes3.EyeRunV3.__init__ = orig
+        self.assertEqual([m["outcome"] for m in ms], ["paused", "finished"], res)
+        f = ms[1]
+        self.assertEqual(f["meta"]["resume"]["repeated_references"], [0, 1] + full)
+        self.assertAlmostEqual(f["level_scale"]["laugh"]["scale"], 0.5, places=2)
+        holds = [s for s in f["segments"] if s["phase"] == "hold" and s.get("asked_share") is not None]
+        self.assertTrue(holds and all(s["guided"] == "bar" for s in holds))
+
     def test_pause_in_the_last_section(self):
         its = self.items()
         self.pause_at = [its[-1]["cue"]]

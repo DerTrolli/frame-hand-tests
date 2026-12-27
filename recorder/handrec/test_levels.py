@@ -133,9 +133,9 @@ class Ready(Base):
 class LevelsRun(Base):
     FULL = {1: 0.50, 2: 0.52, 3: 0.51}       # the full holds' lid share by try: they agree within 0.10
 
-    def run_levels(self, full=None, scale=0.01):
+    def run_levels(self, full=None, scale=0.01, beyond=None):
         """A levels run whose fake eyes do what the card asks: open in Ready, the full face in Go and the hold, the
-        green zone's lid on bar C."""
+        green zone's lid on bar C (beyond: the position given in the open full zone, a stronger face)."""
         full = full or self.FULL
         holder = {}
         orig = eyes3.EyeRunV3.__init__
@@ -152,7 +152,8 @@ class LevelsRun(Base):
             it = r.items[r._k] if r._k < len(r.items) else {}
             barc = st.get("barc")
             if barc and barc.get("zone") and st["phase"] in ("stair", "hold") and it.get("kind") == "stair":
-                p = sum(barc["zone"]) / 2
+                lo, hi = barc["zone"]
+                p = (lo + hi) / 2 if hi is not None else (beyond if beyond is not None else lo + 0.1)
                 scale_ = r.level_scale[it["label"]]["scale"]
                 return eyes_at(1 - p * (1 - scale_))
             now = getattr(r, "step_now", None) or {}
@@ -182,6 +183,9 @@ class LevelsRun(Base):
             self.assertEqual([s["reached"] for s in holds], ["yes"] * 3)
             self.assertTrue(all(s["guided"] == "bar" for s in holds))
             self.assertEqual([s["asked_share"] for s in holds], [0.333, 0.667, 1.0])
+            self.assertEqual([s["check"] for s in holds], ["not_checked"] * 3)        # staircase holds: never judged
+            self.assertEqual([s["zone_half"] for s in holds], [0.12] * 3)            # scale 0.51: the 0.12 floor
+            self.assertIsNone(holds[2]["zone"][1])                                  # the full zone is open
             if it["label"] == "evil_squint":
                 self.assertTrue(all(s["asked"] == "lid" for s in holds))
             tgts = [s for s in m["segments"] if s["step"] == k and s["phase"] == "target"]
@@ -199,7 +203,36 @@ class LevelsRun(Base):
         self.assertEqual(len(single), 6)
         self.assertTrue(all(s["guided"] == "words" for s in single))
         self.assertEqual(m["pattern"]["stair_zones"], [0.3333, 0.6667, 1.0])
+        moves = [s for s in m["segments"] if s["phase"] == "move" and s.get("go_move") is not None]
+        self.assertEqual({s["go_move"] for s in moves if s["strength"] == "little"}, {eyes3.GO_MOVE_LITTLE})
+        self.assertEqual({s["go_move"] for s in moves if s["strength"] == "full"}, {eyes3.GO_MOVE})
         self.assert_private()
+
+    def test_zone_width_follows_the_scale(self):
+        """Eye thread, review of fac2044: at least 0.04 of lid either side, at most 1/6 of the face."""
+        self.assertEqual(eyes3.stair_half(0.4), 0.12)
+        self.assertAlmostEqual(eyes3.stair_half(0.8), 1 / 6)
+        self.assertAlmostEqual(eyes3.stair_half(0.7), 0.1333, places=3)
+        self.assertEqual(eyes3.stair_zone(0, 0.4), (1 / 3 - 0.12, 1 / 3 + 0.12))
+        self.assertIsNone(eyes3.stair_zone(2, 0.8)[1])
+        for full, half in ((0.4, 0.12), (0.8, 0.167)):
+            b, r, out, m, card, snd, sent = self.run_levels(full={1: full, 2: full, 3: full})
+            self.assertEqual(out["outcome"], "finished", out)
+            holds = [s for s in m["segments"] if s["phase"] == "hold" and s.get("asked_share")
+                     and s.get("guided") == "bar"]
+            self.assertEqual(len(holds), 6)
+            self.assertEqual({s["zone_half"] for s in holds}, {half})
+            self.assertEqual([s["reached"] for s in holds], ["yes"] * 6)
+            self.tearDown()
+            self.setUp()
+
+    def test_a_stronger_face_than_full_counts(self):
+        b, r, out, m, card, snd, sent = self.run_levels(beyond=1.3)
+        holds = [s for s in m["segments"] if s["phase"] == "hold" and s.get("asked_share") == 1.0]
+        self.assertEqual([s["reached"] for s in holds], ["yes", "yes"])
+        shown = [st["barc"] for st in card.states if st.get("barc") and st["barc"].get("marker") == 1.3
+                 and st["barc"]["state"] != "frozen"]
+        self.assertTrue(shown and all(b_["state"] == "in" for b_ in shown))
 
     def test_full_pair_not_agreeing_gets_a_third_try(self):
         b, r, out, m, card, snd, sent = self.run_levels(full={1: 0.40, 2: 0.60, 3: 0.55})
