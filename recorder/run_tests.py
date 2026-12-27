@@ -52,6 +52,11 @@ SPLIT = ()
 # files to run as one process per test class. Empty: tried Dec 27, it saved 16 s of 307 (test_handrec's Flow class
 # alone takes ~287 s) and a class name used twice in one file (test_handrec has two "Voice") can't be loaded alone
 
+SOLO = ("test_record_poses",)
+# run alone after the others (Dec 27, CI on b983442): its stand-in camera reuses 3 shared buffers at 60 fps, and with
+# other files busy record_poses copied a frame after it had been overwritten (luma of seq + 3): a real check of a
+# torn frame, but caused by this runner's load, not by the change being tested
+
 COUNT = r"""
 import sys, unittest
 print(unittest.defaultTestLoader.discover(".", pattern="test_*.py", top_level_dir=".").countTestCases())
@@ -113,9 +118,14 @@ def main(argv=None):
     todo.sort(key=lambda dm: -os.path.getsize(os.path.join(dm[0], dm[1] + ".py")))
     with ThreadPoolExecutor(max_workers=max(1, a.jobs)) as ex:
         todo = [(d, u) for (d, m), us in zip(todo, ex.map(lambda dm: units(*dm), todo)) for u in us]
+    solo = [dm for dm in todo if dm[1].split(".")[0] in SOLO]
+    todo = [dm for dm in todo if dm not in solo]
     with ThreadPoolExecutor(max_workers=max(1, a.jobs)) as ex:
         found = None if a.only else ex.submit(lambda: [discover_count(d) for d in DIRS])
         results = list(ex.map(lambda dm: run_one(*dm), todo))
+        if found is not None:
+            found.result()
+    results += [run_one(*dm) for dm in solo]
     bad = [r for r in results if not r["ok"] or r["rc"]]
     for r in bad:
         print(f"\n===== {r['dir']}/{r['unit']} =====\n{r['log']}")
