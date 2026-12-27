@@ -576,9 +576,9 @@ class SectionCheck(Base):
     def test_shut_eyes_pass_and_a_late_close_or_single_high_pictures_do_not_fail(self):
         n = [0]
 
-        def flicker():          # every 8th picture reads 0.9 (night5: 10 of 152 shut pictures reached 0.5)
-            n[0] += 1
-            return 0.9 if n[0] % 8 == 0 else 0.15
+        def flicker():          # every 12th picture reads 0.9 (night5: 10 of 152 shut pictures reached 0.5; under the
+            n[0] += 1           # steady rule's 10 %)
+            return 0.9 if n[0] % 12 == 0 else 0.15
         shut = dict(self.SHUT, hold=10)     # about 10 pictures read in the hold (fewer would make the median chance)
         b, r, out, m, *_ = run3(self, live=self.by_line({eyes3.LINES3["shut"]: flicker}), items=[REF, shut],
                                 scale=0.05, check=True)
@@ -587,6 +587,48 @@ class SectionCheck(Base):
         self.assertFalse(shut[0]["broke_early"])
         self.assertEqual(m["flagged"], [])
         self.assertNotIn(eyes3.LINES3["shut_again"], self.said)
+        self.assertTrue(shut[0]["steady"])
+        self.assertEqual((shut[0]["more_open_p10"], shut[0]["more_open_p90"]), (0.15, 0.15))
+
+    def unsteady_run(self, steady_on_try):
+        """A shut hold whose median passes but a third of its pictures read 0.6; steady from try steady_on_try."""
+        tries, n = [0], [0]
+        orig = eyes3.EyeRunV3.shut_watch
+
+        def watch(self_, seconds):
+            tries[0] += 1
+            return orig(self_, seconds)
+
+        def live(b):
+            n[0] += 1
+            if self.said and self.said[-1] in (eyes3.LINES3["shut"], ) and tries[0] and tries[0] < steady_on_try:
+                return eyes_at(0.6 if n[0] % 3 == 0 else 0.12)
+            return eyes_at(0.12 if self.said and self.said[-1] == eyes3.LINES3["shut"] else 1.0)
+        eyes3.EyeRunV3.shut_watch = watch
+        try:
+            return run3(self, live=live, items=[REF, dict(self.SHUT, hold=10)], scale=0.05, check=True)
+        finally:
+            eyes3.EyeRunV3.shut_watch = orig
+
+    def test_unsteady_shut_hold_is_done_once_more(self):
+        """Eye thread, Dec 27 (levels shut hold p10-p90 spread 0.42): accepted but not steady -> once more."""
+        b, r, out, m, *_ = self.unsteady_run(steady_on_try=2)
+        shut = [s for s in m["segments"] if s["label"] == "shut"]
+        self.assertEqual([(s["phase"], s["check"], s["steady"]) for s in shut],
+                         [("hold", "repeat", False), ("hold", "shut", True)])
+        self.assertGreater(shut[0]["open_share"], 0.1)
+        self.assertEqual(shut[0]["more_open_p90"], 0.6)
+        self.assertEqual(self.said.count(eyes3.LINES3["shut_steady_again"]), 1)
+        self.assertNotIn(eyes3.LINES3["shut_again"], self.said)
+        self.assertEqual(m["flagged"], [])
+
+    def test_unsteady_twice_is_kept_and_flagged(self):
+        b, r, out, m, *_ = self.unsteady_run(steady_on_try=9)
+        self.assertEqual(out["outcome"], "finished", out)
+        shut = [s for s in m["segments"] if s["label"] == "shut"]
+        self.assertEqual([(s["phase"], s["check"]) for s in shut], [("hold", "repeat"), ("hold", "shut")])
+        self.assertEqual([f["why"] for f in m["flagged"]], ["shut hold not steady"])
+        self.assertEqual(m["flagged"][0]["more_open_p90"], 0.6)
 
     def test_eyes_shut_on_the_second_try(self):
         tries = [0]

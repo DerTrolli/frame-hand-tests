@@ -97,6 +97,7 @@ LINES3 = {
     "red_dot": "Look at the red dot.",              # Trolli, Dec 26: the dot between the drawn eyes, said once
     # the section check (eyes.CHECK, Dec 26 evening): said only when a section is done once more
     "shut_again": "Your eyes are still open. Once more.",
+    "shut_steady_again": "Keep your eyes closed the whole time. Once more.",
     "ready_again": "Open your eyes normally.",
     "relax_now": "Now relax.",
     "open_again": "Keep your eyes open. Once more.",
@@ -1339,10 +1340,12 @@ class EyeRunV3(eyes.EyeRun):
         as the hold's median) ends the try: "Your eyes are still open. Once more.", the cue again; after shut_tries
         the section is flagged. No live values: no_data, never a fail."""
         tries = eyes.CHECK["shut_tries"]
-        for attempt in range(1, tries + 1):
-            if attempt > 1:
-                self._card3(it, "broken", hint=LINES3["shut_again"])
-                self._say(LINES3["shut_again"])
+        attempt, opened, steady_redo, again = 0, 0, False, None
+        while True:
+            attempt += 1
+            if again:
+                self._card3(it, "broken", hint=again)
+                self._say(again)
             self._card3(it, "count", name="normal_open", title="Eyes shut in 3, 2, 1",
                         words="Eyes stay open until the count ends")
             self._say(it["cue"] or LINES3["shut"])
@@ -1356,15 +1359,27 @@ class EyeRunV3(eyes.EyeRun):
             t0 = self.clock()
             res = self.shut_watch(it["hold"])
             t1 = self.clock()
-            if res["check"] == "open" and attempt < tries:
-                self._seg(it, k, it["label"], "broken", t0, t1, rule="shut", attempt=attempt, check="open",
-                          **self._shut_stats(res))
+            if res["check"] == "open":
+                opened += 1
+                if opened < tries:
+                    self._seg(it, k, it["label"], "broken", t0, t1, rule="shut", attempt=attempt, check="open",
+                              **self._shut_stats(res))
+                    again = LINES3["shut_again"]
+                    continue
+            if res["check"] == "shut" and res.get("steady") is False and not steady_redo:
+                # eye thread, Dec 27: accepted but not steady (no reliable zero): once more, this try marked repeat
+                self._seg(it, k, it["label"], "hold", t0, t1, rule="shut", attempt=attempt, check="repeat",
+                          strength=it.get("strength"), signal="voice", guided="words", **self._shut_stats(res))
+                steady_redo, again = True, LINES3["shut_steady_again"]
                 continue
             check = "failed" if res["check"] == "open" else res["check"]
             self._seg(it, k, it["label"], "hold", t0, t1, rule="shut", attempt=attempt, check=check,
                       strength=it.get("strength"), signal="voice", guided="words", **self._shut_stats(res))
             if check == "failed":
                 self._flag(it, k, "eyes open in the shut hold", tries=tries, more_open_p50=res["more_open_p50"])
+            elif check == "shut" and res.get("steady") is False:
+                self._flag(it, k, "shut hold not steady", more_open_p10=res["more_open_p10"],
+                           more_open_p90=res["more_open_p90"], open_share=res["open_share"])
             break
         self._say(LINES3["open_eyes"])
         t0 = self.clock()
@@ -1375,7 +1390,9 @@ class EyeRunV3(eyes.EyeRun):
 
     @staticmethod
     def _shut_stats(res):
-        return dict(more_open_p50=res["more_open_p50"], pictures=res["pictures"], broke_early=res["broke_early"])
+        return dict(more_open_p50=res["more_open_p50"], pictures=res["pictures"], broke_early=res["broke_early"],
+                    more_open_p10=res.get("more_open_p10"), more_open_p90=res.get("more_open_p90"),
+                    open_share=res.get("open_share"), steady=res.get("steady"))
 
     def shut_watch(self, seconds):
         """A shut hold watched live: check shut | open | no_data, the more open eye's median, pictures, and whether
@@ -1385,7 +1402,7 @@ class EyeRunV3(eyes.EyeRun):
         live_ok = self.live is not None and not self.live.off and ref is not None and self.section_check
         t_start = time.monotonic()
         end = t_start + seconds * self.scale
-        vals, open_since, seen, broke = [], None, None, False
+        vals, times, open_since, seen, broke = [], [], None, None, False
         while True:
             self._check()
             now = time.monotonic()
@@ -1396,6 +1413,7 @@ class EyeRunV3(eyes.EyeRun):
                     x = eyes.more_open(v, ref)
                     if x is not None:
                         vals.append(x)
+                        times.append(now - t_start)
                         if x >= C["shut_open"]:
                             open_since = open_since or now
                             if now - open_since >= C["shut_break_s"] * self.live_scale:
@@ -1409,8 +1427,15 @@ class EyeRunV3(eyes.EyeRun):
             self.sleep(min(0.05, left))
         med = eyes.median(vals)
         check = "no_data" if not vals else "open" if broke or med >= C["shut_open"] else "shut"
+        p10, p90 = eyes.percentile(vals, 10), eyes.percentile(vals, 90)
+        lo, hi = C["shut_steady_skip_s"] * self.scale, (seconds - C["shut_steady_tail_s"]) * self.scale
+        mid = [x for t, x in zip(times, vals) if lo <= t <= hi]
+        share = sum(1 for x in mid if x >= C["shut_steady_open"]) / len(mid) if mid else None
         return dict(check=check, more_open_p50=round(med, 3) if med is not None else None, pictures=len(vals),
-                    broke_early=broke)
+                    broke_early=broke, more_open_p10=None if p10 is None else round(p10, 3),
+                    more_open_p90=None if p90 is None else round(p90, 3),
+                    open_share=None if share is None else round(share, 3),
+                    steady=None if share is None else share <= C["shut_steady_share"])
 
     # ---- the section check after a hold (eyes.CHECK)
     def _flag(self, it, k, why, **extra):

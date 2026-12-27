@@ -368,6 +368,10 @@ CHECK = dict(
     shut_open=0.5,          # shut fails: the more open eye at this or above, 1 s in a row, or as the hold's median
     shut_break_s=1.0,
     shut_tries=3,           # then the section is flagged failed
+    shut_steady_open=0.30,  # eye thread, Dec 27 (levels shut hold p10-p90 spread 0.42): an accepted shut hold with
+    shut_steady_share=0.10,  # more than this share of its pictures at shut_steady_open or above is done once more;
+    shut_steady_skip_s=0.3,  # pictures in the first 0.3 s and the last 0.1 s don't count
+    shut_steady_tail_s=0.1,
     open_shut=0.5,          # normal open / relaxed / dots fail: the more open eye's median below this
     first_open_raw=0.5,     # the first normal open hold has nothing to compare with: raw lid (was 1.07-1.13)
     unmoved=0.93,           # full laugh / evil squint: the less open eye's median above this = nothing moved
@@ -411,6 +415,14 @@ def raw_open(eyes_now):
 def median(xs):
     xs = sorted(xs)
     return xs[len(xs) // 2] if xs else None
+
+
+def percentile(xs, q):
+    """Nearest-rank percentile (q 0-100), None without values."""
+    xs = sorted(xs)
+    if not xs:
+        return None
+    return xs[min(len(xs) - 1, max(0, int(round(q / 100 * (len(xs) - 1)))))]
 
 
 def live_hint(rule, eyes_now, ref):
