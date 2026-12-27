@@ -295,6 +295,7 @@ run_set, set_index and set_position. "All done. Thank you." only at the very end
 runs are done.").
 
 ## Pause, closed eyes, live hints, lens distance (Dec 26 evening, Trolli's first German try)
+(The pause part of this section is replaced by "Pause and the headset off" below, Dec 27 evening.)
 - **Pause:** say "Pause" (German) / "pause" (English) at any time in a V3 run, or `handrec.py eyes --pause` over ssh.
   Babble's session stops and is kept as outcome `paused` (never counted; the interrupted section's segments carry
   `interrupted`, plus one `interrupted` segment from its start to the pause). "weiter" / "next" or
@@ -359,6 +360,60 @@ row, or the median). **Known limit:** a squint or a half closed eye can pass as 
 0.63, half closed down to 0.33); the check catches open eyes, not every wrong face. Good recordings, hold medians of
 the more open eye: normal open 0.98 to 1.08, relaxed 0.90 to 1.01, laugh 0.38 to 0.88, half closed 0.33 to 1.02
 (so the half-closed limits will flag some good holds; they only flag).
+
+## Pause and the headset off (Dec 27 evening, from b54145f)
+Why: on 3af0a61 a German video playing in the room paused an English eyes run three times, "next" was hard to get
+heard, going on played the whole intro again (it sounded like starting over), and taking the headset off threw the
+run away. Built with the eye thread (reviewed in four rounds, OK on b54145f). No new voice lines.
+- **Spoken pause is off.** Only `eyes --voice-pause` switches it on. Then only finished phrases count (no partials),
+  every word at least `voicecmd.EYE_MIN_CONF` (0.95, **not measured**) sure, and every heard phrase is logged with its
+  confidences. The PC job `eye-redesign/tools/voice-pause-replay.sh` measures the limit on German and English video
+  sound (`voicecmd.py replay --show --thresholds 0.8,0.9,0.95,0.97,0.99`); real "pause"/"next" takes need Trolli.
+- **Pausing:** take the headset off (any V3 run; the finished steps stay, outcome `paused`), or `eyes --pause` from
+  outside (also with the headset on). The voice says "Pause."
+- **Going on:** the headset back on for `BACK_ON_S` (2 s), or `eyes --continue`. `--continue` while the headset is
+  still off waits until it is back on, and counts as an off. The next part waits `RESUME_WORN_S` (1 s, not 5 s)
+  plus the cameras, says only "Okay, next." and starts with the interrupted step: no intro, no red-dot line, no
+  "before each step". The pupils run still starts again from its beginning.
+- **Left off:** off `OFF_LIMIT_S` (180 s) in a row, in a pause, in the break between runs or while a part gets
+  ready, ends the run there: the finished parts are kept (outcome `paused`, message `off_limit`) and nobody who puts
+  the headset on later is recorded. A first part that never gets worn ends with outcome `off_limit`. Waiting for the
+  headset back on between positions is limited the same way. A pause by command with the headset on has no limit.
+- **Labels (eye thread decision):** headset stayed on: the same wear, no reference holds, the earlier part's
+  reference carried (`meta.resume.references` "carried", `references_from` = the part that measured it). Off and on:
+  a new wear (the same fit), its own open and shut references (and look down if a down step is still to come),
+  `references` "repeated". The step order stays the first part's (`meta.order_wear`), so the resume point is the
+  same step. Lid values are never compared across an off. Interrupted steps count in neither part. Every part's
+  manifest lists all parts in `run_parts` (part, session, off_in_pause_before). A restart of the command is a new
+  wear (V2 too).
+- **Several runs in one sitting** (`--run levels,faces1,faces2,eyes,pupils`): between two runs the voice says "Short
+  break. Blink and relax." and "Take the headset off, then put it on again for the next run."; the wearer decides
+  when: off and on (a new wear, the same fit) or `eyes --continue` (the same wear). No fixed 10 s any more.
+
+## Rehearsal without a person (Dec 27 evening)
+`python3 recorder/handrec/rehearse_eyes.py --lang both` runs the real `handrec.py eyes --fake` command against the
+stand-in Babble (tests' FakeBabble) with a wearer whose eyes follow the card (shut, half closed, faces, winks), on
+a shortened clock. Scenarios: `sitting` (all five runs back to back, off/on and `--continue` between them),
+`pauses` (eyes run: `--pause` + `--continue`, headset off/on, `--pause` + off/on), `half` (levels: half closed
+swinging 1.5 s before it settles, an off in the angry looks), `left` (faces1: off past the limit, someone puts it on
+later). It checks outcomes, wears, references, parts, that the intro is said once, nothing untranslated in German,
+and no upload or consent request. About 6 minutes; CI runs it as the job `eye-rehearsal` beside the kit build.
+Rule (coordinator, Dec 27): no eye run goes to Trolli before it passes. It can't show real eyes or Babble's real
+values, the real panel and SteamVR, real voice lengths, spoken pause, the headset's sensor or its sleep.
+
+## Before the next install (after January 11)
+Which commit is decided then. Candidates: b54145f (eye thread OK for eyes, levels, faces1, faces2) or 3b81b64
+(b54145f plus tools and tests only). Panel code unchanged since 24ebab6. CI green on both, rehearsal 8/8 on 3b81b64.
+Still to do, in order, none done yet for these commits:
+1. Panel rebuild on the headset, then the unworn checks as before: `eyes --look-check` (card and dot over the grey,
+   readback alpha screen 1.0 / eyecard 0.85 / dot 1.0) and the crash fade (kill -9 of the recorder: the grey fades
+   over 3 s, panel "bye", nothing left).
+2. Unworn: a V3 run's pause by the headset sensor can't be tried unworn; check at least that `eyes --pause` /
+   `--continue` reach a running command (it refuses without one).
+3. **pupils:** its own unworn check first (screen and quick light changes, `eyes --screen-check`), as the eye thread
+   asked; pupils is not cleared for a worn run until then.
+4. Then, on Trolli's go only: one worn eyes run (eye thread: nothing else needs recording for this test). Watch:
+   time from back on to the first instruction, the cameras after an off, `run_parts` in the manifests.
 
 ## Pictures and the script walk (before the kit)
 - `python3 eye_render.py OUT --pairs`: every step with a card at the start, middle and end of each part, its intro,
