@@ -3,14 +3,15 @@
 The recorder owns the cameras while it records (the tracker is stopped). Twice a second, Watcher sends the newest lit
 frame of each lower camera to `fht_findcheck` (our hand finder, a small C++ helper next to fht-trackerd, using the
 tracker's ONNX Runtime) and writes what it saw to <session>/seen.json. For hands-above-the-head steps it also writes
-small pictures of the upper cameras (<session>/inset_<camera>.pgm) for the card's top-camera inset. Nothing here is
+small pictures of the upper (hands above) or lower (hands below the view) cameras (<session>/inset_<camera>.pgm) for the card's top-camera inset. Nothing here is
 stored with the recording: seen.json and the insets are overwritten and deleted when the run ends.
 
 Helper protocol (finder thread, PR 16, 3d307c1):
   start  -> "ready <px> <threshold> <model>"  (or "error ..." and exit 1)
   in     <- "frame <cam> <w> <h> [t]\\n" + w*h grey bytes
   out    -> "boxes <cam> <n> (x0 y0 x1 y1 score p_right gate)*n <ms>"
-  gate 1 = also in that camera's previous frame (count as found), 2 = still spot (ignore), 0 = new.
+  gate bits: 1 = also in that camera's previous frame (count as found), 2 = still spot (> 5 s within 2 px; a hand
+  held in the ghost is still, so the check accepts 3), 0 = new.
 The check never gates a recording: info only.
 """
 import json
@@ -24,7 +25,7 @@ import time
 DEFAULT_HELPER = os.path.expanduser("~/.local/share/frame-hand-tracking/bin/fht_findcheck")
 CHECK_HZ = 2.0          # each lower camera, twice a second
 INSET_HZ = 3.0
-INSET_W = 200           # the card's top-camera picture, about 200 x 150
+INSET_W = 340           # the camera window's pictures: upper 320 x 240, lower 352 x 341 (Trolli, Dec 18: bigger)
 ANSWER_S = 2.0          # the helper must answer a frame within this; else it is stopped for the run
 
 
@@ -138,7 +139,7 @@ class Helper:
 def downscale(w, h, img, tw=INSET_W):
     """(tw, th, bytes): a small grey copy, every k-th pixel, brightened so the 98th percentile sits at 230 (the
     upper cameras look dim on the card otherwise)."""
-    k = max(1, w // tw)
+    k = max(1, int(round(w / tw)))
     tw, th = w // k, h // k
     rows = [bytes(img[y * w:y * w + tw * k:k]) for y in range(0, th * k, k)]
     data = b"".join(rows)
@@ -191,7 +192,7 @@ class Watcher(threading.Thread):
     def set(self, check=False, inset=()):
         with self.lock:
             self.check = bool(check) and bool(self.helper and self.helper.ok)
-            self.inset = [n for n in inset if n in self.upper]
+            self.inset = [n for n in inset if n in self.upper or n in self.lower]
 
     def look_once(self):
         """One check round: every lower camera through the helper -> seen.json."""
@@ -209,7 +210,7 @@ class Watcher(threading.Thread):
                                                     [round(b["score"], 3), round(b["p_right"], 3), b["gate"]]
                                                     for b in boxes], ms=round(ms, 1))
         self.rounds += 1
-        self.found += any(b[6] == 1 for c in cams.values() for b in c["boxes"])
+        self.found += any(int(b[6]) & 1 for c in cams.values() for b in c["boxes"])
         tmp = os.path.join(self.sdir, "seen.json.tmp")
         with open(tmp, "w") as f:
             json.dump(dict(time=self.wall(), round=self.rounds, cams=cams), f)
@@ -217,7 +218,7 @@ class Watcher(threading.Thread):
 
     def inset_once(self, nodes):
         for cam in nodes:
-            snap = self.snapshot(int(self.upper[cam]))
+            snap = self.snapshot(int(self.upper.get(cam) or self.lower[cam]))
             if snap:
                 write_pgm(os.path.join(self.sdir, f"inset_{cam}.pgm"), *downscale(*snap))
 

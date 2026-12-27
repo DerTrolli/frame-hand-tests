@@ -182,6 +182,49 @@ class Buf:
         self.stride, self.data_off, self.mm = stride, data_off, mm
 
 
+THIN_LEVELS = 40       # brightness of the last 40 recorded frames of a camera: the running median for thin_pick
+THIN_DARK = 0.6        # darker than 0.6 x that median = a short dark exposure (train/autolabel.pick_frames: same)
+THINNED = "thinned.json"
+
+
+def thin_pick(st, lvl, stride):
+    """Keep this recorded frame? The headset's copy of train/autolabel.pick_frames: every stride-th frame, and a frame
+    clearly darker than the camera's recent frames is skipped (the next one is taken instead). pick_frames uses the
+    median of 40 frames across the whole take; while recording only the frames so far exist, so the last 40."""
+    st["since"] += 1
+    levels = st["levels"]
+    floor = THIN_DARK * sorted(levels)[len(levels) // 2] if len(levels) >= 5 else 0.0
+    levels.append(lvl)
+    del levels[:-THIN_LEVELS]
+    if st["since"] < stride:                # pick_frames: `since` starts at stride and counts up before the test
+        return False
+    if lvl is not None and lvl < floor:
+        return False
+    st["since"] = 0
+    return True
+
+
+def write_thinned(d, stride, thin, counts):
+    info = dict(tool="record_poses.py", version=1, stride=stride,
+                cameras={str(n): dict(file=f"cam{n}.kept.raw", frames=counts.get(n, 0), kept=t["kept"], width=t["w"],
+                                      height=t["h"]) for n, t in sorted(thin.items())})
+    tmp = os.path.join(d, THINNED + ".part")
+    with open(tmp, "w") as f:
+        json.dump(info, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, os.path.join(d, THINNED))
+
+
+def read_thinned(d):
+    """node (str) -> thinned.json camera entry, or {} for a take with all its frames."""
+    try:
+        with open(os.path.join(d, THINNED)) as f:
+            return json.load(f).get("cameras", {})
+    except (OSError, ValueError):
+        return {}
+
+
 class Receiver(threading.Thread):
     """Accepts one camtap connection, tracks buffers, copies luma on FrameMsg while recording."""
 
@@ -212,6 +255,10 @@ class Receiver(threading.Thread):
         self.peak = {}           # node -> recent brightest sampled level
         self.last_kept = {}      # node -> timestamp of the last kept frame
         self.recent = {}         # node -> buffer indexes of the last 3 frames (live view between clips)
+        self.discard = False     # practice run (record_shots --practice): frames are counted, never written
+        # Training sessions (Dec 22, Trolli): only every keep_every-th recorded frame is written (cam<n>.kept.raw), the
+        # rest is listed in frames.csv only. Same pick as train/autolabel.pick_frames: thin_pick().
+        self.keep_every = 1
 
     def set_filter(self, nodes=None, lit_every_ns=0):
         with self.lock:
@@ -301,6 +348,8 @@ class Receiver(threading.Thread):
 
     def _on_frame(self, m):
         node, index, seq, ts = m[2], m[3], m[4], m[6]
+        extra = (m[5],) + tuple(m[7:11])    # the camtap FrameMsg fields we don't use yet, saved for the IR-light
+        # question (Trolli, Dec 19: the headset's IR lights switch on and off by themselves in dim window light)
         self.last_frame_t = time.monotonic()      # camera-loss check (record_shots Session.cams_problem)
         r3 = self.recent.setdefault(node, [])
         r3.append(index)
@@ -322,17 +371,43 @@ class Receiver(threading.Thread):
                 k = f"{node}:{why}"
                 d[k] = d.get(k, 0) + 1
                 return
-        if st == w:
-            img = mm[o:o + w * h]
-        else:
-            img = b"".join([mm[o + y * st:o + y * st + w] for y in range(h)])
+        thin = self.keep_every > 1 and not (self.discard or os.environ.get("FHT_DISCARD_FRAMES"))
+        lvl = None
+        if thin:
+            sample = mm[o:o + (h - 1) * st + w:4099]
+            lvl = sum(sample) / max(len(sample), 1)
+        img = None
+        if not (self.discard or os.environ.get("FHT_DISCARD_FRAMES")):
+            # copied before waiting for the lock, as before thinning: the driver reuses this buffer, a late copy can
+            # catch a newer frame (CI run on 3543718)
+            img = mm[o:o + w * h] if st == w else b"".join([mm[o + y * st:o + y * st + w] for y in range(h)])
         with self.lock:
             rec_now = self.rec
             if rec_now is None:
                 return
-            if os.environ.get("FHT_DISCARD_FRAMES"):   # load test: everything up to the disk write, then nothing is written
+            if self.discard or os.environ.get("FHT_DISCARD_FRAMES"):   # practice / load test: nothing is written
                 c = rec_now["counts"]
                 c[node] = c.get(node, 0) + 1
+                tr = rec_now["ts"]
+                tr[0] = ts if tr[0] is None else min(tr[0], ts)
+                tr[1] = ts if tr[1] is None else max(tr[1], ts)
+                return
+            if thin:
+                k = rec_now["counts"].get(node, 0)           # this frame's number among the take's recorded frames
+                tk = rec_now.setdefault("thin", {}).setdefault(node, dict(since=self.keep_every, levels=[], kept=[],
+                                                                          w=w, h=h))
+                if thin_pick(tk, lvl, self.keep_every):
+                    f = rec_now["files"].get(node)
+                    if f is None:
+                        f = open(os.path.join(rec_now["dir"], f"cam{node}.kept.raw"), "wb")
+                        rec_now["files"][node] = f
+                        rec_now["off"][node] = 0
+                    f.write(img)
+                    rec_now["off"][node] += len(img)
+                    tk["kept"].append(k)
+                rec_now["rows"].append((node, seq, ts, w, h, k * w * h) + extra)   # as if all were stored (shrink format)
+                c = rec_now["counts"]
+                c[node] = k + 1
                 tr = rec_now["ts"]
                 tr[0] = ts if tr[0] is None else min(tr[0], ts)
                 tr[1] = ts if tr[1] is None else max(tr[1], ts)
@@ -345,7 +420,7 @@ class Receiver(threading.Thread):
             off = rec_now["off"][node]
             f.write(img)
             rec_now["off"][node] = off + len(img)
-            rec_now["rows"].append((node, seq, ts, w, h, off))
+            rec_now["rows"].append((node, seq, ts, w, h, off) + extra)
             c = rec_now["counts"]
             c[node] = c.get(node, 0) + 1
             tr = rec_now["ts"]
@@ -426,9 +501,13 @@ class Receiver(threading.Thread):
             f.close()
         with open(os.path.join(r["dir"], "frames.csv"), "w", newline="") as f:
             wr = csv.writer(f)
-            wr.writerow(["node", "seq", "timestamp_ns", "width", "height", "file_offset"])
+            wr.writerow(["node", "seq", "timestamp_ns", "width", "height", "file_offset", "f5", "f7", "f8", "f9", "f10"])
             wr.writerows(r["rows"])
+        thin = r.get("thin")
+        if thin:            # written last: a take with thinned.json has all its kept frames on disk
+            write_thinned(r["dir"], self.keep_every, thin, r["counts"])
         return dict(counts={str(k): v for k, v in sorted(r["counts"].items())},
+                    kept={str(k): len(v["kept"]) for k, v in sorted((thin or {}).items())},
                     start_ts_ns=r["ts"][0], end_ts_ns=r["ts"][1], dropped=dict(sorted(r.get("dropped", {}).items())))
 
     def close(self):
@@ -467,7 +546,7 @@ class Compressor(threading.Thread):
             if d is None:
                 return
             for name in sorted(os.listdir(d)):
-                if name.endswith(".raw"):
+                if name.endswith(".raw") and not name.endswith(".kept.raw"):    # thinned takes: encode_session.py
                     p = os.path.join(d, name)
                     try:
                         co = zlib.compressobj(1)

@@ -32,8 +32,44 @@ def group_takes():
     return out
 
 
-def staged_takes():
-    return [(g, s) for g, s in group_takes() if s.get("script")]
+def staged_takes(moves=False):
+    """Staged takes; fast-move takes (the ghost hands carry them: no dots, no setup line) only with moves=True."""
+    return [(g, s) for g, s in group_takes() if s.get("script") and (moves or "moves" not in s["extra"])]
+
+
+class FastMoves(unittest.TestCase):
+    """Groups 17 and 18 (Trolli, Dec 19): every spoken step names a move the ghost can play in that group's postures,
+    first slow then full speed; no dots on the card; status carries the move for the ghost hands."""
+
+    def test_moves_exist_and_fit_the_posture(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "handrec"))
+        import moves
+        seen = set()
+        for g in ("17", "18"):
+            for pos in ("sitting", "standing"):
+                if not rs.group_available(g, pos):
+                    continue
+                for sid in rs.group_takes(g, pos):
+                    s = next(x for x in rs.SHOTS if x["id"] == sid)
+                    mv = s["extra"]["moves"]
+                    self.assertEqual(len(mv), len(rs.script_texts(s["script"])), sid)
+                    self.assertIsNone(mv[-1], sid)                  # the closing "Hands down" plays nothing
+                    self.assertTrue(all(t == {} for t in s["targets"]), sid)
+                    for m in mv[:-1]:
+                        self.assertIn(m[0], moves.MOVES, sid)
+                        self.assertTrue(moves.available(m[0], pos), (sid, m[0], pos))
+                        seen.add(m[0])
+                    self.assertEqual([m[1] for m in mv[:-1]][:2], [0.6, 1.0], sid)
+        self.assertEqual(seen, set(moves.MOVES))                    # every move the ghost thread made is used
+        self.assertFalse(rs.group_available("18", "sitting"))
+
+    def test_status_carries_the_move(self):
+        s = next(x for x in rs.SHOTS if x["id"] == "fast_shapes")
+        sess = rs.Session.__new__(rs.Session)
+        sess.phase, sess.cue = "recording", 1
+        self.assertEqual(sess.move_now(s), dict(move="shake_both", move_tempo=1.0))
+        sess.cue = len(s["extra"]["moves"]) - 1
+        self.assertEqual(sess.move_now(s), {})
 
 
 def sentences(text):
@@ -68,7 +104,7 @@ class Families(unittest.TestCase):
         self.assertEqual(fams, ["general", "focus", "shapes"])
         for f in fams:
             self.assertIn(f, rs.GROUP_FAMILY.values())
-        self.assertLessEqual(len(keys), 16)
+        self.assertLessEqual(len(keys), 18)     # 17 Fast moves, 18 Draw on a wall (Trolli, Dec 19)
         for g in keys:      # small focused groups (Trolli, Dec 16 18:10 CET): a few minutes each, both postures
             for pos in ("sitting", "standing"):
                 if rs.group_available(g, pos):
@@ -147,9 +183,13 @@ class StartStopPause(unittest.TestCase):
         for t in (rs.BRIEF, rs.ANYTIME_HINT):
             self.assertIn("pause", t.lower())
             self.assertIn("stop", t.lower())
-        for t in (rs.BRIEF_MAIN, texts.START):      # said unguarded, so "stop" counts while they play
+        start = [t for t in texts.START_LINES if "stop" not in t.lower()]
+        for t in (rs.BRIEF_MAIN, *start):           # no "stop" in them, so a real "stop" counts while they play
             self.assertNotIn("stop", t.lower())
             self.assertNotIn("pause", t.lower())
+        named = [t for t in texts.START_LINES if "stop" in t.lower()]     # Dec 20 walkthrough: say how to stop,
+        self.assertEqual(len(named), 1)                                    # in a line of its own, guarded
+        self.assertEqual(rs.spoken_commands(named[0]), ("stop",))
         src = open(os.path.join(HERE, "handrec", "handrec.py")).read()
         self.assertIn('Say "pause" to rest, or "stop" to end, at any time.', src)
         for t in make_voice.all_texts():
@@ -316,7 +356,7 @@ class StartStopPause(unittest.TestCase):
             app = rm.make_app(td)
             app.person, app.place, app.light, app.position = "p2", "room1", "C", "sitting"
             app.consent = dict(person="p2")
-            app.say = lambda t: (said.append(t), app.stop_requested or t != texts.START or setattr(
+            app.say = lambda t: (said.append(t), app.stop_requested or t != texts.START_LINES[0] or setattr(
                 app, "stop_requested", True))
             said, runs = [], []
             app.run_one = lambda *a: runs.append(a) or "finished"
@@ -369,7 +409,7 @@ class Breaks(unittest.TestCase):
                 self.assertLessEqual(crossings, 1, s["id"])
 
     def test_no_part_is_longer_than_60_s(self):
-        for g, s in staged_takes():
+        for g, s in staged_takes(moves=True):
             self.assertLessEqual(rs.real_seconds(s["script"]), rs.PIECE_MAX_S, s["id"])
 
 
@@ -808,8 +848,9 @@ class Posture(unittest.TestCase):
 class DistanceAndCounts(unittest.TestCase):
     """Trolli, Dec 16 15:26: say the normal distance (half an arm's length) before "stretch"; one unit for counts."""
 
-    def test_brief_names_the_normal_distance(self):
-        self.assertIn("about a forearm away", rs.BRIEF_MAIN)
+    def test_practice_names_the_normal_distance(self):
+        """Dec 20 walkthrough: three rules in the brief; the practice teaches the distance by doing it."""
+        self.assertTrue(any("about a forearm away" in p[0] for p in rs.PRACTICE))
 
     def test_brief_says_hands_stay_down_while_listening(self):
         """Alex, Dec 16: unsure during the brief whether to put his hands out already."""
@@ -844,7 +885,7 @@ class DistanceAndCounts(unittest.TestCase):
         self.assertIn("Nothing is recorded", lines[0])
         self.assertTrue(any("forearm away" in t for t in lines))
         self.assertTrue(any("stretch" in t.lower() for t in lines))
-        self.assertIn("behind your back", lines[-1])
+        self.assertIn("behind you, out of view", lines[-1])
         s = object.__new__(rs.Session)
         s.abort, s.quiet = False, False
         seen, said = [], []
@@ -972,7 +1013,7 @@ class StopIsSafe(unittest.TestCase):
         self.assertIn('STOPPED_EARLY if getattr(sess, "phase_before_stop", None) in ("brief", "practice")', src)
 
     def test_ask_starts_behind_the_back(self):
-        self.assertTrue(rs.Session.ASK.startswith("Hands behind your back."))
+        self.assertTrue(rs.Session.ASK.startswith("Hands behind you, out of view."))
 
 
 class FalseStops(unittest.TestCase):

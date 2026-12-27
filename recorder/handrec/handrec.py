@@ -43,6 +43,7 @@ import gamemodes  # noqa: E402
 import ghost  # noqa: E402
 import handcheck  # noqa: E402
 import lang  # noqa: E402
+import moves  # noqa: E402
 import review  # noqa: E402
 import coverage  # noqa: E402
 import texts  # noqa: E402
@@ -69,17 +70,23 @@ def light_key(sun, lamps):
 POSITIONS = ("sitting", "standing")
 GROUP_TITLE = {k: t for k, t, _ in rs.GROUPS}
 GROUP_IDS = {k: ids for k, _, ids in rs.GROUPS}
+# Training takes keep every 3rd recorded frame and are then hardware-HEVC encoded on the headset (Trolli, Dec 22: one
+# data set, every 3rd frame, compressed; docs/STORAGE-PLAN.md). No setting: there is no way back to raw for training.
+# The test set keeps every frame, raw (its own lossless format is made on the PC).
+KEEP_EVERY = 3
 APP_FRAMES = "lit15"    # Dec 15: 30 a second plus writing made SteamVR's compositor miss deadlines; 15 is plenty
 BYTES_PER_S = 15 * 2 * rp.EST_BYTES_PER_FRAME               # guest capture at lit15, about 32 MB/s
 
 
 class Settings:
-    """The app's settings, in ~/.config/trolli-tools/handrec.json (HANDREC_CONFIG)."""
-    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, consented={}, test_rooms=[], bench_people={}, upper=True, intro=True,
-                    compress=True, delete_raw=False, ghost=False, lang="en", game="off", sounds=True, check=False)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # delete_raw: off until Trolli OKs it (originals stay)   # keepawake: user OK Dec 15 22:59 CET, runs only
+    """The app's settings, in ~/.config/trolli-tools/handrec.json (TT_HANDREC_CONFIG; old HANDREC_CONFIG still read;
+    the folder follows TT_CONFIG / TROLLI_CONFIG, docs/SETTINGS.md)."""
+    DEFAULTS = dict(version=2, start="voice", pause=2.0, voice=True, room=0, rooms=["Bedroom", "Living room"], keepawake=True, card="near", names={}, heights={}, consented={}, test_rooms=[], room_labels={}, bench_people={}, upper=True, intro=True,
+                    ghost=False, lang="en", game="off", sounds=True, check=False, practice=True, help=False, help_home=True, test_option=False)   # game: docs/GAME-MODES.md, off by default   # lang: lang.LANGS (German guests, Dec 17)   # ghost: pose-guide hands (docs/GHOST-HAND.md), off until its first announced headset check passes   # compress/delete_raw: gone Dec 22 (training takes are always thinned + HEVC, KEEP_EVERY)   # keepawake: user OK Dec 15 22:59 CET, runs only   # help: the opt-in "Help improve hand tracking" area (Dec 20): recording, game modes, storage and their options live behind it; per headset, off on a fresh one, on for a headset that already has consents
 
     def __init__(self, path=None):
-        self.path = path or os.environ.get("HANDREC_CONFIG") or os.path.expanduser("~/.config/trolli-tools/handrec.json")
+        self.path = path or trollimode.env("TT_HANDREC_CONFIG", "HANDREC_CONFIG") or os.path.join(
+            trollimode.config_dir(), "handrec.json")
         self.v = dict(self.DEFAULTS)
         self.over = {}        # this run only (command line): read first, never written to the file
         try:
@@ -87,6 +94,8 @@ class Settings:
             if saved.get("version", 1) < 2:     # v1 files froze start="hand" (the old default): voice now
                 saved.pop("start", None)
             self.v.update({k: v for k, v in saved.items() if k in self.DEFAULTS})
+            if "help" not in saved and saved.get("consented"):
+                self.v["help"] = True       # already recording here: the flow stays as it was (Trolli, Dec 20)
         except (OSError, ValueError):
             pass
 
@@ -404,6 +413,7 @@ class Assets:
 class Button:
     KINDS = {"normal": ("btn", "btn_sub", theme.CARD), "on": ("btn_on", "btn_on_sub", theme.ACCENT),
              "done": ("btn_done", "btn_done_sub", theme.GREEN), "red": ("btn_red", "btn_red_sub", theme.RED),
+             "warn": ("btn_warn", "btn_warn_sub", theme.CARD),   # delete, switch off: ACCENT outline (review Dec 19)
              "off": ("dim", "dim", theme.BG)}     # can't be picked now (e.g. sitting only): outline, grey text
 
     def __init__(self, bid, x, y, w, h, label, sub="", kind="normal"):
@@ -416,10 +426,13 @@ class Button:
     def draw(self, cv, assets):
         st, sub_st, fill = self.KINDS[self.kind]
         if self.kind == "off":
-            cv.rect(self.x, self.y, self.w, self.h, theme.LINE, radius=18)
-            cv.rect(self.x + 3, self.y + 3, self.w - 6, self.h - 6, fill, radius=15)
+            cv.rect(self.x, self.y, self.w, self.h, theme.LINE, radius=16)     # STYLE.md: buttons 16 (audit Dec 19)
+            cv.rect(self.x + 3, self.y + 3, self.w - 6, self.h - 6, fill, radius=13)
+        elif self.kind == "warn":
+            cv.rect(self.x, self.y, self.w, self.h, theme.ACCENT, radius=16)   # 4 px ACCENT outline on CARD
+            cv.rect(self.x + 4, self.y + 4, self.w - 8, self.h - 8, fill, radius=12)
         else:
-            cv.rect(self.x, self.y, self.w, self.h, fill, radius=18)
+            cv.rect(self.x, self.y, self.w, self.h, fill, radius=16)
         f, fs = assets.font(st), assets.font(sub_st)
         if self.sub:
             top = self.y + (self.h - f.h - fs.h - 4) // 2
@@ -518,21 +531,10 @@ class App:
         self.tracker = tracker or rp.systemctl
         self.rt = runtime_dir()
         self.ghost = None
-        try:
-            if self.settings["ghost"] and ghost.viewer_ok():     # the guide hands (Trolli, Dec 17), only where the viewer can show them
-                shapes = ghost.write_shapes(os.path.join(self.rt, "ghost-shapes.txt"))
-                self.ghost = ghost.Ghost(self.panel.send, lambda: self.position)
-                self.panel.send("ghost-shapes " + shapes)
-                log("ghost: guide hands on for runs (viewer can draw them)")
-            elif self.settings["ghost"]:
-                log("ghost: setting on, but the hand viewer can't draw guide hands (driver.txt hand_model off, or "
-                    "an unpatched viewer): no guide")
-        except Exception as e:      # e.g. a full runtime dir: the app runs on without the guide
-            log(f"ghost: off ({type(e).__name__}: {e})")
-            self.ghost = None
+        self.setup_ghost()
         self.seq = 0
         for f in os.listdir(self.rt):                    # pictures of an earlier run
-            if f.endswith(".png") and f.split("-")[0] in ("menu", "card"):
+            if f.endswith((".png", ".rgba")) and f.split("-")[0] in ("menu", "card", "cams"):
                 try:
                     os.remove(os.path.join(self.rt, f))
                 except OSError:
@@ -570,6 +572,7 @@ class App:
         self._auto_pick = set(rs.SHORT_SET)     # what the app picked itself (replaced when the place changes)
         self.consent = None
         self.briefed = False              # the rules for every take are said once per visit, before the first take
+        self.practicing, self.practiced = False, False      # practice run (nothing recorded), once offered per visit
         self.visit_sessions = []          # session folders recorded for this person in this visit
         self.game, self.game_choice = None, None     # one game (one mode, one score) per visit
         self.results = {}                 # group -> (kept, total, outcome)
@@ -600,7 +603,9 @@ class App:
         return rs.group_available(g, posture or self.position) and (g not in rs.TEST_ONLY_GROUPS or self.is_test())
 
     def shown(self, g):
-        return g not in rs.TEST_ONLY_GROUPS or self.is_test()
+        """Every group shows in every build and setting (Trolli, Dec 19: the same groups and families everywhere);
+        one that can't run here is greyed out with the reason (rs.group_note)."""
+        return True
 
     def session_place(self):
         p = self.place or ""
@@ -614,12 +619,56 @@ class App:
         return "seen" if any(r.get("person") == self.person and not coverage.is_bench(r.get("place", ""))
                              for r in self.coverage_records()) else "unseen"
 
+    def has_recorded(self, person):
+        """This person has a session on this headset or in the PC's list (any room, test or training)."""
+        return any(r.get("person") == person for r in self.coverage_records())
+
+    def offer_practice(self):
+        """Before the first real take of the visit, for someone new: never recorded, or new to VR in the test set.
+        Settings "practice": False turns the offer off."""
+        if self.practiced or not self.settings["practice"]:
+            return False
+        return self.first_timer() or not self.has_recorded(self.person)
+
+    def practice_takes(self, groups):
+        """(group, shot ids) for the practice run: the no-hands start and the first take with hands of the first
+        picked group that has one (free play and no-hands groups are left out), plus its second take if the first is
+        short. About a minute, like the real thing."""
+        for g in list(groups) + [g for g in rs.SHORT_SET if g not in groups]:
+            if g in rs.TEST_ONLY_GROUPS or not rs.group_available(g, self.position):
+                continue
+            ids, secs = [], 0.0
+            for t in rs.group_takes(g, self.position, self.person):
+                for sh in (s for i in rs.PARTS.get(t, [t]) for s in rs.SHOTS if s["id"] == i):
+                    if not sh["hands"] or sh.get("extra", {}).get("no_hands") or sh.get("extra", {}).get("free"):
+                        continue
+                    if ids and secs + sh["seconds"] > 75:
+                        break
+                    ids.append(sh["id"])
+                    secs += sh["seconds"]
+                if secs >= 40:
+                    break
+            if ids:
+                return g, ["ref"] + ids
+        return None, []
+
+    def screen_practice(self, cv):
+        if self.practiced:
+            y = self.header(cv, "Practice done", "Start the real recording, or practice once more. "
+                                                 "Nothing from the practice was saved.")
+            return [("practice_go", 60, y + 40, 560, 150, "Practice again", "nothing is recorded"),
+                    ("practice_skip", 660, y + 40, 560, 150, "Start recording", "the groups you picked", "on")]
+        y = self.header(cv, "First time?", "Try a short practice run first: the same voice, ghost hands and steps as "
+                                           "the real recording. Nothing is recorded.")
+        return [("practice_go", 60, y + 40, 560, 150, "Practice first", "about a minute, nothing recorded", "on"),
+                ("practice_skip", 660, y + 40, 560, 150, "Start recording", "skip the practice")]
+
     def first_timer(self):
         return self.is_test() and self.bench_person().get("vr_experience") == "none"
 
     def start_game(self):
         """At the start of a run: resolve the setting (a rotation picks the mode this person played least)."""
-        if self.is_test():          # no game in the test set (benchmark contract: nothing but the takes)
+        if self.is_test() or self.practicing:       # no game in the test set (benchmark contract) or a practice
             self.game, self.game_choice = None, None
             return
         key = self.person or "p0"
@@ -665,7 +714,7 @@ class App:
             return None
         if not best:
             return None
-        return f"Most points next time · {self.room_name(best[0])} · {dict(LIGHTS)[best[1]]}"
+        return f"Most points next time · {self.room_label(best[0])} · {dict(LIGHTS)[best[1]]}"
 
     def game_chip(self, st):
         return self.game.chip(st) if self.game and self.screen == "running" else None
@@ -708,14 +757,17 @@ class App:
         for a path, so reusing names (menu-0/menu-1) froze the tab on two old pictures. Keeps the last few."""
         self.seq += 1
         ext = "rgba" if getattr(self, "gl", False) else "png"     # the panel's GL path: updated in place, no blink
-        old = os.path.join(self.rt, f"{kind}-{self.seq - 6}.{ext}")
-        if os.path.exists(old) and not os.environ.get("HANDREC_KEEP_CARDS"):     # dry run: keep all for review
-            try:
-                os.remove(old)
-            except OSError:
-                pass
+        made = self.__dict__.setdefault("_made", {}).setdefault(kind, [])
+        while len(made) >= 6:       # per kind: with the camera window at 3/s a shared counter left cards behind
+            old = made.pop(0)
+            if not os.environ.get("HANDREC_KEEP_CARDS"):     # dry run: keep all for review
+                try:
+                    os.remove(old)
+                except OSError:
+                    pass
         path = os.path.join(self.rt, f"{kind}-{self.seq}.{ext}")
-        radius = self.CARD_RADIUS if kind == "card" else 0
+        made.append(path)
+        radius = self.CARD_RADIUS if kind in ("card", "cams") else 0     # the camera window is a card too (Dec 19)
         return cv.rgba(path, radius) if ext == "rgba" else cv.png(path, radius=radius)
 
     def show(self):
@@ -734,7 +786,10 @@ class App:
         return cv
 
     def header(self, cv, title, sub=None):
-        cv.text(self.a.font("title"), 60, 44, title, max_w=760)
+        big = self.a.font("title")
+        small = self.a.font("h2")       # a long title (German is longer) shrinks instead of ending in "..."
+        long_ = big.width(lang.tr(title)) > 790
+        cv.text(small if long_ else big, 60, 44 + (big.h - small.h) // 2 if long_ else 44, title, max_w=790)
         y = 44 + self.a.font("title").h + 14
         if sub:
             y = cv.paragraph(self.a.font("body"), 60, y, sub, theme.MENU_W - 120)
@@ -742,14 +797,14 @@ class App:
 
     def who(self):
         bits = [self.person and ((self.settings["names"] or {}).get(self.person) or
-                                 f"Person {self.person[1:]}"), self.place and self.room_name(self.place),
+                                 f"Person {self.person[1:]}"), self.place and self.room_label(self.place),
                 dict(LIGHTS).get(self.light), self.position]
         return " · ".join(b for b in bits if b)
 
     # Trolli (Dec 16): with clicks broken there was no way back or out. Every screen has Back (one step up) and
     # Close (closes the tab's app) in the top right; a running recording has Stop there instead.
-    BACK = {"review": "done", "tracker_off": "home", "settings": "home", "person": "home", "place": "person", "consent": "place",
-            "about": "place", "groups": "place", "done": "home", "confirm_delete": "done", "storage": "home", "games": "home", "rate": "done"}
+    BACK = {"review": "done", "tracker_off": "home", "settings": "home", "help": "settings", "options": "more", "more": "help", "open": "help", "person": "home", "place": "person", "consent": "place",
+            "about": "place", "groups": "place", "height": "person", "done": "home", "confirm_delete": "done", "storage": "more", "games": "help", "rate": "done", "practice": "groups"}
 
     def nav(self):
         if self.screen == "running":
@@ -770,7 +825,7 @@ class App:
     def mode(self):
         if self.mode_file is None:
             try:
-                self.mode_file = trollimode.TrolliMode(os.environ.get("TROLLI_MODE_FILE", trollimode.SHM))
+                self.mode_file = trollimode.TrolliMode(trollimode.env("TT_MODE_FILE", "TROLLI_MODE_FILE", default=trollimode.SHM))
             except OSError:
                 return None
         m, _ = self.mode_file.read()
@@ -782,7 +837,7 @@ class App:
         m = self.mode()
         self.shown_mode = m
         out = []
-        cv.text(f, 60, 130, "Input")
+        cv.text(f, 60, 130, "How you point")
         tiles = [("mode:hand", "Hand laser", "point and pinch", m == 0, True),
                  ("mode:gaze", "Gaze select", "look and pinch", m is not None and bool(m & 1), self.is_installed("gaze")),
                  ("mode:touch", "Touch", "poke the panels", m is not None and bool(m & 2), self.is_installed("touch"))]
@@ -790,17 +845,17 @@ class App:
             out.append((bid, x, y, w, h, title, ("on · " if on else "") + sub if inst else "not installed",
                         "on" if on and inst else "normal"))
         cv.text(f, 60, 318, "Hand tracking")
-        out.append(("tracker", 60, 352, 560, 120, "Hand tracking on" if self.tracker_on else "Hand tracking off",
-                    "tap to switch off" if self.tracker_on else "tap to switch on",
-                    "done" if self.tracker_on else "red"))
-        out.append(("settings", 660, 352, 270, 120, "Settings", "start, voice"))
-        out.append(("games", 950, 352, 270, 120, "Game mode", gamemodes.LABEL.get(self.settings["game"], "Off")))
-        cv.text(f, 60, 496, "Training data")
-        out.append(("start", 60, 530, 740, 150, "Record hand training data", "pick your number, room and groups", "on"))
-        out.append(("storage", 840, 530, 380, 150, "Storage", "and SD card"))
-        free = shutil.disk_usage(self.root if os.path.isdir(self.root) else os.path.expanduser("~")).free
-        people = int(free / (BYTES_PER_S * sum(group_seconds(g) for g in rs.SHORT_SET)))
-        cv.text(f, 60, 712, f"Free on the headset: {free / 1e9:.0f} GB, about {people} quick sessions.")
+        short = self.settings["help"] and self.settings["help_home"]    # a small Record shortcut once helping is on
+        tw = 560 if short else 740
+        out.append(("tracker", 60, 352, tw, 150, "Hand tracking is on" if self.tracker_on else "Hand tracking is off",
+                    "tap to switch off" if self.tracker_on else "tap to switch on", "done" if self.tracker_on else "warn"))
+        if short:
+            out.append(("settings", 640, 352, 290, 150, "Settings", "help us improve"))
+            out.append(("start", 950, 352, 270, 150, "Record", "help improve", "normal"))
+        else:
+            out.append(("settings", 800, 352, 420, 150, "Settings", "language, helping"))
+        y = cv.paragraph(self.a.font("body"), 60, 540, "Your hands work as controllers while tracking is on. A double "
+                                                       "blink changes how you point.", theme.MENU_W - 120)
         return out
 
     def screen_tracker_off(self, cv):
@@ -808,10 +863,111 @@ class App:
                                                      "again: then press the button with a controller, or restart "
                                                      "SteamVR. Recording switches it off and on by itself.")
         return [("home", 60, 560, 560, 140, "Keep it on", "", "done"),
-                ("tracker_off", 660, 560, 560, 140, "Switch off", "hands stop working", "red")]
+                ("tracker_off", 660, 560, 560, 140, "Switch off", "hands stop working", "warn")]
 
     def screen_settings(self, cv):
         y = self.header(cv, "Settings")
+        f = self.a.font("dim")
+        out = []
+        cv.text(f, 60, y, "Language")
+        for (bid, x, yy, w, h), (code, name) in zip(row([f"set:lang:{c}" for c, _ in lang.LANGS], 60, y + 34, 560, 100),
+                                                    lang.LANGS):
+            out.append((bid, x, yy, w, h, name, "", "on" if lang.current() == code else "normal"))
+        cv.text(f, 60, 520, "Help improve hand tracking")
+        out.append(("help", 60, 554, 1160, 150, "Help improve hand tracking",
+                    "On. Recording, game modes and storage are in here." if self.settings["help"] else
+                    "Optional. Tap to see what it involves."))
+        return out
+
+    def dot_list(self, cv, y, items):
+        """One sentence per bullet, a 12 px DIM dot (STYLE section 6: never orange); returns the y below."""
+        body = self.a.font("body")
+        for t in items:
+            cv.rect(66, y + body.h // 2 - 6, 12, 12, theme.DIM)
+            y = cv.paragraph(body, 96, y, t, theme.MENU_W - 156) + 6
+        return y
+
+    def screen_help(self, cv):
+        if not self.settings["help"]:        # first visit: what it is, what stays private, then a choice
+            y = self.header(cv, "Help improve hand tracking", "Our tracking learns from real hands. If you like, "
+                                                              "you can record yours: about 12 minutes, in short parts. "
+                                                              "You can stop at any time.")
+            f = self.a.font("dim")
+            cv.text(f, 60, y + 4, "What happens")
+            y = self.dot_list(cv, y + 40, ["A voice and a floating card guide you.",
+                                          "The cameras record your hands and part of the room.",
+                                          "You can try a practice run first. Nothing is recorded."])
+            cv.text(f, 60, y + 14, "What stays private")
+            self.dot_list(cv, y + 50, ["No sound is recorded. Only a number, never your name.",
+                                      "Nothing is sent by itself. You can look through every take first.",
+                                      "You can delete your recording at any time."])
+            return [("settings", 60, 640, 560, 130, "Not now", ""),
+                    ("help_on", 660, 640, 560, 130, "Turn on", "then you can record", "on")]
+        y = self.header(cv, "Help improve hand tracking", "Optional. You can stop at any time.")
+        f = self.a.font("dim")
+        out = [("start", 60, 230, 740, 200, "Record my hands", "new here? A practice run comes first", "on"),
+               ("games", 840, 230, 380, 200, "Game mode", gamemodes.LABEL.get(self.settings["game"], "Off")
+                + " · tap to choose")]
+        out.append(("open", 60, 470, 560, 130, "Still open", "which recordings help most"))
+        out.append(("more", 660, 470, 560, 130, "More options", "storage, voice, cameras"))
+        return out
+
+    # Trolli (Dec 20): "a 'still open' option that lists what would actually help: living room, dark, standing,
+    # groups 1, 3, 5". Computed from every recording the headset knows about (coverage.py), never typed in by hand.
+    LIGHT_WORDS = {"A": "natural light", "S": "natural + lamps", "C": "lamps only", "D": "dark"}
+
+    def open_rows(self):
+        """(rows, settings open, settings in all, the status line) for the Still open screen."""
+        test = set(self.settings["test_rooms"] or [])
+        rooms = [room_slug(r) for r in self.rooms() if room_slug(r) not in test]
+        pc_path = os.path.join(private_dir(), coverage.FILE)
+        pc = coverage.load(pc_path)
+        here = [r for r in (coverage.record_of(n, m) for n, _, m in sessions(self.root)) if r]
+        recs = coverage.merge(pc, here)
+        rows, n_open, n_all = coverage.still_open(recs, rooms, focus=set(self.focus), minutes=group_minutes)
+        only_here = len({r["session"] for r in here} - {r["session"] for r in pc})
+        if pc:
+            status = f"Counted: {len(pc)} group runs from the PC list and {only_here} only on this headset."
+        else:
+            status = (f"Not verified: the PC has not sent its list yet. Only this headset's recordings are counted "
+                      f"({len(here)} group runs), so more may look open than really is.")
+        return rows, n_open, n_all, status
+
+    def screen_open(self, cv):
+        rows, n_open, n_all, status = self.open_rows()
+        y = self.header(cv, "Still open", "Where a new recording helps most: the room, the light, sitting or "
+                                          "standing, and the groups nobody has recorded there yet.")
+        fb, fd = self.a.font("h2"), self.a.font("dim")
+        if not rows:
+            cv.text(fd, 60, y + 20, "Every group is recorded in every room, light and posture.")
+        for k, r in enumerate(rows[:coverage.SHOW_ROWS]):
+            top = y + k * 84
+            head = " · ".join(lang.tr(b) for b in (self.room_label(r["place"]), self.LIGHT_WORDS[r["light"]], r["position"]))
+            sub = lang.tr("Groups") + " " + ", ".join(r["groups"]) + " · " + ", ".join(lang.tr(GROUP_TITLE[g]) for g in r["groups"])
+            lang.mark([head, sub])          # already in this language: Canvas.text must not look them up again
+            cv.text(fb, 60, top, head, max_w=theme.MENU_W - 120)
+            cv.text(fd, 60, top + fb.h + 6, sub, max_w=theme.MENU_W - 120)
+        if n_open > coverage.SHOW_ROWS:
+            cv.text(fd, 60, theme.MENU_H - 150, f"{n_open - coverage.SHOW_ROWS} more settings are open too.")
+        cv.paragraph(fd, 60, theme.MENU_H - 110, status, theme.MENU_W - 120)
+        return []
+
+    def screen_more(self, cv):
+        y = self.header(cv, "More options")
+        f = self.a.font("dim")
+        free = shutil.disk_usage(self.root if os.path.isdir(self.root) else os.path.expanduser("~")).free
+        people = int(free / (BYTES_PER_S * sum(group_seconds(g) for g in rs.SHORT_SET)))
+        out = [("storage", 60, 150, 560, 130, "Storage", "SD card and free space"),
+               ("options", 660, 150, 560, 130, "Recording options", "voice, ghost hands, cameras"),
+               ("home_short", 60, 310, 560, 130, "Home shortcut", "shown on Home" if self.settings["help_home"] else "hidden"),
+               ("test_option", 660, 310, 560, 130, "Test-set rooms", "shown when picking a room" if self.settings["test_option"]
+                else "hidden when picking a room"),
+               ("help_off", 60, 500, 560, 130, "Turn off", "hides Recording again")]
+        cv.text(f, 60, 680, f"Free on the headset: {free / 1e9:.0f} GB, about {people} quick sessions.")
+        return out
+
+    def screen_options(self, cv):
+        y = self.header(cv, "Recording options")
         f = self.a.font("dim")
         out = []
         cv.text(f, 60, y, "Each shot starts")
@@ -823,9 +979,17 @@ class App:
             out.append((bid, x, yy, w, h, t, sub, "on" if self.settings["start"] == k else "normal"))
         y += 170
         cv.text(f, 60, y, "Time to get into position")
-        for bid, x, yy, w, h in row([f"set:pause:{v}" for v in (1, 2, 4, 6)], 60, y + 34, 760, 90):
+        for bid, x, yy, w, h in row([f"set:pause:{v}" for v in (1, 2, 4, 6)], 60, y + 34, 560, 90):
             v = float(bid.rsplit(":", 1)[1])
             out.append((bid, x, yy, w, h, f"{v:.0f} s", "", "on" if self.settings["pause"] == v else "normal"))
+        # Trolli (Dec 19): ghost hands and the hand check were only switchable over SSH. One row: the check needs the
+        # ghost's places to score (Stars), so "On + check" turns both on.
+        cv.text(f, 660, y, "Ghost hands")
+        now = "off" if not self.settings["ghost"] else "check" if self.settings["check"] else "on"
+        for bid, x, yy, w, h in row(["set:guide:off", "set:guide:on", "set:guide:check"], 660, y + 34, 560, 90):
+            k = bid.rsplit(":", 1)[1]
+            out.append((bid, x, yy, w, h, {"off": "Off", "on": "On", "check": "Check"}[k],
+                        "turns green" if k == "check" else "", "on" if now == k else "normal"))
         y += 150
         cv.text(f, 60, y, "Voice")
         for bid, x, yy, w, h in row(["set:voice:on", "set:voice:off"], 60, y + 34, 560, 90):
@@ -849,6 +1013,24 @@ class App:
                         "on" if bool(self.settings["intro"]) == on else "normal"))
         return out
 
+    def setup_ghost(self):
+        """The guide hands for runs, from the "ghost" setting (start, and the Settings row since Dec 19)."""
+        gst, self.ghost = self.ghost, None
+        if gst:
+            gst.off()
+        try:
+            if self.settings["ghost"] and ghost.viewer_ok():     # the guide hands (Trolli, Dec 17), only where the viewer can show them
+                shapes = ghost.write_shapes(os.path.join(self.rt, "ghost-shapes.txt"))
+                self.ghost = ghost.Ghost(self.panel.send, lambda: self.position)
+                self.panel.send("ghost-shapes " + shapes)
+                log("ghost: guide hands on for runs (viewer can draw them)")
+            elif self.settings["ghost"]:
+                log("ghost: setting on, but the hand viewer can't draw guide hands (driver.txt hand_model off, or "
+                    "an unpatched viewer): no guide")
+        except Exception as e:      # e.g. a full runtime dir: the app runs on without the guide
+            log(f"ghost: off ({type(e).__name__}: {e})")
+            self.ghost = None
+
     def screen_person(self, cv):
         # Trolli (Dec 16): "P" was unclear; names help to tell people apart. Names stay in this headset's settings;
         # recordings only ever get the number (p1, p2, ...).
@@ -857,11 +1039,13 @@ class App:
         # gets the name". So: nothing is marked, and naming says plainly what to do next.
         kb = getattr(self, "kb_for", None)
         saved = getattr(self, "name_saved", None)
-        sub = (f"Type the name for Person {kb[1:]}, then press Done or Enter." if kb and not naming else
+        heighting = getattr(self, "heighting", False)
+        sub = ("Tap the person whose height to change." if heighting else
+               f"Type the name for Person {kb[1:]}, then press Done or Enter." if kb and not naming else
                "Tap the person who gets the name. A keyboard opens." if naming else
                f"Saved: {saved}. Tap your person to go on." if saved else
                "Tap your person to go on. Keep the same one in every room. To add a name, tap Give a name first.")
-        y = self.header(cv, "Tap a person to name" if naming else f"Name Person {kb[1:]}" if kb else
+        y = self.header(cv, "Tap a person" if heighting else "Tap a person to name" if naming else f"Name Person {kb[1:]}" if kb else
                         "Who is recording?", sub)
         names = self.settings["names"] or {}
         counts = {}
@@ -879,24 +1063,60 @@ class App:
                         "on" if kb == p else "normal"))       # only the person being named is marked
         out.append(("name_person", 820, 660, 400, 90, "Cancel naming" if getattr(self, "naming", False)
                     else "Give a name", "", "on" if getattr(self, "naming", False) else "normal"))
+        if not naming and not kb:       # Dec 20: the height is asked once per person; this changes it later
+            out.append(("height_person", 400, 660, 400, 90, "Cancel" if getattr(self, "heighting", False)
+                        else "Change height", "", "on" if getattr(self, "heighting", False) else "normal"))
+        return out
+
+    HEIGHTS = (1.50, 1.60, 1.70, 1.80, 1.90)
+
+    def height_of(self, person=None):
+        """The person's height in metres as tapped once (None: not asked yet, 0: "don't know")."""
+        return (self.settings["heights"] or {}).get(person or self.person)
+
+    def apply_arm(self):
+        """The ghost's arm for this person (ghost thread, Dec 20: the generic arm is a median woman's; Trolli's
+        stretched crossing went past it). Also used by the live check (same model)."""
+        k = ghost.set_arm_scale(ghost.arm_scale_for_height(self.height_of() or None))
+        log(f"ghost arm: scale {k:.2f} for {self.person} (height {self.height_of()})")
+        return k
+
+    def screen_height(self, cv):
+        y = self.header(cv, "How tall are you?", "Tap the closest. The guide hands then reach as far as your arms. "
+                                                 "Asked once.")
+        out, now = [], self.height_of()
+        for (bid, x, yy, w, h), m in zip(row([f"height:{int(m * 100)}" for m in self.HEIGHTS], 60, y + 40, 1160, 150),
+                                         self.HEIGHTS):
+            out.append((bid, x, yy, w, h, f"{m:.2f} m", "", "on" if now and abs(now - m) < 0.01 else "normal"))
+        out.append(("height:0", 60, y + 230, 400, 90, "Don't know", "the guide keeps a medium arm",
+                    "on" if now == 0 else "normal"))
         return out
 
     def screen_place(self, cv):
         y = self.header(cv, "Where are you?", self.who().split(" · ")[0] + ". A few quick questions about the room.")
         out = []
-        typing = getattr(self, "kb_for", None) == "room"
-        cv.text(self.a.font("dim"), 60, y, "Type the room's name, then press Done or Enter." if typing else
-                "Room  ·  tap the room you are in, or add a new one")     # named rooms (Trolli, Dec 17), not numbers
+        typing = getattr(self, "kb_for", None) in ("room", "rename")
+        note = getattr(self, "room_note", None)
+        cv.text(self.a.font("dim"), 60, y, note if note else "Type the room's name, then press Done or Enter." if typing
+                else "Room  ·  tap the room you are in")     # named rooms (Trolli, Dec 17), not numbers
         rooms = self.rooms()[:4]
-        cols = row([f"room:{room_slug(r)}" for r in rooms] + ["room_new"], 60, y + 34, 1160, 90, gap=16)
-        for (bid, x, yy, w, h), name in zip(cols, rooms + [None]):
-            if name is None:
-                out.append((bid, x, yy, w, h, "New room", "type its name", "on" if typing else "normal"))
-            else:
-                f, label = self.a.font("btn"), name
-                while f.width(label) > w - 24 and len(label) > 4:     # measured, not guessed
-                    label = label[:-2].rstrip() + "."
-                out.append((bid, x, yy, w, h, label, "", "on" if self.place == room_slug(name) else "normal"))
+        picked = self.place and any(room_slug(r) == self.place for r in rooms)
+        # Dec 20: New room and Rename sit small on the label line, so the room tiles keep the whole width and a long
+        # name ("Eltern-Schlafzimmer") stays readable
+        tools = [("room_new", "New room", "room")] + ([("room_rename", "Rename", "rename")] if picked else [])
+        for (bid, x, yy, w, h), (_, label, kb) in zip(row([t[0] for t in tools], 1220 - 210 * len(tools) -
+                                                          16 * (len(tools) - 1), y - 14, 210 * len(tools) +
+                                                          16 * (len(tools) - 1), 44, gap=16), tools):
+            out.append((bid, x, yy, w, h, label, "", "on" if getattr(self, "kb_for", None) == kb else "normal"))
+        f = self.a.font("btn")
+        for (bid, x, yy, w, h), name in zip(row([f"room:{room_slug(r)}" for r in rooms], 60, y + 40, 1160, 84,
+                                                gap=16), rooms):
+            label = lang.tr(self.room_label(room_slug(name)))     # cut what is shown, after translating
+            while f.width(label) > w - 24 and len(label) > 4:     # measured, not guessed
+                label = label[:-2].rstrip() + "."
+            test = room_slug(name) in (self.settings["test_rooms"] or [])   # Dec 20: a room set to test by mistake
+            out.append((bid, x, yy, w, h, label, "test set only" if test else "",   # showed nothing on its tile
+                        "on" if self.place == room_slug(name) else "normal"))
         y += 145
         for key, q, val in (("sun", "Natural light in the room? Daylight, also cloudy", self.sun),
                             ("lamps", "Artificial light on? Lamps, ceiling lights", self.lamps)):
@@ -914,8 +1134,10 @@ class App:
         for bid, x, yy, w, h in row(["facing:usual", "facing:turned"], 640, y - 96, 580, 80):
             out.append((bid, x, yy, w, h, "Usual way" if bid.endswith("usual") else "Turned", "",
                         "on" if getattr(self, "turned", False) == bid.endswith("turned") else "normal"))
-        cv.text(self.a.font("dim"), 60, 646, "This room is for")
-        for bid, x, yy, w, h in row(["use:train", "use:test"], 60, 680, 800, 90):
+        show_use = self.settings["test_option"] or self.is_test() or bool(self.settings["test_rooms"])   # helpers never see it
+        if show_use:
+            cv.text(self.a.font("dim"), 60, 646, "This room is for")
+        for bid, x, yy, w, h in (row(["use:train", "use:test"], 60, 680, 800, 90) if show_use else []):
             out.append((bid, x, yy, w, h, "Training" if bid.endswith("train") else "Test set only",
                         "" if bid.endswith("train") else "never used for training",
                         "on" if self.place and self.is_test() == bid.endswith("test") else "normal"))
@@ -957,12 +1179,75 @@ class App:
             return "Bedroom"
         return next((r for r in self.rooms() if room_slug(r) == slug), slug)
 
+    def room_label(self, slug):
+        """What a room is called on screen. Dec 20 (Trolli): a room can get a shown name of its own ("room_labels",
+        {id: name} or {id: {lang: name}}) while its id, which is in its sessions' folder names, stays. A shown name
+        is used as typed, in every language; without one, the room's name is translated as before."""
+        lab = (self.settings["room_labels"] or {}).get("bedroom" if slug == "room1" else slug)
+        if isinstance(lab, dict):
+            lab = lab.get(lang.current() or "en") or lab.get("en") or next(iter(lab.values()), None)
+        return lab or self.room_name(slug)
+
+    def room_shown_taken(self, text, slug=None):
+        """Another room already shows this name, in this language (Dec 20: a new "Schlafzimmer" next to the
+        Bedroom that German shows as Schlafzimmer)."""
+        want = re.sub(r"\s+", " ", text.strip().lower())
+        for r in self.rooms():
+            k = room_slug(r)
+            if k == slug:
+                continue
+            shown = {self.room_label(k), lang.tr(self.room_label(k)), r}
+            if want in {re.sub(r"\s+", " ", n.strip().lower()) for n in shown if n}:
+                return True
+        return False
+
+    def room_has_takes(self, slug):
+        """A session on this headset (or in the PC's list) was recorded in this room, test set rooms included."""
+        if not slug:
+            return False
+        return any(r.get("place") in (slug, rs.BENCH_TAG + slug) for r in self.coverage_records())
+
+    def rename_room(self, slug, text):
+        """Dec 20 (Trolli): a new test room got the same name as another. A room without recordings gets the new name
+        and id (a test room stays a test room). A room with recordings keeps its id, which is in its sessions' folder
+        names, and gets the new name as its shown name (room_labels). False if refused."""
+        text = text.strip()
+        new = room_slug(text)
+        self.room_note = None
+        if not slug or not new:
+            return False
+        if (new != slug and any(room_slug(r) == new for r in self.rooms())) or self.room_shown_taken(text, slug):
+            self.room_note = "That name is taken. Pick another."
+            return False
+        labels = dict(self.settings["room_labels"] or {})
+        if self.room_has_takes(slug):
+            labels[slug] = text
+            self.settings.set("room_labels", labels)
+            log(f"room {slug}: shown name changed, id kept")
+            return True
+        self.settings.set("rooms", [text if room_slug(r) == slug else r for r in self.rooms()])
+        if slug in (self.settings["test_rooms"] or []):
+            self.settings.set("test_rooms", [new if r == slug else r for r in self.settings["test_rooms"]])
+        if slug in labels:
+            labels.pop(slug)
+            self.settings.set("room_labels", labels)
+        self.place = new
+        log(f"room renamed: {slug} -> {new}")
+        return True
+
     def place_ready(self):
         return bool(self.place) and self.sun is not None and self.lamps is not None
 
     def screen_consent(self, cv):
-        y = self.header(cv, "Before we start")
-        y = cv.paragraph(self.a.font("body"), 60, y, texts.CONSENT, theme.MENU_W - 120, gap=1.45)
+        y0 = self.header(cv, "Before we start")
+        body, dim = self.a.font("body"), self.a.font("dim")
+        # German is longer: when the points would run into the I agree button (y 640), use the smaller font
+        lines = sum(len(body._wrap(lang.tr(p), theme.MENU_W - 155)) for p in texts.CONSENT_POINTS)
+        f = body if y0 + int(lines * body.h * 1.0) + 8 * len(texts.CONSENT_POINTS) <= 630 else dim
+        y = y0
+        for point in texts.CONSENT_POINTS:      # one short point per line
+            cv.rect(66, y + f.h // 2 - 6, 12, 12, theme.DIM, radius=6)     # the card's bullet: not orange (no hand dot)
+            y = cv.paragraph(f, 95, y, point, theme.MENU_W - 155, gap=1.0) + 8
         cv.text(self.a.font("dim"), 60, y + 10, self.who())
         return [("agree", 800, 640, 420, 120, "I agree", "and want to record", "on")]
 
@@ -1001,7 +1286,7 @@ class App:
                 gs = [g for g, _, _ in rs.GROUPS if rs.GROUP_FAMILY.get(g) == key and self.shown(g)]
                 ok = [g for g in gs if self.avail(g)]
                 picked = [g for g in gs if g in self.selected]
-                sub = f"{len(ok)} groups · {len(picked) or 'none'} picked"      # same form on every family
+                sub = f"{len(gs)} groups · {len(picked) or 'none'} picked"      # same form, same count everywhere
                 out.append((f"fam:{key}", x, yy, 360, th, head, sub))      # orange = picked groups only
             if sel:
                 out.append(("sel:none", 60, 600, 270, 70, "None"))
@@ -1029,7 +1314,7 @@ class App:
                         sub = f"done · {res[0]} of {res[1]} kept"
                     off = not self.avail(g)
                     if off and not res:                 # Trolli, Dec 16: no lap takes while standing
-                        sub = "Sitting only" if rs.GROUP_POSTURE.get(g) == "sitting" else "Standing only"
+                        sub = rs.group_note(g)
                     kind = "on" if g in self.selected else "done" if res else "off" if off else "normal"
                     label = f"{g}. {title}"
                     if self.a.font("btn").width(label) > 275 - 24:
@@ -1044,7 +1329,10 @@ class App:
         if self.results:            # Back is in the top right; Finish only once something was recorded
             out.append(("done", 60, 690, 300, 80, "Finish"))
         if sel:
-            out.append(("go", 800, 600, 420, 170, "Start", f"{len(sel)} group{'' if len(sel) == 1 else 's'} · about {fmt_min(mins)}", "on"))
+            nums = sorted(sel, key=lambda g: int(g) if g.isdigit() else 99)
+            what = (f"Group {nums[0]}" if len(nums) == 1 else "Groups " + ", ".join(nums)) if len(nums) <= 4 else f"{len(nums)} groups"
+            # Dec 20 (Trolli): "4 groups" hid that the quick set was still picked; the numbers show what will run
+            out.append(("go", 800, 600, 420, 170, "Start", f"{what} · about {fmt_min(mins)}", "on"))
         return out
 
     def screen_running(self, cv):
@@ -1103,7 +1391,7 @@ class App:
     def screen_done(self, cv):
         kept = sum(r[0] for r in self.results.values())
         why = {"no hands": "Paused: no hands were seen in two shots in a row.",
-               "standby": "Stopped: the headset went to standby, so the cameras were off. Put it on and try again.",
+               "standby": "Stopped: the headset went to sleep, so the cameras were off. Put it on and try again.",
                "cameras off": "Stopped: the cameras did not start. Put the headset on, look around, and try again.",
                "stopped": "Stopped.", "disk full": "Stopped: the headset is full. Move recordings to the SD card.",
                "camera lost": "Stopped: the cameras went away. Try again.",
@@ -1123,17 +1411,17 @@ class App:
         if self.game and self.game.takes:        # the game's lines, and a way to rate it (Trolli, Dec 18)
             for ln in self.game.summary(tip=self.game_tip())[:4]:
                 y = cv.paragraph(self.a.font("body"), 60, y + 4, ln, theme.MENU_W - 120)
-            bid = [("groups", 60, 440, 560, 110, "Record more groups", "same person and room"),
-                   ("finish", 660, 440, 560, 110, "Save and finish", "sent once the headset is set down", "on")]
+            bid = [("groups", 60, 490, 560, 110, "Record more groups", "same person and room"),
+                   ("finish", 660, 490, 560, 110, "Save and finish", "sent once the headset is set down", "on")]
             bid += [(b, x, yy, w, 100, t, sub, k) for (b, x, yy, w, _), (t, sub, k) in zip(
-                row(["review", "rate", "delete"], 60, 580, 1160, 100),
+                row(["review", "rate", "delete"], 60, 630, 1160, 100),
                 [("Check the takes", "look through them", "normal"),
-                 ("Rate the game", "and pick a favourite", "normal"), ("Delete mine", "this visit", "red")])]
+                 ("Rate the game", "and pick a favourite", "normal"), ("Delete mine", "this visit", "warn")])]
             return bid
         return [("groups", 60, 420, 560, 130, "Record more groups", "same person and room"),
                 ("finish", 660, 420, 560, 130, "Save and finish", "sent once the headset is set down", "on"),
                 ("review", 660, 640, 560, 110, "Check the takes", "look through them, delete any"),
-                ("delete", 60, 640, 560, 110, "Delete my recording", "everything recorded in this visit", "red")]
+                ("delete", 60, 640, 560, 110, "Delete my recording", "everything recorded in this visit", "warn")]
 
     REVIEW_TILE_H = 250
 
@@ -1169,10 +1457,10 @@ class App:
                 cv.text(self.a.font("pic"), x + tw // 2, top + self.REVIEW_TILE_H // 2 - 12, "no picture", anchor="c")
             bid = f"rv:cam:{node}"
             out.append((bid, x, top + self.REVIEW_TILE_H + 16, tw, 90, "Tap again" if armed == bid else "Delete",
-                        f"camera {k + 1}", "red" if armed == bid else "normal"))
+                        f"camera {k + 1}", "warn" if armed == bid else "normal"))
         bid = "rv:take"
         out.append((bid, 60, 640, 420, 110, "Tap again to delete" if armed == bid else "Delete whole take", "",
-                    "red"))
+                    "warn"))
         out.append(("rv:prev", 520, 640, 220, 110, "Previous", "", "normal"))
         out.append(("rv:next", 760, 640, 220, 110, "Next", "", "normal"))
         out.append(("rv:done", 1000, 640, 220, 110, "Done", "", "on"))
@@ -1182,7 +1470,7 @@ class App:
         self.header(cv, "Delete this recording?", f"All {len(self.visit_sessions)} sessions of {self.who()} recorded "
                                                   "just now are deleted from the headset. This cannot be undone.")
         return [("done", 60, 560, 560, 140, "Keep it"),
-                ("delete_yes", 660, 560, 560, 140, "Delete", "cannot be undone", "red")]
+                ("delete_yes", 660, 560, 560, 140, "Delete", "cannot be undone", "warn")]
 
     def screen_storage(self, cv):
         y = self.header(cv, "Storage")
@@ -1259,9 +1547,22 @@ class App:
             if route:
                 st = dict(st, route=route)
                 if getattr(self, "gl", False):
-                    k = int((now or 0) / self.PREVIEW_STEP_S) % len(route)
-                    st["targets"], st["walk"] = route[k], k
+                    k = self.walk_step(st.get("shot"), len(route), now)
+                    if k < 0:       # the empty start: no hands, then hand 1 comes in (never a glide from the end)
+                        st["targets"], st["walk"] = {}, -1
+                    else:
+                        st["targets"], st["walk"] = route[k], k
         return st
+
+    def walk_step(self, shot, n, now):
+        """The preview's step at `now`: -1 (empty) first, then 0 .. n-1 in order, the last held one step longer, then
+        empty again (Trolli, Dec 18: it started at step 3 and morphed the last step back into the first)."""
+        t0s = self.__dict__.setdefault("_walk_t0", {})
+        if shot not in t0s:
+            t0s.clear()                 # one preview at a time
+            t0s[shot] = now or 0.0
+        k = int(max(0.0, (now or 0.0) - t0s[shot]) / self.PREVIEW_STEP_S) % (n + 2)
+        return -1 if k == 0 else min(k - 1, n - 1)
 
     def draw_view(self, cv, st, x, y, size, now=None):
         """The view as a box, with a dot where each hand should be now (blue L, orange R), like the eye calibration.
@@ -1281,7 +1582,8 @@ class App:
             self.draw_route(cv, route, fx, fy, fs)
         down = self.is_down(st)
         targets = self.anim_targets(raw, now) if getattr(self, "gl", False) else raw
-        hidden = [h for h in ("left", "right") if h not in targets and h in (st.get("hands") or {})]
+        moving = bool(st.get("move")) and not down      # fast moves: the ghost hands carry the step, no dots
+        hidden = [] if moving else [h for h in ("left", "right") if h not in targets and h in (st.get("hands") or {})]
         pts, dd = {}, {}
         for hand, t in targets.items():
             tx, ty = t[0], t[1]
@@ -1305,9 +1607,6 @@ class App:
         above = [h for h, t in targets.items() if t[1] < 0.0]       # above the head: over the view
         hc = getattr(self, "hc", None)
         ok = (hc.ok if hc is not None else None) or st.get("in_place") or {}    # in_place: renders and tests
-        pic = getattr(self, "live_pic", None) if above else None
-        if pic:         # the top camera's picture with where the hands go (Trolli, Dec 18: no looking up)
-            self.draw_inset(cv, pic, x + size // 2, fy + 84, ok)
         for hand in sorted(pts):
             px, py, d = int(pts[hand][0]), int(pts[hand][1]), dd[hand]
             col, style = (theme.BLUE, "dot_l") if hand == "left" else (theme.ACCENT, "dot_r")
@@ -1329,33 +1628,111 @@ class App:
         dist = ("Arms stretched out" if zs and max(zs) < 0.9 else "Close to your face" if zs and min(zs) > 1.5 else None)
         if dist and not above:  # the dot size in words too (Alex, Dec 16: big dots alone did not say "bend")
             cv.text(pf, x + size // 2, fy + 12, dist, anchor="c")
-        cap = ("Hands down and rest" if down and st.get("hands") else
+        cap = (("Follow the ghost hands" if getattr(self, "ghost", None) else "Follow the voice") if moving else
+               "Hands down and rest" if down and st.get("hands") else
                "Both hands behind your back" if len(hidden) == 2 else
                f"{hidden[0].capitalize()} hand behind your back" if hidden else
                "No hands in view" if st.get("shot") == "ref" or not st.get("hands") else None)
         if cap:         # in the top margin: the bottom edge is where the lap dots sit (review: caption hid a dot)
             cv.text(pf, x + size // 2, y + (m - pf.h) // 2 - 2 if not above else y + size - 26, cap, anchor="c")
 
-    INSET_W = 210
+    CAMS_W, CAMS_H = 1120, 530         # the camera window under or over the card (Trolli, Dec 18)
+    CAMS_TILE = (500, 380)             # STYLE.md: 40 px card margin, 40 px between the two pictures
 
-    def draw_inset(self, cv, pic, cx, top, ok):
-        """The upper camera's small picture (turned like the review pictures) centred at cx, with a dot where each
-        raised hand goes: its colour, a green ring once it is there."""
-        cam, (w, h, g), pts = pic
-        tw = self.INSET_W
-        th = tw * h // w
-        x0 = int(cx - tw // 2)
-        cv.rect(x0 - 4, top - 4, tw + 8, th + 8, theme.FRAME, radius=6)
-        cv.image(Image.from_gray(w, h, g, tw, th, flip=True), x0, top)
-        for hand, (u, v) in pts.items():
-            px, py = x0 + int((w - 1 - u) * tw / w), top + int((h - 1 - v) * th / h)
-            if not (x0 <= px < x0 + tw and top <= py < top + th):
-                continue
-            col = theme.BLUE if hand == "left" else theme.ACCENT
-            if ok.get(hand):
-                cv.rect(px - 15, py - 15, 30, 30, theme.GREEN, radius=15)
-            cv.rect(px - 10, py - 10, 20, 20, theme.PANEL, radius=10)
-            cv.rect(px - 8, py - 8, 16, 16, col, radius=8)
+    def draw_cams(self, views, ok):
+        """Both cameras side by side, each turned so the wearer's up is up and cut to what the display does not
+        show, with a dot where each hand goes (green ring once it is there) and, below the view, the hands the
+        finder sees (white frame = counted)."""
+        cv = Canvas(self.CAMS_W, self.CAMS_H, theme.BG)
+        f = self.a.font("card_small")          # read while moving: 28 px (STYLE.md, audit Dec 19)
+        head = {"above": "Cameras above you. The top of each picture is up.",
+                "below": "Cameras below your view. The top of each picture is up.",
+                "left": "Cameras on your left. The top of each picture is up.",
+                "right": "Cameras on your right. The top of each picture is up.",
+                "sides": "Left camera left, right camera right. Top is up."}[views["where"]]
+        cv.text(f, self.CAMS_W // 2, 18, head, anchor="c", max_w=self.CAMS_W - 40)
+        tw, th = self.CAMS_TILE
+        cache = self.__dict__.setdefault("_turn_cache", {})
+        side_view = views["where"] in ("left", "right")
+        for i, tile in enumerate(views["tiles"]):
+            left = tile["cam"].endswith("left")
+            first = i == 0 if side_view else left       # side views: the upper camera on the left, the lower right
+            x0, y0 = (40 if first else self.CAMS_W - 40 - tw), 110
+            part = tile.get("part") or views["where"]       # "sides": each picture cut towards its own side
+            key = (tile["cam"], tile["w"], tile["h"], round(tile["angle"], 3), part, "calib" in tile)
+            if key not in cache:    # only what the display does not show (Trolli's pick, Dec 18), fitted whole
+                drop = (handcheck.seen_part(tile["calib"], tile["w"], tile["h"], part)
+                        if tile.get("calib") else None)
+                cache[key] = handcheck.Turn(tile["w"], tile["h"], tile["angle"], tw, th, drop)
+            turn = cache[key]
+            idx = turn.table
+            lift = bytes([1]) + bytes(range(1, 256))      # real black -> 1: 0 marks "not shown" (PANEL below)
+            src = bytes(tile["grey"][:tile["w"] * tile["h"]]).translate(lift) + b"\x00"
+            g = bytes(map(src.__getitem__, idx))
+            if not hasattr(turn, "sample"):   # every 16th tile pixel that shows the camera: for the brightness
+                turn.sample = [j for j in range(0, len(idx), 16) if idx[j] < tile["w"] * tile["h"]]
+            if turn.sample:     # brighten what is shown (the picture was brightened whole; the cut part is often dark)
+                vals = sorted(g[j] for j in turn.sample)
+                top = max(vals[int(len(vals) * 0.98) - 1 if len(vals) > 1 else 0], 150)   # at most 1.7x: noise
+                g = g.translate(bytes(min(255, v * 255 // top) for v in range(256)))   # 0 stays 0, 1+ stays 1+
+            # The picture sits in a PANEL frame like the card's view box: what the camera doesn't show is PANEL, not
+            # black (the table's "outside" reads the 0 after the picture; real pixels are 1 or more).
+            rgb = bytearray(tw * th * 3)
+            for ch in range(3):
+                rgb[ch::3] = g.translate(bytes([theme.PANEL[ch]]) + bytes(range(1, 256)))
+            img = Image.__new__(Image)
+            img.w, img.h, img.data = tw, th, bytes(rgb)
+            cv.rect(x0 - 6, y0 - 6, tw + 12, th + 12, theme.PANEL, radius=12)
+            cv.image(img, x0, y0)
+            name = (self.CAM_NAMES.get(tile["cam"], tile["cam"]) if side_view or views["where"] == "sides" else
+                    "Left camera" if left else "Right camera")
+            cv.text(self.a.font("card_meta"), x0 + tw // 2, y0 - 44, name, anchor="c")
+
+            def at(px, py):
+                u, v = turn.point(px, py)
+                return x0 + int(u), y0 + int(v)
+            for b in tile.get("boxes") or ():
+                pts = [at(b[0], b[1]), at(b[2], b[1]), at(b[2], b[3]), at(b[0], b[3])]
+                xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+                col = theme.GREEN if b[4] else theme.FRAME      # counted / not (STYLE.md: finder boxes)
+                bx0, by0, bx1, by1 = max(min(xs), x0), max(min(ys), y0), min(max(xs), x0 + tw), min(max(ys), y0 + th)
+                for rx, ry, rw, rh in ((bx0, by0, bx1 - bx0, 3), (bx0, by1 - 3, bx1 - bx0, 3), (bx0, by0, 3, by1 - by0),
+                                       (bx1 - 3, by0, 3, by1 - by0)):
+                    if rw > 0 and rh > 0:
+                        cv.rect(rx, ry, rw, rh, col)
+            for hand, pts in (tile.get("tracks") or {}).items():    # a fast move's loop: small dots along it
+                col = theme.BLUE if hand == "left" else theme.ACCENT
+                q = [at(u, v) for u, v in pts]
+                n = len(q)
+                for i in range(n if n > 2 else n - 1):           # closed loop; two keys = a swing back and forth
+                    (ax, ay), (bx, by) = q[i], q[(i + 1) % n]
+                    for k in range(9 if n == 2 else 8):
+                        tx, ty = ax + (bx - ax) * k / 8.0, ay + (by - ay) * k / 8.0
+                        if x0 + 5 <= tx <= x0 + tw - 5 and y0 + 5 <= ty <= y0 + th - 5:
+                            cv.rect(int(tx) - 5, int(ty) - 5, 10, 10, col, radius=5)
+            for hand, (u, v) in tile["dots"].items():
+                px, py = at(u, v)
+                d = 40                                  # a small hand dot with its letter (STYLE.md §5, audit Dec 19)
+                px, py = min(max(px, x0 + d // 2), x0 + tw - d // 2), min(max(py, y0 + d // 2), y0 + th - d // 2)
+                col, style = (theme.BLUE, "dot_l_s") if hand == "left" else (theme.ACCENT, "dot_r_s")
+                if ok.get(hand):                        # the same 8 px green ring as on the card
+                    cv.rect(px - d // 2 - 8, py - d // 2 - 8, d + 16, d + 16, theme.GREEN, radius=d // 2 + 8)
+                cv.rect(px - d // 2 - 3, py - d // 2 - 3, d + 6, d + 6, theme.PANEL, radius=d // 2 + 3)
+                cv.rect(px - d // 2, py - d // 2, d, d, col, radius=d // 2)
+                lf = self.a.font(style)
+                cv.text(lf, px, py - lf.h // 2, "L" if hand == "left" else "R", anchor="c")
+        return cv
+
+    CAM_NAMES = {"upper_left": "Upper left camera", "slam_left": "Lower left camera",
+                 "upper_right": "Upper right camera", "slam_right": "Lower right camera"}
+
+    def cams_offset(self, where):
+        """(up, right) metres from the card's centre to the camera window's centre, both 1 m wide: above or below
+        the card, or beside it for hands out of view to the left or right (Dec 19)."""
+        card_h, cams_h = theme.CARD_H / theme.CARD_W, self.CAMS_H / self.CAMS_W
+        d = card_h / 2 + cams_h / 2 + 0.03
+        return {"above": (d, 0.0), "below": (-d, 0.0), "left": (0.0, -1.03), "right": (0.0, 1.03),
+                "sides": (-d, 0.0)}[where]      # one picture per side, under the card (Dec 20)
 
     def take_pos(self, g, shot):
         """(k, n): the shot's take is the k-th of the group's n takes for this person and posture; (0, n) if none."""
@@ -1433,7 +1810,7 @@ class App:
         if phase == "camera_lost" and not alert:
             alert = ("Cameras stopped", rs.CAMERA_LOST, "Waiting for the cameras")
         if phase == "head_lost" and not alert:     # Dec 17: SteamVR's head tracking broke (headwatch.py)
-            alert = ("Head tracking stopped", rs.HEAD_LOST, "Restart SteamVR before recording again")
+            alert = ("Head tracking stopped", rs.HEAD_LOST, "Restart SteamVR first")
         piece = st.get("piece") and phase in ("ready", "recording", "saving")
         more = st.get("more") and phase in ("saving", "recorded", "kept")      # another piece follows at once
         preview = self.previewing(st)
@@ -1603,19 +1980,22 @@ class App:
                "paused": ("bar_wait", theme.CARD, "Paused · rest your arms"),
                "intro": ("bar_wait", theme.CARD, "Listen"),
                "brief": ("bar_wait", theme.CARD, "Listen, or say next to skip"),
-               "practice": ("bar_wait", theme.CARD, "Practice · nothing is recorded"),
-               "stopask": ("bar_count", theme.ACCENT, "Say \"stop\" to end · \"yes\" to go on"),
+               "practice": ("bar_wait", theme.CARD, "Practice · not recorded"),
+               "stopask": ("bar_count", theme.ACCENT, "Say \"stop\" or \"yes\""),
                "note": ("bar_wait", theme.CARD, st.get("bar") or "Working…"),
                "waiting": {"show": ("bar_wait", theme.CARD, "Hands down, out of view" if shot == "ref"
                                     else "Copy the picture"),
                            }.get(st.get("hint"), ("bar_count", theme.ACCENT, "Hold still…")),
                "countdown": ("bar_count", theme.ACCENT, "3 · 2 · 1"),
-               "recording": ("bar_rec", theme.RED, "Recording · 3 · 2 · 1") if step == "count"
+               "recording": (("bar_wait", theme.CARD, "Practice · 3 · 2 · 1") if step == "count" else
+                             ("bar_wait", theme.CARD, self.cue_text(st))) if st.get("practice") else    # grey, never red
+               ("bar_rec", theme.RED, "Recording · 3 · 2 · 1") if step == "count"
                else ("bar_rec", theme.RED, self.cue_text(st)),
                "saving": ("bar_wait", theme.CARD, "Hold still · saving" if more else "Saving…"),
                "recorded": ("bar_ok", theme.GREEN, "Looks good") if st.get("ok") else ("bar_wait", theme.CARD, "Checking…"),
                "again": ("bar_count", theme.ACCENT, "Once more, please"),
-               "kept": ("bar_wait", theme.CARD, "Hold still · next part") if more else ("bar_ok", theme.GREEN, "Saved ✓"),
+               "kept": ("bar_wait", theme.CARD, "Hold still · next part") if more else
+               ("bar_ok", theme.GREEN, "Done · practice" if st.get("practice") else "Saved ✓"),
                "finished": ("bar_ok", theme.GREEN, "Group done"),
                "ended": ("bar_ok", theme.GREEN, "Group done"),
                }.get(phase, ("bar_wait", theme.CARD, "Please wait"))
@@ -1708,6 +2088,17 @@ class App:
 
     INSET_S = 0.3
 
+    HEAD_FRESH_S = 1.0
+
+    @staticmethod
+    def window_state(eff):
+        """The state the camera window is worked out from: a fast move has no dots (nothing to judge), so where its
+        hands mostly are stands in (moves.spots), only for picking and drawing the cameras (Dec 20)."""
+        if eff.get("targets") or not eff.get("move") or not eff.get("hands"):     # no hands: guide is off
+            return eff
+        sp = moves.spots(eff["move"])
+        return dict(eff, targets=sp) if sp else eff
+
     def live_tick(self, now=None):
         """The live hand check (handcheck.py): True when the card must be drawn again (a dot turned green or back, a
         new top-camera picture). Errors switch the check off for the run, never the run itself."""
@@ -1716,6 +2107,8 @@ class App:
             return False
         now = time.time() if now is None else now
         try:
+            hn = getattr(self, "head_now", None)      # dots and checks follow the head (Trolli, Dec 19)
+            hc.head = hn[1] if hn and now - hn[0] < self.HEAD_FRESH_S else None
             gs = self.guide_state(self.card_state or {}, now)
             eff = dict(gs, targets=self.view_targets(gs))
             said = self.said(gs)
@@ -1723,16 +2116,29 @@ class App:
             self.ghost_ok(hc.ok)
             if now - getattr(self, "live_pic_t", 0.0) >= self.INSET_S:
                 self.live_pic_t = now
-                pic = hc.inset(eff, said)
-                old = getattr(self, "live_pic", None)
-                if (pic and pic[1][2]) != (old and old[1][2]) or (pic and old and pic[2] != old[2]):
-                    self.live_pic = pic
-                    changed = True
+                self.show_cams(hc.views(self.window_state(eff), said), hc.ok)
             return changed
         except Exception as e:      # noqa: BLE001 (a check is never worth the recording)
             log(f"hand check: off ({type(e).__name__}: {e})")
-            self.hc, self.live_pic = None, None
+            self.hc = None
+            self.show_cams(None, {})
             return True
+
+    def show_cams(self, views, ok):
+        """The camera window: sent when its picture changes, hidden when no dot is outside the view."""
+        if not views:
+            if getattr(self, "cams_shown", False):
+                self.panel.send("cams-hide")
+                self.cams_shown, self._cams_digest = False, None
+            return
+        cv = self.draw_cams(views, ok)
+        digest = hashlib.sha1(cv.px).digest()
+        if digest == getattr(self, "_cams_digest", None):
+            return
+        self._cams_digest = digest
+        up, right = self.cams_offset(views["where"])
+        self.panel.send(f"cams {self._png(cv, 'cams')} {up:.3f} {right:.3f}")
+        self.cams_shown = True
 
     def ghost_ok(self, ok):
         """The ghost hand turns green too ("ghost L ok 1|0", patch 0006): sent only on a change, while it shows."""
@@ -1829,7 +2235,7 @@ class App:
         if bid == "back":
             target = self.BACK.get(self.screen, "home")
             if self.screen == "person":
-                self.naming = False
+                self.naming = self.heighting = False
             self.go(target)
             return
         if kind == "mode":
@@ -1850,12 +2256,32 @@ class App:
             self.go("home")
         elif bid == "settings":
             self.go("settings")
+        elif bid in ("help", "options", "more", "open"):
+            self.go(bid)
+        elif bid == "help_on" or bid == "help_off":
+            self.settings.set("help", bid == "help_on")
+            self.go("help" if bid == "help_on" else "settings")
+        elif bid == "test_option":
+            self.settings.set("test_option", not self.settings["test_option"])
+            self.show()
+        elif bid == "home_short":
+            self.settings.set("help_home", not self.settings["help_home"])
+            self.show()
         elif kind == "set":
             key, _, val = arg.partition(":")
-            self.settings.set(key, {"start": val, "pause": float(val) if key == "pause" else val,
-                                    "voice": val == "on", "card": val, "upper": val == "on",
-                                    "intro": val == "on", "game": val if val in gamemodes.CHOICES else "off",
-                                    "sounds": val == "on"}[key])
+            if key == "lang" and val in dict(lang.LANGS):
+                self.settings.set("lang", val)
+                lang.set_current(val)
+                log(f"language: {val}")
+            elif key == "guide":      # Ghost hands: off / on / on + hand check
+                self.settings.set("ghost", val != "off")
+                self.settings.set("check", val == "check")
+                self.setup_ghost()
+            else:
+                self.settings.set(key, {"start": val, "pause": float(val) if key == "pause" else val,
+                                        "voice": val == "on", "card": val, "upper": val == "on",
+                                        "intro": val == "on", "game": val if val in gamemodes.CHOICES else "off",
+                                        "sounds": val == "on"}[key])
             self.show()
         elif bid == "games":
             self.go("games")
@@ -1883,10 +2309,26 @@ class App:
             self.kb_for = arg                   # the keyboard is open for this person (hint until it closes)
             self.panel.send(f"keyboard {arg} " + (self.settings["names"] or {}).get(arg, ""))
             self.show()
+        elif kind == "person" and arg and getattr(self, "heighting", False):
+            self.heighting, self.person = False, arg
+            self.go("height", texts.HEIGHT_ASK)
+        elif bid == "height_person":
+            self.heighting = not getattr(self, "heighting", False)
+            self.show()
+        elif kind == "height":
+            hs = dict(self.settings["heights"] or {})
+            hs[self.person] = int(arg) / 100.0
+            self.settings.set("heights", hs)
+            self.apply_arm()
+            self.go("place")
         elif bid == "person" or kind == "person":
             if arg:
                 self.person = arg
-                self.go("place")
+                if self.height_of() is None:        # asked once per person (Dec 20, ghost arm length)
+                    self.go("height", texts.HEIGHT_ASK)
+                else:
+                    self.apply_arm()
+                    self.go("place")
             else:
                 self.go("person")
         elif kind == "facing":
@@ -1894,8 +2336,15 @@ class App:
             self.show()
         elif kind == "room":
             self.place = "bedroom" if arg == "room1" else arg
+            self.room_note = None
+            self.show()
+        elif bid == "room_rename" and self.place:
+            self.room_note = None
+            self.kb_for = "rename"
+            self.panel.send("keyboard rename " + self.room_label(self.place))
             self.show()
         elif bid == "room_new":
+            self.room_note = None
             self.kb_for = "room"                # SteamVR's keyboard; the answer is "name room <text>"
             self.panel.send("keyboard room")
             self.show()
@@ -1913,6 +2362,7 @@ class App:
             self.position, self.group_note = arg, None
             if not self.results:        # the quick session works both ways; drop what the posture can't do
                 self.selected = {g for g in rs.SHORT_SET if self.avail(g, arg)}
+                self._auto_pick = set(self.selected)
             self.selected = {g for g in self.selected if self.avail(g, arg)}
             self.show()
         elif kind == "use" and self.place:
@@ -1957,7 +2407,17 @@ class App:
         elif kind == "group":
             self.group_note = None
             if self.avail(arg):
-                self.selected ^= {arg}
+                auto = getattr(self, "_auto_pick", None)
+                if auto is not None and self.selected == auto:
+                    # Trolli, Dec 20: picked only 17 and the preselected quick set ran too. The first own pick
+                    # replaces the app's suggestion (also a tap on one of its groups: "only this one"); later picks
+                    # add or remove as before; the Start button names the groups.
+                    self.selected = {arg}
+                else:
+                    self.selected ^= {arg}
+                self._auto_pick = None
+            elif arg in rs.TEST_ONLY_GROUPS and rs.group_available(arg, self.position):
+                self.group_note = f'Group {arg} only runs in a test set room (screen "Where are you?": This room is for).'
             else:       # visible too, not only said: "Group 3 needs you to sit down."
                 self.group_note = f"Group {arg} {(texts.NEEDS_SIT if rs.GROUP_POSTURE.get(arg) == 'sitting' else texts.NEEDS_STAND)[11:]}"
                 self.hush()
@@ -1975,11 +2435,23 @@ class App:
                              "focus": set(self.focus), "fam": self.selected | fam,
                              "famnone": self.selected - fam}[arg]
             self.selected = {g for g in self.selected if self.avail(g)}
+            # the app's own suggestions stay suggestions (a group tap replaces them, a new room suggests again);
+            # "all" / "none" of a family is the person's own choice: later group taps add to it
+            self._auto_pick = set(self.selected) if arg in ("short", "missing", "test", "focus") else None
             self.show()
         elif bid == "groups":
             self.selected = set()
             self.go("groups")
         elif bid == "go" and self.selected and self.consent:
+            if self.offer_practice():       # Dec 20: first time? a practice run first (nothing recorded)
+                self.go("practice", texts.PRACTICE_ASK)
+            else:
+                self.start_run()
+        elif bid == "practice_go" and self.selected and self.consent:
+            self.practicing = True
+            self.start_run()
+        elif bid == "practice_skip" and self.selected and self.consent:
+            self.practiced = True           # asked once per visit
             self.start_run()
         elif bid == "done":
             self.go("done")
@@ -2125,9 +2597,10 @@ class App:
                 "--pause", str(self.settings["pause"]), "--frames", APP_FRAMES] \
             + ([] if self.settings["upper"] else ["--lower-only"]) \
             + (["--live-check"] if self.settings["check"] else []) \
+            + ([] if self.is_test() else ["--keep-every", str(KEEP_EVERY)]) \
             + (["--quiet"] + ([] if "--keep-all" in self.recorder_args else ["--read-pace"])
                  if not self.settings["voice"] else []) + (["--brief"] if self.wants_brief(g) else []) \
-            + self.test_args() + self.recorder_args
+            + self.test_args() + list(getattr(self, "extra_rec_args", None) or []) + self.recorder_args
 
     def test_args(self):
         if not self.is_test():
@@ -2147,6 +2620,7 @@ class App:
         self.last_outcome = "finished"
         try:
             os.makedirs(self.root, exist_ok=True)
+            self.apply_arm()                        # the ghost's arm for this person (Dec 20)
             consent_file = os.path.join(self.rt, f"consent-{self.person}.json")
             json.dump(self.consent, open(consent_file, "w"), indent=1)
             if self.place == "room1":               # the numbered rooms are gone: room1 was the bedroom
@@ -2156,8 +2630,21 @@ class App:
                 self.settings.set("rooms", [name] + [r for r in self.rooms() if room_slug(r) != room_slug(name)])
             self.panel.send("hide-dashboard")      # the card floats free (Trolli: the Steam menu stayed open on top)
             self.pre_listen()                       # "stop" counts from now on, also before the recorder runs
-            self.say(texts.FIRST_START if self.first_timer() else texts.START)
-            self.voice_wait()
+            practice = self.practicing
+            if practice:
+                pg, pids = self.practice_takes(groups)
+                groups = [pg] if pg else []
+                results_before = dict(self.results)
+            if self.practiced:          # the welcome was in the practice: now just start
+                lines = (texts.NO_POINTING, texts.START_SIMPLE) if self.first_timer() else texts.START_LINES
+            else:
+                lines = texts.FIRST_START_LINES if self.first_timer() else texts.START_LINES
+            # Plain group intros ("Palms. Two parts.") for the test set and for anyone recording for the first time
+            # (walkthrough, Dec 20: "group", "take" mean nothing to a guest)
+            plain = self.is_test() or not self.has_recorded(self.person)
+            for line in lines + ((texts.PRACTICE_START,) if practice else ()):
+                self.say(line)              # one short line at a time (say() replaces what is still queued)
+                self.voice_wait()
             self.game_intro()
             # The recorder stops the tracker itself, right before it opens the camera socket, and starts it again when
             # it ends (the Dec 14 path that worked). Dec 15 the app stopped the tracker 20+ s before the recorder
@@ -2180,7 +2667,13 @@ class App:
                 # turned view is another setting; rooms and directions are separate sessions).
                 ids = rs.group_ids(g, self.person, self.position)
                 intro = texts.group_intro(g, GROUP_TITLE[g], len(rs.group_takes(g, self.position)),
-                                          texts.group_is_sweep(ids))
+                                          texts.group_is_sweep(ids), plain=plain)
+                if len(groups) > 1 and not practice:    # "Round two of three. About eight minutes left." (Dec 20)
+                    for line in (texts.round_line(k + 1, len(groups)),
+                                 texts.minutes_line(visit_minutes(groups[k:], self.position, True))):
+                        if line:
+                            self.say(line)
+                            self.voice_wait()
                 self.show_card(dict(group=g, phase="intro", shot=ids[1], total=len(ids), index=0, kept=0,
                                     hands={}, staged=True, instruction=intro), (k + 1, len(groups)))
                 shown_t = time.time()
@@ -2197,8 +2690,20 @@ class App:
                                  self.session_place(), f"g{g}") + (("sweep",) if sweep else ()) +
                                 (("turned",) if self.turned else ()) + ((rs.BENCH_TAG,) if self.is_test() else ()))
                 out = os.path.join(self.root, name)
-                outcome = self.run_one(g, out, consent_file, (k + 1, len(groups)))
+                if practice:                                    # nothing is saved: a scratch folder, removed after
+                    out = os.path.join(self.rt, "practice-" + name)
+                    self.extra_rec_args = ["--practice", "--only", ",".join(pids)]
+                try:
+                    outcome = self.run_one(g, out, consent_file, (k + 1, len(groups)))
+                finally:
+                    self.extra_rec_args = []
                 self.pre_listen()
+                if practice:
+                    shutil.rmtree(out, ignore_errors=True)
+                    self.results = results_before
+                    self.last_outcome = outcome
+                    log(f"practice run: {outcome} (group {g}, {len(pids) - 1} pieces, nothing kept)")
+                    break
                 if os.path.isdir(out) and outcome == "stopped" and not has_frames(out):
                     shutil.rmtree(out, ignore_errors=True)  # stopped before any recording: no empty folder (C8)
                     log(f"stopped before recording: removed empty session {os.path.basename(out)}")
@@ -2231,15 +2736,22 @@ class App:
                 self.tracker("start")           # the recorder normally did this already
             self.tracker_on = was_on or self.tracker_on
             self.panel.send("card-hide")
-            self.screen = "done"
-            self.show()
-            self.panel.send("open")
-            nothing = not sum(r[0] for r in self.results.values())
-            self.say(texts.HEAD_RESTART if self.last_outcome == "head tracking" else
-                     texts.STOPPED_EARLY if nothing and self.last_outcome == "stopped" else
-                     texts.NOTHING if nothing and self.last_outcome != "finished" else
-                     {"finished": texts.ALL_DONE, "no hands": texts.PAUSED,
-                      "stopped": texts.STOPPED_DONE}.get(self.last_outcome, texts.BREAK))
+            if getattr(self, "practicing", False):             # back to the choice: real recording or once more
+                self.practicing, self.practiced = False, True
+                self.screen = "practice"
+                self.show()
+                self.panel.send("open")
+                self.say(texts.HEAD_RESTART if self.last_outcome == "head tracking" else texts.PRACTICE_DONE)
+            else:
+                self.screen = "done"
+                self.show()
+                self.panel.send("open")
+                nothing = not sum(r[0] for r in self.results.values())
+                self.say(texts.HEAD_RESTART if self.last_outcome == "head tracking" else
+                         texts.STOPPED_EARLY if nothing and self.last_outcome == "stopped" else
+                         texts.NOTHING if nothing and self.last_outcome != "finished" else
+                         {"finished": texts.ALL_DONE, "no hands": texts.PAUSED,
+                          "stopped": texts.STOPPED_DONE}.get(self.last_outcome, texts.BREAK))
 
     def end_recorder(self):
         """A recorder child still running here was orphaned by an error: ask it to quit, then kill it, so it lets
@@ -2370,7 +2882,7 @@ class App:
             self.briefed = True
         seq, stop_sent, shown, take = None, False, 0.0, None
         self.card_pos = pos
-        self.hc = handcheck.HandCheck(out, self.position, log=log) if self.settings["check"] else None
+        self.hc = handcheck.HandCheck(out, self.position, log=log, trace=True) if self.settings["check"] else None
         self.card_state = dict(group=g, phase="starting", shot="ref", total=len(rs.group_ids(g, self.person, self.position)),
                                index=1, since=time.time())
         self.show_card(self.card_state, pos)
@@ -2415,7 +2927,8 @@ class App:
         if self.hc is not None:
             self.hc.summary()
             self.ghost_ok({})
-            self.hc, self.live_pic = None, None
+            self.show_cams(None, {})
+            self.hc = None
         try:
             man = json.load(open(os.path.join(out, "manifest.json")))
         except (OSError, ValueError):
@@ -2447,12 +2960,19 @@ class App:
         elif ev[0] == "name" and len(ev) >= 2 and ev[1] == "room":
             self.kb_for = None
             text = " ".join(ev[2:]).strip()[:20]
-            if text and room_slug(text):
-                old = {room_slug(r): r for r in self.rooms()}
+            self.room_note = None
+            old = {room_slug(r): r for r in self.rooms()}
+            if text and room_slug(text) and room_slug(text) not in old and self.room_shown_taken(text):
+                self.room_note = "That name is taken. Pick another."   # Dec 20: two rooms both shown "Schlafzimmer"
+            elif text and room_slug(text):
                 self.place = room_slug(text)    # a name typed again (any case or spacing) is the same room
                 if self.place not in old:
                     self.settings.set("rooms", [text] + self.rooms())
                 log(f"room: {self.place}")
+            self.show()
+        elif ev[0] == "name" and len(ev) >= 2 and ev[1] == "rename":
+            self.kb_for = None
+            self.rename_room(self.place, " ".join(ev[2:]).strip()[:20])
             self.show()
         elif ev[0] == "name" and len(ev) >= 2 and ev[1] in PERSONS:
             self.kb_for = None
@@ -2473,6 +2993,11 @@ class App:
                 self.show()                     # the tab again, through the new path
         elif ev[0] == "moving":
             self.moved_t = time.time()          # not logged: once a second while the head moves
+            # Leaving standby restarts the tracking cameras and the head pose jumps: "moving" without anybody there.
+            # Dec 23 (be59881): the app's own keepawake woke SteamVR, the jump paused the encoder, keepawake went
+            # back, standby again: a loop every 60 s. Such moves do not pause the encoder; "worn" still does.
+            if self.moved_t - getattr(self, "standby_exit_t", -1e9) > self.WAKE_JUMP_S:
+                self.compress_moved_t = self.moved_t
         elif ev[0] == "worn" and len(ev) == 2:
             self.worn = ev[1] == "1"
             log(f"worn {ev[1]}")
@@ -2481,6 +3006,8 @@ class App:
             # and used the menu, and the card showed a false alarm. Whether the cameras deliver is decided by the
             # recorder itself (frames and brightness), which puts its own alert on the card.
             self.standby = ev[1] == "1"
+            if not self.standby:
+                self.standby_exit_t = time.time()
             log(f"standby {ev[1]} (SteamVR event; not shown)")
         elif ev[0] == "dashboard" and len(ev) == 2:
             self.dash_open = ev[1] == "1"
@@ -2489,6 +3016,12 @@ class App:
                 self.show_card(self.card_state, self.card_pos)
         elif ev[0] == "activity" and len(ev) == 2:
             self.activity = ev[1]
+        elif ev[0] == "head" and len(ev) == 6:      # the head relative to the ghost anchor, ~3 Hz (Dec 19)
+            try:
+                self.head_now = (time.time(), handcheck.head_pose(float(ev[1]), float(ev[2]),
+                                                                  tuple(float(v) for v in ev[3:6])))
+            except ValueError:
+                pass
         elif ev[0] in ("keepawake", "card", "keyboard"):
             log(" ".join(ev))
         elif ev[0] == "error" and len(ev) > 1 and ev[1] == "ghost":
@@ -2501,7 +3034,15 @@ class App:
             return False
         return True
 
-    SET_DOWN_S = 600.0      # Dec 17: encode only after 10 minutes off the head (it cost head tracking while worn)
+    # Never encode while the headset may be worn: Dec 17 one software AV1 thread while worn cost SteamVR head tracking,
+    # and "worn" alone is not trusted (it dropped while Trolli wore the headset, Dec 15), so the head must also be
+    # still. 10 minutes (Dec 17, software AV1) was longer than the headset stays awake on the desk: Dec 23 it slept
+    # about 6 minutes after it was set down and nothing was compressed. The hardware encoder needs little CPU (cpus
+    # 0-3, niced); 60 s of a still, unworn headset, paused again within a poll on any movement or "worn". Keeping
+    # the headset awake: be59881 raised SteamVR's screen-off timeout (keepawake); Dec 23 that did not stop Steam's
+    # system suspend, and the screens must stay off (Trolli): removed.
+    SET_DOWN_S = 60.0
+    WAKE_JUMP_S = 10.0      # "moving" this soon after leaving standby is the tracking restart, not a person
 
     def compress_mode(self, now=None):
         """hold while a run is on, full once the headset is set down (not worn, head still 10 minutes) and no run
@@ -2512,18 +3053,73 @@ class App:
             return "hold"
         if running:     # the whole run, also the brief, asks and the gaps between groups (C9: ffmpeg at 111% while
             return "hold"   # group 3 recorded, because only recording/countdown phases held it)
-        if not running and self.worn is False and now - getattr(self, "moved_t", -1e9) > self.SET_DOWN_S:
+        # still since the last head movement AND since the encoder queue started: at an app start nothing has been
+        # seen yet (Dec 23: the waiting session started 1 s after the app, right before Steam suspended the headset)
+        still_since = max(getattr(self, "compress_moved_t", -1e9), getattr(self, "compress_t0", -1e9))
+        if not running and self.worn is False and now - still_since > self.SET_DOWN_S:
             return "full"
         return "light"
 
-    def start_compressor(self):
-        if not self.settings["compress"] or not compress.encoder_path() or not shutil.which("ffmpeg"):
-            log("compress: off" + ("" if self.settings["compress"] else " (setting)"))
+    RESLEEP_AFTER_S = 60.0      # after a hold that refused Steam's suspend: unused this long more -> suspend
+    STEAM_IDLE_S = 240.0        # Dec 23: Steam's suspend came about 4 min after standby (fallback without a journal)
+
+    def compress_sleep_tick(self, now=None):
+        """Hold the headset awake (logind sleep inhibitor, screens off) while the encoder works; afterwards make sure it
+        can sleep again. Dec 23: after its refused suspend Steam counts itself asleep and had not tried again 9 minutes
+        later. So once the hold is gone, a headset that is still unworn, still, in SteamVR standby, with no run and no
+        review screen for RESLEEP_AFTER_S is suspended by the app (as the user from its user unit: accepted Dec 23;
+        never past an inhibitor or a polkit question), but only if Steam really tried to suspend during the hold (its
+        CSleepController lines; without a readable journal: the hold lasted longer than Steam's idle wait). A hold that
+        ended before Steam's timer just goes: Steam suspends as usual. Any sign of use cancels it."""
+        c, h = self.compressor, getattr(self, "sleep_hold", None)
+        if c is None or h is None:
             return
-        self.compressor = compress.Compressor(mode=self.compress_mode, delete_raw=bool(self.settings["delete_raw"]))
+        now = time.time() if now is None else now
+        since = h.held_wall
+        start = h.held_since
+        if h.update(c.wants_awake()) == "off":
+            refused = compress.steam_suspend_refused(since, run=h.run) if since else None
+            if refused is None:
+                refused = h.clock() - start >= self.STEAM_IDLE_S if start is not None else False
+            if refused:
+                self.resleep_from = now
+                log("compress: Steam's suspend was held off; suspend once the headset is still unused in "
+                    f"{int(self.RESLEEP_AFTER_S)} s")
+            else:
+                log("compress: Steam's sleep timer had not fired: it suspends the headset as usual")
+        r0 = getattr(self, "resleep_from", None)
+        if r0 is None or h.held:
+            return
+        busy = self.screen in ("running", "review") or getattr(self, "awake", False)
+        if (self.worn is not False or busy or getattr(self, "standby", None) is not True
+                or getattr(self, "compress_moved_t", -1e9) > r0):
+            self.resleep_from = None            # somebody is there (or SteamVR woke): Steam's own timer again
+            log("compress: no suspend after the hold (headset in use or awake)")
+            return
+        if now - r0 >= self.RESLEEP_AFTER_S:
+            self.resleep_from = None
+            r = h._cmd(["systemctl", "--no-ask-password", "suspend"])
+            log("compress: headset unused since the hold ended: suspend " +
+                ("asked" if not r.returncode else "refused (" + (r.stderr or r.stdout).strip()[-160:] + ")"))
+
+    def start_compressor(self):
+        """The headset's encoder queue for thinned training takes (hardware HEVC, Dec 22). Not a setting any more: the
+        old "compress" switch (software AV1 of raw takes) is gone. Without ffmpeg/v4l2-ctl the takes keep their kept
+        frames and the PC encodes them (encode_session.py --codec hevc_sw_crf22)."""
+        if getattr(self, "no_compress", False):
+            log("compress: off (--no-compress)")
+            return
+        missing = [t for t in ("ffmpeg", "ffprobe", "v4l2-ctl") if not shutil.which(t)]
+        if not compress.encoder_path() or missing:
+            log("compress: off (" + (", ".join(missing) or "encode_session.py") + " missing); kept frames stay for the PC")
+            return
+        self.compress_t0 = time.time()
+        self.sleep_hold = compress.SleepHold(log=lambda m: log("compress: " + m))
+        self.sleep_hold.cleanup()                # a hold left by a crashed app
+        self.compressor = compress.Compressor(mode=self.compress_mode)
         self.compressor.add_pending(self.root)
         self.compressor.start()
-        log("compress: on, keeping raw files" if not self.settings["delete_raw"] else "compress: on, deleting raw")
+        log(f"compress: on ({compress.CODEC} once the headset is set down; kept frames go after their check)")
 
     def loop(self, ctl, minutes=0):
         """Until "Close the app", SteamVR quits, or the time box (minutes) runs out. A recording in progress is
@@ -2548,6 +3144,7 @@ class App:
                 cmd = ""
             if "stop" in cmd:
                 self.stop_requested = True
+            self.compress_sleep_tick()
             if self.screen in ("storage", "done") and (self.mover or self.compressor) and \
                     time.time() - last_refresh > 2:
                 last_refresh = time.time()
@@ -2561,6 +3158,8 @@ class App:
             self.run_thread.join(timeout=60)
         if self.compressor:         # a stopped encode resumes on the next start (encode_session.py reruns)
             self.compressor.close()
+            if getattr(self, "sleep_hold", None) and self.sleep_hold.held:
+                self.sleep_hold.update(False)
             if self.compressor.proc:
                 self.compressor._signal(signal.SIGCONT)
                 self.compressor._signal(signal.SIGTERM)
@@ -2605,11 +3204,13 @@ def self_test(app, dwell=0.0, say=print):
     checks: the click lands on that control, the app reacts, and the dashboard gets a NEW picture file each time.
     Controls that stop the tracker, record, delete or move data are only hit-checked. Returns the failures."""
     fails = []
-    screens = ["home", "tracker_off", "settings", "person", "place", "about", "consent", "groups",
-               *(f"groups:{f}" for f, _ in rs.FAMILIES), "done", "confirm_delete", "storage", "games", "rate", "done:game"]
+    screens = ["home", "tracker_off", "settings", "help", "help+on", "more", "options", "person", "height", "place", "about", "consent", "groups",
+               *(f"groups:{f}" for f, _ in rs.FAMILIES), "done", "confirm_delete", "storage", "games", "rate", "done:game", "open"]
 
     def setup(screen):
         with_game = screen == "done:game"                   # the done screen after a game run (scores, rating)
+        screen, plus, on = screen.partition("+")           # "help+on" = the Help area after it was turned on
+        app.settings.override("help", on == "on")
         screen, _, app.family = screen.partition(":")      # "groups:focus" = the Focus family's tick list
         app.family = (app.family or None) if not with_game else None
         app.games = gamemodes.Store(os.path.join(app.rt, "selftest-games.json"))   # never the real scores
@@ -2642,12 +3243,12 @@ def self_test(app, dwell=0.0, say=print):
             before_pic = app.panel.sent[-1] if app.panel.sent else ""
             already = next(b.kind for b in app.buttons if b.id == bid) == "on"   # pressing what is already chosen
             before = (app.screen, app.mode(), json.dumps(app.settings.v, sort_keys=True), sorted(app.selected),
-                      app.person, app.place, app.light, app.position, app.naming, getattr(app, "group_note", None),
+                      app.person, app.place, app.light, app.position, app.naming, getattr(app, "heighting", False), getattr(app, "group_note", None),
                       getattr(app, "family", None), getattr(app, "kb_for", None), getattr(app, "turned", False), app.rating,
                       json.dumps(app.games.d, sort_keys=True))
             app.handle(["click", str(cx), str(cy)])
             after = (app.screen, app.mode(), json.dumps(app.settings.v, sort_keys=True), sorted(app.selected),
-                     app.person, app.place, app.light, app.position, app.naming, getattr(app, "group_note", None),
+                     app.person, app.place, app.light, app.position, app.naming, getattr(app, "heighting", False), getattr(app, "group_note", None),
                      getattr(app, "family", None), getattr(app, "kb_for", None), getattr(app, "turned", False), app.rating,
                       json.dumps(app.games.d, sort_keys=True))
             pic = app.panel.sent[-1] if app.panel.sent else ""
@@ -2728,7 +3329,7 @@ def cmd_record(args):
     if args.no_voice:
         app.settings.override("voice", False)          # the recorder too (--quiet), this run only, not saved
     if args.no_compress:
-        app.settings.override("compress", False)
+        app.no_compress = True                         # this run only: the takes keep their kept frames
     if args.game:
         app.settings.override("game", args.game)
     if args.desk:
@@ -2771,11 +3372,14 @@ def cmd_record(args):
             if app.compressor.busy and app.compress_mode() != "full":   # Dec 17: never encode while maybe worn
                 log("compress: waits until the headset is set down; the app picks these sessions up later")
             while app.compressor.busy and app.compress_mode() == "full" and not getattr(app, "quit", False):
+                app.compress_sleep_tick()
                 t = app.compressor.text()
                 if t != last:
                     log(f"{t} ({app.compress_mode()})")
                     last = t
                 time.sleep(1)
+            if app.sleep_hold and app.sleep_hold.held:
+                app.sleep_hold.update(False)    # a command line run: no wait for a suspend, Steam's timer runs again
             log(f"compressed: {len(app.compressor.finished)} ok, {len(app.compressor.failed)} failed")
     finally:
         done.set()
@@ -2794,6 +3398,9 @@ def cmd_ghost_demo(args):
     rt = runtime_dir()
     shapes = ghost.write_shapes(os.path.join(rt, "ghost-shapes.txt"))
     script = ghost.write_demo(os.path.join(rt, "ghost-demo.txt"), args.position)
+    # Trolli stood for the Dec 18 demo, which placed the hands for sitting (higher, further out): say which it is.
+    print(f"ghost demo placed for {args.position}" + (" (standing: --position standing)" if args.position == "sitting" else ""),
+          file=sys.stderr)
     exe = panel_exe()
     if not os.path.exists(exe):
         print("handrec-panel not found: " + exe, file=sys.stderr)
@@ -2828,14 +3435,48 @@ def cmd_ghost_demo(args):
             rp.systemctl("start")
 
 
+def build_id():
+    """The commit the kit was built from (BUILD, written by package.sh), else the source tree's, else "unknown"."""
+    for p in (os.path.join(HERE, "BUILD"), os.path.join(os.path.dirname(HERE), "BUILD")):
+        try:
+            return open(p).read().strip() or "unknown"
+        except OSError:
+            pass
+    try:
+        return subprocess.run(["git", "-C", HERE, "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+                              timeout=5).stdout.strip() or "unknown"
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+
+
+def cmd_groups(args):
+    """Prints the installed build's groups by family as the menu shows them (Trolli, Dec 19: group names were quoted
+    from an older build). Same list in every build; the notes say where a group can't run."""
+    fams = [dict(family=key, title=head, groups=[dict(number=g, name=title, note=rs.group_note(g) or "")
+                                                  for g, title, _ in rs.GROUPS if rs.GROUP_FAMILY.get(g) == key])
+            for key, head in rs.FAMILIES]
+    if args.json:
+        print(json.dumps(dict(build=build_id(), version=VERSION, families=fams), indent=1))
+        return 0
+    print(f"Hand Recording {VERSION}, build {build_id()}")
+    for f in fams:
+        print(f"{f['title']}:")
+        for g in f["groups"]:
+            print(f"  {g['number']:>2}. {g['name']}" + (f"  ({g['note']})" if g["note"] else ""))
+    return 0
+
+
 def cmd_keepawake(args):
-    """Puts SteamVR's screen-off timeout back after a run (for ExecStopPost: a hard stop of the app can skip it).
-    Safe to call any time: it changes nothing unless a run of ours left it raised."""
+    """--restore: puts SteamVR's screen-off timeout back after a run (for ExecStopPost: a hard stop of the app can skip
+    it). Safe to call any time: it changes nothing unless a run of ours left it raised.
+    --raise N: raises it to N seconds (60-3600) outside a run, e.g. so the cameras stay on during an install on the
+    desk. Always follow with --restore; a recording run ending or the app restarting also restores it."""
     exe = panel_exe()
     if not os.path.exists(exe):
         print(f"no panel helper at {exe}", file=sys.stderr)
         return 1
-    return subprocess.run([exe, "--restore-awake"], timeout=60).returncode
+    cmd = [exe, "--keep-awake", str(int(args.raise_s))] if args.raise_s is not None else [exe, "--restore-awake"]
+    return subprocess.run(cmd, timeout=60).returncode
 
 
 def cmd_selftest(args):
@@ -2867,7 +3508,7 @@ def cmd_selftest(args):
 
 def cmd_mode(args):
     names = {v: k for k, v in trollimode.NAMES.items()}
-    m = trollimode.TrolliMode(os.environ.get("TROLLI_MODE_FILE", trollimode.SHM))
+    m = trollimode.TrolliMode(trollimode.env("TT_MODE_FILE", "TROLLI_MODE_FILE", default=trollimode.SHM))
     m.set(names[args.name])
     print("mode " + args.name)
     return 0
@@ -2906,8 +3547,8 @@ def cmd_render(args):
     for i in range(3):
         app.game.observe(dict(phase="kept", shot=f"t{i}", group="1", ok=True, failed=[], attempt=0))
     app.rating = 4
-    for s in ("home", "tracker_off", "settings", "person", "place", "about", "consent", "groups", "running", "done",
-              "confirm_delete", "storage", "games", "rate"):
+    for s in ("home", "tracker_off", "settings", "help", "options", "person", "height", "place", "about", "consent", "groups", "running", "done",
+              "confirm_delete", "storage", "games", "rate", "open"):
         app.screen = s
         app.draw_screen().png(os.path.join(args.out, f"screen_{s}.png"), level=6)
     st = dict(group="1", shot="r_back", index=3, total=5, kept=2, seconds=5, hands={"right": "away"},
@@ -2963,18 +3604,25 @@ def cmd_render(args):
                      ("take_kept", staged_state("quick_palms_2", "kept", 5)),
                      ("take_in_place", staged_state("quick_palms_1", "recording", 1,         # live hand check (Dec 18)
                                                     in_place={"left": True, "right": False})),
-                     ("take_hands_up_inset", staged_state("both_hands_up_1", "recording", 2,
-                                                          in_place={"right": True})),
                      ("camera_lost", staged_state("quick_backs_1", "camera_lost")),
                      ("starting", dict(group="1", phase="starting", shot="ref", total=len(ids1), index=1,
                                        since=now - 3)),
                      ("brief", dict(group="1", phase="brief", shot="ref", total=len(ids1), index=1, text=rs.BRIEF,
                                     since=now - 20))):
         app._dots = {}          # each preview shows the dots where they end up
-        app.live_pic = (("upper_left", (213, 160, bytes((x + y) % 200 for y in range(160) for x in range(213))),
-                         {"left": (150.0, 110.0), "right": (60.0, 100.0)}) if name == "take_hands_up_inset" else None)
         app.draw_card(st, (1, 1), now=now).png(os.path.join(args.out, f"card_{name}.png"), level=6,
                                                radius=App.CARD_RADIUS)
+    def fake_tile(cam, w, h, angle, dots, boxes=()):      # a test picture: brighter towards the camera's own top
+        return dict(cam=cam, w=w, h=h, angle=angle, dots=dots, boxes=list(boxes),
+                    grey=bytes(min(255, 40 + (h - y) * 180 // h + (40 if (x // 40 + y // 40) % 2 else 0))
+                               for y in range(h) for x in range(w)))
+    for where, cams, (w, h), ang in (("above", ("upper_left", "upper_right"), (320, 240), (0.6, -0.6)),
+                                     ("below", ("slam_left", "slam_right"), (352, 341), (0.8, -0.8))):
+        views = dict(where=where, tiles=[fake_tile(c, w, h, a, {"left" if c.endswith("left") else "right":
+                                                                (w * 0.5, h * 0.3)},
+                                                   [(w * 0.35, h * 0.2, w * 0.6, h * 0.45, True)] if where == "below" else ())
+                                         for c, a in zip(cams, ang)])
+        app.draw_cams(views, {"left": True}).png(os.path.join(args.out, f"cams_{where}.png"), level=6, radius=App.CARD_RADIUS)
     ids = rs.group_ids("2")
     app.draw_card(dict(group="2", phase="intro", shot=ids[1], total=len(ids), index=0, kept=0, hands={},
                        instruction=texts.group_intro("2", GROUP_TITLE["2"], len(GROUP_IDS["2"]), True)), (2, 5)).png(
@@ -3054,8 +3702,12 @@ def main(argv=None):
     gd.add_argument("--position", choices=POSITIONS, default="sitting")
     gd.add_argument("--force", action="store_true", help="show it even if the viewer cannot draw the guide look")
     gd.add_argument("--keep-tracker", action="store_true", help="leave hand tracking on (hands must stay out of view)")
-    ka = sub.add_parser("keepawake", help="put SteamVR's screen-off timeout back (after a hard stop)")
-    ka.add_argument("--restore", action="store_true", required=True)
+    gp = sub.add_parser("groups", help="this build's groups by family (quote these, not memory)")
+    gp.add_argument("--json", action="store_true")
+    ka = sub.add_parser("keepawake", help="SteamVR's screen-off timeout: --restore puts it back, --raise N raises it")
+    kg = ka.add_mutually_exclusive_group(required=True)
+    kg.add_argument("--restore", action="store_true")
+    kg.add_argument("--raise", dest="raise_s", type=int, metavar="SECONDS", help="60 to 3600; undo with --restore")
     mv = sub.add_parser("move-to-sd")
     mv.add_argument("--sd")
     mv.add_argument("--yes", action="store_true")
@@ -3064,7 +3716,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     return {"run": cmd_run, "stop": cmd_stop, "render": cmd_render, "outbox": cmd_outbox, "move-to-sd": cmd_move, "mode": cmd_mode,
             "selftest": cmd_selftest, "record": cmd_record, "ghost-demo": cmd_ghost_demo,
-            "keepawake": cmd_keepawake}[a.what](a)
+            "keepawake": cmd_keepawake, "groups": cmd_groups}[a.what](a)
 
 
 if __name__ == "__main__":

@@ -36,6 +36,8 @@ STYLES = {
     "btn_done_sub": (FONT_REGULAR, 22, INK, GREEN),
     "btn_red": (FONT_BOLD, 30, TEXT, RED),
     "btn_red_sub": (FONT_REGULAR, 22, TEXT, RED),
+    "btn_warn": (FONT_BOLD, 30, ACCENT, CARD),       # delete / switch off: STYLE sec 1, red is recording only
+    "btn_warn_sub": (FONT_REGULAR, 22, TEXT, CARD),
     "card_meta": (FONT_REGULAR, 28, DIM, BG),
     "card_head": (FONT_BOLD, 44, TEXT, BG),
     "card_head_s": (FONT_BOLD, 36, TEXT, BG),        # a long title next to a wide badge: smaller, never cut

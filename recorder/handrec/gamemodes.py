@@ -50,7 +50,8 @@ CHIME_GROUP = ((784, 90), (988, 90), (1319, 90), (1568, 180))
 
 
 def default_path():
-    return os.environ.get("HANDREC_GAMES") or os.path.expanduser("~/.config/trolli-tools/handrec-games.json")
+    import trollimode       # TT_ names first, old ones still read (docs/SETTINGS.md)
+    return trollimode.env("TT_HANDREC_GAMES", "HANDREC_GAMES") or os.path.join(trollimode.config_dir(), "handrec-games.json")
 
 
 class Store:

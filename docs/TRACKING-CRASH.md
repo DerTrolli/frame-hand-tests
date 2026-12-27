@@ -44,7 +44,8 @@ SteamVR restart at 20:17 brought a fresh CVP.
 
 - **Dec 17 18:02** (incident 1): an ordinary loss of visual tracking (`<10 close points`) about 20 s after the
   on-headset AV1 encode started while the headset was worn (112-134% CPU). There was no CVP timeout. It's fixed
-  already: the encoder runs only after 10 minutes unworn.
+  already: the encoder runs only when the headset is unworn and still (10 minutes until Dec 22; since Dec 23 60 s for the
+  hardware encoder, which needs little CPU, paused again at once on any movement or "worn").
 - **17:42:40 and 19:02:05**: the IMU-only moment XRService logs every time the headset wakes from standby. It recovers in
   about 3 s and is harmless.
 - **20:20:38**: a 1 s IMU-only moment in the dark while the cameras switched gain mode (`Using LCG`). It recovered by

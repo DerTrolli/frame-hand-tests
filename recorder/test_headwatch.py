@@ -335,7 +335,9 @@ class Recorder(unittest.TestCase):
     def test_fault_mid_run_stops_and_keeps_the_finished_takes(self):
         with tempfile.TemporaryDirectory() as td:
             follow = os.path.join(td, "follow")
-            open(follow, "w").write("+3.5 [CVP] Timed out after waiting for a response to a packet\n")
+            # the fault comes once the ref take is in the manifest (a fixed +3.5 s raced it on a slow CI runner)
+            man_path = os.path.join(td, "s", "manifest.json")
+            open(follow, "w").write(f'?{man_path}|"id": "ref"|[CVP] Timed out after waiting for a response to a packet\n')
             p, out = self.run_rec(td, dict(FAKE_JOURNAL_FOLLOW=follow))
             self.assertEqual(p.returncode, 4, p.stdout[-2000:] + p.stderr[-2000:])
             man = json.load(open(os.path.join(out, "manifest.json")))

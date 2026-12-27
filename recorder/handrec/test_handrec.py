@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """The hand recording app: pictures, the guest-mode frame filter, the menu flow, and whole recordings against the fake
 camera feed (no SteamVR: the panel is faked, clicks go to the same handler the dashboard's clicks go to)."""
+import contextlib
+import io
 import json, os, re, shutil, struct, subprocess, sys, tempfile, threading, time, unittest, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -168,6 +170,9 @@ class Flow(unittest.TestCase):
         self.panel = handrec.FakePanel()
         self.mode = handrec.FakeMode()
         self.settings = handrec.Settings(os.path.join(self.td, "settings.json"))
+        self.settings.set("heights", {p: 1.7 for p in handrec.PERSONS})    # the height screen: test_workflow.py
+        self.settings.set("help", True)         # the Help area is on, as on a headset that already records (Dec 20)
+        self.settings.set("practice", False)    # the first-timer practice run: test_workflow.py PracticeRun
         self.app = handrec.App(handrec.Assets(ASSETS), self.panel, self.root,
                                recorder_args=["--quiet", "--pause", "0", "--ready-timeout", "0.3"],
                                tracker=self.tracker.append, voice=False, settings=self.settings, mode=self.mode,
@@ -176,6 +181,7 @@ class Flow(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.td, ignore_errors=True)
         os.environ.pop("HANDREC_RUNTIME", None)
+        handrec.ghost.set_arm_scale(1.0)     # the preset heights scale the module-wide ghost arm
 
     def test_home_switches(self):
         a = self.app
@@ -195,7 +201,7 @@ class Flow(unittest.TestCase):
 
     def test_settings_are_kept(self):
         a = self.app
-        a.go("settings")
+        a.go("options")
         click_id(a, "set:start:timer")
         click_id(a, "set:pause:4")
         click_id(a, "set:voice:off")
@@ -215,6 +221,111 @@ class Flow(unittest.TestCase):
         self.assertNotIn("--brief", a.recorder_cmd("1", "/x", "/c"))
         click_id(a, "set:intro:on")
         self.assertIn("--brief", a.recorder_cmd("1", "/x", "/c"))
+
+    def test_help_area_is_opt_in_and_holds_recording(self):
+        """Trolli, Dec 20: everyday users see no recording. Home and Settings hold nothing about recording until
+        "Help improve hand tracking" is turned on; then Record, Game mode and Storage are inside it."""
+        a = self.app
+        a.settings.set("help", False)
+        a.go("home")
+        a.draw_screen()
+        ids = [b.id for b in a.buttons]
+        self.assertTrue(all(i not in ids for i in ("start", "games", "storage")), ids)
+        click_id(a, "settings")
+        click_id(a, "help")                                   # the intro page, not the hub
+        self.assertEqual([b.id for b in a.buttons if b.id.startswith("help")], ["help_on"])
+        click_id(a, "settings")                               # Not now: back to Settings, still off
+        self.assertFalse(a.settings["help"])
+        click_id(a, "help")
+        click_id(a, "help_on")
+        self.assertTrue(handrec.Settings(self.settings.path)["help"])
+        self.assertEqual(a.screen, "help")
+        a.draw_screen()
+        ids = [b.id for b in a.buttons]
+        for want in ("start", "games", "more"):
+            self.assertIn(want, ids)
+        for gone in ("storage", "options", "help_off", "home_short"):
+            self.assertNotIn(gone, ids)                       # tucked into More options
+        click_id(a, "games")
+        click_id(a, "back")
+        self.assertEqual(a.screen, "help")                    # Game mode goes back to Help, not Home
+        click_id(a, "more")
+        a.draw_screen()
+        ids = [b.id for b in a.buttons]
+        for want in ("storage", "options", "help_off", "home_short", "test_option"):
+            self.assertIn(want, ids)
+        click_id(a, "storage")
+        click_id(a, "back")
+        self.assertEqual(a.screen, "more")
+        click_id(a, "options")
+        click_id(a, "back")
+        self.assertEqual(a.screen, "more")
+        a.go("home")
+        a.draw_screen()
+        self.assertIn("start", [b.id for b in a.buttons])      # the small Record shortcut
+        a.go("more")
+        click_id(a, "home_short")
+        a.go("home")
+        a.draw_screen()
+        self.assertNotIn("start", [b.id for b in a.buttons])
+        a.go("more")
+        click_id(a, "help_off")
+        self.assertEqual((a.screen, a.settings["help"]), ("settings", False))
+
+    def test_test_set_choice_hidden_from_helpers(self):
+        """First-time-user review, Dec 20: "Training / Test set only" confused helpers. Hidden unless the owner turns
+        Test-set rooms on (More options) or a room is already a test room."""
+        a = self.app
+        a.settings.set("test_rooms", [])
+        a.place, a.screen = "livingroom", "place"
+        a.draw_screen()
+        self.assertNotIn("use:test", [b.id for b in a.buttons])
+        a.settings.set("test_option", True)
+        a.draw_screen()
+        self.assertIn("use:test", [b.id for b in a.buttons])
+
+    def test_help_default_follows_earlier_use(self):
+        """A headset that already has consents keeps its recording flow (Trolli, Dec 20); a fresh one starts off."""
+        p = os.path.join(self.td, "mig.json")
+        self.assertFalse(handrec.Settings(p)["help"])
+        json.dump({"version": 2, "consented": {"p1": "v4"}}, open(p, "w"))
+        self.assertTrue(handrec.Settings(p)["help"])
+        json.dump({"version": 2, "consented": {"p1": "v4"}, "help": False}, open(p, "w"))
+        self.assertFalse(handrec.Settings(p)["help"])         # an explicit choice wins
+
+    def test_language_buttons(self):
+        a = self.app
+        a.go("settings")
+        click_id(a, "set:lang:de")
+        try:
+            self.assertEqual(handrec.Settings(self.settings.path)["lang"], "de")
+        finally:
+            click_id(a, "set:lang:en")
+
+    def test_ghost_hands_row_switches_ghost_and_check(self):
+        """Trolli, Dec 19: the ghost hands and the hand check could only be switched over SSH. Settings row "Ghost
+        hands": Off / On / Check (both); the guide comes and goes without an app restart."""
+        a = self.app
+        a.go("options")
+        orig = handrec.ghost.viewer_ok
+        handrec.ghost.viewer_ok = lambda: True
+        try:
+            click_id(a, "set:guide:check")
+            s = handrec.Settings(self.settings.path)
+            self.assertEqual((s["ghost"], s["check"]), (True, True))
+            self.assertIsNotNone(a.ghost)
+            self.assertIn("--live-check", a.recorder_cmd("1", "/x", "/c"))
+            click_id(a, "set:guide:on")
+            s = handrec.Settings(self.settings.path)
+            self.assertEqual((s["ghost"], s["check"]), (True, False))
+            self.assertIsNotNone(a.ghost)
+            self.assertNotIn("--live-check", a.recorder_cmd("1", "/x", "/c"))
+            click_id(a, "set:guide:off")
+            s = handrec.Settings(self.settings.path)
+            self.assertEqual((s["ghost"], s["check"]), (False, False))
+            self.assertIsNone(a.ghost)
+        finally:
+            handrec.ghost.viewer_ok = orig
 
     def test_group_screen_offers_what_is_still_missing_here(self):
         """Trolli, Dec 18: pick who, where and which light; the app picks the groups still missing for that."""
@@ -315,7 +426,7 @@ class Flow(unittest.TestCase):
         self.assertEqual(a.selected, {"1", "2", "3"})     # the quick session, done standing (no lap taps)
         click_id(a, "fam:general")                        # families first, then the family's groups
         click_id(a, "group:1")
-        self.assertNotIn("1", a.selected)
+        self.assertEqual(a.selected, {"1"})              # the first own pick replaces the quick session (Dec 20)
         click_id(a, "sel:famnone")
         a.draw_screen()
         self.assertNotIn("go", [b.id for b in a.buttons])        # nothing to start
@@ -365,6 +476,7 @@ class Flow(unittest.TestCase):
         click_id(a, "sun:no")
         click_id(a, "lamps:yes")
         self.assertNotIn("16", {g for g, _, _ in handrec.rs.GROUPS if a.avail(g)})    # not in a training room
+        a.settings.set("test_option", True)
         click_id(a, "use:test")
         self.assertTrue(a.is_test())
         click_id(a, "consent")
@@ -392,6 +504,34 @@ class Flow(unittest.TestCase):
         self.assertFalse(a.is_test())
         self.assertNotIn("16", a.selected)
         self.assertNotIn("--purpose", a.recorder_cmd("1", "/x", "/c"))
+
+    def test_same_groups_everywhere(self):
+        """Trolli, Dec 19: the same groups and families in every build and setting. A group that can't run here is
+        greyed out with its reason (Free play outside a test set room), never hidden; `groups` prints the list."""
+        a = self.app
+        a.go("home")
+        click_id(a, "start")
+        click_id(a, "person:p4")
+        click_id(a, "sun:no")
+        click_id(a, "lamps:yes")
+        a.settings.set("test_option", True)
+        click_id(a, "use:train")
+        self.assertFalse(a.is_test())
+        a.go("groups")
+        click_id(a, "fam:general")
+        tiles = {b.id: b for b in a.buttons if b.id.startswith("group:")}
+        self.assertEqual(sorted(tiles, key=lambda x: int(x[6:])),
+                         ["group:1", "group:2", "group:3", "group:4", "group:15", "group:16"])
+        click_id(a, "group:16")
+        self.assertNotIn("16", a.selected)
+        self.assertIn("test set room", a.group_note)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            handrec.main(["groups"])
+        text = out.getvalue()
+        for line in ("General:", "16. Free play  (Test set rooms only)", "4. Arms hang, up  (Standing only)",
+                     "Focus:", "5. Hands in lap  (Sitting only)", "Hand shapes:", "14. Using hands"):
+            self.assertIn(line, text)
 
     def test_free_play_in_a_test_room_end_to_end(self):
         a = self.app
@@ -433,7 +573,8 @@ class Flow(unittest.TestCase):
             self.assertEqual(man["place"], "livingroom")
             self.assertIn("_C_p2_livingroom_g", os.path.basename(d))   # date_time_light_person_room_gN: training parses it
             self.assertEqual(man["position"], "sitting")
-            self.assertEqual(man["capture"], dict(cameras="all", frames="lit15", mode="guest"))   # all four cameras for everyone (Trolli, Dec 16)
+            self.assertEqual(man["capture"], dict(cameras="all", frames="lit15", mode="guest", keep_every=3))   # all four cameras for everyone (Trolli, Dec 16); every 3rd kept (Dec 22)
+            self.assertEqual(man["keep_every"], 3)
             self.assertEqual(man["consent"]["person"], "p2")
             self.assertIn(man["outcome"], ("finished", "no hands"))
             ids = [p["id"] for p in man["poses"]]
@@ -448,7 +589,7 @@ class Flow(unittest.TestCase):
                 for n in ("0", "3") if "script" not in next((s for s in rs.SHOTS if s["id"] == p["id"]), {}) else ():
                     self.assertTrue(11 <= p["frames"][n] / secs <= 19, (p["frames"], secs))   # about 15 of 60 a second
                 shot = os.path.join(d, p["id"])
-                self.assertEqual(sorted(f for f in os.listdir(shot) if f.startswith("cam")), [f"cam{n}.raw" for n in want])
+                self.assertEqual(sorted(f for f in os.listdir(shot) if f.startswith("cam")), [f"cam{n}.kept.raw" for n in want])
         # the card was drawn for the phases, and the menu came back at the end
         cards = [c for c in self.panel.sent if c.startswith("card ")]
         self.assertGreater(len(cards), 5)
@@ -650,7 +791,7 @@ class Focus(unittest.TestCase):
             app.screen = "groups"
             app.draw_screen()
             b = {x.id: x for x in app.buttons}
-            self.assertEqual(b["fam:focus"].sub, "7 groups · none picked")       # families first (Trolli, Dec 16 18:10 CET)
+            self.assertEqual(b["fam:focus"].sub, "9 groups · none picked")       # families first (Trolli, Dec 16 18:10 CET)
             app.act("fam:focus")
             app.draw_screen()
             b = {x.id: x for x in app.buttons}
@@ -683,13 +824,119 @@ class CompressHolds(unittest.TestCase):
                        "paused", "stopask", "finished"):
                 app.card_state = {"phase": ph} if ph else None
                 self.assertEqual(app.compress_mode(), "hold", ph)
-            app.screen, app.worn, app.moved_t = "done", False, 0
+            app.screen, app.worn, app.compress_moved_t = "done", False, 0
             self.assertEqual(app.compress_mode(now=10 ** 6), "full")
-            # Dec 17: off the head for 5 minutes is not enough, 10 are (the encode cost head tracking while worn)
-            self.assertEqual(app.compress_mode(now=300), "light")
-            self.assertEqual(app.compress_mode(now=601), "full")
+            # Dec 23: 10 minutes was longer than the headset stays awake on the desk (it slept after about 6, nothing
+            # was compressed). The hardware encoder starts after 60 s of a still, unworn headset; any movement or
+            # "worn" holds it again (Dec 17: an encode while worn cost head tracking).
+            self.assertEqual(app.compress_mode(now=30), "light")
+            self.assertEqual(app.compress_mode(now=61), "full")
+            app.compress_moved_t = 61           # picked up: paused at once
+            self.assertEqual(app.compress_mode(now=62), "light")
+            app.compress_moved_t = 0
             app.worn = True
             self.assertEqual(app.compress_mode(now=10 ** 6), "light")
+
+    def test_waking_from_standby_is_not_a_pick_up(self):
+        """Dec 23 (be59881): SteamVR left standby, the tracking restart sent "moving", the encoder paused, standby came
+        back, and so on every 60 s. The pose jump after a wake does not pause it; a later move or "worn" does."""
+        with tempfile.TemporaryDirectory() as td:
+            os.environ["HANDREC_RUNTIME"] = td
+            app = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False,
+                              settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
+                              tracker=lambda *_: None, tracker_on=True, is_installed=lambda t: False)
+            app.screen, app.worn, app.compress_t0 = "done", False, time.time() - 120
+            self.assertEqual(app.compress_mode(), "full")
+            for _ in range(3):                   # the loop: standby, wake, jump; never paused
+                app.handle(["standby", "1"])
+                app.handle(["standby", "0"])
+                app.handle(["moving"])
+                self.assertEqual(app.compress_mode(), "full")
+            app.standby_exit_t = time.time() - 30
+            app.handle(["moving"])                # a person moved it later: paused
+            self.assertEqual(app.compress_mode(), "light")
+            app.compress_moved_t = 0
+            app.handle(["standby", "0"])
+            app.handle(["worn", "1"])             # picked up and put on right at the wake: paused
+            self.assertEqual(app.compress_mode(), "light")
+            self.assertFalse([x for x in app.panel.sent if x.startswith("keepawake")])
+
+    def test_after_the_hold_an_unused_headset_is_suspended_once(self):
+        """Dec 23: after its refused suspend Steam counted itself asleep and did not try again."""
+        class C:
+            want = True
+
+            def wants_awake(self):
+                return self.want
+        with tempfile.TemporaryDirectory() as td:
+            os.environ["HANDREC_RUNTIME"] = td
+            app = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False,
+                              settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
+                              tracker=lambda *_: None, tracker_on=True, is_installed=lambda t: False)
+            cmds, journal = [], {"out": "CSleepController: suspend imminent in 30s\n", "rc": 0}
+
+            def run(cmd, **kw):
+                cmds.append(cmd)
+                if cmd[0] == "journalctl":
+                    return handrec.compress.subprocess.CompletedProcess(cmd, journal["rc"], journal["out"], "")
+                return handrec.compress.subprocess.CompletedProcess(cmd, 0, "", "")
+            app.compressor, app.screen, app.worn, app.standby = C(), "done", False, True
+            app.sleep_hold = handrec.compress.SleepHold(run=run, battery=lambda: (90, False), log=lambda m: None)
+            suspends = lambda: [c for c in cmds if "suspend" in c]
+            app.compress_sleep_tick(now=0)
+            self.assertTrue(app.sleep_hold.held)
+            app.compressor.want = False                     # done
+            app.compress_sleep_tick(now=10)
+            self.assertFalse(app.sleep_hold.held)
+            app.compress_sleep_tick(now=10 + app.RESLEEP_AFTER_S - 1)
+            self.assertEqual(suspends(), [])                # not yet
+            app.compress_sleep_tick(now=10 + app.RESLEEP_AFTER_S)
+            self.assertEqual(suspends(), [["systemctl", "--no-ask-password", "suspend"]])
+            app.compress_sleep_tick(now=1000)
+            self.assertEqual(len(suspends()), 1)            # once
+
+            for case in ("worn", "moved", "awake", "run"):  # anybody there: never
+                cmds.clear()
+                app.worn, app.standby, app.screen, app.compress_moved_t = False, True, "done", -1e9
+                app.compressor.want = True
+                app.compress_sleep_tick(now=2000)
+                app.compressor.want = False
+                app.compress_sleep_tick(now=2010)
+                if case == "worn":
+                    app.worn = True
+                elif case == "moved":
+                    app.compress_moved_t = 2050
+                elif case == "awake":
+                    app.standby = False
+                else:
+                    app.screen = "running"
+                app.compress_sleep_tick(now=2060)
+                app.compress_sleep_tick(now=2010 + app.RESLEEP_AFTER_S + 1)
+                self.assertEqual(suspends(), [], case)
+
+            # the encode ended before Steam's timer: release only, Steam suspends as usual
+            cmds.clear()
+            app.worn, app.standby, app.screen, app.compress_moved_t = False, True, "done", -1e9
+            journal["out"], journal["rc"] = "", 1
+            app.compressor.want = True
+            app.compress_sleep_tick(now=3000)
+            app.compressor.want = False
+            app.compress_sleep_tick(now=3010)
+            app.compress_sleep_tick(now=3500)
+            self.assertEqual(suspends(), [])
+            self.assertFalse(app.sleep_hold.held)
+
+    def test_set_down_counts_from_the_queue_start_too(self):
+        """Dec 23: at an app start no head movement had been seen yet, so the waiting session started after 1 s."""
+        with tempfile.TemporaryDirectory() as td:
+            os.environ["HANDREC_RUNTIME"] = td
+            app = handrec.App(handrec.Assets(ASSETS), handrec.FakePanel(), td, voice=False,
+                              settings=handrec.Settings(os.path.join(td, "s.json")), mode=handrec.FakeMode(),
+                              tracker=lambda *_: None, tracker_on=True, is_installed=lambda t: False)
+            app.screen, app.worn, app.compress_t0 = "done", False, 1000.0
+            self.assertEqual(app.compress_mode(now=1001), "light")
+            self.assertEqual(app.compress_mode(now=1061), "full")
+            self.assertFalse([x for x in app.panel.sent if x.startswith("keepawake")])   # screens stay off: never raised
 
 
 class Private(unittest.TestCase):
@@ -936,6 +1183,9 @@ class Names(unittest.TestCase):
             a.handle(["name", "p1", "Trolli"])
             self.assertEqual(handrec.Settings(os.path.join(td, "s.json"))["names"], {"p1": "Trolli"})
             a.act("person:p1")
+            self.assertEqual((a.person, a.screen), ("p1", "height"))     # asked once per person (Dec 20)
+            self.addCleanup(handrec.ghost.set_arm_scale, 1.0)
+            a.act("height:170")
             self.assertEqual((a.person, a.screen), ("p1", "place"))
             self.assertTrue(a.who().startswith("Trolli"))
             a.place = "room1"
@@ -974,6 +1224,26 @@ class MovingPose(unittest.TestCase):
             app.gl = False          # file pictures: one still picture (each change reloads the card: flicker)
             pics = {bytes(app.draw_card(st, None, now=t * handrec.App.FRAME_S).px) for t in range(3)}
             self.assertEqual(len(pics), 1)
+
+
+class KeepAwakeCommand(unittest.TestCase):
+    """handrec.py keepawake --raise N / --restore hand the panel helper the right flag (finder installs, Dec 18)."""
+
+    def test_raise_and_restore(self):
+        with tempfile.TemporaryDirectory() as td:
+            exe, out = os.path.join(td, "panel"), os.path.join(td, "args")
+            with open(exe, "w") as f:
+                f.write(f"#!/bin/sh\necho \"$@\" >> {out}\n")
+            os.chmod(exe, 0o755)
+            env = dict(os.environ, HANDREC_PANEL=exe)
+            for argv in (["--raise", "900"], ["--restore"]):
+                r = subprocess.run([sys.executable, os.path.join(HERE, "handrec.py"), "keepawake", *argv], env=env,
+                                   capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(open(out).read().split("\n")[:2], ["--keep-awake 900", "--restore-awake"])
+            r = subprocess.run([sys.executable, os.path.join(HERE, "handrec.py"), "keepawake"], env=env,
+                               capture_output=True, text=True, timeout=60)
+            self.assertNotEqual(r.returncode, 0)            # one of the two is required
 
 if __name__ == "__main__":
     unittest.main()
@@ -1158,7 +1428,7 @@ class Voice(unittest.TestCase):
                         self.assertIn(s["text"], have, sid)
                     for t in rs.script_texts(s.get("script") or []):
                         self.assertIn(t, have, sid)
-        for t in (texts.START, texts.ALL_DONE, texts.PAUSED, texts.BREAK, texts.STOPPED_DONE, rs.BRIEF_MAIN, rs.ANYTIME_HINT, rs.STOPPED_EARLY, rs.CAMERA_LOST,
+        for t in (texts.START, texts.ALL_DONE, texts.PAUSED, texts.BREAK, texts.STOPPED_DONE, *rs.BRIEF_LINES, rs.ANYTIME_HINT, rs.STOPPED_EARLY, rs.CAMERA_LOST,
                   rs.CAMERA_BACK, "Three.", "Two.", "One.", "Go.", "Check passed.", "Group done.",
                   "Once more, please."):
             self.assertIn(t, have)
@@ -1402,12 +1672,50 @@ class SettingsOverride(unittest.TestCase):
             self.assertFalse(handrec.Settings(p)["voice"])
 
 
+class SettingsNames(unittest.TestCase):
+    """One folder, one prefix (Trolli, Dec 19; docs/SETTINGS.md): TT_ names win, old names and files still work."""
+
+    def test_tt_names_first_old_still_read(self):
+        from unittest import mock
+        import gamemodes
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.dict(os.environ, {"TT_CONFIG": td}, clear=False):
+                for k in ("HANDREC_CONFIG", "TT_HANDREC_CONFIG", "HANDREC_GAMES", "TT_HANDREC_GAMES"):
+                    os.environ.pop(k, None)
+                self.assertEqual(handrec.Settings().path, os.path.join(td, "handrec.json"))
+                self.assertEqual(gamemodes.default_path(), os.path.join(td, "handrec-games.json"))
+            with mock.patch.dict(os.environ, {"HANDREC_CONFIG": os.path.join(td, "old.json")}):
+                os.environ.pop("TT_HANDREC_CONFIG", None)
+                self.assertEqual(handrec.Settings().path, os.path.join(td, "old.json"))
+                os.environ["TT_HANDREC_CONFIG"] = os.path.join(td, "new.json")
+                self.assertEqual(handrec.Settings().path, os.path.join(td, "new.json"))
+
+    def test_outbox_moves_once_from_the_old_place(self):
+        from unittest import mock
+        import compress
+        with tempfile.TemporaryDirectory() as td:
+            old = os.path.join(td, "handrec", "outbox")
+            os.makedirs(old)
+            open(os.path.join(old, "s1.json"), "w").write("{}")
+            with mock.patch.dict(os.environ, {"XDG_STATE_HOME": td}):
+                for k in ("TT_HANDREC_OUTBOX", "HANDREC_OUTBOX"):
+                    os.environ.pop(k, None)
+                new = compress.outbox_dir()
+                self.assertEqual(new, os.path.join(td, "trolli-tools", "handrec", "outbox"))
+                self.assertTrue(os.path.exists(os.path.join(new, "s1.json")))
+                self.assertFalse(os.path.exists(old))
+                self.assertEqual(compress.outbox_dir(), new)
+
+
 class Kit(unittest.TestCase):
     def test_every_local_module_is_packed(self):
         """A module the app imports but package.sh leaves out crashes the tab on a clean kit (review.py, Dec 16)."""
         import ast
         pkg = open(os.path.join(HERE, "package.sh")).read()
-        for name in ("handrec.py", "review.py", "compress.py", "canvas.py", "texts.py", "theme.py", "trollimode.py"):
+        # every packed module, also lazy imports inside functions (Dec 19: ghost.py's "import anatomy" was missed)
+        names = sorted(set(re.findall(r'"\$here"/(\w+\.py)', pkg)) - {"make_assets.py"})
+        self.assertIn("ghost.py", names)
+        for name in names:
             tree = ast.parse(open(os.path.join(HERE, name)).read())
             mods = {n.name.split(".")[0] for x in ast.walk(tree) if isinstance(x, ast.Import) for n in x.names}
             mods |= {x.module.split(".")[0] for x in ast.walk(tree) if isinstance(x, ast.ImportFrom) and x.module}

@@ -245,3 +245,42 @@ next update.
 - Game intro card (Dec 18): the "note" card without the view box (wide text): meta "Game mode", head "<Mode> mode", three
   short sentences, bar "Best to beat · N" or "First run · set a score". Group-done card adds "Group bonus: 20 points."
   and "N points in all."; its bar says "Group done · +20".
+
+## Dec 19 additions (camera window, live hand check; style audit)
+- The camera window is a card: BG, 36 px corners (transparent outside), 85% opaque, 1 m wide, 40 px margin. It stands
+  0.03 m above the card (hands over the head) or below it (hands below the view), or 1.03 m to the left or right of
+  the card's centre (hands out of view to that side).
+- Heading: card_small (28 px), one line: "Cameras above you. The top of each picture is up." (below your view / on
+  your left / on your right).
+- Each camera sits in a PANEL frame, radius 12. What the camera does not show (cut part, turned-away corners) is PANEL,
+  never black. Camera names above the frame in card_meta (28 px, DIM): "Left camera" / "Right camera", or in side
+  windows "Upper left camera", "Lower left camera" and so on.
+- Camera dots are small hand dots: 40 px, 3 px PANEL ring, letter L (TEXT on BLUE) or R (INK on ACCENT). In place: the
+  same 8 px GREEN ring as on the card. A dot past the picture's edge sits on the edge.
+- Finder boxes: a 3 px outline, GREEN when the hand counts for the check, FRAME when it does not. Never red.
+- A card dot outside the view box (lap, over the head) is dimmed one third towards PANEL; it still keeps its letter.
+- Take bar: 10 px high, radius 5, 12 px under the status bar.
+- Tab buttons use the card radius for buttons: 16 (outline 3 px LINE, inner 13 for "can't be picked now").
+
+## 15. Tab screens and opt-in areas (Dec 20, menu redesign)
+The tab is 1280 x 800 (640 px per metre). It follows the same tokens and type scale as the card.
+- **Visibility tiers.** Home and Settings hold only what everyone needs: how you point, hand tracking on/off,
+  language. Anything for helpers (recording, game modes, storage and their options) lives behind one opt-in area,
+  "Help improve hand tracking", reached from the last row of Settings. The area is per headset and off on a fresh one.
+  A headset that already has consents starts with it on. Its rarely used items sit one level deeper on "More options".
+- **Screen anatomy.** Title (title style) at (60, 44), Back and Close top right, an optional intro line in body
+  style, then bands: a dim 24 px label, buttons under it. Margin 60, gap 20, button heights 100-200.
+- **One primary action.** At most one ACCENT button per screen, and it is the thing a visitor came to do. GREEN means
+  on/done (hand tracking is on). Everything else is CARD. The opt-in row in Settings is plain CARD: an invitation.
+- **Intro page.** Title, one sentence, then two labelled blocks of three bullets ("What happens", "What stays
+  private"), then Not now (CARD) and Turn on (ACCENT). Bullets are 12 px DIM squares, never orange; one sentence each.
+- **Shortcut on Home.** After opting in, Home shows a small "Record" button next to Settings (CARD, not ACCENT); it can
+  be hidden again under More options.
+- **Words.** "Help improve hand tracking" and "Record my hands" on tab screens. "Training data" stays in docs and code.
+  Say what a thing is for in the small line ("help us improve", not "help"). Helpers never see test-set choices unless
+  the owner turns "Test-set rooms" on.
+- **No switch for an older version.** Only the better version ships and the old one is removed (Trolli, Dec 20), so a
+  setting never reads "use the old one". Switches are for choices between current things.
+- **Check before delivery.** `render_menu.py OUT` (every screen and click, overlaps, cut labels, German) and a
+  first-time-user read-through: a reader with no context goes through the pictures and the spoken script and reports
+  what they understand and where they stall (Dec 20 report: docs/MENU-REDESIGN.md).

@@ -2,7 +2,9 @@
 #pragma once
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
+#include <vector>
 
 namespace handrec {
 
@@ -37,10 +39,11 @@ inline float view_angle(const float head[3][4], const float point[3]) {
 }
 
 // Where the floating card stands, kept steady (Dec 15 B2: re-placing it in front of the head every second looked like
-// flicker). It is placed once; it moves only when the head looks more than `turn_deg` away from it or walks more than
+// flicker). It is placed once; it moves only when the head turns more than `turn_deg` away from it (yaw only, never while
+// looking steeply up or down) or walks more than
 // `walk_m` from where it was placed, and then glides there (a fraction of the way each tick) instead of jumping.
 struct CardPlacer {
-    float dist = 1.3f, up = 0.08f, turn_deg = 35.f, walk_m = 0.5f, ease = 0.12f;
+    float dist = 1.3f, up = 0.08f, turn_deg = 45.f, walk_m = 0.5f, ease = 0.12f, steep_deg = 40.f;
     bool placed = false, gliding = false;
     float yaw = 0.f, pos[3] = {0.f, 0.f, 0.f}, anchor[3] = {0.f, 0.f, 0.f};
 
@@ -63,9 +66,23 @@ struct CardPlacer {
             out[r][3] = pos[r];
         }
     }
+    // Degrees the head looks up (+) or down (-). Looking steeply down at the hands, its yaw swings with every small
+    // tilt (Trolli, Dec 18: "the hands started to rotate around my hips"), so the card ignores turns then.
+    static float head_pitch(const float head[3][4]) {
+        const float fy = -head[1][2];
+        return std::asin(fy > 1.f ? 1.f : fy < -1.f ? -1.f : fy) * 57.29578f;
+    }
+    // Degrees between where the head faces (level) and where the card stands: turns only, never looking up or down.
+    float yaw_off(const float head[3][4]) const {
+        float d = head_yaw(head) - yaw;
+        while (d > 3.14159265f) d -= 6.28318531f;
+        while (d < -3.14159265f) d += 6.28318531f;
+        return std::fabs(d) * 57.29578f;
+    }
+    bool steep(const float head[3][4]) const { return std::fabs(head_pitch(head)) > steep_deg; }
     // Ask for a gentle re-centre (a new take): glides only if the card is off to the side by more than `deg`.
-    void recenter(const float head[3][4], float deg = 20.f) {
-        if (placed && view_angle(head, pos) > deg) gliding = true;
+    void recenter(const float head[3][4], float deg = 30.f) {
+        if (placed && !steep(head) && yaw_off(head) > deg) gliding = true;
     }
     // One tick (~30 ms). Returns true when `out` holds a new transform to apply.
     bool step(const float head[3][4], float out[3][4]) {
@@ -79,9 +96,10 @@ struct CardPlacer {
             matrix(out);
             return true;
         }
+        if (steep(head)) return false;                       // looking down at the hands (or up): stay put
         if (!gliding) {
             float dx = head[0][3] - anchor[0], dz = head[2][3] - anchor[2];
-            if (view_angle(head, pos) > turn_deg || std::sqrt(dx * dx + dz * dz) > walk_m) gliding = true;
+            if (yaw_off(head) > turn_deg || std::sqrt(dx * dx + dz * dz) > walk_m) gliding = true;
             else return false;
         }
         float dy = gy - yaw;                                   // the short way round
@@ -111,6 +129,22 @@ inline int top_y(float mouse_y, int height) { return int(std::lround(float(heigh
 // picture is the right way up) y already counts from the top (Dec 16: clicks landed mirrored, bottom <-> top).
 inline int click_y(float mouse_y, int height, bool bounds_flipped) {
     return bounds_flipped ? int(std::lround(mouse_y)) : top_y(mouse_y, height);
+}
+
+// GL textures start at the bottom row; the app's pictures start at the top. The rows are turned over in memory
+// before the upload, so every overlay keeps the normal texture bounds (0..1) like the file path. Dec 20: with
+// flipped bounds instead, the tab once showed upside down on its first open after a restart while the clicks
+// still counted as flipped (the bounds had not taken effect yet); nothing depends on the bounds any more.
+inline void flip_rows(unsigned char* px, int w, int h, int bytes_per_px = 4) {
+    const size_t row = size_t(w) * size_t(bytes_per_px);
+    std::vector<unsigned char> tmp(row);
+    for (int a = 0, b = h - 1; a < b; ++a, --b) {
+        unsigned char* ra = px + size_t(a) * row;
+        unsigned char* rb = px + size_t(b) * row;
+        std::memcpy(tmp.data(), ra, row);
+        std::memcpy(ra, rb, row);
+        std::memcpy(rb, tmp.data(), row);
+    }
 }
 
 // One command line from the app: "<verb> [argument]".

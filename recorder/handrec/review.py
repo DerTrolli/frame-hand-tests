@@ -98,8 +98,9 @@ def delete_camera(t, node):
             w.writeheader()
             w.writerows(rows)
         os.replace(tmp, fc)
-    cj = os.path.join(t["dir"], "compressed.json")
-    if os.path.exists(cj):
+    for cj in (os.path.join(t["dir"], "compressed.json"), os.path.join(t["dir"], "thinned.json")):
+        if not os.path.exists(cj):
+            continue
         try:
             c = json.load(open(cj))
             c.get("cameras", {}).pop(node, None)
