@@ -190,6 +190,28 @@ class RunSet(unittest.TestCase):
         self.assertEqual(self.said.count(eyes.LINES["off_on"]), 2)
         self.assertEqual(self.said[-1], eyes.LINES["set_done"])
 
+    def test_off_too_long_in_the_break_ends_the_set(self):
+        """Eye thread, Dec 27 eve: nobody else is recorded after the wearer left: off OFF_LIMIT_S in the break ends."""
+        fake = FakeRuns()
+        eyes.v3_class = fake
+        eyes.PAUSE = eyes.Pause(log=lambda m: None)
+        self.addCleanup(setattr, eyes, "PAUSE", None)
+        t = [0.0]
+
+        def say(text):
+            self.said.append(text)
+            if text == eyes.LINES["off_on"]:
+                self.worn[0] = False                # and never back on
+
+        def sleep(s):
+            t[0] += 1.0
+        eyes.run_wears(lambda: None, say, lambda: None, lambda: self.worn[0], lambda w: True, "p1", "bedroom", "C",
+                       "test", {}, wears=1, run="levels,faces1", log=lambda m: None, step_scale=0.001, sleep=sleep,
+                       clock=lambda: t[0])
+        self.assertEqual([d["run"] for d in fake.done], ["levels"])
+        self.assertEqual(eyes.PAUSE.ended, "off_limit")
+        self.assertNotIn(eyes.LINES["set_done"], self.said)
+
     def test_single_run_unchanged(self):
         fake = FakeRuns()
         eyes.v3_class = fake

@@ -261,6 +261,94 @@ class Pause(Base):
         self.assertFalse(eyes.PAUSE.wanted())
         self.assertGreaterEqual(t[0], 0.5 * (3 + 3 + 1) + eyes.BACK_ON_S)    # off once more in between: anew
 
+    def test_off_too_long_ends_the_wait_on_long_stays(self):
+        """Eye thread, Dec 27 eve: someone else putting the headset on an hour later must never be recorded. Off
+        OFF_LIMIT_S in a row ends the pause; a pause by command with the headset on has no limit."""
+        t = [0.0]
+
+        def sleep(s):
+            t[0] += 1.0
+        eyes.PAUSE.request("headset off", why="off")
+        went, off = eyes.wait_go(lambda: False, lambda: False, sleep, lambda: t[0], off=True)
+        self.assertEqual((went, off, eyes.PAUSE.ended), (False, True, "off_limit"))
+        self.assertAlmostEqual(t[0], eyes.OFF_LIMIT_S, delta=1.0)
+        eyes.PAUSE.resume("test")
+        eyes.PAUSE.request("eyes --pause")
+        t[0] = 0.0
+
+        def sleep2(s):
+            t[0] += 1.0
+            if t[0] >= 3 * eyes.OFF_LIMIT_S:
+                eyes.PAUSE.resume("eyes --continue")
+        went, off = eyes.wait_go(lambda: True, lambda: False, sleep2, lambda: t[0])
+        self.assertEqual((went, off, eyes.PAUSE.ended), (True, False, None))
+
+    def test_off_too_long_ends_the_run_with_its_parts_kept(self):
+        its = self.items()
+        k = self.mid(its)
+        self.off_at = [its[k]["cue"]]
+        orig = self.tick
+
+        def tick(s):                        # never back on
+            self.back_on_in = None
+            orig(s)
+        self.tick = tick
+        res, ms = self.go()
+        self.assertEqual(res["outcome"], "paused")
+        self.assertEqual(res["message"], eyes.MESSAGES["off_limit"])
+        self.assertEqual([m["outcome"] for m in ms], ["paused"])
+        self.assertGreaterEqual(self.t, eyes.OFF_LIMIT_S)
+        self.assertEqual(eyes.kept_runs("p1", "levels-v5"), 0)
+
+    def wears_go(self):
+        """A whole levels run through run_wears (the wear numbers), the headset back on by a timer."""
+        import threading
+        import tempfile
+        os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp(dir=self.td)
+        self.serve(live=lambda b: eyes_at(1.0))
+        was = eyes.BACK_ON_S
+        eyes.BACK_ON_S = 0.2
+        self.addCleanup(setattr, eyes, "BACK_ON_S", was)
+        orig_say = self.say
+
+        def say(text):
+            orig_say(text)
+            if text in self.PAUSE_LINES and self.worn is False:
+                threading.Timer(0.3, lambda: setattr(self, "worn", True)).start()
+        self.say = say
+
+        def wait_worn(want):
+            self.worn = want
+            return True
+        eyes.run_wears(eyes.Client, self.say, lambda: None, lambda: self.worn, wait_worn, "p1", "bedroom", "C",
+                       "test", self.consent, wears=1, run="levels", log=lambda m: None, step_scale=0.01,
+                       live_scale=0.05, live_poll_s=0.01, ready_scale=0.01, dots=loop_dots(), card=FakeCard(),
+                       sounds=FakeSounds(), cut=0)
+        ms = [json.load(open(os.path.join(eyes.eye_root(), s, "manifest.json")))
+              for s in sorted(os.listdir(eyes.eye_root()))]
+        return sorted(ms, key=lambda m: m["babble_session"])
+
+    def test_off_and_on_is_a_new_wear_continue_is_not(self):
+        """Eye thread, Dec 27 eve: run, off, on: part 2 has wear + 1, its own references, the same fit; going on
+        without the headset off: the same wear, references carried."""
+        its = self.items()
+        k = self.mid(its)
+        self.off_at = [its[k]["cue"]]
+        ms = self.wears_go()
+        self.assertEqual([m["outcome"] for m in ms], ["paused", "finished"])
+        self.assertEqual(ms[1]["meta"]["wear"], ms[0]["meta"]["wear"] + 1)
+        self.assertEqual(ms[1]["meta"]["fit"], ms[0]["meta"]["fit"])
+        self.assertEqual(ms[1]["meta"]["resume"]["references"], "repeated")
+
+    def test_continue_without_off_keeps_the_wear(self):
+        its = self.items()
+        k = self.mid(its)
+        self.pause_at = [its[k]["cue"]]
+        ms = self.wears_go()
+        self.assertEqual([m["outcome"] for m in ms], ["paused", "finished"])
+        self.assertEqual(ms[1]["meta"]["wear"], ms[0]["meta"]["wear"])
+        self.assertEqual(ms[1]["meta"]["resume"]["references"], "carried")
+
     def test_a_resumed_part_waits_only_briefly(self):
         r = eyes3.EyeRunV3(eyes.Client(), self.say, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
                            self.consent, 1, run="levels", cut=0, resume=dict(item=3, part=2, **{"from": "x"}))
