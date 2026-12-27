@@ -183,13 +183,24 @@ constexpr float kDashWidthM = 2.0f, kCardWidthM = 1.0f, kCardDistM = 1.3f, kCard
 // Eye level (0.22 m up was too high, B4) and a little see-through so the hands behind it show (B3).
 
 void say(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+bool g_stdout_gone = false;     // the recorder's pipe has no reader (it was killed): lines go to stderr
 void say(const char* fmt, ...) {
+    char small[512];
     va_list ap;
     va_start(ap, fmt);
-    std::vprintf(fmt, ap);
+    const int n = std::vsnprintf(small, sizeof small, fmt, ap);
     va_end(ap);
-    std::putchar('\n');
-    std::fflush(stdout);
+    std::string text;
+    if (n >= int(sizeof small)) {
+        text.resize(size_t(n) + 1);
+        va_start(ap, fmt);
+        std::vsnprintf(&text[0], text.size(), fmt, ap);
+        va_end(ap);
+        text.resize(size_t(n));
+    } else {
+        text = n > 0 ? small : "";
+    }
+    handrec::emit_line(stdout, stderr, g_stdout_gone, text.c_str());
 }
 
 void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
@@ -524,6 +535,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc >= 3 && !std::strcmp(argv[1], "--keep-awake")) return raise_only(argv[2]);
+    handrec::ignore_sigpipe();      // a killed recorder must not take the panel (and its 3 s fade) with it
     struct sigaction sa {};
     sa.sa_handler = on_signal;
     sigaction(SIGTERM, &sa, nullptr);

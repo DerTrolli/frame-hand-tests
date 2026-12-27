@@ -3,11 +3,56 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <string>
+#include <sys/wait.h>
+#include <unistd.h>
 
 static bool near(float a, float b) { return std::fabs(a - b) < 1e-4f; }
 
+// The recorder was killed (Dec 27 night): the panel's stdout pipe has no reader. In a child process (a SIGPIPE
+// would kill it), with the panel's own ignore_sigpipe(): the write fails, the child goes on, the line and the next
+// ones reach the fallback, and it exits normally.
+static void dead_reader_check() {
+    int fds[2], err[2];
+    assert(pipe(fds) == 0 && pipe(err) == 0);
+    close(fds[0]);                                   // the reader is gone
+    const pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        close(err[0]);
+        handrec::ignore_sigpipe();
+        std::FILE* out = fdopen(fds[1], "w");
+        std::FILE* fb = fdopen(err[1], "w");
+        bool gone = false;
+        const bool ok1 = handrec::emit_line(out, fb, gone, "dot off quit");
+        const bool ok2 = handrec::emit_line(out, fb, gone, "screen fading quit 1");
+        _exit(!ok1 && !ok2 && gone ? 0 : 3);
+    }
+    close(fds[1]);
+    close(err[1]);
+    std::string got;
+    char b[256];
+    ssize_t k;
+    while ((k = read(err[0], b, sizeof b)) > 0) got.append(b, size_t(k));
+    int st = 0;
+    assert(waitpid(pid, &st, 0) == pid);
+    assert(WIFEXITED(st) && WEXITSTATUS(st) == 0);   // not killed by SIGPIPE
+    assert(got == "handrec-panel: dot off quit\nhandrec-panel: screen fading quit 1\n");
+    // a live reader: the line goes to it, nothing to the fallback
+    assert(pipe(fds) == 0);
+    std::FILE* out = fdopen(fds[1], "w");
+    bool gone = false;
+    assert(handrec::emit_line(out, nullptr, gone, "ready") && !gone);
+    std::fclose(out);
+    k = read(fds[0], b, sizeof b);
+    assert(k == 6 && std::memcmp(b, "ready\n", 6) == 0);
+    close(fds[0]);
+}
+
 int main() {
     using namespace handrec;
+    dead_reader_check();
     // Head at (1, 1.6, 2) looking along world -Z (identity rotation).
     float head[3][4] = {{1, 0, 0, 1}, {0, 1, 0, 1.6f}, {0, 0, 1, 2}};
     float m[3][4];

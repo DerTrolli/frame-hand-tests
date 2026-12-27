@@ -1,6 +1,7 @@
 // Pure helpers of handrec-panel (no OpenVR), tested by test_panel_core.cpp on any machine.
 #pragma once
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -336,5 +337,26 @@ struct DotState {
         return Grow;
     }
 };
+
+// The panel's output (Dec 27 night, a1cda08 on the headset): stdout is a pipe to the recorder. When the recorder is
+// killed the pipe has no reader; the first write then raised SIGPIPE and killed the panel before its 3 s fade, a hard
+// cut to the bright room. ignore_sigpipe() makes such a write fail with EPIPE instead; emit_line() then marks the
+// output gone and writes this and every later line to the fallback (stderr: the recorder unit's journal, which
+// stays open), prefixed "handrec-panel: ".
+inline void ignore_sigpipe() { std::signal(SIGPIPE, SIG_IGN); }
+
+inline bool emit_line(std::FILE* out, std::FILE* fallback, bool& gone, const char* text) {
+    if (!gone) {
+        if (std::fputs(text, out) < 0 || std::fputc('\n', out) == EOF || std::fflush(out) == EOF) {
+            gone = true;
+            std::clearerr(out);
+        }
+    }
+    if (gone && fallback) {
+        std::fprintf(fallback, "handrec-panel: %s\n", text);
+        std::fflush(fallback);
+    }
+    return !gone;
+}
 
 }  // namespace handrec
