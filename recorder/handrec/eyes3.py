@@ -37,8 +37,8 @@ HALF_GIVE_UP_S = 15.0     # never still in the green: the hold starts anyway (ta
 # the eye thread). rel = mean lid / own normal open; the green is 1 - eyecard.HALF_TARGET on the bar = 0.40-0.70.
 HALF_STILL_S = 1.0        # still: in the green for the whole last second ...
 HALF_STILL_SPREAD = 0.08  # ... with max - min of rel at most this (the eye thread's calm-eye limit)
-HALF_BLINK_REL = 0.30     # under this: a blink; back in the green within HALF_BLINK_S it only pauses the fill
-HALF_BLINK_S = 0.5
+HALF_BLINK_REL = 0.30     # the hold judge leaves pictures under this out (blinks)
+HALF_BLINK_S = 0.5        # HalfStill: under the green this long at most only pauses the fill
 HALF_HOLD_SPREAD = 0.15   # the hold: p90 - p10 of rel at most this, median in the green (first 0.3 s, last 0.1 s and
 HALF_HOLD_SKIP_S, HALF_HOLD_TAIL_S = 0.3, 0.1   # blinks left out); else once more, then flagged
 EYES_LIMIT_S, FACES_LIMIT_S = 420, 480        # with the real voices, everything but the live wait
@@ -654,22 +654,34 @@ def shut_judge(times, vals, held_s, broke=False):
 
 class HalfStill:
     """Half closed until it records (no clock of its own: feed(t, rel) per picture, t in unscaled seconds). Phases:
-    out (not in the green), settling (in it, not yet still), still (the fill runs), blink (paused), done."""
+    out (not in the green), settling (in it, not yet still), still (the fill runs), blink (paused), done.
+    A blink (eye thread, Dec 27 eve: real blinks have pictures on the way down and up, 0.42 / 0.35 ...): anything
+    under the green pauses the fill for up to HALF_BLINK_S (longer: from the start); each picture is judged one
+    picture late, and the pictures right before and right after a dip are left out. Above the green resets at once."""
 
     def __init__(self, low=None, high=None):
         lo, hi = eyecard.HALF_TARGET          # rel's green (the bar shows 1 - rel)
         self.low, self.high = (lo if low is None else low), (hi if high is None else high)
         self.reset()
         self.still_spread = self.still_s = None
+        self.before = self.cand = None          # the last two pictures: cand is judged once the next one is known
 
     def reset(self):
         self.win, self.start, self.fill_s, self.last_still_t, self.blink_at = [], None, 0.0, None, None
         self.phase = "out"
 
     def feed(self, t, rel):
-        if rel is None:
+        if rel is None or self.phase == "done":
             return self.phase
-        if rel < HALF_BLINK_REL:                           # a blink: pause; too long and it starts again
+        before, cand = self.before, self.cand
+        self.before, self.cand = cand, (t, rel)
+        if cand is not None:
+            near_dip = (before is not None and before[1] < self.low) or rel < self.low
+            self._judge(*cand, skip=near_dip)
+        return self.phase
+
+    def _judge(self, t, rel, skip=False):
+        if rel < self.low:                                  # a blink (or the way into one): pause; too long, restart
             if self.blink_at is None:
                 self.blink_at = t
             if t - self.blink_at > HALF_BLINK_S:
@@ -677,12 +689,14 @@ class HalfStill:
                 self.blink_at = t
             elif self.phase != "out":
                 self.phase, self.last_still_t = "blink", None
-            return self.phase
+            return
+        if skip:                                            # right before / after a dip: left out
+            return
         blinked = self.blink_at is not None
         self.blink_at = None
-        if not (self.low <= rel <= self.high):              # out of the green (up or down): from the start
+        if rel > self.high:                                 # out of the green upward: from the start
             self.reset()
-            return self.phase
+            return
         if self.start is None:
             self.start = t
         self.win.append((t, rel))
@@ -700,7 +714,6 @@ class HalfStill:
                 self.still_spread, self.still_s = round(spread, 3), round(t - self.start, 2)
         else:
             self.phase, self.fill_s, self.last_still_t = "settling", 0.0, None
-        return self.phase
 
     def fill(self):
         return round(min(1.0, self.fill_s / HALF_IN_S) * 10) / 10

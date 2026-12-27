@@ -62,10 +62,22 @@ class Still(unittest.TestCase):
         pts = course((1.5, 0.55), (0.3, 0.1), (2.0, 0.55))       # still, fill 0.5 s, blink 0.3 s, back
         t = run(hs, pts)
         self.assertIsNotNone(t)
-        self.assertAlmostEqual(t, 1.0 + 1.0 + 0.3, delta=3 * DT)   # the blink's 0.3 s added, nothing started again
+        base = run(eyes3.HalfStill(), course((1.5, 0.55), (2.0, 0.55)))
+        self.assertGreaterEqual(t - base, 0.3 - DT)      # the blink's 0.3 s added (and at most 0.3 s more,
+        self.assertLessEqual(t - base, 0.3 + 0.3)        # the pictures left out around it), nothing started again
         hs2 = eyes3.HalfStill()
         t2 = run(hs2, course((1.5, 0.55), (0.7, 0.1), (3.0, 0.55)))  # a long blink: from the start
         self.assertAlmostEqual(t2, 1.5 + 0.7 + 2.0, delta=3 * DT)
+
+    def test_real_blinks_with_pictures_on_the_way_only_pause(self):
+        """Eye thread, Dec 27 eve: a real blink has pictures on the way down and up (0.42, 0.35 ...). 1.5 s at 0.55,
+        the blink, 0.55 again: done at most 0.3 s later than without the blink plus the blink's own length."""
+        base = run(eyes3.HalfStill(), course((1.5, 0.55), (3.0, 0.55)))
+        for blink in ((0.42, 0.2, 0.05, 0.1, 0.34, 0.5), (0.35, 0.1, 0.1, 0.35), (0.1, 0.1, 0.1, 0.1)):
+            pts = course((1.5, 0.55), (len(blink) * DT, lambda i, b=blink: b[i]), (3.0, 0.55))
+            t = run(eyes3.HalfStill(), pts)
+            self.assertIsNotNone(t, blink)
+            self.assertLessEqual(t - base, len(blink) * DT + 0.3, (blink, t, base))
 
     def test_leaving_the_green_upward_resets_at_once(self):
         hs = eyes3.HalfStill()
