@@ -507,6 +507,19 @@ int main(int argc, char** argv) {
     if (argc >= 3 && !std::strcmp(argv[1], "--install")) return install(argv[2]);
     if (argc >= 2 && !std::strcmp(argv[1], "--uninstall")) return install(nullptr);
     if (argc >= 2 && !std::strcmp(argv[1], "--restore-awake")) return restore_only();
+    if (argc >= 2 && !std::strcmp(argv[1], "--worn")) {
+        // One line "worn 1|0" and out: a background client, no overlay of any kind (nothing for SteamVR's menu to load).
+        vr::EVRInitError werr = vr::VRInitError_None;
+        vr::VR_Init(&werr, vr::VRApplication_Background);
+        if (werr != vr::VRInitError_None) {
+            std::printf("error SteamVR not reachable: %s\n", vr::VR_GetVRInitErrorAsEnglishDescription(werr));
+            return 1;
+        }
+        std::printf("worn %d\n", vr::VRSystem()->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd) ==
+                                     vr::k_EDeviceActivityLevel_UserInteraction ? 1 : 0);
+        vr::VR_Shutdown();
+        return 0;
+    }
     if (argc >= 3 && !std::strcmp(argv[1], "--keep-awake")) return raise_only(argv[2]);
     struct sigaction sa {};
     sa.sa_handler = on_signal;
@@ -525,6 +538,10 @@ int main(int argc, char** argv) {
         return 2;
     }
     const int W = std::atoi(argv[1]), H = std::atoi(argv[2]);
+    // "--no-tab" (4th argument): no dashboard tab and no thumbnail, so SteamVR's own menu has nothing of ours to load or
+    // lose. Eye runs and unworn checks use it: they need the card/screen/dot overlays only. Dec 27: the Steam menu
+    // pages froze empty three times; "Couldn't retrieve overlay metrics for 'trolli.tools.thumb'" is in Steam's log.
+    const bool no_tab = argc >= 5 && !std::strcmp(argv[4], "--no-tab");
     vr::EVRInitError err = vr::VRInitError_None;
     vr::VR_Init(&err, vr::VRApplication_Overlay);
     if (err != vr::VRInitError_None) {
@@ -537,22 +554,24 @@ int main(int argc, char** argv) {
     // the card never blinks out (Dec 15 B2: one overlay reloaded and re-shown every second looked like flicker).
     vr::VROverlayHandle_t cards[2] = {vr::k_ulOverlayHandleInvalid, vr::k_ulOverlayHandleInvalid};
     vr::VRApplications()->IdentifyApplication(uint32_t(::getpid()), kKey);   // started by the app, not by SteamVR
-    vr::EVROverlayError oe = ov->CreateDashboardOverlay(kKey, "Trolli Tools", &dash, &thumb);
+    vr::EVROverlayError oe = no_tab ? vr::VROverlayError_None : ov->CreateDashboardOverlay(kKey, "Trolli Tools", &dash, &thumb);
     if (oe != vr::VROverlayError_None) {
         say("error no dashboard tab: %s (already running?)", ov->GetOverlayErrorNameFromEnum(oe));
         vr::VR_Shutdown();
         return 1;
     }
-    ov->SetOverlayWidthInMeters(dash, kDashWidthM);
-    ov->SetOverlayInputMethod(dash, vr::VROverlayInputMethod_Mouse);
-    vr::HmdVector2_t scale{{float(W), float(H)}};
-    ov->SetOverlayMouseScale(dash, &scale);
-    ov->SetOverlayFromFile(thumb, argv[3]);
+    if (!no_tab) {
+        ov->SetOverlayWidthInMeters(dash, kDashWidthM);
+        ov->SetOverlayInputMethod(dash, vr::VROverlayInputMethod_Mouse);
+        vr::HmdVector2_t scale{{float(W), float(H)}};
+        ov->SetOverlayMouseScale(dash, &scale);
+        ov->SetOverlayFromFile(thumb, argv[3]);
+    }
     // The tab blinked for ~0.5 s on every click while SetOverlayFromFile reloaded it (Trolli, Dec 16). A "cover"
     // overlay stands exactly on the tab: the new picture goes there first and is shown, the tab reloads under it,
     // then the cover hides. Same idea as the two card overlays.
     vr::VROverlayHandle_t cover = vr::k_ulOverlayHandleInvalid;
-    if (ov->CreateOverlay("trolli.tools.cover", "Trolli Tools", &cover) == vr::VROverlayError_None) {
+    if (!no_tab && ov->CreateOverlay("trolli.tools.cover", "Trolli Tools", &cover) == vr::VROverlayError_None) {
         ov->SetOverlayWidthInMeters(cover, kDashWidthM);
         ov->SetOverlaySortOrder(cover, 20);
     }
@@ -752,7 +771,9 @@ int main(int argc, char** argv) {
             }
             if (!have) break;
             const handrec::Command c = handrec::parse(line);
-            if (c.verb == "menu" && is_raw(c.arg)) {
+            if (no_tab && c.verb == "menu") {
+                // no tab to draw on
+            } else if (c.verb == "menu" && is_raw(c.arg)) {
                 gl_show(dash, dash_tex, dash_k, c.arg);      // in place: the tab never blinks
             } else if (c.verb == "menu" && !c.arg.empty()) {
                 // The SDK has no overlay-relative placement any more: copy the tab's own pose, if SteamVR gives it.
@@ -1108,7 +1129,7 @@ int main(int argc, char** argv) {
             }
         }
         vr::VREvent_t ev{};
-        while (ov->PollNextOverlayEvent(dash, &ev, sizeof ev)) {
+        while (!no_tab && ov->PollNextOverlayEvent(dash, &ev, sizeof ev)) {
             // Done, Enter, or the "Search" key the keyboard showed the first time (Trolli, Dec 16: the name was
             // lost) all save the name. Closing it keeps what was typed too, unless nothing changed.
             const bool enter = ev.eventType == vr::VREvent_KeyboardCharInput &&
@@ -1222,11 +1243,13 @@ int main(int argc, char** argv) {
         ov->HideOverlay(cover);
         ov->DestroyOverlay(cover);
     }
-    ov->HideOverlay(dash);
-    sleep_ms(150);
-    ov->DestroyOverlay(dash);
-    ov->DestroyOverlay(thumb);
-    sleep_ms(150);
+    if (!no_tab) {
+        ov->HideOverlay(dash);
+        sleep_ms(150);
+        ov->DestroyOverlay(dash);
+        ov->DestroyOverlay(thumb);
+        sleep_ms(150);
+    }
     vr::VR_Shutdown();
     say("bye");
     return 0;

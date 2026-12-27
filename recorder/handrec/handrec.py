@@ -458,10 +458,11 @@ def row(bids, x, y, w, h, gap=20):
 class Panel:
     """handrec-panel as a child process: commands on its stdin, events from its stdout into `events`."""
 
-    def __init__(self, exe, icon, w, h):
+    def __init__(self, exe, icon, w, h, no_tab=False):
         self.events = queue.Queue()
         self.sent = collections.deque(maxlen=64)        # the last commands (the self-test checks pictures with it)
-        self.p = subprocess.Popen([exe, str(w), str(h), icon], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.no_tab = no_tab                            # eye runs: no dashboard tab and thumbnail in SteamVR's menu
+        self.p = subprocess.Popen([exe, str(w), str(h), icon] + (["--no-tab"] if no_tab else []), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   text=True, bufsize=1, errors="replace")   # a cut UTF-8 name never kills clicks
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -3349,7 +3350,7 @@ def cmd_record(args):
     if args.fake:
         panel = FakePanel()
     else:
-        panel = Panel(exe, os.path.join(assets_dir(), "icon.png"), theme.MENU_W, theme.MENU_H)
+        panel = Panel(exe, os.path.join(assets_dir(), "icon.png"), theme.MENU_W, theme.MENU_H, no_tab=True)
         first = panel.events.get(timeout=30)
         if first[:1] != ["ready"]:
             print("handrec-panel did not start: " + " ".join(first), file=sys.stderr)
@@ -3494,7 +3495,7 @@ def cmd_eyes(args):
         panel = FakePanel()
         gl = (os.environ.get("HANDREC_FAKE_GL") or "1 fake").split()     # tests: "0 eglInitialize failed 0x3001"
     else:
-        panel = Panel(panel_exe(), os.path.join(assets_dir(), "icon.png"), theme.MENU_W, theme.MENU_H)
+        panel = Panel(panel_exe(), os.path.join(assets_dir(), "icon.png"), theme.MENU_W, theme.MENU_H, no_tab=True)
         first = panel.events.get(timeout=30)
         if first[:1] != ["ready"]:
             print("handrec-panel did not start: " + " ".join(first), file=sys.stderr)
