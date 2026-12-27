@@ -307,6 +307,13 @@ REF = eyes3.item("normal_open", "hold", "ahead", "Look at me, as if we're talkin
 
 
 class RunV3(Base):
+    def test_card_and_dot_show_from_the_intro_on(self):
+        """Trolli, Dec 27: only grey while the voice explained."""
+        b, r, out, m, card, snd, sent = run3(self, "levels", live=lambda b: eyes_at(1.0), scale=0.01, live_scale=0.05)
+        self.assertEqual(card.states[0].get("title"), "Listen first")
+        self.assertEqual(self.said[0], eyes3.LINES3["intro_levels"])
+        self.assertTrue(sent and sent[0].startswith("dot "), sent[:2])
+
     def test_red_bar_words_for_talking_and_blinks(self):
         """Eye thread, review of d42fecc: "Recording · Hold" is wrong while talking and blinking."""
         b, r, out, m, card, snd, sent = run3(self, "eyes", live=lambda b: eyes_at(1.0), scale=0.01, live_scale=0.05)

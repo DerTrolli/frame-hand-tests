@@ -698,6 +698,13 @@ class EyeRunV3(eyes.EyeRun):
         return fixed_seconds(self.items, self.short_repeats)
 
     def _intro_line(self):
+        """The run's intro. Trolli, Dec 27 worn levels run: only grey while the voice explained; the card (open eyes,
+        "Listen first") and the red dot now show from the intro on."""
+        if self.card is not None:
+            self.card.place("ahead")
+            self._dot("ahead", CARD_DOT_M)
+            it0 = dict(label="normal_open", kind="hold", dir="ahead", cue=None)
+            self._card3(it0, "ready", name="normal_open", title="Listen first", words="Listen first")
         return LINES3["intro_" + self.run_name]
 
     def _before_start(self):
