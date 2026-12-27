@@ -630,8 +630,11 @@ class Check(Base):
         self.assertEqual(handrec.main(["eyes", "--probe"]), 0)
         self.assertEqual([m["op"] for m in b.received], ["hello", "status"])
         self.assertEqual(b.sessions, [])
+        end = time.monotonic() + 5             # the stand-in serves one client at a time: the command's has to end
+        while b.busy and time.monotonic() < end:     # (a race seen with test files running at once, Dec 27)
+            time.sleep(0.01)
         r = eyes.probe(eyes.Client())
-        self.assertEqual((r["ok"], r["recording"], r["streaming"]), (True, True, True))
+        self.assertEqual((r["ok"], r["recording"], r["streaming"]), (True, True, True), r)
 
     def test_probe_reports_busy_and_no_babble(self):
         handrec = self._cmd_env()

@@ -321,17 +321,21 @@ def replay_file(rec, data, reset=None, eyes=True, min_conf=None, heard=None):
     return hits
 
 
-def replay(model_dir, paths, min_conf=None, show=False):
+def replay(model_dir, paths, min_conf=None, show=False, thresholds=None):
     """Print what an eye run would have done for each WAV (16 kHz 16-bit mono), and a total. For measuring false
     pauses on speech that is NOT the app's own voice (that is guarded while it plays), and hits on real commands.
     min_conf: the eye runs' rule with --voice-pause (finished phrases only, every word at least this sure).
-    show: also every finished phrase with its words' confidences."""
+    show: also every finished phrase with its words' confidences. thresholds: [t, ...]: finished phrases only, and
+    how many pause / next would count at each min conf t (one pass; replaces min_conf)."""
+    if thresholds:
+        min_conf = 0.0
     import wave
     _use_pylib()
     import vosk
     vosk.SetLogLevel(-1)
     model = vosk.Model(model_dir)
     total = {"files": 0, "seconds": 0.0, "pause": 0, "next": 0}
+    at = {t: {"pause": 0, "next": 0} for t in thresholds or []}
     for path in paths:
         w = wave.open(path)
         if w.getnchannels() != 1 or w.getsampwidth() != 2 or w.getframerate() != RATE:
@@ -351,6 +355,11 @@ def replay(model_dir, paths, min_conf=None, show=False):
             return None, json.loads(kr.PartialResult()).get("partial", "")
         heard = []
         hits = replay_file(accept, data, kr.Reset, min_conf=min_conf, heard=heard)
+        for _, _, words, hit in heard:
+            low = min((c for _, c in words or [] if isinstance(c, (int, float))), default=None)
+            for t in at:
+                if hit and low is not None and low >= t:
+                    at[t][hit] += 1
         if show:
             for t, text, words, hit in heard:
                 print(f"  {t} s\t{text!r}\t" + " ".join(f"{w}:{c:.2f}" if isinstance(c, (int, float)) else f"{w}:?"
@@ -364,6 +373,9 @@ def replay(model_dir, paths, min_conf=None, show=False):
               flush=True)
     print(f"TOTAL\t{total['files']} files, {total['seconds']:.1f} s, lang {lang.current()}, min conf "
           f"{min_conf if min_conf is not None else 'off'}: pause {total['pause']}, next {total['next']}")
+    for t in sorted(at):
+        print(f"AT\tmin conf {t:.2f}: pause {at[t]['pause']}, next {at[t]['next']} "
+              f"({total['seconds'] / 60:.1f} min of sound)")
     return 0
 
 
@@ -383,12 +395,14 @@ def main(argv=None):
     ap.add_argument("--min-conf", type=float, default=None, help="replay/listen: the eye runs' --voice-pause rule "
                     f"(finished phrases only, every word at least this sure; the app uses {EYE_MIN_CONF})")
     ap.add_argument("--show", action="store_true", help="replay/listen: every finished phrase with confidences")
+    ap.add_argument("--thresholds", default=None, help="replay: e.g. 0.8,0.9,0.95,0.99: counts at each min conf")
     a = ap.parse_intermixed_args(argv)      # options before or after the files (the PC, Dec 26)
     if a.lang:
         lang.set_current(a.lang)
     a.model = a.model or default_model()
     if a.what == "replay":
-        return replay(a.model, a.args, a.min_conf, a.show)
+        return replay(a.model, a.args, a.min_conf, a.show,
+                      [float(x) for x in a.thresholds.split(",")] if a.thresholds else None)
     if a.what == "check":
         for path in a.args:
             w = wave.open(path)

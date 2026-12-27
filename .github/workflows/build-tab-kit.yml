@@ -28,9 +28,9 @@ jobs:
           python3 recorder/handrec/make_assets.py fonts recorder/handrec/assets
           python3 recorder/handrec/make_assets.py poses recorder/handrec/assets
       - name: Recorder unit tests
-        run: |
-          python3 -m unittest discover -s recorder -p 'test_*.py' -t recorder
-          python3 -m unittest discover -s recorder/handrec -p 'test_*.py' -t recorder/handrec
+        # the same tests as `unittest discover` in recorder/ and recorder/handrec/, several files at once (Dec 27:
+        # one after another took ~16 of 17 minutes); fails unless every test discover finds has run and passed
+        run: python3 recorder/run_tests.py --jobs "$(nproc)"
       - name: Build the kit
         # native arm64: g++ is the arm64 compiler, so no cross compiler (CXX is package.sh's override)
         env:
@@ -64,3 +64,19 @@ jobs:
           path: |
             dist/hand-rec-kit-*.tar.gz
             dist/hand-rec-kit-*.tar.gz.sha256
+  eye-rehearsal:
+    # every eye run from start to end through the real `handrec.py eyes --fake` command, a stand-in Babble whose
+    # eyes follow the card, pauses by command, the headset off and on, a swinging half closed, all five runs in one
+    # sitting, English and German (coordinator, Dec 27: no eye run goes to Trolli before this passes)
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y python3-pil fontconfig fonts-dejavu-core
+      - name: Pictures
+        run: |
+          python3 recorder/handrec/make_assets.py fonts recorder/handrec/assets
+          python3 recorder/handrec/make_assets.py poses recorder/handrec/assets
+      - name: Rehearsal
+        run: python3 recorder/handrec/rehearse_eyes.py --lang both
