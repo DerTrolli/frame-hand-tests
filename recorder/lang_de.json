@@ -1736,5 +1736,12 @@
  "full": "ganz",
  "normal": "normal",
  "open": "offen",
- "shut": "zu"
+ "shut": "zu",
+ "Blink with the sound": "Blinzle mit dem Ton",
+ "Keep talking": "Erzähl von deinem Tag",
+ "Faces 1": "Gesichter 1",
+ "Faces 2": "Gesichter 2",
+ "Levels": "Stärken",
+ "Look check": "Sichtprüfung",
+ "Card check": "Kartenprüfung"
 }

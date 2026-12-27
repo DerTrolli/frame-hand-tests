@@ -319,6 +319,7 @@ V3_CROP = (108, 412)             # eyes were very small from the count on: now t
 #                                  (Dec 27 redesign: rows 108-412, was 162-427, which cut the brows of sad, brows up,
 #                                  shock and puppy; the dot and the card's placement move with V3_MID)
 V3_BOX = (260, 40)               # between them); where that strip sits on the card (x, y)
+V3_META_W = V3_BOX[0] - 12 - 40 - 12     # the header left of the drawing's box (Dec 27: it was drawn over it)
 V3_MID = (560, V3_BOX[1] + int(round(V3_BIG * 0.57)) - V3_CROP[0])     # the middle between the eyes, at eye height
 V3_SMALL, V3_SMALL_CROP = 220, (52, 150)
 V3_RING_R = 58
@@ -445,7 +446,7 @@ def draw_card_v3(fonts, st):
     cv = Canvas(W, H, theme.BG)
     cv.rect(0, 0, W, 16, theme.CARD)
     cv.rect(0, 0, int(W * min(1.0, max(0.0, st.get("run_p") or 0.0))), 16, theme.ACCENT)
-    cv.text(fonts.font("card_meta"), 40, 26, st.get("meta") or "Eyes", max_w=W // 2 - 60)
+    cv.text(fonts.font("card_meta"), 40, 26, st.get("meta") or "Eyes", max_w=V3_META_W)   # never under the drawing
     phase = st.get("phase") or "intro"
     s = st.get("shape") or shape(st.get("name") or "relaxed", st.get("strength", 0.0))
     mx, my = V3_MID

@@ -307,6 +307,21 @@ REF = eyes3.item("normal_open", "hold", "ahead", "Look at me, as if we're talkin
 
 
 class RunV3(Base):
+    def test_red_bar_words_for_talking_and_blinks(self):
+        """Eye thread, review of d42fecc: "Recording · Hold" is wrong while talking and blinking."""
+        b, r, out, m, card, snd, sent = run3(self, "eyes", live=lambda b: eyes_at(1.0), scale=0.01, live_scale=0.05)
+        blink = [st for st in card.states if st["phase"] == "hold" and st.get("words") == eyes3.HOLD_WORDS["blink3"]]
+        self.assertEqual(len(blink), 2)
+        self.tearDown()
+        self.setUp()
+        b, r, out, m, card, snd, sent = run3(self, "faces1", live=lambda b: eyes_at(1.0), scale=0.01, live_scale=0.05)
+        talk = [st for st in card.states if st["phase"] == "hold" and st.get("words") == eyes3.HOLD_WORDS["talk"]]
+        self.assertEqual(len(talk), 1)
+        import lang
+        for w in eyes3.HOLD_WORDS.values():
+            self.assertNotIn("·", lang.tr(w.split(" · ")[1], "de"))
+            self.assertNotEqual(lang.tr(w.split(" · ")[1], "de"), w.split(" · ")[1])
+
     def test_faces_whole_run_fake(self):
         b, r, out, m, card, snd, sent = run3(self, "faces1", live=lambda b: eyes_at(1.0), scale=0.01,
                                              live_scale=0.05)
@@ -837,6 +852,18 @@ class CardV3(unittest.TestCase):
     def setUpClass(cls):
         import handrec
         cls.fonts = handrec.Assets(handrec.assets_dir())
+
+    def test_every_header_fits_left_of_the_drawing(self):
+        """Trolli, Dec 27 look check: the header ("Eyes · Look check") ran under the drawing's box. Every V3 header,
+        English and German, fits in V3_META_W without being cut."""
+        import lang
+        f = self.fonts.font("card_meta")
+        metas = list(eyes3.RUN_TITLES.values()) + ["Look check", "Card check", "Eyes"]
+        self.assertLessEqual(40 + eyecard.V3_META_W, eyecard.V3_BOX[0] - 12)
+        for t in metas:
+            for lg in ("en", "de"):
+                shown = lang.tr(t, lg)
+                self.assertLessEqual(f._width(shown), eyecard.V3_META_W, (t, lg, shown))
 
     def test_open_full_zone_marks_a_stronger_face_green(self):
         """Eye thread, review of 0eb9cc8: with the full zone open, a marker past the bar's end (clamped there) is

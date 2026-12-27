@@ -45,6 +45,8 @@ GO_MOVERS = ("laugh", "evil_squint")      # these must move the lid GO_MOVE from
 GO_MOVE_LITTLE = 0.04     # "a little" (eye thread, review of fac2044): a third of a weak full face can be under 0.07
 RELAX_S = 2.0
 NEUTRAL_HOLDS = ("normal_open", "relaxed")    # the neutral states themselves: no Ready, no Relax
+HOLD_WORDS = {"talk": "Recording · Keep talking",          # the red bar where "Hold" would be wrong (eye thread,
+              "blink3": "Recording · Blink with the sound"}  # review of d42fecc): talking and the three blinks
 DOWN_REF_S, DOWN_REF_MIN = 2.0, 0.5       # looking down gets its own Ready reference (eye thread, change 5)
 LITTLE = 0.4              # the drawing's strength for "just a little" (a picture, not a target)
 SLOW_S = 4                # the slow move and the way back, one soft tick a second
@@ -764,7 +766,7 @@ class EyeRunV3(eyes.EyeRun):
             "still" if it["kind"] == "hold" or phase in ("intro", "break") else None),
             title=title or TITLES3.get(label, label), text=text if text is not None else (it.get("cue") or ""),
             run_p=p, hint=hint, count=count, half=half, hold_view=self.hold_view, words=words, barc=barc,
-            meta=f"Eyes · {RUN_TITLES.get(self.run_name, 'Eyes')}")
+            meta=RUN_TITLES.get(self.run_name, "Eyes"))      # the run's name only: it fits left of the drawing
 
     @staticmethod
     def _shape(it):
@@ -1057,7 +1059,8 @@ class EyeRunV3(eyes.EyeRun):
                     self._say(line)
                 rv = self._ready(it, k)
                 self._go(dict(it, cue=self._full_cue(k)) if it["again"] else it, k, rv)
-                seg = self._do_hold(it, k, it["hold"], extra=self._hold_extra(it))
+                seg = self._do_hold(it, k, it["hold"], extra=self._hold_extra(it),
+                                    card=dict(words=HOLD_WORDS[it["label"]]) if it["label"] in HOLD_WORDS else None)
                 seg["check_try"] = attempt
                 repeat = self._checked(it, k, seg, False, can_repeat=attempt == 1)
                 if it.get("full_pair"):
@@ -1229,7 +1232,8 @@ class EyeRunV3(eyes.EyeRun):
             self._card3(it, "guide", seconds=sec * self.scale, motion="hum:" + curve, name="normal_open",
                         barc=dict(follow=curve, at="edge", top="open", bottom="closed", state="in"))
         else:
-            self._card3(it, "hold", seconds=sec * self.scale, motion="hum:" + curve, name="normal_open")
+            self._card3(it, "hold", seconds=sec * self.scale, motion="hum:" + curve, name="normal_open",
+                        words=HOLD_WORDS.get(curve))
         self._hold(sec)
         self._seg(it, k, it["label"], "move", t0, self.clock(), curve=curve, curve_parts=eyesound.CURVES[curve],
                   hum=snd, guided="bar" if guide else "words", start_neutral=self._ready_verdict,

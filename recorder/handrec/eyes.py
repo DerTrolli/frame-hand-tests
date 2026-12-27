@@ -890,7 +890,7 @@ def card_check(card, dots, sleep=time.sleep, log=print):
     each), then three gaze dots (1.5 s each), then both hidden. For the unworn check before a person puts it on."""
     for d in ("ahead", "up", "down"):
         card.place(d)
-        card.set(name="laugh", phase="hold", seconds=3.0, title=TITLES["laugh"], meta=f"Eyes · Card check · {d}")
+        card.set(name="laugh", phase="hold", seconds=3.0, title=TITLES["laugh"], meta="Card check")
         sleep(3.0)
         if card.errors:
             break
@@ -923,7 +923,7 @@ def look_check(screen, card, dots, sleep=time.sleep, log=print):
     sur = Surround(screen)
     sur.up(scale=0.0)
     card.place("ahead")
-    card.set(name="normal_open", phase="ready", seconds=0, title="Eyes normally open", meta="Eyes · Look check")
+    card.set(name="normal_open", phase="ready", seconds=0, title="Eyes normally open", meta="Look check")
     dots.show(0.0, DOT_LAYOUT_PITCH, CARD_DIST_FOR_DOT, DOT_GROW_S)
     sleep(LOOK_CHECK_S)
     card.hide()
