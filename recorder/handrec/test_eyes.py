@@ -457,13 +457,14 @@ class Wears(Base):
 
     def test_a_wear_only_counts_when_the_headset_came_off(self):
         self.serve()
-        # the headset never comes off after run 1: the command ends, run 2 later is still wear 1... only once
+        # the headset never comes off after run 1: the command ends there. Run 2 in a new command is wear 2: a
+        # restart can't tell whether it came off in between (eye thread, Dec 27 eve; run_set did this already)
         rs = run_wears_t(eyes.Client, self.said.append, lambda: None, lambda: True, lambda want: False, "p1",
                             "bedroom", "C", "test", self.consent, step_scale=SCALE, log=lambda m: None)
         self.assertEqual(len(rs), 1)
         rs = run_wears_t(eyes.Client, self.said.append, lambda: None, lambda: True, lambda want: False, "p1",
                             "bedroom", "C", "test", self.consent, step_scale=SCALE, log=lambda m: None)
-        self.assertEqual(sorted(r["wear"] for r in eyes.list_runs()), [1, 1])
+        self.assertEqual(sorted(r["wear"] for r in eyes.list_runs()), [1, 2])
 
     def test_stops_on_a_babble_problem(self):
         rs = run_wears_t(eyes.Client, self.said.append, lambda: None, lambda: True, lambda want: True, "p1",

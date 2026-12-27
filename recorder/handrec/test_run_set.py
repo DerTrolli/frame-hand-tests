@@ -212,6 +212,31 @@ class RunSet(unittest.TestCase):
         self.assertEqual(eyes.PAUSE.ended, "off_limit")
         self.assertNotIn(eyes.LINES["set_done"], self.said)
 
+    def test_a_restart_of_one_run_is_a_new_wear(self):
+        """Eye thread, Dec 27 eve: run_set counted a restart as a new wear, run_wears did not (wear 1 and 1)."""
+        for n in (1, 2):
+            fake = FakeRuns(["error"])
+            eyes.v3_class = fake
+            eyes.run_wears(lambda: None, self.said.append, lambda: None, lambda: True, lambda w: True, "p1",
+                           "bedroom", "C", "test", {}, wears=1, run="eyes", log=lambda m: None)
+            self.assertEqual(fake.done[0]["wear"], n)
+
+    def test_back_on_is_waited_for_at_most_the_off_limit(self):
+        import threading
+        import handrec
+        t = [0.0]
+
+        def sleep(s):
+            t[0] += s
+        w = handrec.worn_waiter(lambda: False, threading.Event(), sleep, lambda: t[0])
+        self.assertFalse(w(True))
+        self.assertAlmostEqual(t[0], eyes.OFF_LIMIT_S, delta=0.5)
+        t[0] = 0.0
+        w_on = handrec.worn_waiter(lambda: True, threading.Event(), sleep, lambda: t[0])
+        self.assertFalse(w_on(False))                    # taking it off: 600 s as before
+        self.assertAlmostEqual(t[0], 600, delta=0.5)
+        self.assertTrue(handrec.worn_waiter(lambda: True, threading.Event(), sleep, lambda: t[0])(True))
+
     def test_single_run_unchanged(self):
         fake = FakeRuns()
         eyes.v3_class = fake

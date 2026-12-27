@@ -3571,13 +3571,7 @@ def cmd_eyes(args):
                 app.handle(ev)
     threading.Thread(target=pump, daemon=True).start()
 
-    def wait_worn(want, limit=600):
-        t0 = time.time()
-        while time.time() - t0 < limit and not done.is_set():
-            if app.worn is want:
-                return True
-            time.sleep(0.2)
-        return False
+    wait_worn = worn_waiter(lambda: app.worn, done)
     consent = dict(version=eyes.CONSENT_VERSION, text=eyes.CONSENT_TEXT, approved_wording=eyes.CONSENT_APPROVED,
                    how="command line, --agree", time=datetime.now().isoformat(timespec="seconds"), person=args.person)
     open(eyes.lock_path(), "w").write(str(os.getpid()))
@@ -3683,6 +3677,21 @@ def cmd_eyes(args):
     if results and results[-1]["outcome"] in ("head_tracking", "dots", "panel_gone"):
         print(f"eye run: {results[-1]['message']}", file=sys.stderr)
     return 0 if results and results[-1]["outcome"] == "finished" else 1
+
+
+def worn_waiter(get, done, sleep=time.sleep, clock=time.time):
+    """wait_worn(want) for the eye runs: True once the headset is on (want True) or off (False). Back on is waited
+    for at most eyes.OFF_LIMIT_S (eye thread, Dec 27 eve: whoever puts it on later must not be recorded); taking it
+    off at most 600 s."""
+    def wait_worn(want, limit=None):
+        limit = limit if limit is not None else (eyes.OFF_LIMIT_S if want else 600)
+        t0 = clock()
+        while clock() - t0 < limit and not done.is_set():
+            if get() is want:
+                return True
+            sleep(0.2)
+        return False
+    return wait_worn
 
 
 def eye_headwatch():

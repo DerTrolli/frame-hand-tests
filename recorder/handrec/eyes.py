@@ -1428,9 +1428,11 @@ class EyeRun:
 
     def _ready_wait(self, eye):
         """READY_WORN_S on without a break, then the eye cameras streaming (READY_CAMERA_S at most, else no_source).
-        Coming off in between starts it again. Only hello / status are asked: nothing is recorded."""
+        Coming off in between starts it again. Only hello / status are asked: nothing is recorded.
+        Off in it (eye thread, Dec 27 eve): in a part after a pause it is a pause again (why "off": a new wear, its
+        own references, wait_go's limit); in a first part, off OFF_LIMIT_S in a row ends the command (off_limit)."""
         sc = self.ready_scale
-        t_all, restarts = time.monotonic(), 0
+        t_all, restarts, t_off = time.monotonic(), 0, None
         while True:
             t_on = None
             while True:                     # 1. on, without a break
@@ -1442,11 +1444,16 @@ class EyeRun:
                     raise Refused("lost")
                 now = time.monotonic()
                 if self.worn() is not False:
-                    t_on = t_on or now
+                    t_on, t_off = t_on or now, None
                     if now - t_on >= self.ready_worn_s * sc:
                         break
                 else:
-                    t_on = None
+                    t_on, t_off = None, t_off or now
+                    if self.pausable and getattr(self, "resume", None) and PAUSE is not None:
+                        PAUSE.request("headset off while getting ready", why="off")
+                        raise Refused("paused")
+                    if now - t_off >= OFF_LIMIT_S * sc:
+                        raise Refused("off_limit")
                 self.sleep(min(0.05, READY_WORN_S * sc / 4 or 0.01))
             t_cam, again, t_ok = time.monotonic(), False, None
             while True:                     # 2. the eye cameras: "Streaming" for READY_HOLD_S without a break
@@ -2125,12 +2132,11 @@ def run_parts(make, say, voice_wait, worn, wait_worn, cancelled=lambda: False, l
         # Dec 27 eve: no new voice lines (the voice server is busy); the headset off and on is how to go on
         say(LINES["paused"] if VOICE_PAUSE and why != "off" else LINES["paused_quiet"])
         went, off = wait_go(worn, cancelled, sleep, clock, off=why == "off")
+        if went and worn() is False:        # gone on by command with the headset off: back on first, as an off
+            PAUSE.request("headset still off", why="off")
+            went, off = wait_go(worn, cancelled, sleep, clock, off=True)
         offs.append(off)
-        if not went:
-            return False
-        if worn() is False and not wait_worn(True):
-            return False
-        return True
+        return went
     if PAUSE is not None and PAUSE.wanted():     # asked in a break or right after the last run: before this one
         if not paused_here():
             return dict(outcome="cancelled", message=MESSAGES["cancelled"], session=None, parts=parts)
@@ -2313,6 +2319,7 @@ def run_wears(make_client, say, voice_wait, worn, wait_worn, person, place, ligh
     st = load_state(state)
     p = st.setdefault(person, dict(wear=0, off_seen=True))
     p.pop("kept", None)                 # counted from the finished runs on disk: a deleted run frees its place
+    p["off_seen"] = True                # a restart can't tell whether it came off: a new wear (as run_set)
     results = []
     routine = None
     if run and len(run_list(run)) > 1:  # several runs per headset position (eye thread, Dec 26)

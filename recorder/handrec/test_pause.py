@@ -46,8 +46,8 @@ class Pause(Base):
             if self.by_headset:
                 self.worn, self.back_on_in = False, 5
                 return
-            if self.off_in_pause:
-                self.worn = False
+            if self.off_in_pause:           # off, and --continue while it is still off: back on a moment later
+                self.worn, self.back_on_in = False, 5
             eyes.PAUSE.resume("test")
 
     def tick(self, s):
@@ -207,6 +207,7 @@ class Pause(Base):
         self.assertEqual(eyes.kept_runs("p1", "levels-v5"), 2)
 
     def test_off_in_the_pause_is_marked_and_the_references_come_again(self):
+        """Also: eyes --continue while the headset is still off goes on only once it is back on (eye thread)."""
         its = self.items()
         k = next(i for i, it in enumerate(its) if it["kind"] == "move")
         self.pause_at = [its[k]["cue"]]
@@ -348,6 +349,40 @@ class Pause(Base):
         self.assertEqual([m["outcome"] for m in ms], ["paused", "finished"])
         self.assertEqual(ms[1]["meta"]["wear"], ms[0]["meta"]["wear"])
         self.assertEqual(ms[1]["meta"]["resume"]["references"], "carried")
+
+    def test_off_while_the_next_part_gets_ready_is_an_off(self):
+        """Eye thread, Dec 27 eve: after --continue, off and on in the next part's ready wait was taken as the same
+        wear with carried references. Now it is a pause again: a new wear and its own references."""
+        import threading
+        its = self.items()
+        k = self.mid(its)
+        self.pause_at = [its[k]["cue"]]
+        orig = eyes.EyeRun._ready_wait
+        n = {"waits": 0}
+
+        def ready_wait(self_, eye):
+            n["waits"] += 1
+            if n["waits"] == 2:             # the part after the pause: off for a moment, then on again
+                self.worn = False
+                threading.Timer(0.3, lambda: setattr(self, "worn", True)).start()
+            return orig(self_, eye)
+        eyes.EyeRun._ready_wait = ready_wait
+        self.addCleanup(setattr, eyes.EyeRun, "_ready_wait", orig)
+        ms = self.wears_go()
+        self.assertEqual([m["outcome"] for m in ms], ["paused", "finished"])
+        self.assertEqual(ms[1]["meta"]["wear"], ms[0]["meta"]["wear"] + 1)
+        self.assertEqual(ms[1]["meta"]["resume"]["references"], "repeated")
+        self.assertTrue(ms[1]["meta"]["resume"]["off_in_pause"])
+
+    def test_off_in_a_first_ready_wait_ends_after_the_limit(self):
+        self.serve(live=lambda b: eyes_at(1.0))
+        self.worn = False
+        r = eyes3.EyeRunV3(eyes.Client(), self.say, lambda: None, lambda: self.worn, "p1", "bedroom", "C", "test",
+                           self.consent, 1, step_scale=0.01, log=lambda m: None, ready_scale=0.002,
+                           dots=loop_dots(), card=FakeCard(), sounds=FakeSounds(), run="levels", cut=0)
+        out = r.run()
+        self.assertEqual(out["outcome"], "off_limit")
+        self.assertIsNone(out["session"])                               # nothing was started
 
     def test_a_resumed_part_waits_only_briefly(self):
         r = eyes3.EyeRunV3(eyes.Client(), self.say, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
