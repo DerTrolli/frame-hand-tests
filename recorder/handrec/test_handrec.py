@@ -1063,6 +1063,44 @@ class SelfTest(unittest.TestCase):
             self.assertLessEqual(len(left), 6)                # old pictures are cleaned up
 
 
+class PanelNoTab(unittest.TestCase):
+    """Dec 27: eye runs and record checks start the panel with --no-tab (no dashboard tab or thumbnail in SteamVR's
+    menu); the menu keeps the tab."""
+
+    def _argv_of(self, **kw):
+        with tempfile.TemporaryDirectory() as td:
+            exe = os.path.join(td, "fake-panel")
+            out = os.path.join(td, "argv.txt")
+            with open(exe, "w") as f:
+                f.write("#!/bin/sh\necho \"$@\" > " + out + "\necho ready\nread x\n")
+            os.chmod(exe, 0o755)
+            panel = handrec.Panel(exe, "icon.png", 1024, 768, **kw)
+            self.assertEqual(panel.events.get(timeout=5), ["ready"])
+            panel.close()
+            with open(out) as f:
+                return f.read().split()
+
+    def test_the_menu_panel_keeps_its_tab(self):
+        self.assertEqual(self._argv_of(), ["1024", "768", "icon.png"])
+
+    def test_no_tab_adds_the_flag_as_the_fourth_argument(self):
+        self.assertEqual(self._argv_of(no_tab=True), ["1024", "768", "icon.png", "--no-tab"])
+
+    def test_eye_and_record_runs_ask_for_no_tab(self):
+        src = open(os.path.join(os.path.dirname(os.path.abspath(handrec.__file__)), "handrec.py")).read()
+        for fn in ("def cmd_eyes", "def cmd_record"):
+            body = src.split(fn, 1)[1].split("\ndef ", 1)[0]
+            self.assertIn("no_tab=True", body, fn)
+        run = src.split("def cmd_run", 1)[1].split("\ndef ", 1)[0]
+        self.assertNotIn("no_tab", run)      # the menu app keeps its tab
+
+    def test_panel_source_has_no_tab_and_worn_modes(self):
+        cpp = open(os.path.join(os.path.dirname(os.path.abspath(handrec.__file__)), "panel", "handrec-panel.cpp")).read()
+        self.assertIn('"--no-tab"', cpp)
+        self.assertIn('"--worn"', cpp)
+        self.assertIn("no_tab ? vr::VROverlayError_None : ov->CreateDashboardOverlay", cpp)
+
+
 class SelfTestRealPanel(unittest.TestCase):
     def test_selftest_command_with_the_real_panel_class_and_a_stub_helper(self):
         """The on-device path: `handrec.py selftest` starts the helper process and talks to it over stdin/stdout."""
