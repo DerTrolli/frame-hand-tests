@@ -1190,7 +1190,7 @@ class Storage(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(root)), ["s2", "s3"])
 
 
-class Voice(unittest.TestCase):
+class VoiceRender(unittest.TestCase):
     def test_kokoro_and_every_sentence_listed(self):
         import http.server
         import make_voice
@@ -1222,7 +1222,17 @@ class Voice(unittest.TestCase):
         allt = make_voice.all_texts()
         for t in texts.ALL + (rs.REF["text"], "Once more, please.", "Group done."):
             self.assertIn(t, allt)
-        self.assertTrue(all(s["text"] in allt for s in rs.SHOTS))
+        # every shot's own text is rendered; only a later part of a cut take (extra part > 1, it continues part 1)
+        # may have none (make_voice leaves empty text out: Kokoro answers 400 to it). Dec 27: this class was hidden
+        # by a second class named Voice and never ran; the old check failed on those 15 later parts.
+        for s in rs.SHOTS:
+            later = (s.get("extra") or {}).get("part", 1) > 1
+            if not s["text"]:
+                self.assertTrue(later, f"{s['id']} has no text but is not a later part of a cut take")
+            else:
+                self.assertIn(s["text"], allt, s["id"])
+            for c in s.get("cues") or []:                        # and every timed cue in it
+                self.assertIn(c["text"], allt, s["id"])
 
 
 
