@@ -750,10 +750,13 @@ class EyeRunV3(eyes.EyeRun):
         self.pausable = True
         self.run_name = run
         self.length = None
+        # the step order is picked by wear; a part after an off is a new wear but keeps the first part's order, or
+        # its resume number would point into another order (eye thread, Dec 27 eve)
+        self.order_wear = (resume or {}).get("order_wear") or self.wear
         if cut == "auto":               # the cut order of section 3 / 4, from the real voice files' lengths
-            self.length = auto_cut(run, self.wear, winks, speech or voice_seconds)
+            self.length = auto_cut(run, self.order_wear, winks, speech or voice_seconds)
             cut = self.length["cut"]
-        self.items = script(run, self.wear, winks=winks, cut=cut)
+        self.items = script(run, self.order_wear, winks=winks, cut=cut)
         self.item_map = list(range(len(self.items)))   # this part's sections -> the whole script's (a resumed part)
         self.resume = resume
         if resume:
@@ -761,10 +764,11 @@ class EyeRunV3(eyes.EyeRun):
             self.resume_item = self.meta["resume"]["first_section"]     # paused again before it: the same place
         self.steps = [(it["label"], it["cue"], [], {"v3": True}) for it in self.items]     # for EyeRun's checks only
         self.meta["routine"] = ROUTINES[run]
-        self.meta.update(cut=cut, winks=winks if run == "eyes" else None, cues_version=CUES_VERSION,
+        self.meta.update(order_wear=self.order_wear, cut=cut, winks=winks if run == "eyes" else None,
+                         cues_version=CUES_VERSION,
                          hold_view=hold_view or HOLD_VIEW, short_repeats=short(run))
         if run in FACE_PARTS:
-            self.meta["face_order"] = [f"{c[0]}:{c[1]}:{c[2]}:{c[3]}" for c in face_part_order(run, self.wear)]
+            self.meta["face_order"] = [f"{c[0]}:{c[1]}:{c[2]}:{c[3]}" for c in face_part_order(run, self.order_wear)]
             self.meta["face_part"] = run
         self.sounds, self.hold_view = sounds, hold_view or HOLD_VIEW
         self.short_repeats = short(run)

@@ -384,6 +384,61 @@ class Pause(Base):
         self.assertEqual(out["outcome"], "off_limit")
         self.assertIsNone(out["session"])                               # nothing was started
 
+    def test_after_an_off_the_steps_still_to_come_are_the_same(self):
+        """Eye thread, Dec 27 eve: levels / faces1 / faces2 shuffle by wear; a part after an off is wear + 1 but must
+        keep the first part's order. Every resume point, every run, wears 1-3: the steps still to come (cue, label,
+        direction) are the same as in part 1."""
+        for run in ("eyes", "levels", "faces1", "faces2"):
+            for wear in (1, 2, 3):
+                first = eyes3.EyeRunV3(eyes.Client(), self.say, lambda: None, lambda: True, "p1", "bedroom", "C",
+                                       "test", self.consent, wear, run=run, cut=0)
+                full = [(it["label"], it["dir"], it["cue"]) for it in first.items]
+                for k in range(len(full)):
+                    nxt = eyes3.EyeRunV3(eyes.Client(), self.say, lambda: None, lambda: True, "p1", "bedroom", "C",
+                                         "test", self.consent, wear + 1, run=run, cut=0,
+                                         resume=dict(item=k, part=2, off_in_pause=True, order_wear=first.order_wear,
+                                                     **{"from": "x"}))
+                    rest = [(it["label"], it["dir"], it["cue"]) for n, it in zip(nxt.item_map, nxt.items) if n >= k]
+                    want = full[k:]
+                    if rest and rest[0] != want[0]:     # "Again." at the start becomes the whole cue (tested above)
+                        rest[0] = want[0] if rest[0][:2] == want[0][:2] else rest[0]
+                    self.assertEqual(rest, want, (run, wear, k))
+                    self.assertEqual((nxt.meta["order_wear"], nxt.wear), (wear, wear + 1))
+
+    def test_pupils_keeps_its_order_after_an_off(self):
+        import eyes_pupils
+
+        class Screen:
+            errors = []
+        a = eyes_pupils.EyeRunPupils(eyes.Client(), self.say, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+                                  self.consent, 1, cut=0, screen=Screen())
+        b = eyes_pupils.EyeRunPupils(eyes.Client(), self.say, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
+                                  self.consent, 2, cut=0, screen=Screen(),
+                                  resume=dict(item=0, part=2, off_in_pause=True, order_wear=1, **{"from": "x"}))
+        self.assertEqual(a.meta["level_order"], b.meta["level_order"])
+        self.assertEqual(a.plan, b.plan)
+
+    def test_a_short_off_between_polls_in_the_next_ready_wait_is_an_off(self):
+        """Eye thread: 0.25 s off between two polls of the camera wait: the watcher saw it, the ready wait cleared it."""
+        its = self.items()
+        k = self.mid(its)
+        self.pause_at = [its[k]["cue"]]
+        orig = eyes.EyeRun._ready_wait
+        n = {"waits": 0}
+
+        def ready_wait(self_, eye):
+            n["waits"] += 1
+            if n["waits"] == 2:
+                self_.off_seen.set()            # as the watcher thread does for an off the polls missed
+            return orig(self_, eye)
+        eyes.EyeRun._ready_wait = ready_wait
+        self.addCleanup(setattr, eyes.EyeRun, "_ready_wait", orig)
+        ms = self.wears_go()
+        self.assertEqual([m["outcome"] for m in ms], ["paused", "finished"])
+        self.assertEqual(ms[1]["meta"]["wear"], ms[0]["meta"]["wear"] + 1)
+        self.assertEqual(ms[1]["meta"]["resume"]["references"], "repeated")
+        self.assertEqual(ms[1]["meta"]["order_wear"], ms[0]["meta"]["order_wear"])
+
     def test_a_resumed_part_waits_only_briefly(self):
         r = eyes3.EyeRunV3(eyes.Client(), self.say, lambda: None, lambda: True, "p1", "bedroom", "C", "test",
                            self.consent, 1, run="levels", cut=0, resume=dict(item=3, part=2, **{"from": "x"}))

@@ -1463,6 +1463,10 @@ class EyeRun:
                         self.ready = dict(waited_s=round(time.monotonic() - t_all, 2),
                                           camera_wait_s=round(time.monotonic() - t_cam, 2), restarts=restarts,
                                           state=eye.get("state"))
+                        if self.off_seen.is_set() and self.pausable and getattr(self, "resume", None) \
+                                and PAUSE is not None:  # a short off the polls missed (eye thread): an off
+                            PAUSE.request("headset off while getting ready", why="off")
+                            raise Refused("paused")
                         self.off_seen.clear()   # an off before the run is not an off in the run
                         return
                 else:
@@ -1858,7 +1862,7 @@ class EyeRun:
 
     def _dots(self, k, label):
         """26 dots: show, grow + settle, then a 1 s hold that is one segment ("gaze_dot"). Records only."""
-        for rnd, order in enumerate(dot_orders(self.wear), 1):
+        for rnd, order in enumerate(dot_orders(getattr(self, "order_wear", None) or self.wear), 1):
             for idx in order:
                 yaw, pitch = DOTS13[idx]
                 shown_pitch = pitch + DOT_LAYOUT_PITCH
@@ -2172,6 +2176,7 @@ def run_parts(make, say, voice_wait, worn, wait_worn, cancelled=lambda: False, l
                          else res.get("session"))
         resume = dict(item=res.get("resume_item") or 0, part=len(parts) + 1, off_in_pause=offs[-1],
                       earlier=list(res["parts"]), carry=carry,
+                      order_wear=(resume or {}).get("order_wear") or getattr(ob, "order_wear", None),
                       **{"from": res.get("session") or (resume or {}).get("from")})
 
 

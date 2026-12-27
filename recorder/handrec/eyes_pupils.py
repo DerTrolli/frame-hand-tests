@@ -204,15 +204,17 @@ class EyeRunPupils(eyes3.EyeRunV3):
                                        note="the pupils run starts again from its beginning after a pause")
         self.run_name = "pupils"
         self.length = None
+        self.order_wear = (resume or {}).get("order_wear") or self.wear    # as eyes3: the first part's order
         if cut == "auto":
-            self.length = auto_cut(self.wear, flash, speech or eyes3.voice_seconds)
+            self.length = auto_cut(self.order_wear, flash, speech or eyes3.voice_seconds)
             cut = self.length["cut"]
         self.flash, self.cut = flash, cut
-        self.plan = script(self.wear, flash, cut)
+        self.plan = script(self.order_wear, flash, cut)
         self.items = []
         self.steps = [("pupils", None, [], {"v3": True})]
         self.meta["routine"] = "pupils-v3"
-        self.meta.update(cut=cut, flash=flash, level_order=[LEVEL_NAMES[x] for x in LEVEL_ORDERS[(self.wear - 1) % 3]],
+        self.meta.update(order_wear=self.order_wear, cut=cut, flash=flash,
+                         level_order=[LEVEL_NAMES[x] for x in LEVEL_ORDERS[(self.order_wear - 1) % 3]],
                          levels="settings: dark 0, mid 0.5, bright 1 (never measured brightness)")
         self.sounds, self.hold_view, self.short_repeats = sounds, None, True
         self.ref_down, self._ref_down_samples, self.dot_at, self.follow_log = None, [], None, []
