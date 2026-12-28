@@ -158,7 +158,7 @@ On Dec 28, Minty245 closed PR 14 without merging. They said they won't merge it 
 to go through an external program for compatibility. They pointed to Hexecutor
 ([Futuremappermydud/hexecutor-frame](https://github.com/Futuremappermydud/hexecutor-frame)) and said they would work
 on it there. The PR's code didn't change after Dec 24 (head still 182f3b4), and upstream main (43296a2) has no NPU
-code. zymooll's fork keeps the same code on its `main`.
+code.
 
 What Hexecutor is, from its docs (branch `monorepo/hexecutor`, 3ecf66e, Dec 24):
 - A broker daemon, `hexecutord`. Apps send it jobs over a Unix socket.
@@ -170,10 +170,37 @@ What Hexecutor is, from its docs (branch `monorepo/hexecutor`, 3ecf66e, Dec 24):
 What this means for us:
 - Fork PR 13 (installed Dec 25) stays our own NPU build. It no longer tracks an upstream PR, so the step "offer it
   upstream first" doesn't apply any more.
-- When upstream ships NPU access through Hexecutor, we switch to that and drop our `cdsp_hmx` path. Until then there is
-  nothing to port.
+- When upstream ships NPU access through Hexecutor, we switch to that and drop our `cdsp_hmx` path. Until then we follow
+  zymooll's new repo (next section).
 - The worn C D D C run was meant to give upstream numbers for PR 14's new version. That reason is gone. D's fallback is
   already checked on the headset (Dec 25), and D's code is what runs daily. The run is on hold, and Trolli decides
   whether it's still wanted.
 - Risk to check before trying Hexecutor: it and our `cdsp_hmx` both take the CDSP, and our setup also changes the DSP
   firmware drop-in. They are unlikely to work side by side. Use one or the other.
+
+## The NPU work moved to its own repo (Dec 28)
+
+Later on Dec 28, zymooll wrote on PR 14 that the work now lives in a standalone repo for NPU research:
+[zymooll/UmeFrame-NPU](https://github.com/zymooll/UmeFrame-NPU). Its `main` (425f886, checked with git) is upstream
+v1.3.2 (43296a2) plus:
+- 04b02da and 214332a, the same code as PR 14's 623fc4d and 8b1bfcb (`git range-diff`: identical);
+- 882c9a8, the README;
+- f16d130, the "v6" kernel. It goes back to a single DSP thread (htid 4) and drops the 3-thread wake through Valve's
+  firmware slot. During each NPU run it raises the Q6 AXI master clock from 19.2 MHz to 750 MHz by writing the Core2 PLL
+  and AXIM RCG registers, and puts the old values back afterwards. `FHT_HMX_AXIM=stock` turns the boost off. zymooll's
+  report gives the umetrack backbone as 7.68 ms on v5 and 4.56 ms on v6, on their headset (not measured by us);
+- 425f886, a README rewrite plus installs from a source folder or a GitHub archive.
+
+What we did:
+- Ported f16d130 into fork draft PR 15 (`claude/npu-zymooll-v6`, stacked on PR 13). It applied with no conflicts. The
+  kernel compiles with no warnings to 14,080 bytes (limit 45,056). This used clang 18 with `-mv73` as a stand-in, since
+  clang 18 has no v75 target; the real build happens on the Frame. It is not installed. Installing it means running
+  `cdsp_hmx_setup.sh enable` again, because the kernel changes, not only the tracker.
+- 425f886 was not ported: our bundle already ships `fht_hmx_bench` and `src/cdsp`.
+- The daily "UmeFrame watch and fork sync" task now also watches UmeFrame-NPU. When its main moves, the task ports new
+  NPU commits onto a `sync/npu-*` branch and builds it. The task never installs anything.
+- Before a worn v6 run: clock register writes are new, so watch power and temperature, and keep `FHT_HMX_AXIM=stock`
+  as a quick way back.
+- Not done: our fork has no UmeFrame 1.3.x yet. The daily sync is stuck because fork main can't fast-forward (it has 2
+  extra docs commits), which is waiting on Trolli's fork main decision.
+
