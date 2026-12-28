@@ -79,7 +79,12 @@ struct Gl {
             return false;
         dpy = GetDisplay(nullptr);
         EGLint maj = 0, min = 0;
-        if (!dpy || !Initialize(dpy, &maj, &min)) return (why = "eglInitialize failed"), false;
+        if (!dpy || !Initialize(dpy, &maj, &min)) {   // e.g. 0x3001 (EGL_NOT_INITIALIZED) over ssh without DISPLAY
+            auto get_error = reinterpret_cast<int (*)()>(dlsym(egl, "eglGetError"));
+            char code[32] = "";
+            if (get_error) std::snprintf(code, sizeof code, " 0x%04x", unsigned(get_error()));
+            return (why = std::string("eglInitialize failed") + code), false;
+        }
         if (!BindAPI(EGL_OPENGL_API)) return (why = "no desktop OpenGL in EGL"), false;
         const EGLint attrs[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_RED_SIZE, 8,
                                 EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};

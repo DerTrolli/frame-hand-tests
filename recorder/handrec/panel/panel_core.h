@@ -1,10 +1,14 @@
 // Pure helpers of handrec-panel (no OpenVR), tested by test_panel_core.cpp on any machine.
 #pragma once
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
+
+#include <algorithm>
+#include <cmath>
 
 namespace handrec {
 
@@ -174,6 +178,185 @@ inline std::string utf8_trim(std::string s) {
     if (lead < 0x80 && k == 0) return s;
     if (need != k) s.resize(n - 1 - k + (lead >= 0xC0 ? 0 : 1));    // unfinished or stray: cut it
     return s;
+}
+
+// The screen overlay for the eye screen test (docs/EYES-RECORDING.md, Dec 25): a head-fixed plain overlay whose grey
+// level (0 black .. 1 white) and opacity only ever glide. The limits live here, in the panel, not only in Python:
+//   - any glide takes at least kFullS per full step (black -> white, or scene -> opaque), in proportion for less;
+//   - no command or "screen-alive" for kAliveS (the recorder died): it fades out over kFullS, then hides (Dec 27, the
+//     grey surround of the eye runs: a hard cut from grey to a bright game was the old behaviour);
+//   - after kMaxShownS shown in one go it hides at once (30 min since Dec 27; it was 8 min for the screen test alone).
+//     "screen-renew" starts that time again (the grey surround of a set of eye runs, which can pass 30 min with
+//     repeats and a long pause, renews it every 10 min; the recorder caps that itself). It never shows a hidden or
+//     fading screen again.
+// step() returns what the panel must do now. Times are seconds on one monotonic clock.
+struct ScreenGlide {
+    static constexpr double kFullS = 3.0, kAliveS = 2.0, kMaxShownS = 1800.0;
+    // Quick changes (eye run "pupils", Dec 26): only by their own command, 0.3 s each, at least 4 s after the last
+    // one and 6 at most while the screen is shown; every other glide keeps its 3 s per full step.
+    static constexpr double kQuickS = 0.3, kQuickGapS = 4.0;
+    static constexpr int kQuickMax = 6;
+    enum Step { Same = 0, Changed = 1, Hide = 2, HideAlive = 3, HideLimit = 4, FadeAlive = 5 };
+    enum Quick { QuickOk = 0, QuickGap = 1, QuickCount = 2, QuickNotShown = 3 };
+    bool shown = false, hide_at_end = false, orphan = false;    // orphan: fading out after the alive timeout
+    int quick_n = 0;
+    double quick_last = -1e9;
+    float level = 0.f, alpha = 0.f, l_from = 0.f, l_to = 0.f, a_from = 0.f, a_to = 0.f;
+    double t0 = 0.0, dur = 0.0, alive = 0.0, since = 0.0;
+
+    static float clamp01(float v) { return v != v ? 0.f : v < 0.f ? 0.f : v > 1.f ? 1.f : v; }   // NaN -> 0
+    void glide(float to_level, float to_alpha, double secs, double now) {
+        l_from = level, a_from = alpha, l_to = clamp01(to_level), a_to = clamp01(to_alpha), t0 = now;
+        const double need = std::max(std::fabs(l_to - l_from), std::fabs(a_to - a_from)) * kFullS;
+        dur = std::max(secs > 0.0 && secs < 3600.0 ? secs : 0.0, need);
+    }
+    // "screen <level> <seconds>": shown from the scene (opacity 0) at that level, or a level glide if already shown
+    void screen(float to_level, double secs, double now) {
+        if (!shown) {
+            shown = true, alpha = 0.f, level = clamp01(to_level), since = now;
+        }
+        alive = now, hide_at_end = false, orphan = false;
+        glide(to_level, 1.f, secs, now);
+    }
+    // "screen-off <seconds>": the opacity glides to 0 (the scene comes back slowly), then it hides
+    void off(double secs, double now) {
+        if (!shown) return;
+        alive = now, hide_at_end = true;
+        glide(level, 0.f, secs, now);
+    }
+    // "screen-quick <level>": to that level in kQuickS, if the limits allow it (refused: nothing changes)
+    Quick quick(float to_level, double now) {
+        if (!shown || hide_at_end) return QuickNotShown;
+        if (quick_n >= kQuickMax) return QuickCount;
+        if (now - quick_last < kQuickGapS) return QuickGap;
+        ++quick_n, quick_last = now, alive = now;
+        l_from = level, a_from = alpha, l_to = clamp01(to_level), a_to = 1.f, t0 = now, dur = kQuickS;
+        return QuickOk;
+    }
+    // The panel ends (quit, stdin EOF when the recorder was killed, a signal) while the screen shows (Dec 27, the
+    // crash fade): the opacity glides to 0 over kFullS from where it is, then it hides; an off glide already going
+    // on just ends. orphan: no alive timeout and no restart while it fades.
+    void end_fade(double now) {
+        if (!shown) return;
+        const bool going_off = hide_at_end && dur > 0.0 && a_to == 0.f;
+        hide_at_end = true, orphan = true, alive = now, since = now;
+        if (!going_off) glide(level, 0.f, kFullS, now);
+    }
+    void ping(double now) { alive = now; }
+    bool renew(double now) {
+        if (!shown || orphan || hide_at_end) return false;
+        since = now, alive = now;
+        return true;
+    }
+    void drop() {
+        shown = false, hide_at_end = false, orphan = false, alpha = 0.f, dur = 0.0, quick_n = 0, quick_last = -1e9;
+    }
+    Step step(double now) {
+        if (!shown) return Same;
+        if (!orphan && now - alive > kAliveS) {         // the recorder is gone: fade to the scene, then hide
+            orphan = true, hide_at_end = true;
+            glide(level, 0.f, kFullS, now);
+            return FadeAlive;
+        }
+        if (now - since > kMaxShownS) return drop(), HideLimit;
+        if (dur <= 0.0) return Same;
+        const double f = std::min(1.0, std::max(0.0, (now - t0) / dur));
+        level = l_from + float(f) * (l_to - l_from);
+        alpha = a_from + float(f) * (a_to - a_from);
+        if (f >= 1.0) {
+            dur = 0.0, level = l_to, alpha = a_to;
+            if (hide_at_end) {
+                const bool was_orphan = orphan;
+                drop();
+                return was_orphan ? HideAlive : Hide;
+            }
+        }
+        return Changed;
+    }
+};
+
+// The gaze dot (eye run, Dec 25, GAZE-DOTS-SPEC): a small ring fixed to the head at (yaw, pitch) degrees and dist
+// metres, yaw + = right, pitch + = up, seen from the head centre. dot_transform gives the head-relative pose: the
+// point is dist along that direction and the overlay faces back at the head (its +Z points to the eye), kept level
+// (its +X has no up component).
+// The grey surround is the farthest thing the panel shows (Dec 27: at 0.5 m it hid the eye card at 1.3 m and the dots
+// at 2 m in a worn run although its sort order was lower). It sits at kScreenDistM, as wide as it needs to cover the
+// same angle as the old 4 m at 0.5 m (about 152 degrees); the eye card and the dot are refused at kFarthestShownM or
+// farther. Sort orders agree with the distances: the nearer, the higher.
+constexpr float kScreenDistM = 6.0f, kScreenWidthM = 4.0f / 0.5f * kScreenDistM, kFarthestShownM = 5.0f;
+constexpr int kScreenOrder = 30, kEyeCardOrder = 35, kDotOrder = 36;
+inline bool shown_dist_ok(float dist) { return dist > 0.3f && dist < kFarthestShownM; }
+
+inline void dot_transform(float yaw_deg, float pitch_deg, float dist, float out[3][4]) {
+    const float d2r = 3.14159265f / 180.f, y = yaw_deg * d2r, p = pitch_deg * d2r;
+    const float dir[3] = {std::sin(y) * std::cos(p), std::sin(p), -std::cos(y) * std::cos(p)};   // -Z is forward
+    const float z[3] = {-dir[0], -dir[1], -dir[2]};                  // back at the head
+    float x[3] = {z[2], 0.f, -z[0]};                                 // up x z, level
+    const float xn = std::sqrt(x[0] * x[0] + x[2] * x[2]);
+    if (xn < 1e-6f) x[0] = 1.f, x[2] = 0.f;
+    else x[0] /= xn, x[2] /= xn;
+    const float yv[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};   // z x x
+    for (int r = 0; r < 3; ++r) {
+        out[r][0] = x[r], out[r][1] = yv[r], out[r][2] = z[r], out[r][3] = dir[r] * dist;
+    }
+}
+
+// The eye card (eye run V2, Dec 25): the hand card fixed to the head, placed so that one point of it (the middle of
+// the eye drawing, dx metres right and dy metres up of the card's centre, in the card's plane) lies at (yaw, pitch)
+// degrees and dist metres, the card facing that point's direction back at the head. Then the eyes look at the
+// asked angle when they look at the drawing, not at the card's centre.
+inline void eyecard_transform(float yaw_deg, float pitch_deg, float dist, float dx, float dy, float out[3][4]) {
+    dot_transform(yaw_deg, pitch_deg, dist, out);
+    for (int r = 0; r < 3; ++r) out[r][3] -= out[r][0] * dx + out[r][1] * dy;
+}
+
+// The dot's lifetime rules, the same as the screen's: hidden at once after kAliveS without a line, or kMaxShownS in
+// one go; it grows from 0 to full width over grow_s when shown.
+struct DotState {
+    static constexpr double kAliveS = 2.0, kMaxShownS = 1800.0;   // 30 min (Dec 27): repeats make runs longer than 8
+    enum Step { Same = 0, Grow = 1, HideAlive = 3, HideLimit = 4 };
+    bool shown = false, growing = false;
+    double since = 0.0, alive = 0.0, t_show = 0.0, grow = 0.0;
+    float width = 0.f, full = 0.f;
+    void show(float full_width, double grow_s, double now) {
+        if (!shown) since = now;
+        shown = true, growing = true, full = full_width, t_show = now, alive = now;
+        grow = grow_s > 0.0 && grow_s < 10.0 ? grow_s : 0.0;
+        width = grow > 0.0 ? 0.001f : full;
+    }
+    void ping(double now) { alive = now; }
+    void hide() { shown = false, growing = false; }
+    Step step(double now) {
+        if (!shown) return Same;
+        if (now - alive > kAliveS) return hide(), HideAlive;
+        if (now - since > kMaxShownS) return hide(), HideLimit;
+        if (!growing) return Same;
+        const double f = grow > 0.0 ? std::min(1.0, (now - t_show) / grow) : 1.0;
+        width = std::max(0.001f, float(f) * full);
+        if (f >= 1.0) growing = false;
+        return Grow;
+    }
+};
+
+// The panel's output (Dec 27 night, a1cda08 on the headset): stdout is a pipe to the recorder. When the recorder is
+// killed the pipe has no reader; the first write then raised SIGPIPE and killed the panel before its 3 s fade, a hard
+// cut to the bright room. ignore_sigpipe() makes such a write fail with EPIPE instead; emit_line() then marks the
+// output gone and writes this and every later line to the fallback (stderr: the recorder unit's journal, which
+// stays open), prefixed "handrec-panel: ".
+inline void ignore_sigpipe() { std::signal(SIGPIPE, SIG_IGN); }
+
+inline bool emit_line(std::FILE* out, std::FILE* fallback, bool& gone, const char* text) {
+    if (!gone) {
+        if (std::fputs(text, out) < 0 || std::fputc('\n', out) == EOF || std::fflush(out) == EOF) {
+            gone = true;
+            std::clearerr(out);
+        }
+    }
+    if (gone && fallback) {
+        std::fprintf(fallback, "handrec-panel: %s\n", text);
+        std::fflush(fallback);
+    }
+    return !gone;
 }
 
 }  // namespace handrec

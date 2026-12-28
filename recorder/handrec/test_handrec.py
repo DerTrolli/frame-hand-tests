@@ -553,6 +553,28 @@ class Flow(unittest.TestCase):
         rec = handrec.coverage.record_of(os.path.basename(dirs[0]), man)
         self.assertEqual(handrec.coverage.suggest([rec], "p2", "livingroom", "C", "sitting")[1], {})  # not training
 
+    def test_no_hand_run_while_an_eye_run_records(self):
+        """Eye and hand recording never run at once (eyes.py, Dec 25); without an eye run nothing changes."""
+        old_rt = os.environ.get("XDG_RUNTIME_DIR")
+        os.environ["XDG_RUNTIME_DIR"] = self.td
+        open(handrec.eyes.lock_path(), "w").write(str(os.getpid()))
+        try:
+            a = self.app
+            a.person, a.place, a.light = "p2", "livingroom", "C"
+            a.consent = dict(version=1, text=texts.CONSENT, person="p2", agreed_at="now", how="test")
+            a.selected = {"1"}
+            a.screen = "groups"
+            click_id(a, "go")
+            a.run_thread.join(timeout=60)
+            self.assertEqual((a.last_outcome, a.results), ("stopped", {}))
+            self.assertFalse(os.path.isdir(self.root) and [d for d in os.listdir(self.root) if "_g1" in d])
+        finally:
+            os.remove(handrec.eyes.lock_path())
+            if old_rt is None:
+                os.environ.pop("XDG_RUNTIME_DIR", None)
+            else:
+                os.environ["XDG_RUNTIME_DIR"] = old_rt
+
     def test_two_groups_hands_free(self):
         dirs = self.record(["6", "1"])
         a = self.app
@@ -1041,6 +1063,44 @@ class SelfTest(unittest.TestCase):
             self.assertLessEqual(len(left), 6)                # old pictures are cleaned up
 
 
+class PanelNoTab(unittest.TestCase):
+    """Dec 27: eye runs and record checks start the panel with --no-tab (no dashboard tab or thumbnail in SteamVR's
+    menu); the menu keeps the tab."""
+
+    def _argv_of(self, **kw):
+        with tempfile.TemporaryDirectory() as td:
+            exe = os.path.join(td, "fake-panel")
+            out = os.path.join(td, "argv.txt")
+            with open(exe, "w") as f:
+                f.write("#!/bin/sh\necho \"$@\" > " + out + "\necho ready\nread x\n")
+            os.chmod(exe, 0o755)
+            panel = handrec.Panel(exe, "icon.png", 1024, 768, **kw)
+            self.assertEqual(panel.events.get(timeout=5), ["ready"])
+            panel.close()
+            with open(out) as f:
+                return f.read().split()
+
+    def test_the_menu_panel_keeps_its_tab(self):
+        self.assertEqual(self._argv_of(), ["1024", "768", "icon.png"])
+
+    def test_no_tab_adds_the_flag_as_the_fourth_argument(self):
+        self.assertEqual(self._argv_of(no_tab=True), ["1024", "768", "icon.png", "--no-tab"])
+
+    def test_eye_and_record_runs_ask_for_no_tab(self):
+        src = open(os.path.join(os.path.dirname(os.path.abspath(handrec.__file__)), "handrec.py")).read()
+        for fn in ("def cmd_eyes", "def cmd_record"):
+            body = src.split(fn, 1)[1].split("\ndef ", 1)[0]
+            self.assertIn("no_tab=True", body, fn)
+        run = src.split("def cmd_run", 1)[1].split("\ndef ", 1)[0]
+        self.assertNotIn("no_tab", run)      # the menu app keeps its tab
+
+    def test_panel_source_has_no_tab_and_worn_modes(self):
+        cpp = open(os.path.join(os.path.dirname(os.path.abspath(handrec.__file__)), "panel", "handrec-panel.cpp")).read()
+        self.assertIn('"--no-tab"', cpp)
+        self.assertIn('"--worn"', cpp)
+        self.assertIn("no_tab ? vr::VROverlayError_None : ov->CreateDashboardOverlay", cpp)
+
+
 class SelfTestRealPanel(unittest.TestCase):
     def test_selftest_command_with_the_real_panel_class_and_a_stub_helper(self):
         """The on-device path: `handrec.py selftest` starts the helper process and talks to it over stdin/stdout."""
@@ -1130,7 +1190,7 @@ class Storage(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(root)), ["s2", "s3"])
 
 
-class Voice(unittest.TestCase):
+class VoiceRender(unittest.TestCase):
     def test_kokoro_and_every_sentence_listed(self):
         import http.server
         import make_voice
@@ -1162,7 +1222,17 @@ class Voice(unittest.TestCase):
         allt = make_voice.all_texts()
         for t in texts.ALL + (rs.REF["text"], "Once more, please.", "Group done."):
             self.assertIn(t, allt)
-        self.assertTrue(all(s["text"] in allt for s in rs.SHOTS))
+        # every shot's own text is rendered; only a later part of a cut take (extra part > 1, it continues part 1)
+        # may have none (make_voice leaves empty text out: Kokoro answers 400 to it). Dec 27: this class was hidden
+        # by a second class named Voice and never ran; the old check failed on those 15 later parts.
+        for s in rs.SHOTS:
+            later = (s.get("extra") or {}).get("part", 1) > 1
+            if not s["text"]:
+                self.assertTrue(later, f"{s['id']} has no text but is not a later part of a cut take")
+            else:
+                self.assertIn(s["text"], allt, s["id"])
+            for c in s.get("cues") or []:                        # and every timed cue in it
+                self.assertIn(c["text"], allt, s["id"])
 
 
 

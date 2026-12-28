@@ -14,9 +14,13 @@ status document has the detail; this page is the overview a newcomer reads first
 | Touch | Beta 6c. Tap and scroll work; window handles answer a pinch only. | Yes, several rounds. | [gaze/STATUS](../gaze/STATUS.md), [touch/README](../touch/README.md) |
 | Gaze select | Reader and calibration work (1.2 degrees median after calibration). Aim is under test. | Yes, test builds. | [gaze/STATUS](../gaze/STATUS.md) |
 | Eye calibration in the Babble fork | Per-eye gaze and eyelid calibration built. | Device tests 1-4 run. | [Babble fork](https://github.com/DerTrolli/Babble-Frame-Runtime) |
+| Eye recording runs (PR 56, branch `claude/eyes-recording`) | V3/v4 runs eyes, faces1, faces2, levels, pupils. Dec 27 eve: spoken pause off, headset off pauses and keeps finished steps, back on goes on without the intro, off 3 min ends the run; a rehearsal of every run without a person passes in CI. | Earlier versions yes (levels, faces1, an aborted eyes run). b54145f not yet: unworn checks first, pupils its own. | [EYES-RECORDING](EYES-RECORDING.md) "Before the next install" |
 | Hand Recording app | In daily use for our own recordings; named rooms, groups, voice commands. German, game modes, the head-tracking watchdog and ghost hands are merged on this branch. | Yes. | [recorder/handrec/README](../recorder/handrec/README.md) |
 | Own hand finder (training, patch 0007) | Trained nightly on our recordings; runs inside the tracker behind an off / shadow / assist switch. | Not yet. | [HANDOFF-hand-finder](HANDOFF-hand-finder.md) |
 | Tracking test kit (recorder, bench, scoring) | Works. | Live scoring yes. | [TEST-KIT](TEST-KIT.md) |
+
+Eye recording branch, 2026-12-27: CI runs the recorder tests several files at once (`recorder/run_tests.py`; 836
+tests, about 5 minutes instead of 16, fails unless as many ran as `unittest discover` finds) and the eye rehearsal.
 
 ## Checks on this branch (cloud, 2026-12-18)
 

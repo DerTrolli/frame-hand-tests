@@ -4,10 +4,29 @@
 // The app draws every picture as a PNG and sends one command per line on stdin; this helper answers on stdout.
 //   stdin:  menu <png> | card <png> | card-hide | cams <png> <metres above the card, - below> [<metres right, - left>] | cams-hide | place | distance <m> | keyboard <pN|room> [name] | open | keepawake on|off |
 //           ghost-shapes <file> | ghost on|off | ghost-recenter | ghost <L|R> hide |
-//           ghost <L|R> <glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz> | quit
+//           ghost <L|R> <glide_s> <shape> <v|b> <px> <py> <pz> <qw> <qx> <qy> <qz> |
+//           screen <level 0..1> <seconds> | screen-quick <level> (0.3 s, 4 s apart, 6 per showing) | screen-off <seconds> | alive (or screen-alive) | screen-renew |
+//           dot-file <ring.rgba> | dot <yaw deg> <pitch deg> <metres> <grow s> | dot-hide |
+//           eyecard <card.rgba> <yaw deg> <pitch deg> <metres> <dx m> <dy m> | eyecard-hide | readback | quit
 //   stdout: ready | click <x> <y> (pixels, origin top left) | dashboard 1|0 | worn 1|0 | standby 1|0 |
 //           activity <0-4> | moving | keepawake <seconds before> <seconds now> | card <shown 0|1> <degrees from gaze, -1> |
-//           ghost <n> shapes | error ... | bye
+//           ghost <n> shapes | screen <level> <opacity> <CLOCK_MONOTONIC ns> | screen off <why> <ns> |
+//           dot <yaw> <pitch> <ns shown> | dot off <why> <ns> | ipd <metres> (at start and on every change) |
+//           eyecard <yaw> <pitch> <ns shown> | eyecard off <why> <ns> | error ... | bye
+//           readback <screen|eyecard|dot> visible= alpha= level= width= sort= device= dist= x= y= z= err= | readback end <ns>
+//           (answer to the "readback" command: SteamVR's own view of the eye overlays, for eyes --look-check)
+// The eye card (eye run V2): the hand card's picture on its own head-fixed overlay (same width and opacity), placed
+// with handrec::eyecard_transform so the eye drawing's middle (dx, dy metres from the card's centre) is at the asked
+// angle. GL only; the same lifetime rules as the dot (alive, 30 minutes, quit/EOF/signal); no input on it.
+// The gaze dot (eye run, GAZE-DOTS-SPEC): a ring fixed to the head (handrec::dot_transform), its picture loaded once
+// ("dot-file", GL), then only moved. Same rules as the screen: hidden at once on quit, EOF, a signal, 2 s without a
+// line, 30 minutes; no input on it (no laser click can reach SteamVR's calibration from it).
+// The screen (eye screen test, Dec 25): a plain head-fixed overlay over the whole view; grey level and opacity only
+// glide, at least 3 s per full step (handrec::ScreenGlide). It hides at once on quit, stdin EOF, a signal, or after
+// 30 minutes shown; 2 s without a screen line ("screen-alive", the recorder hangs) it fades out over 3 s (Dec 27, the
+// eye runs' grey surround: no hard cut to a bright scene). On quit, stdin EOF (the recorder was killed) or a signal it
+// also fades out over 3 s before the panel ends (ScreenGlide::end_fade), unless SteamVR itself is quitting. Its colour is SetOverlayColor on one small white
+// GL texture loaded once; without GL there is no screen ("error screen ...").
 // The ghost (docs/GHOST-HAND.md): two see-through guide hands drawn by fht_handview from UDP packets to 127.0.0.1:27873
 // (HANDREC_GHOST_PORT overrides the port, for tests). A sender thread owns the timing (60 Hz while something glides,
 // 10 Hz otherwise); the main loop only hands it commands and the head pose. "ghost off", quit, stdin EOF and signals
@@ -33,6 +52,7 @@
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -163,13 +183,24 @@ constexpr float kDashWidthM = 2.0f, kCardWidthM = 1.0f, kCardDistM = 1.3f, kCard
 // Eye level (0.22 m up was too high, B4) and a little see-through so the hands behind it show (B3).
 
 void say(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+bool g_stdout_gone = false;     // the recorder's pipe has no reader (it was killed): lines go to stderr
 void say(const char* fmt, ...) {
+    char small[512];
     va_list ap;
     va_start(ap, fmt);
-    std::vprintf(fmt, ap);
+    const int n = std::vsnprintf(small, sizeof small, fmt, ap);
     va_end(ap);
-    std::putchar('\n');
-    std::fflush(stdout);
+    std::string text;
+    if (n >= int(sizeof small)) {
+        text.resize(size_t(n) + 1);
+        va_start(ap, fmt);
+        std::vsnprintf(&text[0], text.size(), fmt, ap);
+        va_end(ap);
+        text.resize(size_t(n));
+    } else {
+        text = n > 0 ? small : "";
+    }
+    handrec::emit_line(stdout, stderr, g_stdout_gone, text.c_str());
 }
 
 void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
@@ -490,7 +521,21 @@ int main(int argc, char** argv) {
     if (argc >= 3 && !std::strcmp(argv[1], "--install")) return install(argv[2]);
     if (argc >= 2 && !std::strcmp(argv[1], "--uninstall")) return install(nullptr);
     if (argc >= 2 && !std::strcmp(argv[1], "--restore-awake")) return restore_only();
+    if (argc >= 2 && !std::strcmp(argv[1], "--worn")) {
+        // One line "worn 1|0" and out: a background client, no overlay of any kind (nothing for SteamVR's menu to load).
+        vr::EVRInitError werr = vr::VRInitError_None;
+        vr::VR_Init(&werr, vr::VRApplication_Background);
+        if (werr != vr::VRInitError_None) {
+            std::printf("error SteamVR not reachable: %s\n", vr::VR_GetVRInitErrorAsEnglishDescription(werr));
+            return 1;
+        }
+        std::printf("worn %d\n", vr::VRSystem()->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd) ==
+                                     vr::k_EDeviceActivityLevel_UserInteraction ? 1 : 0);
+        vr::VR_Shutdown();
+        return 0;
+    }
     if (argc >= 3 && !std::strcmp(argv[1], "--keep-awake")) return raise_only(argv[2]);
+    handrec::ignore_sigpipe();      // a killed recorder must not take the panel (and its 3 s fade) with it
     struct sigaction sa {};
     sa.sa_handler = on_signal;
     sigaction(SIGTERM, &sa, nullptr);
@@ -508,6 +553,10 @@ int main(int argc, char** argv) {
         return 2;
     }
     const int W = std::atoi(argv[1]), H = std::atoi(argv[2]);
+    // "--no-tab" (4th argument): no dashboard tab and no thumbnail, so SteamVR's own menu has nothing of ours to load or
+    // lose. Eye runs and unworn checks use it: they need the card/screen/dot overlays only. Dec 27: the Steam menu
+    // pages froze empty three times; "Couldn't retrieve overlay metrics for 'trolli.tools.thumb'" is in Steam's log.
+    const bool no_tab = argc >= 5 && !std::strcmp(argv[4], "--no-tab");
     vr::EVRInitError err = vr::VRInitError_None;
     vr::VR_Init(&err, vr::VRApplication_Overlay);
     if (err != vr::VRInitError_None) {
@@ -520,22 +569,24 @@ int main(int argc, char** argv) {
     // the card never blinks out (Dec 15 B2: one overlay reloaded and re-shown every second looked like flicker).
     vr::VROverlayHandle_t cards[2] = {vr::k_ulOverlayHandleInvalid, vr::k_ulOverlayHandleInvalid};
     vr::VRApplications()->IdentifyApplication(uint32_t(::getpid()), kKey);   // started by the app, not by SteamVR
-    vr::EVROverlayError oe = ov->CreateDashboardOverlay(kKey, "Trolli Tools", &dash, &thumb);
+    vr::EVROverlayError oe = no_tab ? vr::VROverlayError_None : ov->CreateDashboardOverlay(kKey, "Trolli Tools", &dash, &thumb);
     if (oe != vr::VROverlayError_None) {
         say("error no dashboard tab: %s (already running?)", ov->GetOverlayErrorNameFromEnum(oe));
         vr::VR_Shutdown();
         return 1;
     }
-    ov->SetOverlayWidthInMeters(dash, kDashWidthM);
-    ov->SetOverlayInputMethod(dash, vr::VROverlayInputMethod_Mouse);
-    vr::HmdVector2_t scale{{float(W), float(H)}};
-    ov->SetOverlayMouseScale(dash, &scale);
-    ov->SetOverlayFromFile(thumb, argv[3]);
+    if (!no_tab) {
+        ov->SetOverlayWidthInMeters(dash, kDashWidthM);
+        ov->SetOverlayInputMethod(dash, vr::VROverlayInputMethod_Mouse);
+        vr::HmdVector2_t scale{{float(W), float(H)}};
+        ov->SetOverlayMouseScale(dash, &scale);
+        ov->SetOverlayFromFile(thumb, argv[3]);
+    }
     // The tab blinked for ~0.5 s on every click while SetOverlayFromFile reloaded it (Trolli, Dec 16). A "cover"
     // overlay stands exactly on the tab: the new picture goes there first and is shown, the tab reloads under it,
     // then the cover hides. Same idea as the two card overlays.
     vr::VROverlayHandle_t cover = vr::k_ulOverlayHandleInvalid;
-    if (ov->CreateOverlay("trolli.tools.cover", "Trolli Tools", &cover) == vr::VROverlayError_None) {
+    if (!no_tab && ov->CreateOverlay("trolli.tools.cover", "Trolli Tools", &cover) == vr::VROverlayError_None) {
         ov->SetOverlayWidthInMeters(cover, kDashWidthM);
         ov->SetOverlaySortOrder(cover, 20);
     }
@@ -577,6 +628,122 @@ int main(int argc, char** argv) {
     }
     glt::Gl gl;
     const bool use_gl = !std::getenv("HANDREC_NO_GL") && gl.start();
+    // The screen overlay: in front of the eyes, fixed to the head, wide enough to fill the view with margin.
+    vr::VROverlayHandle_t screen = vr::k_ulOverlayHandleInvalid;
+    std::string screen_why;
+    if (!use_gl) {
+        screen_why = "needs GL";
+    } else {
+        char key[64];
+        std::snprintf(key, sizeof key, "trolli.tools.screen.%d", int(::getpid()));
+        const vr::EVROverlayError se = ov->CreateOverlay(key, "Trolli Tools screen", &screen);
+        if (se != vr::VROverlayError_None) {
+            screen_why = ov->GetOverlayErrorNameFromEnum(se);
+            screen = vr::k_ulOverlayHandleInvalid;
+        } else {
+            static unsigned char white[4 * 4 * 4];
+            std::memset(white, 255, sizeof white);
+            const glt::GLuint st = gl.texture();
+            gl.upload(st, 4, 4, white);
+            vr::Texture_t t{reinterpret_cast<void*>(uintptr_t(st)), vr::TextureType_OpenGL, vr::ColorSpace_Auto};
+            ov->SetOverlayTexture(screen, &t);
+            ov->SetOverlayWidthInMeters(screen, handrec::kScreenWidthM);   // about 152 degrees across, as before
+            ov->SetOverlaySortOrder(screen, handrec::kScreenOrder);  // over the hand card and the tab; under the eye card
+            ov->SetOverlayInputMethod(screen, vr::VROverlayInputMethod_None);
+            vr::HmdMatrix34_t at{};
+            at.m[0][0] = at.m[1][1] = at.m[2][2] = 1.f;
+            at.m[2][3] = -handrec::kScreenDistM;                 // behind the eye card and every dot (Dec 27)
+            ov->SetOverlayTransformTrackedDeviceRelative(screen, vr::k_unTrackedDeviceIndex_Hmd, &at);
+            ov->SetOverlayColor(screen, 0.f, 0.f, 0.f);
+            ov->SetOverlayAlpha(screen, 0.f);
+        }
+    }
+    // The gaze dot: its own overlay, same GL texture path as the cards; the picture comes once with "dot-file".
+    vr::VROverlayHandle_t dot = vr::k_ulOverlayHandleInvalid;
+    glt::GLuint dot_tex = 0;
+    bool dot_loaded = false;
+    if (use_gl) {
+        char key[64];
+        std::snprintf(key, sizeof key, "trolli.tools.dot.%d", int(::getpid()));
+        if (ov->CreateOverlay(key, "Trolli Tools dot", &dot) == vr::VROverlayError_None) {
+            ov->SetOverlaySortOrder(dot, handrec::kDotOrder);    // over the eye card (35) and the screen (30)
+            ov->SetOverlayInputMethod(dot, vr::VROverlayInputMethod_None);
+            dot_tex = gl.texture();
+        } else {
+            dot = vr::k_ulOverlayHandleInvalid;
+        }
+    }
+    vr::VROverlayHandle_t ecard = vr::k_ulOverlayHandleInvalid;
+    glt::GLuint ecard_tex = 0;
+    if (use_gl) {
+        char key[64];
+        std::snprintf(key, sizeof key, "trolli.tools.eyecard.%d", int(::getpid()));
+        if (ov->CreateOverlay(key, "Trolli Tools eye card", &ecard) == vr::VROverlayError_None) {
+            ov->SetOverlaySortOrder(ecard, handrec::kEyeCardOrder);  // in front of the grey surround (Dec 27)
+            ov->SetOverlayInputMethod(ecard, vr::VROverlayInputMethod_None);
+            ov->SetOverlayWidthInMeters(ecard, kCardWidthM);
+            ov->SetOverlayAlpha(ecard, kCardAlpha);
+            ecard_tex = gl.texture();
+        } else {
+            ecard = vr::k_ulOverlayHandleInvalid;
+        }
+    }
+    handrec::DotState es;       // the eye card's lifetime: the dot's rules, no growing
+    handrec::DotState ds;
+    constexpr float kDotWidthM = 0.05f;      // 0.05 m at 2 m: about 1.4 degrees
+    handrec::ScreenGlide sg;
+    auto mono = []() -> double {
+        timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return double(ts.tv_sec) + double(ts.tv_nsec) * 1e-9;
+    };
+    auto mono_ns = []() -> long long {
+        timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+    };
+    auto dot_hide = [&](const char* why) {
+        if (dot != vr::k_ulOverlayHandleInvalid) ov->HideOverlay(dot);
+        say("dot off %s %lld", why, mono_ns());
+    };
+    auto ecard_hide = [&](const char* why) {
+        if (ecard != vr::k_ulOverlayHandleInvalid) ov->HideOverlay(ecard);
+        say("eyecard off %s %lld", why, mono_ns());
+    };
+    // "readback": one line per overlay with what SteamVR reports for it (not what we asked): visible, alpha, grey
+    // level, width, sort order, the head-relative distance and offset; err = the first error SteamVR gave, None if none.
+    auto readback = [&](const char* name, vr::VROverlayHandle_t h) {
+        if (h == vr::k_ulOverlayHandleInvalid) {
+            say("readback %s none", name);
+            return;
+        }
+        vr::EVROverlayError err = vr::VROverlayError_None;
+        auto keep = [&](vr::EVROverlayError e) {
+            if (err == vr::VROverlayError_None) err = e;
+        };
+        float alpha = -1.f, width = -1.f, r = -1.f, g = -1.f, b = -1.f;
+        uint32_t sort = 0;
+        vr::TrackedDeviceIndex_t dev = vr::k_unTrackedDeviceIndexInvalid;
+        vr::HmdMatrix34_t m{};
+        keep(ov->GetOverlayAlpha(h, &alpha));
+        keep(ov->GetOverlayWidthInMeters(h, &width));
+        keep(ov->GetOverlaySortOrder(h, &sort));
+        keep(ov->GetOverlayColor(h, &r, &g, &b));
+        const vr::EVROverlayError et = ov->GetOverlayTransformTrackedDeviceRelative(h, &dev, &m);
+        keep(et);
+        const float x = m.m[0][3], y = m.m[1][3], z = m.m[2][3];
+        say("readback %s visible=%d alpha=%.3f level=%.3f width=%.3f sort=%u device=%d dist=%.3f x=%.3f y=%.3f "
+            "z=%.3f err=%s", name, ov->IsOverlayVisible(h) ? 1 : 0, alpha, g, width, sort,
+            et == vr::VROverlayError_None ? int(dev) : -1, std::sqrt(x * x + y * y + z * z), x, y, z,
+            err == vr::VROverlayError_None ? "None" : ov->GetOverlayErrorNameFromEnum(err));
+    };
+    auto screen_hide = [&](const char* why) {
+        if (screen != vr::k_ulOverlayHandleInvalid) {
+            ov->SetOverlayAlpha(screen, 0.f);
+            ov->HideOverlay(screen);
+        }
+        say("screen off %s %lld", why, mono_ns());
+    };
     glt::GLuint dash_tex[2] = {0, 0}, card_tex[2] = {0, 0}, cams_tex[2] = {0, 0};
     int dash_k = 0, card_k = 0, cams_k = 0;
     if (use_gl) {
@@ -616,6 +783,12 @@ int main(int argc, char** argv) {
     say("ready");
     if (use_gl) say("gl 1");
     else say("gl 0 %s", gl.why.empty() ? "off" : gl.why.c_str());
+    {
+        vr::ETrackedPropertyError pe = vr::TrackedProp_Success;
+        const float ipd = vr::VRSystem()->GetFloatTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd,
+                                                                        vr::Prop_UserIpdMeters_Float, &pe);
+        if (pe == vr::TrackedProp_Success) say("ipd %.9f", ipd);   // the full value (Dec 26: it follows the wheel)
+    }
     say("worn %d", vr::VRSystem()->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd) ==
                            vr::k_EDeviceActivityLevel_UserInteraction ? 1 : 0);
 
@@ -640,7 +813,9 @@ int main(int argc, char** argv) {
             }
             if (!have) break;
             const handrec::Command c = handrec::parse(line);
-            if (c.verb == "menu" && is_raw(c.arg)) {
+            if (no_tab && c.verb == "menu") {
+                // no tab to draw on
+            } else if (c.verb == "menu" && is_raw(c.arg)) {
                 gl_show(dash, dash_tex, dash_k, c.arg);      // in place: the tab never blinks
             } else if (c.verb == "menu" && !c.arg.empty()) {
                 // The SDK has no overlay-relative placement any more: copy the tab's own pose, if SteamVR gives it.
@@ -742,8 +917,171 @@ int main(int argc, char** argv) {
                 say("keepawake off %s %g", ch ? "restored" : "unchanged", screens_timeout());
             } else if (c.verb.compare(0, 5, "ghost") == 0) {
                 for (const auto& l : ghost_tx.command(line)) say("%s", l.c_str());
+            } else if (c.verb == "readback") {      // eyes --look-check (Dec 27): what SteamVR itself holds
+                const std::pair<const char*, vr::VROverlayHandle_t> rb[] = {{"screen", screen}, {"eyecard", ecard},
+                                                                             {"dot", dot}};
+                for (const auto& r : rb) readback(r.first, r.second);
+                say("readback end %lld", mono_ns());
+            } else if (c.verb == "screen-renew") {
+                if (!sg.renew(mono())) say("error screen-renew not-shown");
+            } else if (c.verb == "alive" || c.verb == "screen-alive") {
+                sg.ping(mono());
+                ds.ping(mono());
+                es.ping(mono());
+            } else if (c.verb == "eyecard" || c.verb == "eyecard-hide") {
+                if (ecard == vr::k_ulOverlayHandleInvalid) {
+                    say("error eyecard %s", use_gl ? "no overlay" : "needs GL");
+                } else if (c.verb == "eyecard-hide") {
+                    if (es.shown) {
+                        es.hide();
+                        ecard_hide("done");
+                    }
+                } else {
+                    char file[1024] = {0};
+                    float yaw = 0.f, pitch = 0.f, dist = 0.f, dx = 0.f, dy = 0.f;
+                    int w = 0, hh = 0;
+                    if (std::sscanf(c.arg.c_str(), "%1023s %f %f %f %f %f", file, &yaw, &pitch, &dist, &dx, &dy) != 6 ||
+                        !handrec::shown_dist_ok(dist) || std::fabs(yaw) > 60.f || std::fabs(pitch) > 60.f ||
+                        std::fabs(dx) > 1.f || std::fabs(dy) > 1.f) {
+                        say("error eyecard wants <picture> <yaw> <pitch> <metres> <dx> <dy>");
+                    } else if (!glt::read_rgba(file, w, hh, px)) {
+                        say("error eyecard picture %s", file);
+                    } else {
+                        if (flip) handrec::flip_rows(px.data(), w, hh);
+                        gl.upload(ecard_tex, w, hh, px.data());
+                        vr::Texture_t t{reinterpret_cast<void*>(uintptr_t(ecard_tex)), vr::TextureType_OpenGL, vr::ColorSpace_Auto};
+                        vr::HmdMatrix34_t at{};
+                        handrec::eyecard_transform(yaw, pitch, dist, dx, dy, at.m);
+                        const bool was = es.shown;
+                        es.show(kCardWidthM, 0.0, mono());
+                        vr::EVROverlayError e = ov->SetOverlayTexture(ecard, &t);
+                        if (e == vr::VROverlayError_None)
+                            e = ov->SetOverlayTransformTrackedDeviceRelative(ecard, vr::k_unTrackedDeviceIndex_Hmd, &at);
+                        if (e == vr::VROverlayError_None && !was) e = ov->ShowOverlay(ecard);
+                        if (e != vr::VROverlayError_None) {
+                            say("error eyecard %s", ov->GetOverlayErrorNameFromEnum(e));
+                            es.hide();
+                            ecard_hide("error");
+                        } else {
+                            say("eyecard %.2f %.2f %lld", yaw, pitch, mono_ns());
+                        }
+                    }
+                }
+            } else if (c.verb == "dot-file" || c.verb == "dot" || c.verb == "dot-hide") {
+                if (dot == vr::k_ulOverlayHandleInvalid) {
+                    say("error dot %s", use_gl ? "no overlay" : "needs GL");
+                } else if (c.verb == "dot-file") {
+                    int w = 0, hh = 0;
+                    if (!glt::read_rgba(c.arg, w, hh, px)) {
+                        say("error dot picture %s", c.arg.c_str());
+                    } else {
+                        if (flip) handrec::flip_rows(px.data(), w, hh);
+                        gl.upload(dot_tex, w, hh, px.data());
+                        vr::Texture_t t{reinterpret_cast<void*>(uintptr_t(dot_tex)), vr::TextureType_OpenGL, vr::ColorSpace_Auto};
+                        const vr::EVROverlayError e = ov->SetOverlayTexture(dot, &t);
+                        dot_loaded = e == vr::VROverlayError_None;
+                        if (dot_loaded) say("dot loaded");
+                        else say("error dot %s", ov->GetOverlayErrorNameFromEnum(e));
+                    }
+                } else if (c.verb == "dot-hide") {
+                    if (ds.shown) {
+                        ds.hide();
+                        dot_hide("done");
+                    }
+                } else {
+                    float yaw = 0.f, pitch = 0.f, dist = 0.f;
+                    double grow = 0.0;
+                    if (!dot_loaded) {
+                        say("error dot no picture");
+                    } else if (std::sscanf(c.arg.c_str(), "%f %f %f %lf", &yaw, &pitch, &dist, &grow) != 4 ||
+                               !handrec::shown_dist_ok(dist) || std::fabs(yaw) > 60.f || std::fabs(pitch) > 60.f) {
+                        say("error dot wants <yaw> <pitch> <metres> <grow s>");
+                    } else {
+                        vr::HmdMatrix34_t at{};
+                        handrec::dot_transform(yaw, pitch, dist, at.m);
+                        ds.show(kDotWidthM, grow, mono());
+                        ov->SetOverlayWidthInMeters(dot, ds.width);
+                        const vr::EVROverlayError e1 =
+                            ov->SetOverlayTransformTrackedDeviceRelative(dot, vr::k_unTrackedDeviceIndex_Hmd, &at);
+                        const vr::EVROverlayError e2 = e1 == vr::VROverlayError_None ? ov->ShowOverlay(dot) : e1;
+                        if (e2 != vr::VROverlayError_None) {
+                            say("error dot %s", ov->GetOverlayErrorNameFromEnum(e2));
+                            ds.hide();
+                            dot_hide("error");
+                        } else {
+                            say("dot %.2f %.2f %lld", yaw, pitch, mono_ns());
+                        }
+                    }
+                }
+            } else if (c.verb == "screen" || c.verb == "screen-off" || c.verb == "screen-quick") {
+                if (screen == vr::k_ulOverlayHandleInvalid) {
+                    say("error screen %s", screen_why.c_str());
+                } else if (c.verb == "screen-quick") {
+                    float lv = 0.f;
+                    if (std::sscanf(c.arg.c_str(), "%f", &lv) != 1) {
+                        say("error screen-quick wants <level 0..1>");
+                    } else {
+                        const handrec::ScreenGlide::Quick q = sg.quick(lv, mono());
+                        if (q == handrec::ScreenGlide::QuickGap) say("error screen-quick refused gap");
+                        else if (q == handrec::ScreenGlide::QuickCount) say("error screen-quick refused count");
+                        else if (q == handrec::ScreenGlide::QuickNotShown) say("error screen-quick refused not-shown");
+                    }
+                } else if (c.verb == "screen-off") {
+                    sg.off(std::atof(c.arg.c_str()), mono());
+                } else {
+                    float lv = 0.f;
+                    double secs = 0.0;
+                    if (std::sscanf(c.arg.c_str(), "%f %lf", &lv, &secs) != 2) {
+                        say("error screen wants <level 0..1> <seconds>");
+                    } else {
+                        const bool was = sg.shown;
+                        sg.screen(lv, secs, mono());
+                        if (!was) {
+                            ov->SetOverlayAlpha(screen, 0.f);
+                            ov->SetOverlayColor(screen, sg.level, sg.level, sg.level);
+                            const vr::EVROverlayError e = ov->ShowOverlay(screen);
+                            if (e != vr::VROverlayError_None) {
+                                say("error screen %s", ov->GetOverlayErrorNameFromEnum(e));
+                                sg.drop();
+                            }
+                        }
+                    }
+                }
             } else if (c.verb == "quit") {
                 quit = true;
+            }
+        }
+        if (dot != vr::k_ulOverlayHandleInvalid) {
+            const handrec::DotState::Step dst = ds.step(mono());
+            if (dst == handrec::DotState::Grow) ov->SetOverlayWidthInMeters(dot, ds.width);
+            else if (dst == handrec::DotState::HideAlive) dot_hide("alive-timeout");
+            else if (dst == handrec::DotState::HideLimit) dot_hide("limit");
+        }
+        if (ecard != vr::k_ulOverlayHandleInvalid) {
+            const handrec::DotState::Step est = es.step(mono());
+            if (est == handrec::DotState::HideAlive) ecard_hide("alive-timeout");
+            else if (est == handrec::DotState::HideLimit) ecard_hide("limit");
+        }
+        if (screen != vr::k_ulOverlayHandleInvalid) {
+            const handrec::ScreenGlide::Step st = sg.step(mono());
+            if (st == handrec::ScreenGlide::Changed) {
+                const vr::EVROverlayError e1 = ov->SetOverlayColor(screen, sg.level, sg.level, sg.level);
+                const vr::EVROverlayError e2 = ov->SetOverlayAlpha(screen, sg.alpha);
+                if (e1 != vr::VROverlayError_None || e2 != vr::VROverlayError_None) {
+                    say("error screen %s", ov->GetOverlayErrorNameFromEnum(e1 != vr::VROverlayError_None ? e1 : e2));
+                    sg.drop();
+                    screen_hide("error");
+                } else {
+                    say("screen %.3f %.3f %lld", sg.level, sg.alpha, mono_ns());
+                }
+            } else if (st == handrec::ScreenGlide::Hide) {
+                screen_hide("done");
+            } else if (st == handrec::ScreenGlide::FadeAlive) {
+                say("screen fading alive-timeout %lld", mono_ns());     // the recorder is gone: 3 s to the scene
+            } else if (st == handrec::ScreenGlide::HideAlive) {
+                screen_hide("alive-timeout");
+            } else if (st == handrec::ScreenGlide::HideLimit) {
+                screen_hide("limit");
             }
         }
 
@@ -838,7 +1176,7 @@ int main(int argc, char** argv) {
             }
         }
         vr::VREvent_t ev{};
-        while (ov->PollNextOverlayEvent(dash, &ev, sizeof ev)) {
+        while (!no_tab && ov->PollNextOverlayEvent(dash, &ev, sizeof ev)) {
             // Done, Enter, or the "Search" key the keyboard showed the first time (Trolli, Dec 16: the name was
             // lost) all save the name. Closing it keeps what was typed too, unless nothing changed.
             const bool enter = ev.eventType == vr::VREvent_KeyboardCharInput &&
@@ -871,6 +1209,7 @@ int main(int argc, char** argv) {
                 (sys.eventType == vr::VREvent_TrackedDeviceUserInteractionStarted ||
                  sys.eventType == vr::VREvent_TrackedDeviceUserInteractionEnded))
                 say("worn %d", sys.eventType == vr::VREvent_TrackedDeviceUserInteractionStarted ? 1 : 0);
+            if (sys.eventType == vr::VREvent_IpdChanged) say("ipd %.9f", sys.data.ipd.ipdMeters);   // turned wheel
             if (sys.eventType == vr::VREvent_EnterStandbyMode) say("standby 1");
             if (sys.eventType == vr::VREvent_LeaveStandbyMode) say("standby 0");
             if (sys.eventType == vr::VREvent_Quit) {
@@ -909,6 +1248,30 @@ int main(int argc, char** argv) {
         }
         sleep_ms(30);
     }
+    if (ds.shown) {                  // quit, stdin EOF or a signal: the dot and the screen go at once, first
+        ds.hide();
+        dot_hide(g_stop ? "signal" : "quit");
+    }
+    if (es.shown) {
+        es.hide();
+        ecard_hide(g_stop ? "signal" : "quit");
+    }
+    if (sg.shown) {                  // the grey fades to the scene over 3 s, never a hard cut to a bright room
+        const char* why = g_stop ? "signal" : "quit";
+        if (screen != vr::k_ulOverlayHandleInvalid && !vr_quit_requested()) {
+            sg.end_fade(mono());
+            say("screen fading %s %lld", why, mono_ns());
+            const double t_end = mono() + handrec::ScreenGlide::kFullS + 1.0;
+            while (sg.shown && mono() < t_end) {
+                if (sg.step(mono()) == handrec::ScreenGlide::Changed) {
+                    if (ov->SetOverlayAlpha(screen, sg.alpha) != vr::VROverlayError_None) break;
+                }
+                sleep_ms(30);
+            }
+        }
+        sg.drop();
+        screen_hide(why);
+    }
     ghost_tx.command("ghost off");   // quit, stdin EOF or a signal: the hands go first, the viewer need not wait 300 ms
     ghost_tx.stop();
     if (awake_on || access(orig_path().c_str(), F_OK) == 0) restore_awake();
@@ -923,15 +1286,29 @@ int main(int argc, char** argv) {
         ov->HideOverlay(cams);
         ov->DestroyOverlay(cams);
     }
+    if (screen != vr::k_ulOverlayHandleInvalid) {
+        ov->HideOverlay(screen);
+        ov->DestroyOverlay(screen);
+    }
+    if (dot != vr::k_ulOverlayHandleInvalid) {
+        ov->HideOverlay(dot);
+        ov->DestroyOverlay(dot);
+    }
+    if (ecard != vr::k_ulOverlayHandleInvalid) {
+        ov->HideOverlay(ecard);
+        ov->DestroyOverlay(ecard);
+    }
     if (cover != vr::k_ulOverlayHandleInvalid) {
         ov->HideOverlay(cover);
         ov->DestroyOverlay(cover);
     }
-    ov->HideOverlay(dash);
-    sleep_ms(150);
-    ov->DestroyOverlay(dash);
-    ov->DestroyOverlay(thumb);
-    sleep_ms(150);
+    if (!no_tab) {
+        ov->HideOverlay(dash);
+        sleep_ms(150);
+        ov->DestroyOverlay(dash);
+        ov->DestroyOverlay(thumb);
+        sleep_ms(150);
+    }
     vr::VR_Shutdown();
     say("bye");
     return 0;
