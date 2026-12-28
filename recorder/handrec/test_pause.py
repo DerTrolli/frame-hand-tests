@@ -373,6 +373,8 @@ class Pause(Base):
         self.assertEqual(ms[1]["meta"]["wear"], ms[0]["meta"]["wear"] + 1)
         self.assertEqual(ms[1]["meta"]["resume"]["references"], "repeated")
         self.assertTrue(ms[1]["meta"]["resume"]["off_in_pause"])
+        for m in ms:        # eye thread, Dec 28: the attempt that ended in its ready wait has no session; its off counts
+            self.assertEqual([(r["part"], r["off_in_pause_before"]) for r in m["run_parts"]], [(1, None), (2, True)])
 
     def test_off_in_a_first_ready_wait_ends_after_the_limit(self):
         self.serve(live=lambda b: eyes_at(1.0))

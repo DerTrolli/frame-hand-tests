@@ -2128,6 +2128,7 @@ def run_parts(make, say, voice_wait, worn, wait_worn, cancelled=lambda: False, l
     carry: the earlier part's references (live_ref, ref_down, from_session) when the headset stayed on in the pause;
     the next part then needs no reference holds of its own (eye thread, Dec 27 eve)."""
     parts, resume, offs, earlier = [], None, [], []
+    saved, off_since = [], False    # saved parts: (session, off in a pause since the saved part before it)
 
     def paused_here():
         why = PAUSE.why if PAUSE is not None else None
@@ -2146,24 +2147,28 @@ def run_parts(make, say, voice_wait, worn, wait_worn, cancelled=lambda: False, l
             return dict(outcome="cancelled", message=MESSAGES["cancelled"], session=None, parts=parts)
         say(LINES["resumed"])
         voice_wait()
-    pre = len(offs)                         # offs[pre:]: the pauses between this run's parts
     while True:
         ob = make(resume)
         ob.earlier_flags = list(earlier)    # flagged before a pause: still named at the run's end (eye thread)
         res = ob.run()
         parts.append(res.get("session"))
+        if res.get("session"):          # an attempt that ended in its ready wait has no session: its off still counts
+            saved.append((res["session"], off_since if saved else None))
+            off_since = False
         earlier += [dict(f, part_session=res.get("session")) for f in res.get("flagged") or []]
         res["parts"] = [x for x in parts if x]
         if res.get("outcome") != "paused":
             if offs:
                 res["off_in_pause"] = any(offs)
             if len(res["parts"]) > 1:       # every part names the others (eye thread: readable as one run)
-                link_parts(res["parts"], offs[pre:])
+                link_parts(saved)
             return res
         log(f"eyes: paused at section {res.get('resume_item')} (session {res.get('session')})")
-        if not paused_here():
+        went = paused_here()
+        off_since = off_since or offs[-1]
+        if not went:
             if len(res["parts"]) > 1:
-                link_parts(res["parts"], offs[pre:])
+                link_parts(saved)
             if PAUSE is not None and PAUSE.ended == "off_limit":
                 res["message"] = MESSAGES["off_limit"]
                 log("eyes: " + MESSAGES["off_limit"])
@@ -2180,12 +2185,14 @@ def run_parts(make, say, voice_wait, worn, wait_worn, cancelled=lambda: False, l
                       **{"from": res.get("session") or (resume or {}).get("from")})
 
 
-def link_parts(sessions, offs):
+def link_parts(saved):
     """After a run in parts: each part's manifest gets the whole list (run_parts: part n, its session, and whether the
-    headset came off in the pause before it), so any one of them leads to the others."""
-    rows = [dict(part=n + 1, session=sx, off_in_pause_before=(bool(offs[n - 1]) if 0 < n <= len(offs) else None))
-            for n, sx in enumerate(sessions)]
-    for sx in sessions:
+    headset came off in any pause since the part before it; None for the first), so any one leads to the others.
+    saved: [(session, off_before)], only parts that have a session (eye thread, Dec 28: an attempt that ended in its
+    ready wait has none, and the lists no longer lined up)."""
+    rows = [dict(part=n + 1, session=sx, off_in_pause_before=None if off is None else bool(off))
+            for n, (sx, off) in enumerate(saved)]
+    for sx, _ in saved:
         path = os.path.join(eye_root(), str(sx), "manifest.json")
         try:
             m = json.load(open(path))
